@@ -513,9 +513,15 @@ enum VoiceProfileTests {
                 state.update(meeting)
             }
         }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "Pisa · Голоса"
-        window.contentView = NSHostingView(rootView: SettingsView(initialSection: "Голоса").environmentObject(state).preferredColorScheme(.light).environment(\.locale, Locale(identifier: "ru_RU"))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowController.defaultSize),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.title = "Pisa · Люди"
+        window.appearance = NSAppearance(named: .aqua)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.minSize = SettingsWindowController.minSize
+        window.contentView = NSHostingView(rootView: SettingsView(initialSection: .people).environmentObject(state).preferredColorScheme(.light).environment(\.locale, Locale(identifier: "ru_RU"))
             .environment(\.appTextScale, CommandLine.arguments.contains("--large-text-preview") ? 1.2 : 1))
         window.center(); window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
         app.run()

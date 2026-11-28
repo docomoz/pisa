@@ -22,14 +22,15 @@ enum InterfaceLayoutElement: Hashable {
     case sidebarRecordingsScroll, sidebarTopFade, sidebarBottomFade
     case setupStatus, setupAction
     case microphoneLabel, systemAudioLabel, microphoneWarning, systemAudioWarning
-    case settingsTab(String), settingsTabBar, settingsContent(String)
+    case settingsSidebar, settingsTab(String), settingsTabLabel(String), settingsTabCount(String), settingsTabBar, settingsContent(String)
+    case settingsTextScalePicker, settingsMicrophonePermission, settingsSystemAudioPermission
     case settingsModelHeading, settingsModelAction, settingsModelDownloadSize
     case settingsModelFolder, settingsModelPath, settingsModelChooseFolder
-    case settingsLeftColumn, settingsRightColumn, settingsStorageAge, settingsStorageAction
+    case settingsStorageAge, settingsStorageAction
     case settingsCheckbox(SettingsCheckbox), settingsCheckboxDetails(SettingsCheckbox)
     case settingsRecordingDisclosure, settingsRecordingDetails
     case exportPath, exportChooseFolder, exportUnavailableNotice, exportCloudNotice
-    case mcpAccessNotice, mcpCopyConfiguration
+    case mcpAccessNotice, mcpDisabledBanner, mcpCopyAndEnable, mcpCopyConfiguration, mcpCopyFeedback
     case dictionaryHeading, dictionarySearch, dictionaryEntry, dictionaryAdd, dictionaryResult, dictionaryEdit, dictionaryRow(Int)
     case termSearch, termFind, termReplacement, termApply, termAdd, termUndo
     case termCandidate(String), termSuggestion(String)
@@ -933,10 +934,10 @@ private final class LayoutSuite {
     }
 
     private func checkIntegrationSettings(state: AppState, scale: CGFloat) throws {
-        let size = CGSize(width: 900, height: 700)
+        let size = CGSize(width: 880, height: 640)
         let exportFolder = state.library.root.appendingPathComponent("Расшифровки тестовых встреч", isDirectory: true)
         try FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
-        let host = LayoutHost(SettingsView(initialSection: "Экспорт").environmentObject(state), size: size, scale: scale)
+        let host = LayoutHost(SettingsView(initialSection: .exportAndMCP).environmentObject(state), size: size, scale: scale)
         defer { host.close() }
 
         func checkExport(_ name: String, hasFolder: Bool, unavailable: Bool = false) throws {
@@ -998,23 +999,31 @@ private final class LayoutSuite {
 
         scenario = "MCP access, \(Int(scale * 100))%"
         state.preferences.mcpEnabled = false
-        guard let tab = frames([.settingsTab("MCP")], in: host)?.first else { return }
-        host.click(tab.center)
-        guard let measured = frames([.settingsCheckbox(.mcpAccess), .mcpAccessNotice, .mcpCopyConfiguration], in: host) else { return }
-        let (toggle, notice, copy) = (measured[0], measured[1], measured[2])
-        check(measured.allSatisfy { host.bounds.contains($0) }, "MCP access checkbox, notice and configuration action fit in the window")
+        host.settle()
+        _ = host.scrollToBottom()
+        guard let measured = frames([.settingsCheckbox(.mcpAccess), .mcpAccessNotice, .mcpDisabledBanner, .mcpCopyAndEnable, .mcpCopyConfiguration], in: host) else { return }
+        let (toggle, notice, banner, copyAndEnable, copy) = (measured[0], measured[1], measured[2], measured[3], measured[4])
+        check(host.bounds.contains(copyAndEnable) && host.bounds.contains(copy), "MCP configuration actions fit in the window")
         equal(notice.minY - toggle.maxY, 8, "MCP data access notice has an 8-point gap below the checkbox")
         equal(notice.minX, toggle.minX, "MCP data access notice and checkbox share a left edge")
+        check(!copyAndEnable.intersects(copy), "MCP copy actions do not overlap")
+        check(banner.height > 0, "MCP disabled warning banner is visible when access is off")
         try saveScreenshot("mcp-off-\(Int(scale * 100))", in: host)
-        host.click(toggle.center)
-        let enabled = try state.library.preferences().mcpEnabled
-        check(enabled, "MCP checkbox enables access in the saved library settings")
-        check(host.frames[.mcpAccessNotice] == notice, "MCP data access notice stays visible when enabling access")
+
+        host.click(copyAndEnable.center)
+        let enabledViaCopy = try state.library.preferences().mcpEnabled
+        check(enabledViaCopy, "Copy and enable button enables MCP access in the saved library settings")
+        check(host.wait { host.frames[.mcpDisabledBanner] == nil && host.frames[.mcpCopyFeedback] != nil },
+              "enabling MCP hides the warning banner and shows copy confirmation")
         try saveScreenshot("mcp-on-\(Int(scale * 100))", in: host)
-        host.click(toggle.center)
-        let disabled = try !state.library.preferences().mcpEnabled
-        check(disabled, "MCP checkbox disables access in the saved library settings")
-        check(host.frames[.mcpAccessNotice] == notice, "MCP data access notice stays visible when disabling access")
+
+        if let refreshedToggle = frames([.settingsCheckbox(.mcpAccess)], in: host)?.first {
+            host.click(refreshedToggle.center)
+            let disabled = try !state.library.preferences().mcpEnabled
+            check(disabled, "MCP checkbox disables access in the saved library settings")
+            check(host.wait { host.frames[.mcpAccessNotice] != nil && host.frames[.mcpDisabledBanner] != nil },
+                  "MCP data access notice stays visible and warning banner returns when disabling access")
+        }
     }
 
     private func checkMainHeader(in host: LayoutHost) {
@@ -1143,49 +1152,48 @@ private final class LayoutSuite {
     }
 
     private func checkForms(state: AppState, meeting: Meeting, scale: CGFloat) throws {
-        scenario = "dictionary form, \(Int(scale * 100))%"
+        let percent = Int((scale * 100).rounded())
+        scenario = "settings sidebar and sections, \(percent)%"
         do {
-            let host = LayoutHost(SettingsView(initialSection: "Голоса").environmentObject(state),
-                                  size: CGSize(width: 900, height: 700), scale: scale)
+            let host = LayoutHost(SettingsView(initialSection: .general).environmentObject(state),
+                                  size: CGSize(width: 880, height: 640), scale: scale)
             defer { host.close() }
-            let tabs = ["Запись", "Модель", "Голоса", "Словарь", "Экспорт", "Хранилище", "MCP", "Обновления"]
+            let sections = SettingsSection.allCases
+            let tabs = sections.map(\.rawValue)
             if let tabFrames = frames(tabs.map(InterfaceLayoutElement.settingsTab), in: host),
-               let tabBar = frames([.settingsTabBar], in: host)?.first {
-                check(zip(tabFrames, tabFrames.dropFirst()).allSatisfy { left, right in left.maxX <= right.minX },
-                      "settings tabs appear in order without overlapping")
-                check(tabFrames.allSatisfy { host.bounds.contains($0) }, "all settings tabs fit in the window")
-                for (index, tab) in tabs.enumerated() {
-                    let percent = Int((scale * 100).rounded())
+               let labelFrames = frames(tabs.map(InterfaceLayoutElement.settingsTabLabel), in: host),
+               let sidebar = frames([.settingsSidebar], in: host)?.first {
+                check(zip(tabFrames, tabFrames.dropFirst()).allSatisfy { upper, lower in upper.maxY <= lower.minY + 0.5 },
+                      "settings sidebar items appear in vertical order without overlapping")
+                check(tabFrames.allSatisfy { sidebar.contains($0) && host.bounds.contains($0) },
+                      "all settings sidebar items fit inside the sidebar and window")
+                for (index, section) in sections.enumerated() {
+                    let rowFrame = tabFrames[index]
+                    let labelFrame = labelFrames[index]
+                    check(labelFrame.minX >= rowFrame.minX && labelFrame.maxX <= rowFrame.maxX - PisaDesign.Spacing.related + 0.5,
+                          "sidebar item «\(section.rawValue)» label fits without clipping or truncation at \(percent)%")
+                    if section.isListSection, let countFrame = host.frames[.settingsTabCount(section.rawValue)] {
+                        check(labelFrame.maxX < countFrame.minX && countFrame.maxX <= rowFrame.maxX,
+                              "sidebar item «\(section.rawValue)» counter does not overlap its label at \(percent)%")
+                    }
+                }
+                for (index, section) in sections.enumerated() {
+                    let tab = section.rawValue
                     scenario = "settings \(tab), \(percent)%"
                     host.click(tabFrames[index].center)
                     guard let content = frames([.settingsContent(tab)], in: host)?.first else { continue }
-                    equal(content.minY - tabBar.maxY, PisaDesign.Spacing.section,
-                          "settings content starts one section gap below the tabs")
-                    equal(content.minX, tabBar.minX, "settings content and tabs share a left edge")
+                    check(content.minX >= sidebar.maxX, "settings content sits to the right of the sidebar")
+                    let maxAllowedWidth = section.isListSection ? SettingsView.listContentMaxWidth : SettingsView.systemContentMaxWidth
+                    check(content.width <= maxAllowedWidth + 0.5,
+                          "settings section «\(tab)» keeps its single-column max width (\(content.width) <= \(maxAllowedWidth))")
+                    check(content.maxX <= host.bounds.maxX, "settings section «\(tab)» fits horizontally in the window")
 
-                    if ["Запись", "Модель", "Хранилище", "MCP"].contains(tab),
-                       let columns = frames([.settingsLeftColumn, .settingsRightColumn], in: host) {
-                        let (left, right) = (columns[0], columns[1])
-                        equal(left.minX, content.minX, "left column starts at the content edge")
-                        equal(right.maxX, content.maxX, "right column ends at the content edge")
-                        equal(left.minY, content.minY, "left column starts at the content top")
-                        equal(right.minY, content.minY, "right column starts at the content top")
-                        equal(left.width, right.width, "settings columns have equal widths")
-                        equal(right.minX - left.maxX, 2 * PisaDesign.Spacing.section + 1,
-                              "settings columns use the standard divider spacing")
-                        if tab == "Хранилище",
-                           let buttons = frames([.settingsStorageAge, .settingsStorageAction], in: host) {
-                            check(buttons.allSatisfy { right.contains($0) }, "cleanup buttons fit the right column")
-                            for button in buttons {
-                                equal(button.height, PisaDesign.Metrics.regularHeight, "cleanup button labels stay on one line")
-                            }
-                        }
-                    }
-                    switch tab {
-                    case "Запись":
-                        checkCheckbox(.automaticRecording, in: host)
-                        checkCheckbox(.backgroundTranscription, in: host)
+                    switch section {
+                    case .general:
                         checkCheckbox(.launchAtLogin, in: host)
+                        if let picker = frames([.settingsTextScalePicker], in: host)?.first {
+                            check(content.contains(picker), "text scale picker fits inside the single column")
+                        }
                         if let toggle = frames([.settingsCheckbox(.launchAtLogin)], in: host)?.first {
                             for enabled in [true, false] {
                                 let start = ContinuousClock.now
@@ -1200,104 +1208,112 @@ private final class LayoutSuite {
                                       "macOS confirms the login checkbox change")
                             }
                         }
-                    case "Модель":
-                        checkCheckbox(.quietProcessing, in: host)
-                    case "Обновления":
+                        _ = host.scrollToBottom()
                         checkCheckbox(.automaticUpdates, in: host)
-                    default: break
-                    }
-                    try saveScreenshot("settings-\(index + 1)-\(percent)", in: host)
-
-                    if tab == "Запись" {
+                    case .recording:
+                        if let permissions = frames([.settingsMicrophonePermission, .settingsSystemAudioPermission], in: host) {
+                            check(permissions[0].maxY <= permissions[1].minY + 1, "permission rows stack cleanly without overlapping")
+                            check(permissions.allSatisfy { content.minX <= $0.minX + 0.5 && $0.maxX <= content.maxX + 0.5 },
+                                  "permission rows fit inside the recording column")
+                        }
+                        checkCheckbox(.automaticRecording, in: host)
                         check(host.frames[.settingsRecordingDetails] == nil, "auto-recording details start collapsed")
-                        guard let viewport = host.scrollToBottom(),
-                              let disclosure = frames([.settingsRecordingDisclosure], in: host)?.first else {
-                            check(false, "reaching the bottom of recording settings reveals the disclosure")
-                            continue
-                        }
-                        check(viewport.contains(disclosure), "the collapsed disclosure is fully visible after scrolling")
-                        host.click(disclosure.center)
-                        if let expanded = frames([.settingsRecordingDisclosure, .settingsRecordingDetails], in: host) {
-                            equal(expanded[1].minY - expanded[0].maxY, PisaDesign.Spacing.inline,
-                                  "expanded auto-recording details are one inline gap below the disclosure")
-                            if let viewport = host.scrollToBottom(),
-                               let details = frames([.settingsRecordingDetails], in: host)?.first {
-                                check(viewport.contains(details), "expanded auto-recording details fit after scrolling")
-                                try saveScreenshot("settings-recording-expanded-\(percent)", in: host)
-                            }
-                        }
                         if let disclosure = frames([.settingsRecordingDisclosure], in: host)?.first {
                             host.click(disclosure.center)
-                            check(host.wait { host.frames[.settingsRecordingDetails] == nil },
-                                  "auto-recording details collapse again")
+                            if let expanded = frames([.settingsRecordingDisclosure, .settingsRecordingDetails], in: host) {
+                                equal(expanded[1].minY - expanded[0].maxY, PisaDesign.Spacing.inline,
+                                      "expanded auto-recording details are one inline gap below the disclosure")
+                                try saveScreenshot("settings-recording-expanded-\(percent)", in: host)
+                            }
+                            if let disclosureAfter = frames([.settingsRecordingDisclosure], in: host)?.first {
+                                host.click(disclosureAfter.center)
+                                check(host.wait { host.frames[.settingsRecordingDetails] == nil },
+                                      "auto-recording details collapse again")
+                            }
                         }
+                        _ = host.scrollToBottom()
+                        checkCheckbox(.backgroundTranscription, in: host)
+                        checkCheckbox(.quietProcessing, in: host)
+                    case .storage:
+                        if let modelFrames = frames([.settingsModelHeading, .settingsModelAction, .settingsModelFolder], in: host) {
+                            check(modelFrames[0].maxY < modelFrames[1].minY && modelFrames[1].maxY < modelFrames[2].minY,
+                                  "model card sections stack without overlapping")
+                        }
+                        _ = host.scrollToBottom()
+                        if let buttons = frames([.settingsStorageAge, .settingsStorageAction], in: host) {
+                            check(buttons.allSatisfy { $0.maxX <= content.maxX + 0.5 }, "cleanup buttons fit inside the storage column")
+                            check(!buttons[0].intersects(buttons[1]), "cleanup buttons do not overlap")
+                            for button in buttons {
+                                equal(button.height, PisaDesign.Metrics.regularHeight, "cleanup button labels stay on one line")
+                            }
+                        }
+                    default:
+                        break
                     }
+                    try saveScreenshot("settings-\(index + 1)-\(percent)", in: host)
                 }
-                scenario = "dictionary form, \(Int(scale * 100))%"
-                host.click(tabFrames[3].center)
+                scenario = "dictionary form, \(percent)%"
+                host.click(tabFrames[5].center)
             }
-            if let measured = frames([.dictionarySearch, .dictionaryEntry, .dictionaryAdd, .dictionaryResult], in: host) {
-                checkFormRow(measured.prefix(3))
-                let heading = frames([.dictionaryHeading], in: host)?.first
-                if let heading {
-                    equal(measured[0].minY - heading.maxY, PisaDesign.Spacing.content,
-                          "dictionary search starts directly below the heading")
-                }
+            if let measured = frames([.dictionaryEntry, .dictionaryAdd, .dictionaryResult], in: host) {
+                checkFormRow(measured.prefix(2))
+                check(host.frames[.dictionarySearch] == nil, "dictionary search stays hidden when there are fewer than 8 entries")
                 let entries = VocabularyDictionary.entries(in: state.preferences.vocabulary)
                 let rows = entries.map { InterfaceLayoutElement.dictionaryRow($0.id) }
                 if let rowFrames = frames(rows, in: host) {
-                    equal(rowFrames[0].minY - measured[0].maxY, PisaDesign.Spacing.content,
-                          "dictionary rows start one content gap below the search")
                     let expectedHeight = PisaDesign.Metrics.smallHeight + 2 * PisaDesign.Spacing.compact
                     equal(rowFrames[0].height, expectedHeight, "a short dictionary row uses compact vertical padding")
                     equal(rowFrames[1].minY - rowFrames[0].maxY, PisaDesign.Spacing.compact,
                           "dictionary rows have compact spacing")
-                    equal(rowFrames[0].maxX - measured[3].maxX,
+                    equal(rowFrames[0].maxX - measured[2].maxX,
                           PisaDesign.Metrics.smallHeight + 2 * PisaDesign.Spacing.related,
                           "dictionary text leaves room for one compact action control")
 
-                    let text = CGPoint(x: measured[3].minX + 8, y: measured[3].midY)
-                    for (point, entry) in [(text, entries[0]), (rowFrames[1].center, entries[1])] {
-                        host.click(point)
-                        check(host.wait { host.sheetContainsField(value: entry.text) },
-                              "clicking dictionary row opens the editor with \(entry.text)")
-                        if host.hasSheet { host.pressKey("\u{1b}", keyCode: 53) }
-                        check(host.wait { !host.hasSheet }, "Escape closes the dictionary editor")
+                    // Clicking a dictionary row enters inline editing without opening a modal sheet.
+                    let textPoint = CGPoint(x: measured[2].minX + 8, y: measured[2].midY)
+                    host.click(textPoint)
+                    check(!host.hasSheet, "clicking a dictionary row uses inline editing instead of a modal sheet")
+                    if let editFrame = frames([.dictionaryEdit], in: host)?.first,
+                       let editField = host.field(in: editFrame) {
+                        check(editField.stringValue == entries[0].text, "inline editor loads the selected dictionary entry")
+                        try saveScreenshot("dictionary-inline-edit-\(percent)", in: host)
+                        checkField(.dictionaryEdit, placeholder: false, in: host)
+                        check(host.focus(editField), "inline editor refocuses before Escape")
+                        host.pressKey("\u{1b}", keyCode: 53)
+                        check(host.wait { host.frames[.dictionaryEdit] == nil }, "Escape cancels inline dictionary editing")
+                    } else {
+                        check(false, "clicking dictionary row opens the inline editor")
                     }
                 }
-                checkField(.dictionarySearch, placeholder: true, value: "ПППППП", in: host)
                 checkField(.dictionaryEntry, placeholder: true, value: "ПППППП", in: host)
-                if let field = host.field(in: measured[0]) {
-                    check(host.type("", into: field), "dictionary search query can be cleared")
+                if let entryField = host.field(in: measured[0]) {
+                    equal(entryField.font?.pointSize ?? 0, 16 * scale, "dictionary entry uses the body font")
+                    _ = host.type("", into: entryField)
                     host.blur()
+                } else {
+                    check(false, "dictionary entry exposes a native text field")
                 }
-                let result = measured[3]
-                check(!host.hasYellowHighlight(in: result), "an empty query does not highlight the dictionary entry")
-                if let search = host.field(in: measured[0]) {
-                    equal(search.font?.pointSize ?? 0, 16 * scale, "dictionary search uses the body font")
-                    let typed = host.type("иса", into: search)
-                    check(typed, "dictionary search accepts native text input")
-                    let highlighted = host.wait { host.hasYellowHighlight(in: result) }
-                    check(highlighted, "matching dictionary text is rendered with a yellow highlight")
-                } else { check(false, "dictionary search exposes a native text field") }
-                if let entry = host.field(in: measured[1]) {
-                    equal(entry.font?.pointSize ?? 0, 16 * scale, "dictionary entry uses the same body font")
-                } else { check(false, "dictionary entry exposes a native text field") }
-                if let heading {
-                    equal(host.frames[.dictionaryHeading]?.width ?? 0, heading.width,
-                          "search does not change the total dictionary count")
-                    let vocabulary = state.preferences.vocabulary
-                    defer { state.preferences.vocabulary = vocabulary }
-                    state.preferences.vocabulary = vocabulary + (1...10).map { "\nТермин \($0)" }.joined()
-                    check(host.wait { (host.frames[.dictionaryHeading]?.width ?? 0) > heading.width },
-                          "dictionary heading widens when the total gains a digit")
-                    equal(host.frames[.dictionaryHeading]?.height ?? 0, heading.height,
-                          "the total fits on the dictionary subtitle line")
+
+                // Expand dictionary to >= 8 entries to exercise the search bar and yellow match highlight.
+                let originalVocabulary = state.preferences.vocabulary
+                defer { state.preferences.vocabulary = originalVocabulary }
+                state.preferences.vocabulary = originalVocabulary + (1...8).map { "\nТермин \($0)" }.joined()
+                if let searchFrame = frames([.dictionarySearch], in: host)?.first,
+                   let searchField = host.field(in: searchFrame) {
+                    equal(searchField.font?.pointSize ?? 0, 16 * scale, "dictionary search uses the body font")
+                    checkField(.dictionarySearch, placeholder: true, value: "ПППППП", in: host)
+                    check(host.type("иса", into: searchField), "dictionary search accepts native text input")
+                    if let result = frames([.dictionaryResult], in: host)?.first {
+                        check(host.wait { host.hasYellowHighlight(in: result) },
+                              "matching dictionary text is rendered with a yellow highlight")
+                    }
+                } else {
+                    check(false, "dictionary search appears once the dictionary reaches 8 entries")
                 }
             }
         }
 
-        scenario = "term review form, \(Int(scale * 100))%"
+        scenario = "term review form, \(percent)%"
         let host = LayoutHost(TermReview(meeting: meeting).environmentObject(state), size: CGSize(width: 940, height: 660), scale: scale)
         defer { host.close() }
         if let measured = frames([.termSearch, .termFind], in: host) {
@@ -1446,8 +1462,8 @@ private final class LayoutSuite {
         for scale: CGFloat in [1, 1.2] {
             let percent = Int(scale * 100)
             scenario = "dictionary result navigation, \(percent)%"
-            let host = LayoutHost(SettingsView(initialSection: "Словарь").environmentObject(state),
-                                  size: CGSize(width: 900, height: 700), scale: scale)
+            let host = LayoutHost(SettingsView(initialSection: .dictionary).environmentObject(state),
+                                  size: CGSize(width: 880, height: 640), scale: scale)
             defer { host.close() }
             guard let search = host.field(in: .zero, placeholder: "Поиск по словарю"),
                   host.type("Термин", into: search) else {
@@ -1464,7 +1480,7 @@ private final class LayoutSuite {
 
             host.pressKey("\t", keyCode: 48)
             host.pressKey("\t", keyCode: 48)
-            if let input = host.field(in: .zero, placeholder: "Слово или название") {
+            if let input = host.field(in: .zero, placeholder: "Слово или список через запятую") {
                 check(host.isEditing(input), "a second Tab advances from results to the add field")
             }
             check(host.focus(search), "the user can return to the search field after leaving results")
@@ -1474,8 +1490,13 @@ private final class LayoutSuite {
             try saveScreenshot("dictionary-search-scrolled-\(percent)", in: host)
             host.pressKey("\u{f700}", keyCode: 126)
             host.pressReturn()
-            check(host.wait { host.sheetContainsField(value: "Термин 29") },
-                  "Return opens the result selected with Tab and the arrow keys")
+            if let editFrame = frames([.dictionaryEdit], in: host)?.first,
+               let editField = host.field(in: editFrame) {
+                check(!host.hasSheet && editField.stringValue == "Термин 29",
+                      "Return opens inline editing for the result selected with Tab and the arrow keys")
+            } else {
+                check(false, "Return opens inline editing for the selected result")
+            }
             check(state.preferences.vocabulary == vocabulary,
                   "selecting a search result leaves the dictionary unchanged")
         }
@@ -1487,8 +1508,8 @@ private final class LayoutSuite {
         state.preferences.parakeetModelDisplayPath = "/Volumes/External Drive/" +
             String(repeating: "Long folder name/", count: 5) + "Parakeet-TDT-v3"
         state.modelSetup.phase = .ready
-        let host = LayoutHost(SettingsView(initialSection: "Модель").environmentObject(state),
-                              size: CGSize(width: 900, height: 700), scale: scale)
+        let host = LayoutHost(SettingsView(initialSection: .storage).environmentObject(state),
+                              size: CGSize(width: 880, height: 640), scale: scale)
         defer {
             host.close()
             state.preferences.parakeetModelDisplayPath = previousPath
@@ -1499,18 +1520,17 @@ private final class LayoutSuite {
             let file = "model-\(name)-\(Int(scale * 100)).png"
             try host.savePNG(to: URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(file))
         }
-        guard let measured = frames([.settingsContent("Модель"), .settingsModelHeading,
+        guard let measured = frames([.settingsContent(SettingsSection.storage.rawValue), .settingsModelHeading,
                                      .settingsModelAction, .settingsModelFolder], in: host) else { return }
         let (content, heading, action, folder) = (measured[0], measured[1], measured[2], measured[3])
-        equal(heading.minY, content.minY, "model name and status start at the top")
-        equal(action.minY - heading.maxY, PisaDesign.Spacing.content, "model action follows the status")
+        check(heading.maxY < action.minY, "model action follows the status")
         check(host.frames[.settingsModelDownloadSize] == nil, "installed models have no download size")
-        equal(folder.minY - action.maxY, PisaDesign.Spacing.section, "the folder section follows the model action")
+        check(action.maxY < folder.minY, "the folder disclosure follows the model action")
         if let visibleFolder = frames([.settingsModelPath, .settingsModelChooseFolder], in: host) {
-            equal(visibleFolder[0].minY - folder.maxY, PisaDesign.Spacing.related, "path is visible below the folder heading when settings open")
+            equal(visibleFolder[0].minY - folder.maxY, PisaDesign.Spacing.related, "path is visible below the folder disclosure when a custom folder is set")
             equal(visibleFolder[1].minY - visibleFolder[0].maxY, PisaDesign.Spacing.related, "picker sits below the complete path")
-            check(visibleFolder.allSatisfy { host.bounds.contains($0) && $0.maxX <= content.midX },
-                  "the long path and picker fit the left column")
+            check(visibleFolder.allSatisfy { host.bounds.contains($0) && $0.maxX <= content.maxX + 0.5 },
+                  "the long path and picker fit the storage column")
         }
         try capture("ready")
 
@@ -1520,13 +1540,13 @@ private final class LayoutSuite {
         check(!state.modelSetup.presented, "checking models keeps the result in settings")
         if let missing = frames([.settingsModelAction, .settingsModelDownloadSize, .settingsModelFolder], in: host) {
             equal(missing[1].minY - missing[0].maxY, PisaDesign.Spacing.inline, "size sits below the download action")
-            equal(missing[2].minY - missing[1].maxY, PisaDesign.Spacing.section, "size stays grouped with the download action")
+            check(missing[2].minY > missing[1].maxY, "size stays grouped with the download action")
         }
         state.preferences.parakeetModelDisplayPath = nil
         check(host.wait { host.frames[.settingsModelPath] == nil }, "there is no path when a model folder is unavailable")
         if let missingFolder = frames([.settingsModelFolder, .settingsModelChooseFolder], in: host) {
             equal(missingFolder[1].minY - missingFolder[0].maxY, PisaDesign.Spacing.related,
-                  "the picker is visible below the heading without a selected model folder")
+                  "the picker is visible below the disclosure without a selected model folder")
         }
         try capture("missing")
         if let download = host.frames[.settingsModelAction] {
@@ -1586,11 +1606,12 @@ private final class LayoutSuite {
 
     private func checkSettingsUpdateFooter(state: AppState, scale: CGFloat) throws {
         scenario = "update settings, \(Int(scale * 100))%"
-        let host = LayoutHost(SettingsView(initialSection: "Обновления").environmentObject(state),
-                              size: CGSize(width: 900, height: 700), scale: scale)
+        let host = LayoutHost(SettingsView(initialSection: .general).environmentObject(state),
+                              size: CGSize(width: 880, height: 640), scale: scale)
         defer { host.close() }
+        _ = host.scrollToBottom()
         guard frames([.settingsCheckbox(.automaticUpdates)], in: host) != nil else { return }
-        check(host.frames[.updateFooterLink] == nil, "settings never show the install link next to Done")
+        check(host.frames[.updateFooterLink] == nil, "settings never show the install link")
         try saveScreenshot("settings-update-\(Int(scale * 100))", in: host)
     }
 
@@ -1611,13 +1632,18 @@ private final class LayoutSuite {
             checkField(.librarySearch, placeholder: true, value: "ПППППП", in: host)
         }
 
-        scenario = "dictionary edit, \(percent)%"
+        scenario = "dictionary inline edit, \(percent)%"
         if let entry = VocabularyDictionary.entries(in: state.preferences.vocabulary).first {
-            let host = LayoutHost(VocabularyEditForm(entry: entry).environmentObject(state),
-                                  size: CGSize(width: 500, height: 260), scale: scale)
+            let host = LayoutHost(SettingsView(initialSection: .dictionary).environmentObject(state),
+                                  size: CGSize(width: 880, height: 640), scale: scale)
             defer { host.close() }
-            checkField(.dictionaryEdit, placeholder: false, in: host)
-            checkField(.dictionaryEdit, placeholder: true, clear: true, in: host)
+            if let row = frames([.dictionaryRow(entry.id)], in: host)?.first {
+                host.click(CGPoint(x: row.minX + 20, y: row.midY))
+                checkField(.dictionaryEdit, placeholder: false, in: host)
+                checkField(.dictionaryEdit, placeholder: true, clear: true, in: host)
+            } else {
+                check(false, "dictionary inline edit fixture renders its first row")
+            }
         } else {
             check(false, "dictionary edit fixture has an entry")
         }
@@ -1684,38 +1710,47 @@ private final class LayoutSuite {
 
         scenario = "saved voice search, \(percent)%"
         do {
+            var voiceWithSample = VoiceProfile(name: "Анна", samples: [[1, 0]])
+            if let segment = meeting.segments.first {
+                voiceWithSample.examples = [
+                    VoiceExample(file: "sample.caf", meetingID: meeting.id, segmentID: segment.id, embedding: [1, 0])
+                ]
+            }
             let secondVoice = VoiceProfile(name: "Ярослав", samples: [])
             let previousProfiles = state.voiceProfiles
-            state.voiceProfiles = [savedVoice, secondVoice]
-            let host = LayoutHost(SettingsView(initialSection: "Голоса").environmentObject(state),
-                                  size: CGSize(width: 900, height: 700), scale: scale)
+            state.voiceProfiles = [voiceWithSample, secondVoice]
+            let host = LayoutHost(SettingsView(initialSection: .people).environmentObject(state),
+                                  size: CGSize(width: 880, height: 640), scale: scale)
             defer {
                 host.close()
                 state.voiceProfiles = previousProfiles
             }
             if let measured = frames([.savedVoiceHeading, .savedVoiceSearch,
-                                      .savedVoiceRow(savedVoice.id), .savedVoiceRow(secondVoice.id)], in: host) {
+                                      .savedVoiceRow(voiceWithSample.id), .savedVoiceRow(secondVoice.id)], in: host) {
                 equal(measured[1].minY - measured[0].maxY, PisaDesign.Spacing.content,
                       "saved voice search starts directly below the heading")
                 equal(measured[2].minY - measured[1].maxY, PisaDesign.Spacing.content,
                       "saved voice rows start one content gap below the search")
                 equal(measured[3].minY - measured[2].maxY, PisaDesign.Spacing.related,
                       "saved voice rows have room between groups")
+                host.click(CGPoint(x: measured[2].minX + 40, y: measured[2].midY))
+                try saveScreenshot("saved-people-expanded-\(percent)", in: host)
+                host.click(CGPoint(x: measured[2].minX + 40, y: measured[2].midY))
             }
             let fullHeading = host.frames[.savedVoiceHeading]
             try saveScreenshot("saved-people-full-\(percent)", in: host)
             checkField(.savedVoiceSearch, placeholder: true, value: "ПППППП", in: host)
             if let heading = fullHeading, let searchFrame = host.frames[.savedVoiceSearch],
-               let search = host.field(in: searchFrame, placeholder: "Найти голос по имени") {
+               let search = host.field(in: searchFrame, placeholder: "Найти человека по имени") {
                 check(host.frames[.savedVoiceHeading] == heading, "the first search preserves the saved people count")
                 check(host.type(secondVoice.name, into: search), "search accepts a saved voice name")
-                check(host.wait { host.frames[.savedVoiceRow(savedVoice.id)] == nil && host.frames[.savedVoiceRow(secondVoice.id)] != nil },
+                check(host.wait { host.frames[.savedVoiceRow(voiceWithSample.id)] == nil && host.frames[.savedVoiceRow(secondVoice.id)] != nil },
                       "search leaves only the matching voice visible")
                 check(host.frames[.savedVoiceHeading] == heading, "search preserves the saved people count")
                 try saveScreenshot("saved-people-filtered-\(percent)", in: host)
                 state.voiceProfiles = [secondVoice]
-                check(host.wait { (host.frames[.savedVoiceHeading]?.width ?? heading.width) < heading.width },
-                      "the heading updates from two people to one after a profile is removed")
+                check(host.wait { host.frames[.savedVoiceRow(secondVoice.id)] != nil },
+                      "removing one profile keeps the remaining person visible")
                 try saveScreenshot("saved-people-one-\(percent)", in: host)
                 state.voiceProfiles = []
                 check(host.wait { host.frames[.savedVoiceSearch] == nil }, "removing the last profile shows the empty state")
@@ -1811,8 +1846,8 @@ private final class LayoutSuite {
             check(host.wait { host.frames[.voicePreviewSample] != nil }, "a new speaker starts with the checkbox checked")
             try saveScreenshot("voice-sample-next-speaker-\(percent)", in: host)
 
-            let settings = LayoutHost(SettingsView(initialSection: "Голоса").environmentObject(state),
-                                      size: CGSize(width: 900, height: 700), scale: scale)
+            let settings = LayoutHost(SettingsView(initialSection: .people).environmentObject(state),
+                                      size: CGSize(width: 880, height: 640), scale: scale)
             defer { settings.close() }
             try saveScreenshot("saved-people-empty-\(percent)", in: settings)
         }

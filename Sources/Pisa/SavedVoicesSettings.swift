@@ -10,11 +10,11 @@ struct SavedVoicesSettings: View {
     @FocusState private var focusedControl: VoiceControl?
 
     private enum VoiceControl: Hashable {
-        case disclosure(UUID), actions(UUID), play(UUID), remove(UUID)
+        case disclosure(UUID), actions(UUID), play(UUID), meeting(UUID), remove(UUID)
 
         var scrollID: UUID {
             switch self {
-            case .disclosure(let id), .actions(let id), .play(let id), .remove(let id): id
+            case .disclosure(let id), .actions(let id), .play(let id), .meeting(let id), .remove(let id): id
             }
         }
     }
@@ -34,17 +34,20 @@ struct SavedVoicesSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             SectionHeading(
-                "Сохранённые голоса",
-                subtitle: "Pisa узнаёт людей по этим образцам на новых встречах · \(savedPeopleCount)"
+                "Люди",
+                subtitle: "Pisa узнаёт участников по образцам голоса на новых встречах ·\u{00a0}\(savedPeopleCount)",
+                style: .window
             )
+                .monospacedDigit()
                 .measuredForInterfaceTest(.savedVoiceHeading)
             if state.voiceProfiles.isEmpty {
                 emptyState
             } else {
-                SearchField(title: "Найти голос по имени", text: $query)
+                SearchField(title: "Найти человека по имени", text: $query)
                     .measuredForInterfaceTest(.savedVoiceSearch)
                 ScrollViewReader { proxy in
                     ScrollView { voiceList }
+                        .scrollEdgeFade(.paper)
                         .onChange(of: focusedControl) { _, control in
                             if let control { proxy.scrollTo(control.scrollID) }
                         }
@@ -102,7 +105,7 @@ struct SavedVoicesSettings: View {
         let profiles = filteredVoices(state.voiceProfiles, query: query)
         return Group {
             if profiles.isEmpty {
-                SupportingText("Голоса с таким именем не найдены")
+                SupportingText("Люди с таким именем не найдены")
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(PisaDesign.Spacing.content)
                     .plainSurface()
@@ -113,6 +116,7 @@ struct SavedVoicesSettings: View {
                             .measuredForInterfaceTest(.savedVoiceRow(profile.id))
                     }
                 }
+                .padding(.bottom, PisaDesign.Spacing.compact)
             }
         }
     }
@@ -125,20 +129,39 @@ struct SavedVoicesSettings: View {
                 .frame(width: PisaDesign.Metrics.regularHeight, height: PisaDesign.Metrics.regularHeight)
                 .background(Color.paper, in: Circle())
                 .accessibilityHidden(true)
-            SectionHeading("Пока нет сохранённых голосов", subtitle: "В записи откройте «Разметить голоса», назначьте имя и включите «Сохранить образец голоса»")
+            SectionHeading(
+                "Пока нет сохранённых людей",
+                subtitle: "Во встрече откройте «Разметить голоса», назначьте имя и включите «Сохранить образец голоса»"
+            )
         }
         .padding(PisaDesign.Spacing.content)
         .frame(maxWidth: .infinity, alignment: .leading)
         .plainSurface()
     }
 
+    private func meetingsCount(for profile: VoiceProfile) -> Int {
+        state.meetings.count { meeting in
+            meeting.deletedAt == nil && meeting.participantNames.contains(profile.name)
+        }
+    }
+
+    private func profileSubtitle(meetings: Int, sampleCount: Int) -> String {
+        let samplePart = sampleCount == 0 ? "Без аудиообразцов" : voiceSampleCount(sampleCount)
+        if meetings > 0 {
+            return "\(voiceMeetingCount(meetings)) · \(samplePart)"
+        }
+        return samplePart
+    }
+
     private func voiceRow(_ profile: VoiceProfile) -> some View {
         let examples = profile.examples ?? []
         let expanded = expandedVoices.contains(profile.id) && !examples.isEmpty
+        let meetings = meetingsCount(for: profile)
+        let subtitle = profileSubtitle(meetings: meetings, sampleCount: examples.count)
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
             HStack(spacing: PisaDesign.Spacing.related) {
                 if examples.isEmpty {
-                    voiceIdentity(profile, sampleCount: 0)
+                    voiceIdentity(profile, subtitle: subtitle)
                 } else {
                     Button {
                         if expanded {
@@ -149,7 +172,7 @@ struct SavedVoicesSettings: View {
                         }
                     } label: {
                         HStack(spacing: PisaDesign.Spacing.related) {
-                            voiceIdentity(profile, sampleCount: examples.count)
+                            voiceIdentity(profile, subtitle: subtitle)
                             Image(systemName: expanded ? "chevron.down" : "chevron.right")
                                 .font(PisaDesign.Typography.Icon.disclosure)
                                 .foregroundStyle(Color.mutedInk)
@@ -160,10 +183,10 @@ struct SavedVoicesSettings: View {
                     }
                     .shapeAwarePlainButton()
                     .focused($focusedControl, equals: .disclosure(profile.id))
-                    .accessibilityLabel(typographicText("\(profile.name), \(voiceSampleCount(examples.count))"))
+                    .accessibilityLabel(typographicText("\(profile.name), \(subtitle)"))
                     .accessibilityValue(expanded ? "Образцы показаны" : "Образцы свёрнуты")
                 }
-                voiceActions(profile)
+                voiceActions(profile, meetingCount: meetings)
             }
             .padding(.horizontal, PisaDesign.Spacing.related)
             .padding(.vertical, PisaDesign.Spacing.compact)
@@ -184,7 +207,7 @@ struct SavedVoicesSettings: View {
         }
     }
 
-    private func voiceIdentity(_ profile: VoiceProfile, sampleCount: Int) -> some View {
+    private func voiceIdentity(_ profile: VoiceProfile, subtitle: String) -> some View {
         HStack(spacing: PisaDesign.Spacing.related) {
             screenText(verbatim: profile.name.prefix(1).uppercased())
                 .textStyle(PisaDesign.Typography.detailStrong)
@@ -197,8 +220,9 @@ struct SavedVoicesSettings: View {
                     .textStyle(PisaDesign.Typography.bodyStrong)
                     .lineLimit(2)
                     .screenHelp(profile.name)
-                screenText(sampleCount == 0 ? "Без аудиообразцов" : voiceSampleCount(sampleCount))
+                screenText(subtitle)
                     .textStyle(PisaDesign.Typography.detail)
+                    .monospacedDigit()
                     .foregroundStyle(Color.mutedInk)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -206,11 +230,17 @@ struct SavedVoicesSettings: View {
         }
     }
 
-    private func voiceActions(_ profile: VoiceProfile) -> some View {
-        SettingsRowMenu(help: "Действия с голосом", accessibilityTitle: "Действия с голосом «\(profile.name)»") {
+    private func voiceActions(_ profile: VoiceProfile, meetingCount: Int) -> some View {
+        SettingsRowMenu(help: "Действия с профилем", accessibilityTitle: "Действия с профилем «\(profile.name)»") {
             [
+                NativeActionMenuItem("Показать встречи", enabled: meetingCount > 0) {
+                    state.openFolder()
+                    state.search = profile.name
+                    state.focusMainWindow()
+                },
+                .separator(),
                 NativeActionMenuItem("Переименовать…") { dialog = .rename(profile) },
-                NativeActionMenuItem("Объединить с другим голосом…", enabled: state.voiceProfiles.count > 1) { dialog = .merge(profile) },
+                NativeActionMenuItem("Объединить с другим человеком…", enabled: state.voiceProfiles.count > 1) { dialog = .merge(profile) },
                 .separator(),
                 NativeActionMenuItem("Забыть голос") { dialog = .forget(profile) },
             ]
@@ -220,36 +250,103 @@ struct SavedVoicesSettings: View {
 
     private func sampleRow(_ example: VoiceExample, number: Int, profile: VoiceProfile, canRemove: Bool) -> some View {
         let playing = state.playingSegmentID == example.id
-        let meetingTitle = state.meetings.first { $0.id == example.meetingID }?.title
-        return HStack(spacing: PisaDesign.Spacing.related) {
+        let meeting = state.meetings.first { $0.id == example.meetingID }
+        let segment = meeting?.segments.first { $0.id == example.segmentID }
+        let quoteText: String = {
+            if let text = segment?.displayText.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                return "«\(text)»"
+            }
+            return "Образец \(number)"
+        }()
+        let durationLabel = segment.map { timecode(max(0, $0.end - $0.start)) }
+        let meetingLabel: String? = meeting.map { item in
+            let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayTitle = title.isEmpty ? item.headingTitle : title
+            return "\(displayTitle) · \(meetingDateLabel(item.date, compact: true))"
+        }
+        let canOpenMeeting = meeting != nil && meeting?.deletedAt == nil
+
+        return HStack(alignment: .top, spacing: PisaDesign.Spacing.inline) {
             Button { state.playExample(example) } label: {
-                HStack(spacing: PisaDesign.Spacing.inline) {
-                    Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
-                        .font(PisaDesign.Typography.Icon.featured)
-                        .foregroundStyle(state.recording ? Color.disabledInk : Color.moss)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
-                        screenText("Образец \(number)")
-                            .textStyle(PisaDesign.Typography.detail)
-                        if let meetingTitle, !meetingTitle.isEmpty {
-                            screenText(meetingTitle)
-                                .textStyle(PisaDesign.Typography.caption)
-                                .foregroundStyle(Color.mutedInk)
-                                .lineLimit(1)
-                        }
-                    }
-                }
-                .padding(.horizontal, PisaDesign.Spacing.inline)
-                .padding(.vertical, PisaDesign.Spacing.compact)
-                .frame(maxWidth: .infinity, minHeight: PisaDesign.Metrics.smallHeight, alignment: .leading)
-                .contentShape(Rectangle())
+                Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
+                    .font(PisaDesign.Typography.Icon.featured)
+                    .foregroundStyle(state.recording ? Color.disabledInk : Color.moss)
+                    .frame(width: PisaDesign.Metrics.smallHeight, height: PisaDesign.Metrics.smallHeight)
+                    .contentShape(Rectangle())
             }
             .shapeAwarePlainButton()
             .disabled(state.recording)
             .focused($focusedControl, equals: .play(example.id))
             .screenHelp(playing ? "Остановить образец" : "Послушать образец")
             .accessibilityLabel(typographicText("\(playing ? "Остановить" : "Послушать") образец \(number), \(profile.name)"))
-            .accessibilityHint(typographicText(meetingTitle ?? ""))
+
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
+                Button { state.playExample(example) } label: {
+                    screenText(quoteText)
+                        .textStyle(PisaDesign.Typography.detail)
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .shapeAwarePlainButton()
+                .disabled(state.recording)
+                .accessibilityHidden(true)
+
+                if durationLabel != nil || meetingLabel != nil {
+                    HStack(spacing: PisaDesign.Spacing.compact) {
+                        if let durationLabel {
+                            screenText(durationLabel)
+                                .textStyle(PisaDesign.Typography.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(Color.mutedInk)
+                                .fixedSize()
+                        }
+                        if durationLabel != nil && meetingLabel != nil {
+                            screenText("·")
+                                .textStyle(PisaDesign.Typography.caption)
+                                .foregroundStyle(Color.mutedInk)
+                                .fixedSize()
+                        }
+                        if let meeting, let meetingLabel {
+                            if canOpenMeeting {
+                                Button {
+                                    state.openFolder()
+                                    state.search = ""
+                                    state.select(meeting.id)
+                                    state.focusMainWindow()
+                                } label: {
+                                    HStack(spacing: PisaDesign.Spacing.hairline) {
+                                        screenText(meetingLabel)
+                                            .textStyle(PisaDesign.Typography.caption)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                        Image(systemName: "arrow.up.forward")
+                                            .font(PisaDesign.Typography.Icon.small)
+                                            .accessibilityHidden(true)
+                                    }
+                                    .foregroundStyle(Color.moss)
+                                    .contentShape(Rectangle())
+                                }
+                                .shapeAwarePlainButton()
+                                .focused($focusedControl, equals: .meeting(example.id))
+                                .screenHelp("Открыть встречу")
+                                .accessibilityLabel(typographicText("Открыть встречу «\(meeting.title)»"))
+                            } else {
+                                screenText(meetingLabel)
+                                    .textStyle(PisaDesign.Typography.caption)
+                                    .foregroundStyle(Color.mutedInk)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, PisaDesign.Spacing.compact)
 
             if canRemove {
                 Button { dialog = .remove(example, number: number, from: profile) } label: {
@@ -265,6 +362,8 @@ struct SavedVoicesSettings: View {
                 .accessibilityLabel(typographicText("Удалить образец \(number), \(profile.name)"))
             }
         }
+        .padding(.horizontal, PisaDesign.Spacing.inline)
+        .padding(.vertical, PisaDesign.Spacing.compact)
     }
 }
 
@@ -289,8 +388,19 @@ private func voiceSampleCount(_ count: Int) -> String {
     return "\(count)\u{00a0}\(ending)"
 }
 
+private func voiceMeetingCount(_ count: Int) -> String {
+    let ending: String
+    switch (count % 100, count % 10) {
+    case (11...14, _): ending = "встреч"
+    case (_, 1): ending = "встреча"
+    case (_, 2...4): ending = "встречи"
+    default: ending = "встреч"
+    }
+    return "\(count)\u{00a0}\(ending)"
+}
+
 private func voiceMergeDetail(from source: VoiceProfile, into target: VoiceProfile) -> String {
-    "Образцы обоих голосов сохранятся. В прежних расшифровках вместо «\(source.name)» будет «\(target.name)»."
+    "Образцы обоих профилей сохранятся. В прежних расшифровках вместо «\(source.name)» будет «\(target.name)»."
 }
 
 struct SavedVoiceNameEditor: View {
@@ -320,16 +430,16 @@ struct SavedVoiceNameEditor: View {
         let match = matchingVoice
         let ambiguous = match == nil && !matchingVoices.isEmpty
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-            SectionHeading("Переименовать голос", subtitle: "Имя обновится в прежних расшифровках и на новых встречах", style: .dialog)
+            SectionHeading("Переименовать участника", subtitle: "Имя обновится в прежних расшифровках и на новых встречах", style: .dialog)
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                 FormTextField(title: "Имя участника", text: $name, isFocused: $nameFocused,
-                              accessibilityTitle: "Имя сохранённого голоса",
+                              accessibilityTitle: "Имя участника",
                               onSubmit: { if matchingVoices.isEmpty { save() } })
                     .measuredForInterfaceTest(.savedVoiceName)
                 if let match {
                     SupportingText(voiceMergeDetail(from: profile, into: match))
                 } else if ambiguous {
-                    SupportingText("Найдено несколько похожих имён. Выберите нужное через «Объединить с другим голосом…».")
+                    SupportingText("Найдено несколько похожих имён. Выберите нужное через «Объединить с другим человеком…».")
                 }
                 if let saveError { SupportingText(saveError) }
             }
@@ -377,14 +487,14 @@ struct SavedVoiceMergeEditor: View {
     var body: some View {
         let candidates = filteredVoices(state.voiceProfiles.filter { $0.id != profile.id }, query: query)
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
-            SectionHeading("Объединить голоса", subtitle: "Выберите, какое имя оставить для голоса «\(profile.name)»", style: .dialog)
+            SectionHeading("Объединить профили", subtitle: "Выберите, какое имя оставить для «\(profile.name)»", style: .dialog)
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                SearchField(title: "Найти голос по имени", text: $query)
+                SearchField(title: "Найти человека по имени", text: $query)
                     .measuredForInterfaceTest(.voiceMergeSearch)
                 ScrollViewReader { proxy in
                     ScrollView {
                         if candidates.isEmpty {
-                            SupportingText("Голоса с таким именем не найдены")
+                            SupportingText("Люди с таким именем не найдены")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(PisaDesign.Spacing.inline)
                         } else {

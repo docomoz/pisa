@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 struct PisaApp: App {
     @NSApplicationDelegateAdaptor(PisaDelegate.self) private var delegate
@@ -24,7 +25,6 @@ struct PisaApp: App {
                 .sheet(item: $state.sourceNotice) { notice in
                     SourceNoticeView(message: notice.message)
                 }
-                .sheet(isPresented: $state.showingSettings) { SettingsView().environmentObject(state) }
                 .sheet(isPresented: Binding(get: { state.modelSetup.presented }, set: { state.modelSetup.presented = $0 })) {
                     ModelSetupView(setup: state.modelSetup, onReady: { state.modelInstallationCompleted() })
                 }
@@ -62,7 +62,7 @@ struct PisaApp: App {
                 }
                 screenButton("Показать меню записи") { delegate.showStatusMenu() }.keyboardShortcut("r", modifiers: [.command, .shift])
             }
-            CommandGroup(replacing: .appSettings) { screenButton("Настройки") { state.showingSettings = true }.keyboardShortcut(",") }
+            CommandGroup(replacing: .appSettings) { screenButton("Настройки") { state.openSettings() }.keyboardShortcut(",") }
         }
     }
 
@@ -115,20 +115,25 @@ struct RecordingElapsed: View {
 final class PisaDelegate: NSObject, NSApplicationDelegate {
     weak var state: AppState?
     private let aboutWindow = AboutWindowController()
+    private let settingsWindow = SettingsWindowController()
+    private var settingsObservation: AnyCancellable?
     private var statusController: StatusBarController?
     private var quitShortcutMonitor: Any?
     private var openMain: (() -> Void)?
     private var pendingURLs: [URL] = []
+
+    private var mainWindow: NSWindow? {
+        NSApp.windows.first { $0.canBecomeMain && $0.identifier != SettingsWindowController.windowIdentifier }
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         pendingURLs.append(contentsOf: urls)
         deliverURLs()
     }
     private func deliverURLs() {
-        guard let state, let openMain else { return }
+        guard let state, openMain != nil else { return }
         guard !pendingURLs.isEmpty else { return }
-        openMain()
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil)
+        focusMainWindow()
         let urls = pendingURLs; pendingURLs.removeAll()
         for url in urls { state.openSource(url) }
     }
@@ -136,8 +141,35 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         self.state = state
         Analytics.startMCPTracking(root: state.library.root)
         self.openMain = openMain
+        state.onOpenSettings = { [weak self, weak state] section in
+            guard let self, let state else { return }
+            self.settingsWindow.show(state: state, section: section)
+        }
+        state.onCloseSettings = { [weak self] in
+            self?.settingsWindow.close()
+        }
+        state.onFocusMainWindow = { [weak self] in
+            self?.focusMainWindow()
+        }
+        state.onOpenAbout = { [weak self] in
+            let stored = UserDefaults.standard.object(forKey: "appTextSize") as? Int ?? AppTextSize.normal
+            self?.showAboutWindow(textScale: AppTextSize.factor(for: stored))
+        }
+        settingsObservation = state.$showingSettings.dropFirst().sink { [weak self, weak state] showing in
+            guard let self, let state else { return }
+            if showing {
+                self.settingsWindow.show(state: state, section: nil)
+            } else {
+                self.settingsWindow.close()
+            }
+        }
         deliverURLs()
         if statusController == nil { statusController = StatusBarController(state: state, openMain: openMain) }
+    }
+    func focusMainWindow() {
+        openMain?()
+        NSApp.activate(ignoringOtherApps: true)
+        mainWindow?.makeKeyAndOrderFront(nil)
     }
     func showStatusMenu() { statusController?.showMenu() }
     func showAboutWindow(textScale: CGFloat) { aboutWindow.show(textScale: textScale) }
@@ -150,7 +182,7 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         }
         DispatchQueue.main.async {
             // Start without highlighting a toolbar action; Tab still enables keyboard navigation.
-            NSApp.windows.first(where: { $0.canBecomeMain })?.makeFirstResponder(nil)
+            self.mainWindow?.makeFirstResponder(nil)
         }
     }
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -162,7 +194,7 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         if state.recording || state.starting || state.processingID != nil {
             state.message = "Сначала завершите запись или остановите обработку, чтобы сохранить результат"
             sender.activate(ignoringOtherApps: true)
-            sender.windows.first?.makeKeyAndOrderFront(nil)
+            (mainWindow ?? sender.windows.first)?.makeKeyAndOrderFront(nil)
             return .terminateCancel
         }
         if state.modelSetup.busy || state.launchAtLogin.hasPendingChange {

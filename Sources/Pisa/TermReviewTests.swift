@@ -179,7 +179,7 @@ enum TermReviewTests {
         let entry = !dictionary && CommandLine.arguments.contains("--term-review-entry-preview")
         let content: AnyView
         if dictionary {
-            content = AnyView(SettingsView(initialSection: "Словарь"))
+            content = AnyView(SettingsView(initialSection: .dictionary))
         } else if entry {
             state.select(meeting.id)
             content = AnyView(MainView())

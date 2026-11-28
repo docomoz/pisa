@@ -61,9 +61,22 @@ final class AppState: ObservableObject {
     @Published private(set) var turboTranscriptionEnabled = false
     @Published var progress: Double = 0
     @Published var phase = ""
+    enum SystemAudioPermissionStatus: Equatable {
+        case unknown
+        case granted
+        case denied
+    }
+
     @Published var permissionIssue: CapturePermission?
+    @Published var systemAudioPermission: SystemAudioPermissionStatus = .unknown
+    @Published private(set) var checkingSystemAudioPermission = false
     @Published var message: String?
     @Published var showingSettings = false
+    @Published var settingsSection: SettingsSection = .general
+    var onOpenSettings: ((SettingsSection?) -> Void)?
+    var onCloseSettings: (() -> Void)?
+    var onFocusMainWindow: (() -> Void)?
+    var onOpenAbout: (() -> Void)?
     let launchAtLogin: LaunchAtLogin
     @Published private(set) var exportFolderUnavailable = false
     @Published var callActive = false
@@ -197,19 +210,53 @@ final class AppState: ObservableObject {
         select(visibleMeetings.first?.id)
         if searchInProgress { selectAfterSearch = true }
     }
+    func openSettings(_ section: SettingsSection? = nil) {
+        if let section { settingsSection = section }
+        showingSettings = true
+        onOpenSettings?(section)
+    }
+
+    func closeSettings() {
+        showingSettings = false
+        onCloseSettings?()
+    }
+
+    func focusMainWindow() {
+        onFocusMainWindow?()
+    }
+
+    func openAbout() {
+        onOpenAbout?()
+    }
+
+    func checkSystemAudioPermission() {
+        guard !recording, !starting, !checkingSystemAudioPermission else { return }
+        checkingSystemAudioPermission = true
+        Task { @MainActor [weak self] in
+            let status = await Task.detached(priority: .userInitiated) { () -> SystemAudioPermissionStatus in
+                let tap = SystemAudioTap()
+                let probeQueue = DispatchQueue(label: "com.docomoz.pisa.system-audio-probe", qos: .userInitiated)
+                defer { tap.stop() }
+                do {
+                    try tap.start(queue: probeQueue) { _, _ in }
+                    return .granted
+                } catch CapturePermission.systemAudio {
+                    return .denied
+                } catch {
+                    return .unknown
+                }
+            }.value
+            guard let self else { return }
+            self.checkingSystemAudioPermission = false
+            self.systemAudioPermission = status
+        }
+    }
+
     func openSource(_ url: URL) {
         sourceRequestID = UUID()
-        let requestID = sourceRequestID
-        let wasShowingSettings = showingSettings
-        showingSettings = false; sourceNotice = nil
+        sourceNotice = nil
         func notice(_ text: String) {
-            let value = SourceNotice(message: text)
-            if wasShowingSettings {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                    guard let self, self.sourceRequestID == requestID else { return }
-                    self.sourceNotice = value
-                }
-            } else { sourceNotice = value }
+            sourceNotice = SourceNotice(message: text)
         }
         guard let link = TranscriptLink(url: url) else { stopPlayback(); notice("Некорректная ссылка на фрагмент"); return }
         guard let meeting = try? library.read(link.meetingID), meeting.id == link.meetingID, meeting.deletedAt == nil else {
@@ -557,6 +604,7 @@ final class AppState: ObservableObject {
             try await capture.prepare()
             try library.save(m)
             try await capture.start(folder: library.audioDirectory, id: m.id)
+            systemAudioPermission = .granted
             beginRecordingSession(m, automatic: automatic)
             Analytics.recordingStarted(automatic: automatic)
             meterTask = Task { [weak self] in
@@ -591,7 +639,10 @@ final class AppState: ObservableObject {
             m.status = .failed; m.error = error.localizedDescription
             if hasAudio(m) { try? library.save(m); upsert(m) }
             else { try? library.discardEmptyDraft(m) }
-            if let permission = error as? CapturePermission { permissionIssue = permission }
+            if let permission = error as? CapturePermission {
+                if permission == .systemAudio { systemAudioPermission = .denied }
+                permissionIssue = permission
+            }
             else { message = error.localizedDescription }
             detector.manuallyStopped()
         }

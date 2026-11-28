@@ -219,8 +219,14 @@ enum Launcher {
                 let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Settings-Preview-" + UUID().uuidString)
                 defer { try? FileManager.default.removeItem(at: root) }
                 let state = AppState(rootURL: root)
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowController.defaultSize),
+                                      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                      backing: .buffered, defer: false)
                 window.title = "Pisa · Настройки"
+                window.appearance = NSAppearance(named: .aqua)
+                window.titleVisibility = .hidden
+                window.titlebarAppearsTransparent = true
+                window.minSize = SettingsWindowController.minSize
                 window.contentView = NSHostingView(rootView: SettingsView().environmentObject(state).preferredColorScheme(.light).environment(\.locale, Locale(identifier: "ru_RU")))
                 window.center(); window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
                 app.run()

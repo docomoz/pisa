@@ -107,7 +107,7 @@ struct MainView: View {
             .background(TitleBarZoom().allowsHitTesting(false))
 
             HStack(spacing: spacing) {
-                Button { state.showingSettings = true } label: {
+                Button { state.openSettings() } label: {
                     Image(systemName: "gearshape").textStyle(PisaDesign.Typography.detailMedium)
                 }.actionButton().screenHelp("Настройки · ⌘,").accessibilityLabel("Настройки")
                 Button { state.importAudio() } label: {
@@ -141,7 +141,7 @@ struct MainView: View {
                     .foregroundStyle(Color.mutedInk)
                     .measuredForInterfaceTest(.welcomeDescription)
                     .padding(.top, PisaDesign.Spacing.content)
-                screenButton("Настроить") { state.showingSettings = true }
+                screenButton("Настроить") { state.openSettings() }
                     .actionButton(.primary)
                     .measuredForInterfaceTest(.welcomeAction)
                     .padding(.top, PisaDesign.Spacing.section)

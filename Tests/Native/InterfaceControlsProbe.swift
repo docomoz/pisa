@@ -12,7 +12,7 @@ private final class ControlsFixture: ObservableObject {
     @Published var emptySearch = ""
     @Published var compactSearch = "ПППППП"
     @Published var notes = "Первая строка\nВторая строка"
-    @Published var section = "Запись"
+    @Published var section: SettingsSection = .general
     @Published var frames: [String: CGRect] = [:]
 }
 
@@ -58,8 +58,13 @@ private struct ControlsView: View {
                 screenButton("ПППППП") {}
                     .actionButton(size: .small).measured("compact")
             }
-            SettingsSectionPicker(selection: $fixture.section).fixedSize().measured("tabs")
-            FormTextEditor(text: $fixture.notes).measured("editor")
+            HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
+                SettingsSectionPicker(selection: $fixture.section, counts: [.people: 5, .dictionary: 12])
+                    .frame(width: 224)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .measured("tabs")
+                FormTextEditor(text: $fixture.notes).measured("editor")
+            }
         }
         .padding(PisaDesign.Spacing.section)
         .frame(width: 900, height: 620, alignment: .topLeading)
@@ -356,11 +361,11 @@ private final class Probe {
         checkButtonFocus(fixture, after: fields[4], window: window, host: host, prefix: prefix)
 
         let tabSize = fixture.frames["tabs"]?.size
-        for title in ["Модель", "Голоса", "Словарь", "Экспорт", "MCP", "Обновления", "Запись"] {
-            fixture.section = title
+        for section in SettingsSection.allCases {
+            fixture.section = section
             pump(host)
             check(fixture.frames["tabs"]?.size == tabSize,
-                  "\(prefix): selecting \(title) does not resize the settings tabs")
+                  "\(prefix): selecting \(section.rawValue) does not resize the settings sidebar")
         }
 
         guard let editor = allViews(host).compactMap({ $0 as? NSTextView }).first(where: { $0.isEditable && !$0.isFieldEditor }) else {

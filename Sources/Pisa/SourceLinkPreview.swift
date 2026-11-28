@@ -112,6 +112,5 @@ private struct SourceLinkPreviewRoot: View {
             .sheet(item: $state.sourceNotice) { notice in
                 SourceNoticeView(message: notice.message)
             }
-            .sheet(isPresented: $state.showingSettings) { SettingsView().environmentObject(state) }
     }
 }
