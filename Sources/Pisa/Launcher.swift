@@ -219,17 +219,15 @@ enum Launcher {
                 let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Settings-Preview-" + UUID().uuidString)
                 defer { try? FileManager.default.removeItem(at: root) }
                 let state = AppState(rootURL: root)
-                let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowController.defaultSize),
-                                      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                                      backing: .buffered, defer: false)
-                window.title = "Pisa · Настройки"
-                window.appearance = NSAppearance(named: .aqua)
-                window.titleVisibility = .hidden
-                window.titlebarAppearsTransparent = true
-                window.minSize = SettingsWindowController.minSize
-                window.contentView = NSHostingView(rootView: SettingsView().environmentObject(state).preferredColorScheme(.light).environment(\.locale, Locale(identifier: "ru_RU")))
-                window.center(); window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
-                app.run()
+                state.modelSetup.phase = .ready
+                try? VoiceProfileTests.seed(state, count: 2)
+                state.preferences.vocabulary = "2ГИС\nParakeet\nидея-фикс"
+                let menuActions = SettingsPreviewMenuActions()
+                app.mainMenu = menuActions.makeMenu()
+                let controller = SettingsWindowController()
+                controller.onClose = { app.terminate(nil) }
+                controller.show(state: state, section: .general)
+                withExtendedLifetime((controller, menuActions)) { app.run() }
             }
             return
         }
@@ -445,5 +443,53 @@ enum Launcher {
                 catch { print("INTERFACE_PREVIEW_FAILED", error.localizedDescription) }
             }
         } else { PisaApp.main() }
+    }
+}
+
+@MainActor
+private final class SettingsPreviewMenuActions: NSObject {
+    func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        let appItem = NSMenuItem(title: "Pisa", action: nil, keyEquivalent: "")
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Завершить просмотр", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        menu.addItem(appItem)
+
+        let fileItem = NSMenuItem(title: "Файл", action: nil, keyEquivalent: "")
+        let fileMenu = NSMenu(title: "Файл")
+        fileMenu.addItem(withTitle: "Закрыть окно", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileItem.submenu = fileMenu
+        menu.addItem(fileItem)
+
+        let editItem = NSMenuItem(title: "Правка", action: nil, keyEquivalent: "")
+        let editMenu = NSMenu(title: "Правка")
+        editMenu.addItem(withTitle: "Вырезать", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Скопировать", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Вставить", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Выделить всё", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        menu.addItem(editItem)
+
+        let viewItem = NSMenuItem(title: "Вид", action: nil, keyEquivalent: "")
+        let viewMenu = NSMenu(title: "Вид")
+        let increase = viewMenu.addItem(withTitle: "Увеличить текст", action: #selector(increaseTextSize), keyEquivalent: "+")
+        increase.target = self
+        let decrease = viewMenu.addItem(withTitle: "Уменьшить текст", action: #selector(decreaseTextSize), keyEquivalent: "-")
+        decrease.target = self
+        let reset = viewMenu.addItem(withTitle: "Обычный размер текста", action: #selector(resetTextSize), keyEquivalent: "0")
+        reset.target = self
+        viewItem.submenu = viewMenu
+        menu.addItem(viewItem)
+        return menu
+    }
+
+    @objc private func increaseTextSize() { updateTextSize(by: AppTextSize.step) }
+    @objc private func decreaseTextSize() { updateTextSize(by: -AppTextSize.step) }
+    @objc private func resetTextSize() { UserDefaults.standard.set(AppTextSize.normal, forKey: "appTextSize") }
+
+    private func updateTextSize(by delta: Int) {
+        let current = UserDefaults.standard.object(forKey: "appTextSize") as? Int ?? AppTextSize.normal
+        UserDefaults.standard.set(AppTextSize.clamp(AppTextSize.clamp(current) + delta), forKey: "appTextSize")
     }
 }

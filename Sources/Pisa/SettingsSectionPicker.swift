@@ -92,11 +92,11 @@ struct SettingsSectionPicker: View {
         let count = counts[item]
         let labelView = ZStack(alignment: .leading) {
             screenText(item.sidebarTitle)
-                .textStyle(PisaDesign.Typography.detailMedium)
+                .textStyle(PisaDesign.Typography.captionMedium)
                 .opacity(isSelected ? 0 : 1)
                 .accessibilityHidden(isSelected)
             screenText(item.sidebarTitle)
-                .textStyle(PisaDesign.Typography.detailStrong)
+                .textStyle(PisaDesign.Typography.captionStrong)
                 .opacity(isSelected ? 1 : 0)
                 .accessibilityHidden(!isSelected)
         }
@@ -108,7 +108,7 @@ struct SettingsSectionPicker: View {
                 Image(systemName: item.iconName)
                     .font(PisaDesign.Typography.Icon.regular)
                     .foregroundStyle(isSelected ? Color.ink : Color.mutedInk)
-                    .frame(width: 20, height: PisaDesign.Metrics.navigationRowHeight)
+                    .frame(width: 18, height: PisaDesign.Metrics.navigationRowHeight)
                     .accessibilityHidden(true)
 #if !PISA_CONTROLS_PROBE
                 labelView.measuredForInterfaceTest(.settingsTabLabel(item.rawValue))
@@ -131,7 +131,7 @@ struct SettingsSectionPicker: View {
             }
             .foregroundStyle(Color.ink)
             .padding(.horizontal, PisaDesign.Spacing.related)
-            .padding(.vertical, PisaDesign.Spacing.inline)
+            .padding(.vertical, PisaDesign.Spacing.compact + PisaDesign.Spacing.hairline)
             .frame(maxWidth: .infinity, minHeight: PisaDesign.Metrics.smallHeight, alignment: .leading)
             .plainSelection(isSelected, radius: PisaDesign.Metrics.navigationRadius)
             .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius))

@@ -36,7 +36,7 @@ struct SavedVoicesSettings: View {
             SectionHeading(
                 "Люди",
                 subtitle: "Pisa узнаёт участников по образцам голоса на новых встречах ·\u{00a0}\(savedPeopleCount)",
-                style: .window
+                style: .settingsPanel
             )
                 .monospacedDigit()
                 .measuredForInterfaceTest(.savedVoiceHeading)
@@ -105,7 +105,7 @@ struct SavedVoicesSettings: View {
         let profiles = filteredVoices(state.voiceProfiles, query: query)
         return Group {
             if profiles.isEmpty {
-                SupportingText("Люди с таким именем не найдены")
+                SupportingText("Люди с таким именем не найдены", style: PisaDesign.Typography.caption)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(PisaDesign.Spacing.content)
                     .plainSurface()
@@ -131,7 +131,8 @@ struct SavedVoicesSettings: View {
                 .accessibilityHidden(true)
             SectionHeading(
                 "Пока нет сохранённых людей",
-                subtitle: "Во встрече откройте «Разметить голоса», назначьте имя и включите «Сохранить образец голоса»"
+                subtitle: "Во встрече откройте «Разметить голоса», назначьте имя и включите «Сохранить образец голоса»",
+                style: .settingsSection
             )
         }
         .padding(PisaDesign.Spacing.content)
@@ -210,18 +211,18 @@ struct SavedVoicesSettings: View {
     private func voiceIdentity(_ profile: VoiceProfile, subtitle: String) -> some View {
         HStack(spacing: PisaDesign.Spacing.related) {
             screenText(verbatim: profile.name.prefix(1).uppercased())
-                .textStyle(PisaDesign.Typography.detailStrong)
+                .textStyle(PisaDesign.Typography.captionStrong)
                 .foregroundStyle(Color.moss)
-                .frame(width: PisaDesign.Metrics.regularHeight, height: PisaDesign.Metrics.regularHeight)
+                .frame(width: PisaDesign.Metrics.smallHeight, height: PisaDesign.Metrics.smallHeight)
                 .background(Color.moss.opacity(0.10), in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
                 screenText(profile.name)
-                    .textStyle(PisaDesign.Typography.bodyStrong)
+                    .textStyle(PisaDesign.Typography.detailStrong)
                     .lineLimit(2)
                     .screenHelp(profile.name)
                 screenText(subtitle)
-                    .textStyle(PisaDesign.Typography.detail)
+                    .textStyle(PisaDesign.Typography.caption)
                     .monospacedDigit()
                     .foregroundStyle(Color.mutedInk)
             }
@@ -283,7 +284,7 @@ struct SavedVoicesSettings: View {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
                 Button { state.playExample(example) } label: {
                     screenText(quoteText)
-                        .textStyle(PisaDesign.Typography.detail)
+                        .textStyle(PisaDesign.Typography.caption)
                         .foregroundStyle(Color.ink)
                         .lineLimit(2)
                         .truncationMode(.tail)
@@ -299,14 +300,14 @@ struct SavedVoicesSettings: View {
                     HStack(spacing: PisaDesign.Spacing.compact) {
                         if let durationLabel {
                             screenText(durationLabel)
-                                .textStyle(PisaDesign.Typography.caption)
+                                .textStyle(PisaDesign.Typography.footnote)
                                 .monospacedDigit()
                                 .foregroundStyle(Color.mutedInk)
                                 .fixedSize()
                         }
                         if durationLabel != nil && meetingLabel != nil {
                             screenText("·")
-                                .textStyle(PisaDesign.Typography.caption)
+                                .textStyle(PisaDesign.Typography.footnote)
                                 .foregroundStyle(Color.mutedInk)
                                 .fixedSize()
                         }
@@ -320,7 +321,7 @@ struct SavedVoicesSettings: View {
                                 } label: {
                                     HStack(spacing: PisaDesign.Spacing.hairline) {
                                         screenText(meetingLabel)
-                                            .textStyle(PisaDesign.Typography.caption)
+                                            .textStyle(PisaDesign.Typography.footnote)
                                             .lineLimit(1)
                                             .truncationMode(.tail)
                                         Image(systemName: "arrow.up.forward")
@@ -336,7 +337,7 @@ struct SavedVoicesSettings: View {
                                 .accessibilityLabel(typographicText("Открыть встречу «\(meeting.title)»"))
                             } else {
                                 screenText(meetingLabel)
-                                    .textStyle(PisaDesign.Typography.caption)
+                                    .textStyle(PisaDesign.Typography.footnote)
                                     .foregroundStyle(Color.mutedInk)
                                     .lineLimit(1)
                                     .truncationMode(.tail)

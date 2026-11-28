@@ -79,7 +79,7 @@ struct VocabularyDictionaryView: View {
             SectionHeading(
                 "Словарь распознавания",
                 subtitle: "Нужное написание имён, названий и специальных слов ·\u{00a0}\(dictionaryCountCaption(entries.count))",
-                style: .window
+                style: .settingsPanel
             )
             .monospacedDigit()
             .measuredForInterfaceTest(.dictionaryHeading)
@@ -101,17 +101,17 @@ struct VocabularyDictionaryView: View {
                 }
                 SupportingText(
                     "В начальной форме: 2ГИС, Parakeet, идея-фикс — падежи учтутся автоматически",
-                    style: PisaDesign.Typography.detail
+                    style: PisaDesign.Typography.caption
                 )
             }
 
             if let error {
-                SupportingText(error).foregroundStyle(Color.recordingRed)
+                SupportingText(error, style: PisaDesign.Typography.caption).foregroundStyle(Color.recordingRed)
             }
 
             if let notice {
                 HStack(spacing: PisaDesign.Spacing.related) {
-                    SupportingText(notice)
+                    SupportingText(notice, style: PisaDesign.Typography.caption)
                     if let revealText {
                         screenButton("Показать запись") { reveal(revealText) }
                             .actionButton(size: .small)
@@ -121,7 +121,7 @@ struct VocabularyDictionaryView: View {
 
             if removal != nil {
                 HStack(spacing: PisaDesign.Spacing.related) {
-                    SupportingText("Запись удалена")
+                    SupportingText("Запись удалена", style: PisaDesign.Typography.caption)
                     screenButton("Отменить удаление", action: undo)
                         .actionButton(size: .small)
                 }
@@ -141,10 +141,10 @@ struct VocabularyDictionaryView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
                         if entries.isEmpty {
-                            SupportingText("Добавьте имена и названия, которые Pisa записывает неточно")
+                            SupportingText("Добавьте имена и названия, которые Pisa записывает неточно", style: PisaDesign.Typography.caption)
                         } else if results.isEmpty {
                             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                                SectionHeading("Ничего не найдено")
+                                SectionHeading("Ничего не найдено", style: .settingsSection)
                                 ViewThatFits(in: .horizontal) {
                                     HStack(spacing: PisaDesign.Spacing.related) {
                                         emptySearchActions(trimmedSearch: trimmedSearch)
@@ -215,13 +215,13 @@ struct VocabularyDictionaryView: View {
     @ViewBuilder
     private func emptySearchActions(trimmedSearch: String) -> some View {
         screenButton("Очистить поиск") { search = "" }
-            .actionButton()
+            .actionButton(size: .small)
             .fixedSize(horizontal: true, vertical: false)
         if !trimmedSearch.isEmpty, (try? VocabularyDictionary.validatedText(trimmedSearch)) != nil {
             screenButton("Добавить «\(trimmedSearch)» в словарь") {
                 addFromSearch(trimmedSearch)
             }
-            .actionButton(.primary)
+            .actionButton(.primary, size: .small)
             .fixedSize(horizontal: true, vertical: false)
         }
     }
@@ -231,6 +231,7 @@ struct VocabularyDictionaryView: View {
         return HStack(spacing: PisaDesign.Spacing.none) {
             Button { beginEditing(entry) } label: {
                 screenText(entry.text, highlighting: search)
+                    .textStyle(PisaDesign.Typography.detail)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .measuredForInterfaceTest(.dictionaryResult)
@@ -285,7 +286,7 @@ struct VocabularyDictionaryView: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
             if let editError {
-                SupportingText(editError)
+                SupportingText(editError, style: PisaDesign.Typography.caption)
                     .foregroundStyle(Color.recordingRed)
             }
         }

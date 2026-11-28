@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SectionHeading: View {
     enum Style {
-        case section, dialog, window, page, feature
+        case section, dialog, window, page, feature, settingsSection, settingsPanel
         var textStyle: PisaDesign.Typography.Style {
             switch self {
             case .section: return PisaDesign.Typography.sectionTitle
@@ -10,6 +10,22 @@ struct SectionHeading: View {
             case .window: return PisaDesign.Typography.windowTitle
             case .page: return PisaDesign.Typography.pageTitle
             case .feature: return PisaDesign.Typography.footnoteMedium
+            case .settingsSection: return PisaDesign.Typography.bodyStrong
+            case .settingsPanel: return PisaDesign.Typography.dialogTitle
+            }
+        }
+        var subtitleStyle: PisaDesign.Typography.Style {
+            switch self {
+            case .feature: return PisaDesign.Typography.micro
+            case .settingsSection, .settingsPanel: return PisaDesign.Typography.caption
+            default: return PisaDesign.Typography.body
+            }
+        }
+        var spacing: CGFloat {
+            switch self {
+            case .feature: return PisaDesign.Spacing.textLine
+            case .settingsSection: return PisaDesign.Spacing.compact
+            default: return PisaDesign.Spacing.inline
             }
         }
     }
@@ -20,10 +36,10 @@ struct SectionHeading: View {
         self.title = title; self.subtitle = subtitle; self.style = style
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: style == .feature ? PisaDesign.Spacing.textLine : PisaDesign.Spacing.inline) {
+        VStack(alignment: .leading, spacing: style.spacing) {
             screenText(title).textStyle(style.textStyle)
             if let subtitle {
-                SupportingText(subtitle, style: style == .feature ? PisaDesign.Typography.micro : PisaDesign.Typography.body)
+                SupportingText(subtitle, style: style.subtitleStyle)
             }
         }.fixedSize(horizontal: false, vertical: true)
     }
@@ -72,13 +88,14 @@ struct ConfirmationSheet: View {
 struct FormSection<Content: View>: View {
     let title: String
     let subtitle: String?
+    let headingStyle: SectionHeading.Style
     let content: Content
-    init(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) {
-        self.title = title; self.subtitle = subtitle; self.content = content()
+    init(_ title: String, subtitle: String? = nil, headingStyle: SectionHeading.Style = .section, @ViewBuilder content: () -> Content) {
+        self.title = title; self.subtitle = subtitle; self.headingStyle = headingStyle; self.content = content()
     }
     var body: some View {
         VStack(alignment: .leading, spacing: subtitle == nil ? PisaDesign.Spacing.related : PisaDesign.Spacing.content) {
-            SectionHeading(title, subtitle: subtitle)
+            SectionHeading(title, subtitle: subtitle, style: headingStyle)
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) { content }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }

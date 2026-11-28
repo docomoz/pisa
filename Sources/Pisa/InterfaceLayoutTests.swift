@@ -23,7 +23,7 @@ enum InterfaceLayoutElement: Hashable {
     case setupStatus, setupAction
     case microphoneLabel, systemAudioLabel, microphoneWarning, systemAudioWarning
     case settingsSidebar, settingsTab(String), settingsTabLabel(String), settingsTabCount(String), settingsTabBar, settingsContent(String)
-    case settingsTextScalePicker, settingsMicrophonePermission, settingsSystemAudioPermission
+    case settingsPanelHeading, settingsTextScalePicker, settingsTextScaleOption(Int), settingsMicrophonePermission, settingsSystemAudioPermission
     case settingsModelHeading, settingsModelAction, settingsModelDownloadSize
     case settingsModelFolder, settingsModelPath, settingsModelChooseFolder
     case settingsStorageAge, settingsStorageAction
@@ -658,6 +658,7 @@ private final class LayoutSuite {
         try checkLargeLibrarySidebarStability(root: state.library.root)
         if mainWindowOnly { return }
         try checkSavedAudioModelReadiness(state: state, saved: saved)
+        try checkTextScaleLiveUpdate(state: state)
         var voiceMeeting = ready
         voiceMeeting.id = UUID()
         voiceMeeting.audioFiles = []
@@ -933,8 +934,42 @@ private final class LayoutSuite {
         }
     }
 
+    private func checkTextScaleLiveUpdate(state: AppState) throws {
+        scenario = "settings live text scale"
+        let defaults = UserDefaults.standard
+        let previous = defaults.object(forKey: "appTextSize")
+        defer {
+            if let previous { defaults.set(previous, forKey: "appTextSize") }
+            else { defaults.removeObject(forKey: "appTextSize") }
+        }
+        defaults.set(AppTextSize.normal, forKey: "appTextSize")
+
+        let host = LayoutHost(SettingsWindowRoot(state: state, initialSection: .general),
+                              size: SettingsWindowController.defaultSize, scale: nil)
+        defer { host.close() }
+
+        guard let initial = frames([.settingsPanelHeading, .settingsTextScaleOption(80), .settingsTextScaleOption(120)], in: host) else {
+            return
+        }
+        let normalHeight = initial[0].height
+
+        host.click(initial[1].center)
+        check(defaults.integer(forKey: "appTextSize") == 80, "clicking 80% updates appTextSize in UserDefaults")
+        check(host.wait { (host.frames[.settingsPanelHeading]?.height ?? normalHeight) < normalHeight - 1 },
+              "clicking 80% shrinks settings text immediately without reopening the window")
+        try saveScreenshot("settings-live-scale-80", in: host)
+
+        if let option120 = frames([.settingsTextScaleOption(120)], in: host)?.first {
+            host.click(option120.center)
+            check(defaults.integer(forKey: "appTextSize") == 120, "clicking 120% updates appTextSize in UserDefaults")
+            check(host.wait { (host.frames[.settingsPanelHeading]?.height ?? normalHeight) > normalHeight + 1 },
+                  "clicking 120% enlarges settings text immediately without reopening the window")
+            try saveScreenshot("settings-live-scale-120", in: host)
+        }
+    }
+
     private func checkIntegrationSettings(state: AppState, scale: CGFloat) throws {
-        let size = CGSize(width: 880, height: 640)
+        let size = SettingsWindowController.defaultSize
         let exportFolder = state.library.root.appendingPathComponent("Расшифровки тестовых встреч", isDirectory: true)
         try FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
         let host = LayoutHost(SettingsView(initialSection: .exportAndMCP).environmentObject(state), size: size, scale: scale)
@@ -1156,7 +1191,7 @@ private final class LayoutSuite {
         scenario = "settings sidebar and sections, \(percent)%"
         do {
             let host = LayoutHost(SettingsView(initialSection: .general).environmentObject(state),
-                                  size: CGSize(width: 880, height: 640), scale: scale)
+                                  size: SettingsWindowController.defaultSize, scale: scale)
             defer { host.close() }
             let sections = SettingsSection.allCases
             let tabs = sections.map(\.rawValue)
@@ -1244,7 +1279,7 @@ private final class LayoutSuite {
                             check(buttons.allSatisfy { $0.maxX <= content.maxX + 0.5 }, "cleanup buttons fit inside the storage column")
                             check(!buttons[0].intersects(buttons[1]), "cleanup buttons do not overlap")
                             for button in buttons {
-                                equal(button.height, PisaDesign.Metrics.regularHeight, "cleanup button labels stay on one line")
+                                equal(button.height, PisaDesign.Metrics.smallHeight, "cleanup button labels stay on one line")
                             }
                         }
                     default:
@@ -1463,7 +1498,7 @@ private final class LayoutSuite {
             let percent = Int(scale * 100)
             scenario = "dictionary result navigation, \(percent)%"
             let host = LayoutHost(SettingsView(initialSection: .dictionary).environmentObject(state),
-                                  size: CGSize(width: 880, height: 640), scale: scale)
+                                  size: SettingsWindowController.defaultSize, scale: scale)
             defer { host.close() }
             guard let search = host.field(in: .zero, placeholder: "Поиск по словарю"),
                   host.type("Термин", into: search) else {
@@ -1509,7 +1544,7 @@ private final class LayoutSuite {
             String(repeating: "Long folder name/", count: 5) + "Parakeet-TDT-v3"
         state.modelSetup.phase = .ready
         let host = LayoutHost(SettingsView(initialSection: .storage).environmentObject(state),
-                              size: CGSize(width: 880, height: 640), scale: scale)
+                              size: SettingsWindowController.defaultSize, scale: scale)
         defer {
             host.close()
             state.preferences.parakeetModelDisplayPath = previousPath
@@ -1607,7 +1642,7 @@ private final class LayoutSuite {
     private func checkSettingsUpdateFooter(state: AppState, scale: CGFloat) throws {
         scenario = "update settings, \(Int(scale * 100))%"
         let host = LayoutHost(SettingsView(initialSection: .general).environmentObject(state),
-                              size: CGSize(width: 880, height: 640), scale: scale)
+                              size: SettingsWindowController.defaultSize, scale: scale)
         defer { host.close() }
         _ = host.scrollToBottom()
         guard frames([.settingsCheckbox(.automaticUpdates)], in: host) != nil else { return }
@@ -1635,7 +1670,7 @@ private final class LayoutSuite {
         scenario = "dictionary inline edit, \(percent)%"
         if let entry = VocabularyDictionary.entries(in: state.preferences.vocabulary).first {
             let host = LayoutHost(SettingsView(initialSection: .dictionary).environmentObject(state),
-                                  size: CGSize(width: 880, height: 640), scale: scale)
+                                  size: SettingsWindowController.defaultSize, scale: scale)
             defer { host.close() }
             if let row = frames([.dictionaryRow(entry.id)], in: host)?.first {
                 host.click(CGPoint(x: row.minX + 20, y: row.midY))
@@ -2144,24 +2179,26 @@ private final class LayoutHost {
     var hasSheet: Bool { window.attachedSheet != nil }
     var isSuggestionListFocused: Bool { window.firstResponder is ListKeyboardFocus.Target }
 
-    init<Content: View>(_ content: Content, size: CGSize, scale: CGFloat) {
+    init<Content: View>(_ content: Content, size: CGSize, scale: CGFloat?) {
         let bounds = CGRect(origin: .zero, size: size)
         view = NSHostingView(rootView: AnyView(EmptyView()))
         window = NSWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "Pisa · Тест интерфейса"
         view.sizingOptions = []
-        view.rootView = AnyView(
-            content
-                .frame(width: size.width, height: size.height)
-                .coordinateSpace(name: "interface-layout-test")
-                .environment(\.measuresInterfaceLayout, true)
-                .environment(\.appTextScale, scale)
-                .environment(\.locale, Locale(identifier: "ru_RU"))
-                .preferredColorScheme(.light)
-                .background(Color.paper)
-                .onPreferenceChange(InterfaceFrames.self) { [weak self] in self?.frames = $0 }
-        )
+        let measured = content
+            .frame(width: size.width, height: size.height)
+            .coordinateSpace(name: "interface-layout-test")
+            .environment(\.measuresInterfaceLayout, true)
+            .environment(\.locale, Locale(identifier: "ru_RU"))
+            .preferredColorScheme(.light)
+            .background(Color.paper)
+            .onPreferenceChange(InterfaceFrames.self) { [weak self] in self?.frames = $0 }
+        view.rootView = if let scale {
+            AnyView(measured.environment(\.appTextScale, scale))
+        } else {
+            AnyView(measured)
+        }
         window.contentView = view
         window.center()
         window.makeKeyAndOrderFront(nil)
