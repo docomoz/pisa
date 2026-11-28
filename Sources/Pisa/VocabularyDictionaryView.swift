@@ -147,12 +147,12 @@ struct VocabularyDictionaryView: View {
             .measuredForInterfaceTest(.dictionaryHeading)
 
             if listMode {
-                screenButton("Тегами") { exitListMode() }
+                screenButton("Таблицей") { exitListMode() }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .measuredForInterfaceTest(.dictionaryListToggle)
             } else {
-                screenButton("Списком") { enterListMode() }
+                screenButton("Текстом") { enterListMode() }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .screenHelp("Редактировать словарь как текстовый список")
@@ -197,23 +197,32 @@ struct VocabularyDictionaryView: View {
                     } else if results.isEmpty {
                         emptySearchCard
                     } else {
-                        FlowLayout(
-                            horizontalSpacing: PisaDesign.Spacing.inline,
-                            verticalSpacing: PisaDesign.Spacing.inline
-                        ) {
-                            ForEach(results) { entry in
+                        VStack(spacing: PisaDesign.Spacing.none) {
+                            ForEach(Array(results.enumerated()), id: \.element.id) { index, entry in
                                 Group {
                                     if editingEntry?.id == entry.id {
-                                        inlineEditChip(for: entry)
+                                        inlineEditRow(for: entry)
                                     } else {
-                                        termChip(for: entry)
+                                        termTableRow(for: entry)
                                     }
                                 }
                                 .measuredForInterfaceTest(.dictionaryRow(entry.id))
                                 .id(entry.id)
+
+                                if index < results.count - 1 {
+                                    Divider()
+                                        .padding(.leading, PisaDesign.Spacing.related)
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                                .strokeBorder(Color.black.opacity(0.09), lineWidth: 1)
+                                .allowsHitTesting(false)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -265,7 +274,7 @@ struct VocabularyDictionaryView: View {
                     SupportingText(VocabularyDictionary.Failure.invalid.localizedDescription, style: PisaDesign.Typography.caption)
                         .foregroundStyle(Color.recordingRed)
                 } else {
-                    SupportingText("Уже есть в словаре — нажмите на тег, чтобы изменить", style: PisaDesign.Typography.caption)
+                    SupportingText("Уже есть в словаре — нажмите на строку, чтобы изменить", style: PisaDesign.Typography.caption)
                 }
             } else {
                 SupportingText("Нажмите Enter или «Добавить», чтобы сохранить «\(trimmedQuery)»", style: PisaDesign.Typography.caption)
@@ -345,11 +354,11 @@ struct VocabularyDictionaryView: View {
         .plainSurface()
     }
 
-    private func termChip(for entry: VocabularyDictionary.Entry) -> some View {
+    private func termTableRow(for entry: VocabularyDictionary.Entry) -> some View {
         let isKeyboardResult = resultsFocused && keyboardResult == entry.id
         let isHighlighted = highlighted == entry.id || isKeyboardResult
         let highlightQuery = queryParts.count <= 1 ? trimmedQuery : ""
-        return VocabularyTermChip(
+        return VocabularyTableRow(
             entry: entry,
             highlightQuery: highlightQuery,
             highlighted: isHighlighted,
@@ -359,12 +368,11 @@ struct VocabularyDictionaryView: View {
         )
     }
 
-    private func inlineEditChip(for entry: VocabularyDictionary.Entry) -> some View {
-        HStack(spacing: PisaDesign.Spacing.compact) {
+    private func inlineEditRow(for entry: VocabularyDictionary.Entry) -> some View {
+        HStack(spacing: PisaDesign.Spacing.inline) {
             SingleLineTextField(
                 title: "Слово или название",
                 text: $editText,
-                compact: true,
                 isFocused: $editFocused,
                 accessibilityTitle: "Изменить запись словаря",
                 onSubmit: saveInlineEdit,
@@ -376,15 +384,14 @@ struct VocabularyDictionaryView: View {
                     return false
                 }
             )
-            .frame(minWidth: 110, idealWidth: 150, maxWidth: 240)
-            .fixedSize(horizontal: true, vertical: false)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .measuredForInterfaceTest(.dictionaryEdit)
 
             Button(action: saveInlineEdit) {
                 Image(systemName: "checkmark")
                     .font(PisaDesign.Typography.Icon.small)
                     .foregroundStyle(canSaveInlineEdit ? Color.moss : Color.disabledInk)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 26, height: 26)
                     .contentShape(Rectangle())
             }
             .shapeAwarePlainButton()
@@ -396,22 +403,17 @@ struct VocabularyDictionaryView: View {
                 Image(systemName: "xmark")
                     .font(PisaDesign.Typography.Icon.small)
                     .foregroundStyle(Color.mutedInk)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 26, height: 26)
                     .contentShape(Rectangle())
             }
             .shapeAwarePlainButton()
             .screenHelp("Отменить")
             .accessibilityLabel("Отменить редактирование")
         }
-        .padding(.leading, PisaDesign.Spacing.related)
-        .padding(.trailing, PisaDesign.Spacing.compact)
+        .padding(.horizontal, PisaDesign.Spacing.related)
         .padding(.vertical, PisaDesign.Spacing.compact)
-        .background(Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                .strokeBorder(Color.moss.opacity(0.65), lineWidth: 1.5)
-                .allowsHitTesting(false)
-        }
+        .frame(minHeight: PisaDesign.Metrics.regularHeight)
+        .background(Color.moss.opacity(0.08))
     }
 
     // MARK: - List Mode (Bulk Text Editor)
@@ -704,7 +706,7 @@ struct VocabularyDictionaryView: View {
     }
 }
 
-private struct VocabularyTermChip: View {
+private struct VocabularyTableRow: View {
     let entry: VocabularyDictionary.Entry
     let highlightQuery: String
     let highlighted: Bool
@@ -713,21 +715,27 @@ private struct VocabularyTermChip: View {
     let onDelete: () -> Void
     @State private var hovered = false
 
-    private var fillColor: Color {
-        if highlighted { return Color.moss.opacity(0.14) }
-        return hovered ? PisaDesign.Colors.secondaryAction : PisaDesign.Colors.secondary
+    private var showsActionsClearly: Bool {
+        hovered || highlighted
+            || focusedControl.wrappedValue == .edit(entry.id)
+            || focusedControl.wrappedValue == .remove(entry.id)
+    }
+
+    private var rowBackground: Color {
+        if highlighted { return Color.moss.opacity(0.12) }
+        return hovered ? PisaDesign.Colors.secondary : .clear
     }
 
     var body: some View {
-        HStack(spacing: PisaDesign.Spacing.compact) {
+        HStack(spacing: PisaDesign.Spacing.inline) {
             Button(action: onEdit) {
                 screenText(entry.text, highlighting: highlightQuery)
                     .textStyle(PisaDesign.Typography.detail)
                     .foregroundStyle(Color.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
-                    .padding(.leading, PisaDesign.Spacing.related)
-                    .padding(.vertical, PisaDesign.Spacing.compact + PisaDesign.Spacing.hairline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, PisaDesign.Spacing.inline)
                     .contentShape(Rectangle())
             }
             .shapeAwarePlainButton()
@@ -736,21 +744,36 @@ private struct VocabularyTermChip: View {
             .accessibilityAddTraits(highlighted ? .isSelected : [])
             .measuredForInterfaceTest(.dictionaryResult)
 
-            Button(action: onDelete) {
-                Image(systemName: "xmark")
-                    .font(PisaDesign.Typography.Icon.small)
-                    .foregroundStyle(hovered ? Color.ink : Color.mutedInk.opacity(0.65))
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
+            HStack(spacing: PisaDesign.Spacing.hairline) {
+                Button(action: onEdit) {
+                    Image(systemName: "pencil")
+                        .font(PisaDesign.Typography.Icon.small)
+                        .foregroundStyle(Color.mutedInk)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .shapeAwarePlainButton()
+                .screenHelp("Изменить «\(entry.text)»")
+                .accessibilityHidden(true)
+
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(PisaDesign.Typography.Icon.small)
+                        .foregroundStyle(hovered ? Color.ink : Color.mutedInk)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .shapeAwarePlainButton()
+                .focused(focusedControl, equals: .remove(entry.id))
+                .screenHelp("Удалить «\(entry.text)»")
+                .accessibilityLabel(typographicText("Удалить «\(entry.text)»"))
+                .measuredForInterfaceTest(.dictionaryDelete(entry.id))
             }
-            .shapeAwarePlainButton()
-            .focused(focusedControl, equals: .remove(entry.id))
-            .padding(.trailing, PisaDesign.Spacing.compact)
-            .screenHelp("Удалить «\(entry.text)»")
-            .accessibilityLabel(typographicText("Удалить «\(entry.text)»"))
-            .measuredForInterfaceTest(.dictionaryDelete(entry.id))
+            .opacity(showsActionsClearly ? 1 : 0.25)
         }
-        .background(fillColor, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+        .padding(.horizontal, PisaDesign.Spacing.related)
+        .frame(minHeight: PisaDesign.Metrics.regularHeight)
+        .background(rowBackground)
         .onHover { hovered = $0 }
     }
 }

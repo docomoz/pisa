@@ -1298,9 +1298,10 @@ private final class LayoutSuite {
                 let entries = VocabularyDictionary.entries(in: state.preferences.vocabulary)
                 let rows = entries.map { InterfaceLayoutElement.dictionaryRow($0.id) }
                 if let rowFrames = frames(rows, in: host) {
-                    check(rowFrames.count == entries.count, "all dictionary terms render as chips")
-                    check(rowFrames[1].minX > rowFrames[0].maxX || rowFrames[1].minY >= rowFrames[0].maxY,
-                          "dictionary chips sit side by side or wrap cleanly without overlapping")
+                    check(rowFrames.count == entries.count, "all dictionary terms render as table rows")
+                    equal(rowFrames[0].minX, rowFrames[1].minX, "dictionary table rows align on the left edge")
+                    equal(rowFrames[0].width, rowFrames[1].width, "dictionary table rows share the same column width")
+                    check(rowFrames[1].minY >= rowFrames[0].maxY, "dictionary table rows stack vertically without overlapping")
 
                     // Clicking a dictionary chip enters in-place inline editing without opening a modal sheet.
                     let textPoint = CGPoint(x: measured[2].minX + 8, y: measured[2].midY)
