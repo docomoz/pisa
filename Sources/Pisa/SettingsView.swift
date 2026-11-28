@@ -113,7 +113,7 @@ struct SettingsWindowRoot: View {
 struct SettingsView: View {
     static let sidebarWidth: CGFloat = 224
     static let systemContentMaxWidth: CGFloat = 540
-    static let listContentMaxWidth: CGFloat = 600
+    static let listContentMaxWidth: CGFloat = 720
 
     @EnvironmentObject var state: AppState
     @ObservedObject private var updates = AppUpdates.shared
@@ -193,7 +193,7 @@ struct SettingsView: View {
             if updated == .general { updates.checkAutomatically() }
             if updated == .recording { refreshMicrophoneStatus() }
             if updated == .storage { syncModelFolderDisclosure() }
-            if updated != .dictionary { escapeCoordinator?.cancelInlineEdit = nil }
+            if updated != .dictionary && updated != .people { escapeCoordinator?.cancelInlineEdit = nil }
         }
         .onChange(of: state.modelSetup.phase) { _, phase in
             if phase == .failed { showModelFolder = true }
@@ -258,21 +258,21 @@ struct SettingsView: View {
     private var detailPane: some View {
         Group {
             if section == .people {
-                SavedVoicesSettings()
-                    .frame(maxWidth: Self.listContentMaxWidth, maxHeight: .infinity, alignment: .topLeading)
+                SavedVoicesSettings(escapeCoordinator: escapeCoordinator)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .measuredForInterfaceTest(.settingsContent(section.rawValue))
-                    .padding(.horizontal, PisaDesign.Spacing.page)
+                    .padding(.horizontal, PisaDesign.Spacing.content)
                     .padding(.top, PisaDesign.Spacing.content)
                     .padding(.bottom, PisaDesign.Spacing.content)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if section == .dictionary {
                 VocabularyDictionaryView(escapeCoordinator: escapeCoordinator)
-                    .frame(maxWidth: Self.listContentMaxWidth, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(minWidth: 0, maxWidth: Self.listContentMaxWidth, maxHeight: .infinity, alignment: .topLeading)
                     .measuredForInterfaceTest(.settingsContent(section.rawValue))
                     .padding(.horizontal, PisaDesign.Spacing.page)
                     .padding(.top, PisaDesign.Spacing.content)
                     .padding(.bottom, PisaDesign.Spacing.content)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
@@ -302,7 +302,7 @@ struct SettingsView: View {
                 .id(section)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.paper.ignoresSafeArea())
     }
 
@@ -795,7 +795,7 @@ struct SettingsView: View {
     }
 }
 
-private enum SettingsStatusTone {
+enum SettingsStatusTone {
     case positive, warning, error, neutral
 
     var foreground: Color {
@@ -817,7 +817,7 @@ private enum SettingsStatusTone {
     }
 }
 
-private struct SettingsStatusPill: View {
+struct SettingsStatusPill: View {
     let title: String
     let tone: SettingsStatusTone
 

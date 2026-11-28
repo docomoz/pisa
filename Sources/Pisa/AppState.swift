@@ -1435,24 +1435,114 @@ final class AppState: ObservableObject {
         try saveVoiceNameChange(from: profile, to: clean, profiles: updated)
     }
     func mergeVoice(_ sourceID: UUID, into targetID: UUID) throws {
-        guard sourceID != targetID else { throw PisaError.message("Выберите другой голос") }
-        guard let source = voiceProfiles.first(where: { $0.id == sourceID }),
-              let targetIndex = voiceProfiles.firstIndex(where: { $0.id == targetID }) else {
+        try mergeVoices([sourceID], into: targetID)
+    }
+    func mergeVoices(_ sourceIDs: [UUID], into targetID: UUID) throws {
+        var seen: Set<UUID> = [targetID]
+        let uniqueSourceIDs = sourceIDs.filter { seen.insert($0).inserted }
+        guard !uniqueSourceIDs.isEmpty else { throw PisaError.message("Выберите другой голос") }
+        guard let targetIndex = voiceProfiles.firstIndex(where: { $0.id == targetID }) else {
             throw PisaError.message("Один из выбранных голосов уже удалён")
+        }
+        let sources = try uniqueSourceIDs.map { id -> VoiceProfile in
+            guard let source = voiceProfiles.first(where: { $0.id == id }) else {
+                throw PisaError.message("Один из выбранных голосов уже удалён")
+            }
+            return source
         }
         var updated = voiceProfiles
         var merged = updated[targetIndex]
         try validateSavedVoiceName(merged.name)
-        let targetExamples = merged.examples ?? []
-        let sourceExamples = source.examples ?? []
-        merged.samples = unpairedVoiceSamples(in: merged) + unpairedVoiceSamples(in: source)
-        let examples = targetExamples + sourceExamples
-        merged.samples += examples.map(\.embedding)
+        var unpaired = unpairedVoiceSamples(in: merged)
+        var examples = merged.examples ?? []
+        for source in sources {
+            unpaired += unpairedVoiceSamples(in: source)
+            examples += source.examples ?? []
+        }
+        merged.samples = unpaired + examples.map(\.embedding)
         if !examples.isEmpty { merged.examples = examples }
         merged.requestIdentityRevalidation()
         updated[targetIndex] = merged
-        updated.removeAll { $0.id == sourceID }
-        try saveVoiceNameChange(from: source, to: merged.name, profiles: updated)
+        let removedIDs = Set(uniqueSourceIDs)
+        updated.removeAll { removedIDs.contains($0.id) }
+        try saveVoiceNameChanges(from: sources, to: merged.name, profiles: updated)
+    }
+    func moveVoiceExample(_ exampleID: UUID, from sourceID: UUID, to targetID: UUID) throws {
+        guard sourceID != targetID else { throw PisaError.message("Выберите другого человека") }
+        guard let sourceIndex = voiceProfiles.firstIndex(where: { $0.id == sourceID }),
+              let targetIndex = voiceProfiles.firstIndex(where: { $0.id == targetID }),
+              let sourceExamples = voiceProfiles[sourceIndex].examples,
+              var moved = sourceExamples.first(where: { $0.id == exampleID }) else {
+            throw PisaError.message("Образец уже перемещён или удалён")
+        }
+        let source = voiceProfiles[sourceIndex]
+        let target = voiceProfiles[targetIndex]
+        try validateSavedVoiceName(target.name)
+        if moved.exclusionReason == .identityConflict {
+            moved.excludedFromRecognition = nil
+            moved.exclusionReason = nil
+            moved.embeddingRevision = nil
+        }
+        var updated = voiceProfiles
+        replaceVoiceExamples(in: &updated[targetIndex], with: (updated[targetIndex].examples ?? []) + [moved])
+        updated[targetIndex].requestIdentityRevalidation()
+        let remaining = sourceExamples.filter { $0.id != exampleID }
+        let unpairedSource = unpairedVoiceSamples(in: updated[sourceIndex])
+        if remaining.isEmpty && unpairedSource.isEmpty {
+            updated.remove(at: sourceIndex)
+        } else {
+            replaceVoiceExamples(in: &updated[sourceIndex], with: remaining)
+            updated[sourceIndex].requestIdentityRevalidation()
+        }
+        let changes = try transcriptChangesMovingExample(moved, from: source.name, to: target.name)
+        try saveVoiceChanges(changes, profiles: updated)
+    }
+    @discardableResult
+    func moveVoiceExample(_ exampleID: UUID, from sourceID: UUID, toNewProfileNamed name: String) throws -> UUID {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { throw PisaError.message("Введите имя") }
+        try validateSavedVoiceName(clean)
+        if let existing = voiceProfiles.first(where: { $0.name.localizedCaseInsensitiveCompare(clean) == .orderedSame }) {
+            try moveVoiceExample(exampleID, from: sourceID, to: existing.id)
+            return existing.id
+        }
+        guard let sourceIndex = voiceProfiles.firstIndex(where: { $0.id == sourceID }),
+              let sourceExamples = voiceProfiles[sourceIndex].examples,
+              var moved = sourceExamples.first(where: { $0.id == exampleID }) else {
+            throw PisaError.message("Образец уже перемещён или удалён")
+        }
+        let source = voiceProfiles[sourceIndex]
+        if moved.exclusionReason == .identityConflict {
+            moved.excludedFromRecognition = nil
+            moved.exclusionReason = nil
+            moved.embeddingRevision = nil
+        }
+        var created = VoiceProfile(name: clean, samples: [moved.embedding])
+        created.examples = [moved]
+        var updated = voiceProfiles
+        let remaining = sourceExamples.filter { $0.id != exampleID }
+        let unpairedSource = unpairedVoiceSamples(in: updated[sourceIndex])
+        if remaining.isEmpty && unpairedSource.isEmpty {
+            updated.remove(at: sourceIndex)
+        } else {
+            replaceVoiceExamples(in: &updated[sourceIndex], with: remaining)
+            updated[sourceIndex].requestIdentityRevalidation()
+        }
+        updated.append(created)
+        let changes = try transcriptChangesMovingExample(moved, from: source.name, to: clean)
+        try saveVoiceChanges(changes, profiles: updated)
+        return created.id
+    }
+    private func transcriptChangesMovingExample(_ example: VoiceExample, from oldName: String, to newName: String) throws -> [(before: Meeting, after: Meeting)] {
+        guard oldName != newName else { return [] }
+        guard let original = try library.all(includeDeleted: true).first(where: { $0.id == example.meetingID }) else {
+            return []
+        }
+        var meeting = original
+        guard let segIndex = meeting.segments.firstIndex(where: { $0.id == example.segmentID }),
+              meeting.segments[segIndex].speaker == oldName else { return [] }
+        meeting.segments[segIndex].speaker = newName
+        return [(original, meeting)]
     }
     private func validateSavedVoiceName(_ name: String) throws {
         guard !isAutomaticSpeakerName(name) else {
@@ -1460,20 +1550,28 @@ final class AppState: ObservableObject {
         }
     }
     private func saveVoiceNameChange(from profile: VoiceProfile, to newName: String, profiles: [VoiceProfile]) throws {
-        let oldName = profile.name
-        guard oldName != newName else {
+        try saveVoiceNameChanges(from: [profile], to: newName, profiles: profiles)
+    }
+    private func saveVoiceNameChanges(from sourceProfiles: [VoiceProfile], to newName: String, profiles: [VoiceProfile]) throws {
+        let renamedSources = sourceProfiles.filter { $0.name != newName }
+        guard !renamedSources.isEmpty else {
             try saveVoiceProfiles(profiles)
             return
         }
-        let isDefaultLabel = oldName == "Я" || isAutomaticSpeakerName(oldName)
-        let examples = Dictionary(grouping: profile.examples ?? [], by: \.meetingID)
-        let matcher = isDefaultLabel ? VoiceMatcher(profiles: voiceProfiles) : nil
+        let needsMatcher = renamedSources.contains { $0.name == "Я" || isAutomaticSpeakerName($0.name) }
+        let matcher = needsMatcher ? VoiceMatcher(profiles: voiceProfiles) : nil
+        let sourceByName = Dictionary(grouping: renamedSources, by: \.name)
         let changes = try library.all(includeDeleted: true).compactMap { original -> (before: Meeting, after: Meeting)? in
             var meeting = original
-            let sampleIDs = Set(examples[original.id, default: []].map(\.segmentID))
             var changed = false
-            for index in meeting.segments.indices where meeting.segments[index].speaker == oldName {
+            for index in meeting.segments.indices {
+                let oldName = meeting.segments[index].speaker
+                guard let matchingProfiles = sourceByName[oldName] else { continue }
                 let segment = meeting.segments[index]
+                let isDefaultLabel = oldName == "Я" || isAutomaticSpeakerName(oldName)
+                let sampleIDs = Set(matchingProfiles.flatMap { $0.examples ?? [] }
+                    .filter { $0.meetingID == original.id }
+                    .map(\.segmentID))
                 if isDefaultLabel && !sampleIDs.contains(segment.id) {
                     // Generic labels are shared by unrelated voices.
                     let isRemote = segment.audioFile.map { !$0.contains("-mic.") } ?? false

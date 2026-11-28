@@ -32,11 +32,14 @@ enum InterfaceLayoutElement: Hashable {
     case exportPath, exportChooseFolder, exportUnavailableNotice, exportCloudNotice
     case mcpAccessNotice, mcpDisabledBanner, mcpCopyAndEnable, mcpCopyConfiguration, mcpCopyFeedback
     case dictionaryHeading, dictionarySearch, dictionaryEntry, dictionaryAdd, dictionaryResult, dictionaryEdit, dictionaryRow(Int)
+    case dictionaryListToggle, dictionaryListEditor, dictionaryListSave, dictionaryUndo, dictionaryDelete(Int)
     case termSearch, termFind, termReplacement, termApply, termAdd, termUndo
     case termCandidate(String), termSuggestion(String)
     case renameField, folderName, voiceName, voiceSample(UUID), savedVoiceSearch, savedVoiceName, voiceMergeSearch
     case folderIcon(String), folderSave
-    case savedVoiceHeading, savedVoiceRow(UUID)
+    case savedVoiceHeading, savedVoiceRow(UUID), savedVoiceRowPlay(UUID), savedVoiceDetail
+    case savedVoiceBatchMergeToggle, savedVoiceRenameButton, savedVoiceQuickMergeButton
+    case savedVoiceQualityBadge(UUID), savedVoiceTransferSample(UUID)
     case voiceMergeList, voiceMergeCandidate(UUID)
     case voiceAllMatching, voiceRememberSample, voicePreviewSample, voiceSuggestion(String)
 }
@@ -1290,24 +1293,19 @@ private final class LayoutSuite {
                 scenario = "dictionary form, \(percent)%"
                 host.click(tabFrames[5].center)
             }
-            if let measured = frames([.dictionaryEntry, .dictionaryAdd, .dictionaryResult], in: host) {
+            if let measured = frames([.dictionaryEntry, .dictionaryAdd, .dictionaryResult, .dictionaryListToggle], in: host) {
                 checkFormRow(measured.prefix(2))
-                check(host.frames[.dictionarySearch] == nil, "dictionary search stays hidden when there are fewer than 8 entries")
                 let entries = VocabularyDictionary.entries(in: state.preferences.vocabulary)
                 let rows = entries.map { InterfaceLayoutElement.dictionaryRow($0.id) }
                 if let rowFrames = frames(rows, in: host) {
-                    let expectedHeight = PisaDesign.Metrics.smallHeight + 2 * PisaDesign.Spacing.compact
-                    equal(rowFrames[0].height, expectedHeight, "a short dictionary row uses compact vertical padding")
-                    equal(rowFrames[1].minY - rowFrames[0].maxY, PisaDesign.Spacing.compact,
-                          "dictionary rows have compact spacing")
-                    equal(rowFrames[0].maxX - measured[2].maxX,
-                          PisaDesign.Metrics.smallHeight + 2 * PisaDesign.Spacing.related,
-                          "dictionary text leaves room for one compact action control")
+                    check(rowFrames.count == entries.count, "all dictionary terms render as chips")
+                    check(rowFrames[1].minX > rowFrames[0].maxX || rowFrames[1].minY >= rowFrames[0].maxY,
+                          "dictionary chips sit side by side or wrap cleanly without overlapping")
 
-                    // Clicking a dictionary row enters inline editing without opening a modal sheet.
+                    // Clicking a dictionary chip enters in-place inline editing without opening a modal sheet.
                     let textPoint = CGPoint(x: measured[2].minX + 8, y: measured[2].midY)
                     host.click(textPoint)
-                    check(!host.hasSheet, "clicking a dictionary row uses inline editing instead of a modal sheet")
+                    check(!host.hasSheet, "clicking a dictionary chip uses inline editing instead of a modal sheet")
                     if let editFrame = frames([.dictionaryEdit], in: host)?.first,
                        let editField = host.field(in: editFrame) {
                         check(editField.stringValue == entries[0].text, "inline editor loads the selected dictionary entry")
@@ -1317,33 +1315,47 @@ private final class LayoutSuite {
                         host.pressKey("\u{1b}", keyCode: 53)
                         check(host.wait { host.frames[.dictionaryEdit] == nil }, "Escape cancels inline dictionary editing")
                     } else {
-                        check(false, "clicking dictionary row opens the inline editor")
+                        check(false, "clicking dictionary chip opens the inline editor")
                     }
-                }
-                checkField(.dictionaryEntry, placeholder: true, value: "ПППППП", in: host)
-                if let entryField = host.field(in: measured[0]) {
-                    equal(entryField.font?.pointSize ?? 0, 16 * scale, "dictionary entry uses the body font")
-                    _ = host.type("", into: entryField)
-                    host.blur()
-                } else {
-                    check(false, "dictionary entry exposes a native text field")
+
+                    // One-click chip deletion and Undo.
+                    if let deleteFrame = frames([.dictionaryDelete(entries[0].id)], in: host)?.first {
+                        host.click(deleteFrame.center)
+                        check(host.wait { host.frames[.dictionaryRow(entries[0].id)] == nil && host.frames[.dictionaryUndo] != nil },
+                              "clicking x on a chip removes it immediately and offers Undo")
+                        if let undoFrame = host.frames[.dictionaryUndo] {
+                            host.click(undoFrame.center)
+                            check(host.wait { host.frames[.dictionaryRow(entries[0].id)] != nil },
+                                  "clicking Undo restores the removed dictionary term")
+                        }
+                    }
                 }
 
-                // Expand dictionary to >= 8 entries to exercise the search bar and yellow match highlight.
-                let originalVocabulary = state.preferences.vocabulary
-                defer { state.preferences.vocabulary = originalVocabulary }
-                state.preferences.vocabulary = originalVocabulary + (1...8).map { "\nТермин \($0)" }.joined()
+                // Switch to bulk list mode and back to chips.
+                host.click(measured[3].center)
+                check(host.wait { host.frames[.dictionaryListEditor] != nil && host.frames[.dictionaryListSave] != nil },
+                      "toggling list mode opens the multiline dictionary editor")
+                try saveScreenshot("dictionary-list-mode-\(percent)", in: host)
+                if let backToggle = frames([.dictionaryListToggle], in: host)?.first {
+                    host.click(backToggle.center)
+                    check(host.wait { host.frames[.dictionaryListEditor] == nil && host.frames[.dictionaryEntry] != nil },
+                          "toggling back returns to the chip cloud")
+                }
+
+                // Unified smart field: check focus stability and yellow highlight when filtering.
+                checkField(.dictionarySearch, placeholder: true, value: "ПППППП", in: host)
                 if let searchFrame = frames([.dictionarySearch], in: host)?.first,
                    let searchField = host.field(in: searchFrame) {
-                    equal(searchField.font?.pointSize ?? 0, 16 * scale, "dictionary search uses the body font")
-                    checkField(.dictionarySearch, placeholder: true, value: "ПППППП", in: host)
-                    check(host.type("иса", into: searchField), "dictionary search accepts native text input")
+                    equal(searchField.font?.pointSize ?? 0, 16 * scale, "dictionary smart field uses the body font")
+                    check(host.type("иса", into: searchField), "dictionary smart field accepts native text input")
                     if let result = frames([.dictionaryResult], in: host)?.first {
                         check(host.wait { host.hasYellowHighlight(in: result) },
-                              "matching dictionary text is rendered with a yellow highlight")
+                              "matching dictionary chip is rendered with a yellow highlight")
                     }
+                    _ = host.type("", into: searchField)
+                    host.blur()
                 } else {
-                    check(false, "dictionary search appears once the dictionary reaches 8 entries")
+                    check(false, "dictionary smart field exposes a native text field")
                 }
             }
         }
@@ -1500,7 +1512,7 @@ private final class LayoutSuite {
             let host = LayoutHost(SettingsView(initialSection: .dictionary).environmentObject(state),
                                   size: SettingsWindowController.defaultSize, scale: scale)
             defer { host.close() }
-            guard let search = host.field(in: .zero, placeholder: "Поиск по словарю"),
+            guard let search = host.field(in: .zero, placeholder: "Найти или добавить слово"),
                   host.type("Термин", into: search) else {
                 check(false, "the dictionary search accepts a query")
                 continue
@@ -1513,12 +1525,6 @@ private final class LayoutSuite {
             check(host.wait { host.isEditing(search) && search.currentEditor()?.string == "Термин" },
                   "Shift-Tab from results returns to the current query")
 
-            host.pressKey("\t", keyCode: 48)
-            host.pressKey("\t", keyCode: 48)
-            if let input = host.field(in: .zero, placeholder: "Слово или список через запятую") {
-                check(host.isEditing(input), "a second Tab advances from results to the add field")
-            }
-            check(host.focus(search), "the user can return to the search field after leaving results")
             host.pressKey("\t", keyCode: 48)
             for _ in names { host.pressKey("\u{f701}", keyCode: 125) }
             check(host.wait { host.frames[.dictionaryRow(last.id)] != nil }, "Down scrolls to the last search result")
@@ -1743,40 +1749,68 @@ private final class LayoutSuite {
 
         try checkVoiceLabeling(state: state, meeting: voiceMeeting, savedVoice: savedVoice, scale: scale)
 
-        scenario = "saved voice search, \(percent)%"
+        scenario = "saved voices master-detail, \(percent)%"
         do {
-            var voiceWithSample = VoiceProfile(name: "Анна", samples: [[1, 0]])
+            var voiceWithSample = VoiceProfile(name: "Анна", samples: [[1, 0], [0.9, 0.1]])
+            var excludedSample = VoiceExample(file: "sample-overlap.caf", meetingID: meeting.id,
+                                              segmentID: meeting.segments.last?.id ?? UUID(), embedding: [0.9, 0.1])
+            excludedSample.excludedFromRecognition = true
+            excludedSample.exclusionReason = .overlappingSpeech
             if let segment = meeting.segments.first {
-                voiceWithSample.examples = [
-                    VoiceExample(file: "sample.caf", meetingID: meeting.id, segmentID: segment.id, embedding: [1, 0])
-                ]
+                let goodSample = VoiceExample(file: "sample.caf", meetingID: meeting.id, segmentID: segment.id, embedding: [1, 0])
+                voiceWithSample.examples = [goodSample, excludedSample]
             }
             let secondVoice = VoiceProfile(name: "Ярослав", samples: [])
             let previousProfiles = state.voiceProfiles
             state.voiceProfiles = [voiceWithSample, secondVoice]
             let host = LayoutHost(SettingsView(initialSection: .people).environmentObject(state),
-                                  size: CGSize(width: 880, height: 640), scale: scale)
+                                  size: SettingsWindowController.defaultSize, scale: scale)
             defer {
                 host.close()
                 state.voiceProfiles = previousProfiles
             }
-            if let measured = frames([.savedVoiceHeading, .savedVoiceSearch,
-                                      .savedVoiceRow(voiceWithSample.id), .savedVoiceRow(secondVoice.id)], in: host) {
-                equal(measured[1].minY - measured[0].maxY, PisaDesign.Spacing.content,
-                      "saved voice search starts directly below the heading")
-                equal(measured[2].minY - measured[1].maxY, PisaDesign.Spacing.content,
-                      "saved voice rows start one content gap below the search")
-                equal(measured[3].minY - measured[2].maxY, PisaDesign.Spacing.related,
-                      "saved voice rows have room between groups")
-                host.click(CGPoint(x: measured[2].minX + 40, y: measured[2].midY))
-                try saveScreenshot("saved-people-expanded-\(percent)", in: host)
-                host.click(CGPoint(x: measured[2].minX + 40, y: measured[2].midY))
+            if let measured = frames([.savedVoiceHeading, .savedVoiceSearch, .savedVoiceDetail,
+                                      .savedVoiceRow(voiceWithSample.id), .savedVoiceRow(secondVoice.id),
+                                      .savedVoiceRowPlay(voiceWithSample.id), .savedVoiceQualityBadge(excludedSample.id),
+                                      .savedVoiceTransferSample(excludedSample.id), .savedVoiceRenameButton,
+                                      .savedVoiceQuickMergeButton, .savedVoiceBatchMergeToggle], in: host) {
+                let (heading, searchRect, detailRect, firstRow, secondRow) = (measured[0], measured[1], measured[2], measured[3], measured[4])
+                check(detailRect.minX > firstRow.maxX, "people detail panel sits to the right of the people list")
+                check(secondRow.minY >= firstRow.maxY, "people rows stack vertically without overlapping")
+                check(searchRect.minY > heading.maxY, "people search starts below the heading")
+                try saveScreenshot("saved-people-master-detail-\(percent)", in: host)
+
+                // Inline rename without modal sheet.
+                host.click(measured[8].center)
+                check(!host.hasSheet, "renaming a person happens inline without a modal sheet")
+                if let nameFrame = frames([.savedVoiceName], in: host)?.first,
+                   let nameField = host.field(in: nameFrame) {
+                    check(nameField.stringValue == voiceWithSample.name, "inline rename loads the selected person's name")
+                    checkField(.savedVoiceName, placeholder: false, in: host)
+                    check(host.focus(nameField), "inline rename field refocuses before Escape")
+                    host.pressKey("\u{1b}", keyCode: 53)
+                    check(host.wait { host.frames[.savedVoiceName] == nil }, "Escape cancels inline rename")
+                } else {
+                    check(false, "clicking Rename opens the inline name field")
+                }
+
+                // Inline quick merge card without modal sheet.
+                host.click(measured[9].center)
+                check(!host.hasSheet, "quick merge opens inline without a modal sheet")
+                check(host.wait { host.frames[.voiceMergeCandidate(secondVoice.id)] != nil },
+                      "quick merge lists other people as merge targets")
+                host.click(measured[9].center)
+
+                // Batch merge mode toggle.
+                host.click(measured[10].center)
+                try saveScreenshot("saved-people-batch-merge-\(percent)", in: host)
+                host.click(measured[10].center)
             }
             let fullHeading = host.frames[.savedVoiceHeading]
             try saveScreenshot("saved-people-full-\(percent)", in: host)
             checkField(.savedVoiceSearch, placeholder: true, value: "ПППППП", in: host)
             if let heading = fullHeading, let searchFrame = host.frames[.savedVoiceSearch],
-               let search = host.field(in: searchFrame, placeholder: "Найти человека по имени") {
+               let search = host.field(in: searchFrame, placeholder: "Найти человека") {
                 check(host.frames[.savedVoiceHeading] == heading, "the first search preserves the saved people count")
                 check(host.type(secondVoice.name, into: search), "search accepts a saved voice name")
                 check(host.wait { host.frames[.savedVoiceRow(voiceWithSample.id)] == nil && host.frames[.savedVoiceRow(secondVoice.id)] != nil },
@@ -1794,17 +1828,6 @@ private final class LayoutSuite {
                 check(false, "saved voices show the heading and search field")
             }
         }
-
-        scenario = "voice merge search, \(percent)%"
-        checkVoiceMerge(state: state, savedVoice: savedVoice, scale: scale)
-
-        scenario = "saved voice rename, \(percent)%"
-        let host = LayoutHost(SavedVoiceNameEditor(profile: savedVoice) { _ in }.environmentObject(state),
-                              size: CGSize(width: 540, height: 300), scale: scale)
-        defer { host.close() }
-        checkInitialFocus(.savedVoiceName, in: host)
-        checkField(.savedVoiceName, placeholder: false, in: host)
-        checkField(.savedVoiceName, placeholder: true, clear: true, in: host)
     }
 
     func checkVoiceSample(state: AppState) throws {
@@ -2065,34 +2088,6 @@ private final class LayoutSuite {
                       "typing immediately after Tab keeps the editor available")
             }
         }
-    }
-
-    private func checkVoiceMerge(state: AppState, savedVoice: VoiceProfile, scale: CGFloat) {
-        let first = VoiceProfile(name: "Борис", samples: [])
-        let other = (1...8).map { VoiceProfile(name: "Участник \($0)", samples: []) }
-        let previousProfiles = state.voiceProfiles
-        state.voiceProfiles = [savedVoice, first] + other
-        let host = LayoutHost(SavedVoiceMergeEditor(profile: savedVoice) { _ in }.environmentObject(state),
-                              size: CGSize(width: 540, height: 420), scale: scale)
-        defer {
-            host.close()
-            state.voiceProfiles = previousProfiles
-        }
-
-        func checkCandidateInsets(_ context: String) {
-            guard let measured = frames([.voiceMergeList, .voiceMergeCandidate(first.id)], in: host) else { return }
-            let list = measured[0], row = measured[1]
-            equal(row.minX - list.minX, PisaDesign.Spacing.compact, "\(context): candidate left inset")
-            equal(list.maxX - row.maxX, PisaDesign.Spacing.compact, "\(context): candidate right inset")
-        }
-
-        checkCandidateInsets("full list")
-        checkField(.voiceMergeSearch, placeholder: true, value: first.name, in: host)
-        check(host.wait { host.frames[.voiceMergeCandidate(other[0].id)] == nil }, "search filters out other voices")
-        checkCandidateInsets("filtered list")
-        checkField(.voiceMergeSearch, placeholder: true, clear: true, in: host)
-        check(host.wait { host.frames[.voiceMergeCandidate(other[0].id)] != nil }, "clearing search restores other voices")
-        checkCandidateInsets("restored list")
     }
 
     private func checkInitialFocus(_ element: InterfaceLayoutElement, in host: LayoutHost) {

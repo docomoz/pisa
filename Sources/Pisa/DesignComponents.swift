@@ -152,6 +152,54 @@ struct AlignedIconLabelStyle: LabelStyle {
     }
 }
 
+struct FlowLayout: Layout {
+    var horizontalSpacing: CGFloat
+    var verticalSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxUsedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil))
+            let width = maxWidth.isFinite ? min(size.width, maxWidth) : size.width
+            if x > 0 && x + horizontalSpacing + width > maxWidth + 0.5 {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            if x > 0 { x += horizontalSpacing }
+            x += width
+            rowHeight = max(rowHeight, size.height)
+            maxUsedWidth = max(maxUsedWidth, x)
+        }
+        return CGSize(width: maxWidth.isFinite ? maxWidth : maxUsedWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            let width = min(size.width, bounds.width)
+            if x > bounds.minX && x + horizontalSpacing + width > bounds.maxX + 0.5 {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            if x > bounds.minX { x += horizontalSpacing }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: width, height: size.height))
+            x += width
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
 struct Eyebrow: View {
     let title: String
     init(_ title: String) { self.title = title }

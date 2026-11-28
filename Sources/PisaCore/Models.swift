@@ -479,7 +479,7 @@ public struct MeetingFolder: Codable, Identifiable, Equatable, Sendable {
     public init(name: String, symbol: String? = nil) { self.name = name; self.symbol = symbol }
 }
 public struct VoiceExample: Codable, Identifiable, Equatable, Sendable {
-    enum ExclusionReason: String, Codable, Sendable {
+    public enum ExclusionReason: String, Codable, Sendable {
         case overlappingSpeech, identityConflict
     }
 
@@ -490,9 +490,9 @@ public struct VoiceExample: Codable, Identifiable, Equatable, Sendable {
     public var segmentID: UUID
     public var embedding: [Float]
     var embeddingRevision: Int?
-    var excludedFromRecognition: Bool?
-    var exclusionReason: ExclusionReason?
-    var needsEmbeddingRefresh: Bool { (embeddingRevision ?? 0) < Self.currentEmbeddingRevision }
+    public var excludedFromRecognition: Bool?
+    public var exclusionReason: ExclusionReason?
+    public var needsEmbeddingRefresh: Bool { (embeddingRevision ?? 0) < Self.currentEmbeddingRevision }
 
     public init(file: String, meetingID: UUID, segmentID: UUID, embedding: [Float]) {
         self.file = file; self.meetingID = meetingID; self.segmentID = segmentID; self.embedding = embedding

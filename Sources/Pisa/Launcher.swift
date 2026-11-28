@@ -221,7 +221,46 @@ enum Launcher {
                 let state = AppState(rootURL: root)
                 state.modelSetup.phase = .ready
                 try? VoiceProfileTests.seed(state, count: 2)
-                state.preferences.vocabulary = "2ГИС\nParakeet\nидея-фикс"
+                if state.voiceProfiles.count >= 2 {
+                    var meeting = Meeting(title: "Еженедельная планёрка продукта", source: "Zoom")
+                    meeting.status = .ready
+                    meeting.duration = 420
+                    let seg1 = TranscriptSegment(start: 12, end: 19, speaker: "Анна", text: "Давайте сверим релизный план по 2ГИС и обсудим новые метрики на квартал.")
+                    let seg2 = TranscriptSegment(start: 24, end: 31, speaker: "Анна", text: "Тут одновременно говорили, поэтому фрагмент лучше проверить или удалить.")
+                    let seg3 = TranscriptSegment(start: 35, end: 42, speaker: "Борис", text: "Согласен, по Parakeet и словарю терминов мы уже закрыли основные кейсы.")
+                    let seg4 = TranscriptSegment(start: 48, end: 55, speaker: "Анна П.", text: "Я тоже подключусь к проверке после обеда, скиньте ссылку в чат.")
+                    meeting.segments = [seg1, seg2, seg3, seg4]
+                    state.update(meeting)
+
+                    var anna = state.voiceProfiles[0]
+                    if var examples = anna.examples, examples.count >= 2 {
+                        examples[0].meetingID = meeting.id
+                        examples[0].segmentID = seg1.id
+                        examples[1].meetingID = meeting.id
+                        examples[1].segmentID = seg2.id
+                        examples[1].excludedFromRecognition = true
+                        examples[1].exclusionReason = .overlappingSpeech
+                        anna.examples = Array(examples.prefix(2))
+                        anna.samples = anna.examples!.map(\.embedding)
+                    }
+                    var boris = state.voiceProfiles[1]
+                    if var examples = boris.examples, !examples.isEmpty {
+                        examples[0].meetingID = meeting.id
+                        examples[0].segmentID = seg3.id
+                        boris.examples = Array(examples.prefix(1))
+                        boris.samples = boris.examples!.map(\.embedding)
+                    }
+                    var annaDuplicate = VoiceProfile(name: "Анна П.", samples: [[0.9, 0.1]])
+                    if let sourceClip = state.voiceProfiles[0].examples?.last {
+                        var dupExample = VoiceExample(file: sourceClip.file, meetingID: meeting.id, segmentID: seg4.id, embedding: [0.9, 0.1])
+                        dupExample.excludedFromRecognition = true
+                        dupExample.exclusionReason = .identityConflict
+                        annaDuplicate.examples = [dupExample]
+                    }
+                    state.voiceProfiles = [anna, boris, annaDuplicate]
+                    try? state.library.saveVoices(state.voiceProfiles)
+                }
+                state.preferences.vocabulary = "2ГИС\nParakeet\nидея-фикс\nБронегис\nГеопэй\nClickHouse\nKubernetes\nСбер\nТ-Банк\nЛПР'ы\nWhisper\nOpenAI"
                 let menuActions = SettingsPreviewMenuActions()
                 app.mainMenu = menuActions.makeMenu()
                 let controller = SettingsWindowController()

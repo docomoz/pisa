@@ -172,9 +172,64 @@ enum VoiceProfileTests {
         try check(selfSegments.map(\.speaker) == ["Ведущий", "Я", "Ведущий"], "Rename did not distinguish a voice from a generic microphone label")
         try check(selfSegments[0].audioFile == "test-mic.caf", "Rename changed the selected audio track")
         try await checkMergeAndExampleRemoval()
+        try await checkSampleMoveAndBatchMerge()
         try await checkEnrollmentFailures()
         try await checkAutomaticNamesAndSampleTransfer()
         print("VOICE_PROFILES_TEST_OK rename trim duplicate empty persistence failure_atomicity playback stop delete_examples preserve_other_voice rename_transcripts search restart stale_editor generic_label merge remove_sample enrollment_cancel enrollment_stale enrollment_save_failure conflict_meeting_only automatic_names sample_transfer")
+    }
+
+    private static func checkSampleMoveAndBatchMerge() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Voice-MoveBatch-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = AppState(rootURL: root)
+        try seed(state, count: 3)
+
+        func check(_ value: Bool, _ message: String) throws {
+            if !value { throw PisaError.message(message) }
+        }
+
+        var meeting = Meeting(title: "Перенос и массовое объединение", source: "Проверка")
+        meeting.status = .ready
+        let segMove = TranscriptSegment(start: 0, end: 4, speaker: state.voiceProfiles[0].name, text: "Ошибочно привязанная реплика")
+        let segThird = TranscriptSegment(start: 4, end: 8, speaker: state.voiceProfiles[2].name, text: "Третий профиль")
+        meeting.segments = [segMove, segThird]
+        state.update(meeting)
+
+        var first = state.voiceProfiles[0]
+        let second = state.voiceProfiles[1]
+        let third = state.voiceProfiles[2]
+        var movedExample = first.examples![0]
+        movedExample.meetingID = meeting.id
+        movedExample.segmentID = segMove.id
+        movedExample.excludedFromRecognition = true
+        movedExample.exclusionReason = .identityConflict
+        first.examples![0] = movedExample
+        state.voiceProfiles[0] = first
+        try state.library.saveVoices(state.voiceProfiles)
+
+        let movedClipURL = root.appendingPathComponent("VoiceSamples").appendingPathComponent(movedExample.file)
+        try state.moveVoiceExample(movedExample.id, from: first.id, to: second.id)
+        let updatedSecond = try checkNotNil(state.voiceProfiles.first { $0.id == second.id }, "Target profile missing after sample move")
+        let received = try checkNotNil(updatedSecond.examples?.first { $0.id == movedExample.id }, "Moved sample missing from target")
+        try check(received.excludedFromRecognition == nil && received.exclusionReason == nil, "Identity conflict flag did not reset on transfer")
+        try check(FileManager.default.fileExists(atPath: movedClipURL.path), "Transferred audio clip was deleted from disk")
+        try check((try state.library.read(meeting.id)).segments[0].speaker == second.name, "Transcript segment did not update after sample transfer")
+
+        let createdID = try state.moveVoiceExample(movedExample.id, from: second.id, toNewProfileNamed: "Новый участник")
+        try check(state.voiceProfiles.contains { $0.id == createdID && $0.name == "Новый участник" }, "Transferring to a new person did not create the profile")
+        try check((try state.library.read(meeting.id)).segments[0].speaker == "Новый участник", "Transcript did not update after transferring to a new person")
+
+        try state.mergeVoices([third.id, createdID], into: second.id)
+        try check(state.voiceProfiles.map(\.id).contains(second.id) &&
+                  !state.voiceProfiles.map(\.id).contains(third.id) &&
+                  !state.voiceProfiles.map(\.id).contains(createdID), "Batch merge did not remove merged source profiles")
+        let mergedMeeting = try state.library.read(meeting.id)
+        try check(mergedMeeting.segments.map(\.speaker) == [second.name, second.name], "Batch merge did not rewrite all merged speakers")
+    }
+
+    private static func checkNotNil<T>(_ value: T?, _ message: String) throws -> T {
+        guard let value else { throw PisaError.message(message) }
+        return value
     }
 
     private static func checkAutomaticNamesAndSampleTransfer() async throws {
