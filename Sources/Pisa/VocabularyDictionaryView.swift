@@ -391,7 +391,7 @@ struct VocabularyDictionaryView: View {
                 Image(systemName: "checkmark")
                     .font(PisaDesign.Typography.Icon.small)
                     .foregroundStyle(canSaveInlineEdit ? Color.moss : Color.disabledInk)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .shapeAwarePlainButton()
@@ -403,7 +403,7 @@ struct VocabularyDictionaryView: View {
                 Image(systemName: "xmark")
                     .font(PisaDesign.Typography.Icon.small)
                     .foregroundStyle(Color.mutedInk)
-                    .frame(width: 26, height: 26)
+                    .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
             }
             .shapeAwarePlainButton()
@@ -411,8 +411,8 @@ struct VocabularyDictionaryView: View {
             .accessibilityLabel("Отменить редактирование")
         }
         .padding(.horizontal, PisaDesign.Spacing.related)
-        .padding(.vertical, PisaDesign.Spacing.compact)
-        .frame(minHeight: PisaDesign.Metrics.regularHeight)
+        .padding(.vertical, PisaDesign.Spacing.hairline)
+        .frame(minHeight: 30)
         .background(Color.moss.opacity(0.08))
     }
 
@@ -735,7 +735,7 @@ private struct VocabularyTableRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, PisaDesign.Spacing.inline)
+                    .padding(.vertical, PisaDesign.Spacing.compact)
                     .contentShape(Rectangle())
             }
             .shapeAwarePlainButton()
@@ -749,7 +749,7 @@ private struct VocabularyTableRow: View {
                     Image(systemName: "pencil")
                         .font(PisaDesign.Typography.Icon.small)
                         .foregroundStyle(Color.mutedInk)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .shapeAwarePlainButton()
@@ -760,7 +760,7 @@ private struct VocabularyTableRow: View {
                     Image(systemName: "trash")
                         .font(PisaDesign.Typography.Icon.small)
                         .foregroundStyle(hovered ? Color.ink : Color.mutedInk)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .shapeAwarePlainButton()
@@ -769,10 +769,10 @@ private struct VocabularyTableRow: View {
                 .accessibilityLabel(typographicText("Удалить «\(entry.text)»"))
                 .measuredForInterfaceTest(.dictionaryDelete(entry.id))
             }
-            .opacity(showsActionsClearly ? 1 : 0.25)
+            .opacity(showsActionsClearly ? 1 : 0)
         }
         .padding(.horizontal, PisaDesign.Spacing.related)
-        .frame(minHeight: PisaDesign.Metrics.regularHeight)
+        .frame(minHeight: 30)
         .background(rowBackground)
         .onHover { hovered = $0 }
     }
