@@ -54,7 +54,7 @@ struct EchoAlignment {
             try Task.checkCancellation()
             let evidence = try probe(t, duration: min(3, length - t))
             if evidence.possibleAlignment { probes.append((t + 1.5, evidence)) }
-            if Int(t) % 30 == 0 { await progress(t / max(1, length), "Выравниваю дорожки · \(timecode(t))") }
+            if Int(t) % 15 == 0 { await progress(t / max(1, length), "Выравниваю дорожки · \(timecode(t))") }
         }
         var points: [Point] = []
         // A weak peak alone can be chance correlation during double-talk. A

@@ -33,7 +33,7 @@ final class SpeechDetector {
         return try regions(in: reader)
     }
 
-    func regions(in reader: PreparedTrackReader) throws -> [VoiceRegion] {
+    func regions(in reader: PreparedTrackReader, onProgress: ((Double) -> Void)? = nil) throws -> [VoiceRegion] {
         let duration = reader.duration
         startStream()
         var result: [VoiceRegion] = []
@@ -47,6 +47,9 @@ final class SpeechDetector {
                 SherpaOnnxVoiceActivityDetectorAcceptWaveform(detector, base.advanced(by: start), Int32(count))
                 result += drain(duration: duration)
                 start += count
+                if let onProgress, total > 0, start % 131_072 == 0 || start >= total {
+                    onProgress(min(1, Double(start) / Double(total)))
+                }
             }
         }
         finishStream()

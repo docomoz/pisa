@@ -188,18 +188,26 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
     /// Decode multiple clips across independent ONNX sessions (each with its own
     /// 2-thread pool, zero spin-contention) using Longest-Processing-Time-first
     /// dynamic work-stealing so long clips start immediately and eliminate tail idle.
-    func recognizeBatch(_ clips: [[Float]], chunkSize: Int = 4) -> [RecognitionAcousticResult?] {
+    func recognizeBatch(_ clips: [[Float]], chunkSize: Int = 4,
+                        onClipCompleted: (@Sendable (Int, Int) -> Void)? = nil) -> [RecognitionAcousticResult?] {
         guard !clips.isEmpty else { return [] }
         guard let primary = ensureRecognizer() else {
             return [RecognitionAcousticResult?](repeating: nil, count: clips.count)
         }
         let sessions = [primary] + auxiliaryRecognizers
         if sessions.count <= 1 || clips.count <= 1 {
-            return clips.map { recognizeDetailed($0, using: primary) }
+            var output: [RecognitionAcousticResult?] = []
+            output.reserveCapacity(clips.count)
+            for (index, clip) in clips.enumerated() {
+                output.append(recognizeDetailed(clip, using: primary))
+                onClipCompleted?(index + 1, clips.count)
+            }
+            return output
         }
         // Sort clip indices longest-first (LPT) so 18-22s clips begin at t=0.
         let order = clips.indices.sorted { clips[$0].count > clips[$1].count }
         let cursor = Mutex(0)
+        let completed = Mutex(0)
         let results = Mutex([RecognitionAcousticResult?](repeating: nil, count: clips.count))
         let group = DispatchGroup()
         let activeWorkers = min(sessions.count, clips.count)
@@ -219,6 +227,13 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
                     let idx = order[pos]
                     let decoded = self.recognizeDetailed(clips[idx], using: session)
                     results.withLock { $0[idx] = decoded }
+                    if let onClipCompleted {
+                        let done = completed.withLock { count -> Int in
+                            count += 1
+                            return count
+                        }
+                        onClipCompleted(done, clips.count)
+                    }
                 }
             }
         }

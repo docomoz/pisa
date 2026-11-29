@@ -622,7 +622,8 @@ struct MeetingView: View {
                     TranscriptionProgress(fraction: fraction,
                                           label: isSaving ? "Сохранение записи" : isLive ? "Доля обработанного аудио" : "Ход расшифровки",
                                           caption: transcriptionDetail,
-                                          roundsDown: isLive)
+                                          roundsDown: isLive,
+                                          active: !isSaving && state.isProgressActivelyAdvancing)
                 } else if let interruptedProgress {
                     interruptedProgressBar(interruptedProgress)
                 } else if let transcriptionDetail {
@@ -717,8 +718,7 @@ struct MeetingView: View {
     }
     private var liveAudioProgress: Double? {
         // Use the saved duration until the worker measures the audio tracks.
-        LiveTranscriptionSchedule.audioProgress(committed: meeting.liveCommittedUntil,
-                                                duration: state.liveAudioDuration ?? meeting.duration)
+        state.liveAudioProgress(for: meeting)
     }
     private var processingProgress: Double? { state.phase.isEmpty ? nil : state.progress }
     private func saveTitle(resetIfEmpty: Bool = false) {
@@ -879,6 +879,7 @@ private struct TranscriptionProgress: View {
     let label: String
     let caption: String?
     var roundsDown = false
+    var active = false
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -902,7 +903,29 @@ private struct TranscriptionProgress: View {
                 Capsule().fill(Color.moss.opacity(0.12))
                     .overlay(alignment: .leading) {
                         if let fraction {
-                            Capsule().fill(Color.brandAccent).frame(width: width * fraction)
+                            let fillWidth = width * fraction
+                            Capsule().fill(Color.brandAccent)
+                                .overlay {
+                                    if active && !reduceMotion && fraction > 0 && fraction < 1 && fillWidth > 0 {
+                                        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion)) { context in
+                                            let cycle = context.date.timeIntervalSinceReferenceDate
+                                                .truncatingRemainder(dividingBy: 2.2) / 2.2
+                                            let bandWidth = max(48, fillWidth * 0.35)
+                                            LinearGradient(
+                                                colors: [.clear, Color.white.opacity(0.26), .clear],
+                                                startPoint: .leading,
+                                                endPoint: .trailing
+                                            )
+                                            .frame(width: bandWidth)
+                                            .offset(x: (fillWidth + bandWidth) * cycle - bandWidth)
+                                            .frame(width: fillWidth, alignment: .leading)
+                                            .clipped()
+                                        }
+                                        .allowsHitTesting(false)
+                                    }
+                                }
+                                .clipShape(Capsule())
+                                .frame(width: fillWidth)
                                 .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: fraction)
                         } else {
                             let segmentWidth = width * 0.25

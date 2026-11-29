@@ -313,7 +313,7 @@ struct LibrarySidebar: View {
         }
         let usesSavedAudioProgress = !state.liveStatus.isEmpty
         let fraction = usesSavedAudioProgress
-            ? LiveTranscriptionSchedule.audioProgress(committed: meeting.liveCommittedUntil, duration: state.liveAudioDuration ?? meeting.duration)
+            ? state.liveAudioProgress(for: meeting)
             : state.phase.isEmpty ? nil : state.progress
         guard let fraction, fraction.isFinite else { return "Расшифровка" }
         let percent = (min(max(fraction, 0), 1) * 100).rounded(usesSavedAudioProgress ? .down : .toNearestOrEven)

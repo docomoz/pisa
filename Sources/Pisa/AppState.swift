@@ -83,7 +83,13 @@ final class AppState: ObservableObject {
     @Published var livePaused = false
     @Published var liveStatus = ""
     @Published private(set) var liveAudioDuration: Double?
+    @Published private(set) var liveWindowCommitted: Double?
     @Published private(set) var isReprocessing = false
+    private var progressPacer = TranscriptionProgressPacer()
+    private var progressPacerTask: Task<Void, Never>?
+    private var liveProgressPacer = TranscriptionProgressPacer()
+    private var liveProgressPacerTask: Task<Void, Never>?
+    private var liveProgressTotalDuration: Double = 0
     let source = "Системный звук"
     @Published var demo = false
     @Published var voiceProfiles: [VoiceProfile] = []
@@ -721,6 +727,7 @@ final class AppState: ObservableObject {
                 try Task.checkCancellation()
                 let stopped = liveStopped
                 if transcriptionPerformance.mode.pausesForHeat(ProcessInfo.processInfo.thermalState) {
+                    pauseLiveProgressPacer()
                     if liveStatus != "Обработка отложена до охлаждения" {
                         liveStatus = "Обработка отложена до охлаждения"
                     }
@@ -729,6 +736,7 @@ final class AppState: ObservableObject {
                     continue
                 }
                 if !stopped && (livePaused || failedDuringCapture || boundaryExhausted) {
+                    pauseLiveProgressPacer()
                     liveStatus = livePaused ? "Расшифровка на паузе" : "Черновик продолжится после записи"
                     try await Task.sleep(nanoseconds: 1_000_000_000); continue
                 }
@@ -787,25 +795,36 @@ final class AppState: ObservableObject {
                 let startedAt = Date()
                 do {
                     liveStatus = stopped ? "Завершаю расшифровку" : "Готовлю черновик"
+                    let liveWindowProgress: @Sendable (Double, String) async -> Void = { [weak self] windowFraction, _ in
+                        guard stopped && available > 0 else { return }
+                        await self?.updateLiveWindowProgress(windowStart: window.start, windowEnd: window.end,
+                                                             available: available, windowFraction: windowFraction)
+                    }
+                    if stopped && available > 0 {
+                        beginLiveWindowProgress(windowStart: window.start, windowEnd: window.end, available: available)
+                    }
                     let preceding = try await withLiveMeetingAccess {
                         try library.read(id).segments.filter { $0.end <= window.start && $0.end >= window.start - 300 }
                     }
                     let lookaheadEnd = min(available, window.end + 2)
                     let check: Transcriber.WindowBoundaryCheck? = stopped && lookaheadEnd == window.end + 2 ? .lookahead(window) : nil
                     var pass = try await transcribeWindow(tracks, window: window, end: lookaheadEnd, model: model,
-                                                          preceding: preceding, boundaryCheck: check)
+                                                          preceding: preceding, boundaryCheck: check,
+                                                          progress: liveWindowProgress)
                     var usedNominalCut = false
                     if case .withoutLookahead(let isMic) = pass.retry {
                         do {
                             pass = try await transcribeWindow(tracks, window: window, end: window.end, model: model,
-                                                             preceding: preceding, boundaryCheck: .nominal(window, isMic: isMic))
+                                                             preceding: preceding, boundaryCheck: .nominal(window, isMic: isMic),
+                                                             progress: liveWindowProgress)
                         } catch {
                             try Task.checkCancellation()
                             if error is CancellationError { throw error }
                             pass = Transcriber.WindowPass(retry: .withLookahead)
                         }
                         if case .withLookahead = pass.retry {
-                            pass = try await transcribeWindow(tracks, window: window, end: lookaheadEnd, model: model, preceding: preceding)
+                            pass = try await transcribeWindow(tracks, window: window, end: lookaheadEnd, model: model,
+                                                              preceding: preceding, progress: liveWindowProgress)
                         } else { usedNominalCut = true }
                     }
                     var segments = pass.segments
@@ -820,7 +839,8 @@ final class AppState: ObservableObject {
                         }
                         // The safe cut leaves too little progress. Recognize
                         // this uncommitted batch without lookahead after stop.
-                        segments = try await transcribeWindow(tracks, window: window, end: window.end, model: model, preceding: preceding).segments
+                        segments = try await transcribeWindow(tracks, window: window, end: window.end, model: model,
+                                                              preceding: preceding, progress: liveWindowProgress).segments
                         committedEnd = window.end
                     } else if !usedNominalCut { segments.removeAll { $0.end > committedEnd } }
                     try Task.checkCancellation()
@@ -832,6 +852,9 @@ final class AppState: ObservableObject {
                         meeting.status = .processing; meeting.error = nil
                     }
                     schedule.commit(window, through: committedEnd)
+                    if stopped && available > 0 {
+                        commitLiveWindowProgress(committedEnd: committedEnd, available: available)
+                    }
                     if !stopped {
                         let delay = min(10.0, max(1.0, Date().timeIntervalSince(startedAt)))
                         try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
@@ -858,6 +881,7 @@ final class AppState: ObservableObject {
         }
         await transcriber.finishLive()
         if granted { model.stopAccessingSecurityScopedResource() }
+        stopLiveProgressPacer()
         liveTask = nil; liveStatus = ""; liveAudioDuration = nil; processingID = nil; phase = ""; runNext()
         runAudioArchive()
     }
@@ -867,6 +891,7 @@ final class AppState: ObservableObject {
         let waitingStatus = "Жду доступа к записи"
         defer { if liveStatus == waitingStatus { liveStatus = previousStatus } }
         return try await ProtectedFileRead.waitForAccess(read: access, onDenied: {
+            pauseLiveProgressPacer()
             if liveStatus != waitingStatus { liveStatus = waitingStatus }
         })
     }
@@ -883,7 +908,8 @@ final class AppState: ObservableObject {
     }
 
     private func transcribeWindow(_ tracks: [CaptureTrackBoundary], window: LiveTranscriptionSchedule.Window, end: Double, model: URL,
-                                  preceding: [TranscriptSegment], boundaryCheck: Transcriber.WindowBoundaryCheck? = nil) async throws -> Transcriber.WindowPass {
+                                  preceding: [TranscriptSegment], boundaryCheck: Transcriber.WindowBoundaryCheck? = nil,
+                                  progress: @escaping @Sendable (Double, String) async -> Void = { _, _ in }) async throws -> Transcriber.WindowPass {
         try Task.checkCancellation()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pisa-window-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -900,7 +926,8 @@ final class AppState: ObservableObject {
             echoHistory: capture.echoHistory, modelDirectory: model,
             context: preferences.vocabulary, speakerDirectory: library.root.appendingPathComponent("Models/Speakers"),
             verifierDirectory: verifierModelURL(),
-            performance: transcriptionPerformance, preceding: preceding, boundaryCheck: boundaryCheck)
+            performance: transcriptionPerformance, preceding: preceding, boundaryCheck: boundaryCheck,
+            progress: progress)
         pass.segments = try pass.segments.map { segment in
             var mapped = segment
             guard let temporaryName = segment.audioFile,
@@ -982,6 +1009,7 @@ final class AppState: ObservableObject {
         let vocabulary = preferences.vocabulary
         processingTask = Task(executorPreference: transcriptionPerformance, priority: .utility) { @MainActor [self] in
             defer {
+                stopBatchProgressPacer()
                 if granted { model.stopAccessingSecurityScopedResource() }
                 isReprocessing = false
                 processingID = nil; processingTask = nil; phase = ""; runNext()
@@ -991,11 +1019,13 @@ final class AppState: ObservableObject {
                 let files = try m.audioFiles.filter { !$0.contains(".clean.") }.map { (try library.audioURL($0), m.audioOffsets[$0] ?? 0) }
                     .filter { FileManager.default.fileExists(atPath: $0.0.path) }
                 guard !files.isEmpty else { throw PisaError.message("Аудио этой встречи недоступно") }
+                startBatchProgressPacer()
                 let result = try await transcriber.transcribe(files: files, modelDirectory: model, context: vocabulary,
                     speakerDirectory: library.root.appendingPathComponent("Models/Speakers"), verifierDirectory: verifierModelURL(), performance: transcriptionPerformance,
-                    retainProcessedMicrophone: m.audioArchive == nil, checkpointURL: checkpointURL) { [self] fraction, description in
-                    await self.updateProcessingProgress(fraction, description)
-                }
+                    retainProcessedMicrophone: m.audioArchive == nil, checkpointURL: checkpointURL,
+                    progressUpdate: { [self] update in
+                        await self.updateProcessingProgress(update)
+                    }) { _, _ in }
                 let generated = try Set(result.compactMap(\.audioFile)).filter { $0.contains(".clean.") && !m.audioFiles.contains($0) }.map { try library.audioURL($0) }
                 var persisted = false
                 defer { if !persisted { for url in generated { try? FileManager.default.removeItem(at: url) } } }
@@ -1104,8 +1134,117 @@ final class AppState: ObservableObject {
         return checkpoint.progress
     }
 
+    var isProgressActivelyAdvancing: Bool {
+        guard processingID != nil, !livePaused else { return false }
+        let pausedStatus = liveStatus == "Обработка отложена до охлаждения"
+            || liveStatus == "Жду доступа к записи"
+            || phase == "Жду доступа к записи"
+        return !pausedStatus
+    }
+
+    func liveAudioProgress(for meeting: Meeting) -> Double? {
+        let duration = liveAudioDuration ?? meeting.duration
+        guard let base = LiveTranscriptionSchedule.audioProgress(committed: meeting.liveCommittedUntil, duration: duration) else {
+            return nil
+        }
+        if processingID == meeting.id, !liveStatus.isEmpty, let liveWindowCommitted,
+           let inFlight = LiveTranscriptionSchedule.audioProgress(committed: liveWindowCommitted, duration: duration) {
+            return max(base, min(inFlight, 0.99))
+        }
+        return base
+    }
+
+    private func startBatchProgressPacer() {
+        progressPacerTask?.cancel()
+        progressPacer.reset(initial: 0, at: ProcessInfo.processInfo.systemUptime)
+        progressPacerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, let self, self.processingID != nil else { return }
+                let next = self.progressPacer.tick(at: ProcessInfo.processInfo.systemUptime)
+                if next > self.progress + 1e-4 {
+                    self.progress = next
+                }
+            }
+        }
+    }
+
+    private func stopBatchProgressPacer() {
+        progressPacerTask?.cancel()
+        progressPacerTask = nil
+        progressPacer.reset()
+    }
+
+    private func updateProcessingProgress(_ update: TranscriptionProgressUpdate) {
+        let displayed = progressPacer.receive(update, at: ProcessInfo.processInfo.systemUptime)
+        progress = displayed
+        phase = update.phase
+    }
+
     private func updateProcessingProgress(_ fraction: Double, _ description: String) {
-        progress = fraction; phase = description
+        let now = ProcessInfo.processInfo.systemUptime
+        let displayed = progressPacer.receive(fraction: fraction, ceiling: fraction, allowsCreep: false, at: now)
+        progress = displayed
+        phase = description
+    }
+
+    private func ensureLiveProgressPacerTask() {
+        guard liveProgressPacerTask == nil else { return }
+        liveProgressPacerTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled, let self, self.processingID != nil, self.liveProgressTotalDuration > 0 else { return }
+                let next = self.liveProgressPacer.tick(at: ProcessInfo.processInfo.systemUptime)
+                let nextSeconds = min(self.liveProgressTotalDuration * 0.99, next * self.liveProgressTotalDuration)
+                if let current = self.liveWindowCommitted {
+                    if nextSeconds > current + 0.02 { self.liveWindowCommitted = nextSeconds }
+                } else if nextSeconds > 0 {
+                    self.liveWindowCommitted = nextSeconds
+                }
+            }
+        }
+    }
+
+    private func beginLiveWindowProgress(windowStart: Double, windowEnd: Double, available: Double) {
+        guard available.isFinite, available > 0 else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        liveProgressTotalDuration = available
+        let baseFraction = min(0.99, max(0, windowStart / available))
+        let ceilingFraction = min(0.99, max(baseFraction, windowEnd / available))
+        let displayed = liveProgressPacer.receive(fraction: baseFraction, ceiling: ceilingFraction, allowsCreep: true, at: now)
+        liveWindowCommitted = max(liveWindowCommitted ?? 0, displayed * available)
+        ensureLiveProgressPacerTask()
+    }
+
+    private func updateLiveWindowProgress(windowStart: Double, windowEnd: Double, available: Double, windowFraction: Double) {
+        guard available.isFinite, available > 0 else { return }
+        let clampedWindow = windowFraction.isFinite ? min(max(windowFraction, 0), 0.96) : 0
+        let audioSeconds = windowStart + max(0, windowEnd - windowStart) * clampedWindow
+        let fraction = min(0.99, max(0, audioSeconds / available))
+        let ceilingFraction = min(0.99, max(fraction, windowEnd / available))
+        let displayed = liveProgressPacer.receive(fraction: fraction, ceiling: ceilingFraction, allowsCreep: true,
+                                                  at: ProcessInfo.processInfo.systemUptime)
+        liveWindowCommitted = max(liveWindowCommitted ?? 0, displayed * available)
+    }
+
+    private func commitLiveWindowProgress(committedEnd: Double, available: Double) {
+        guard available.isFinite, available > 0 else { return }
+        let fraction = min(0.99, max(0, committedEnd / available))
+        let displayed = liveProgressPacer.receive(fraction: fraction, ceiling: fraction, allowsCreep: false,
+                                                  at: ProcessInfo.processInfo.systemUptime)
+        liveWindowCommitted = max(committedEnd, displayed * available)
+    }
+
+    private func pauseLiveProgressPacer() {
+        liveProgressPacer.pause(at: ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func stopLiveProgressPacer() {
+        liveProgressPacerTask?.cancel()
+        liveProgressPacerTask = nil
+        liveProgressPacer.reset()
+        liveProgressTotalDuration = 0
+        liveWindowCommitted = nil
     }
     /// Failure here never changes the successful transcription's status or text.
     func nameCompletedMeeting(_ id: UUID, exportOnCompletion: Bool = false) async {
