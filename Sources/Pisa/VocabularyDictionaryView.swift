@@ -109,6 +109,7 @@ struct VocabularyDictionaryView: View {
     }
 
     private static let batchSeparators = CharacterSet(charactersIn: ",;\r\n")
+    static let removalBannerDuration: Duration = .seconds(3)
 
     private var currentCatalog: VocabularyCatalogCache {
         if let catalogCache, catalogCache.vocabulary == state.preferences.vocabulary {
@@ -179,7 +180,7 @@ struct VocabularyDictionaryView: View {
         }
         .task(id: removalID) {
             guard removal != nil else { return }
-            try? await Task.sleep(for: .seconds(8))
+            try? await Task.sleep(for: Self.removalBannerDuration)
             if !Task.isCancelled { removal = nil }
         }
         .onAppear {
@@ -187,7 +188,10 @@ struct VocabularyDictionaryView: View {
             registerEscapeHandler()
         }
         .onChange(of: state.preferences.vocabulary) { _, _ in refreshCaches() }
-        .onChange(of: query) { _, _ in refreshCaches() }
+        .onChange(of: query) { _, _ in
+            refreshCaches()
+            if removal != nil { removal = nil }
+        }
         .onChange(of: editingEntry?.id) { _, _ in registerEscapeHandler() }
         .onChange(of: listMode) { _, _ in registerEscapeHandler() }
         .onChange(of: listDraft) { _, _ in
@@ -501,6 +505,7 @@ struct VocabularyDictionaryView: View {
 
     private func enterListMode() {
         cancelInlineEdit()
+        removal = nil
         error = nil
         confirmingDiscardList = false
         listDraft = currentCatalog.sortedEntries
@@ -571,6 +576,10 @@ struct VocabularyDictionaryView: View {
                 query = ""
                 return true
             }
+            if removal != nil {
+                removal = nil
+                return true
+            }
             return false
         }
     }
@@ -582,6 +591,7 @@ struct VocabularyDictionaryView: View {
 
     private func beginEditing(_ entry: VocabularyDictionary.Entry) {
         editingEntry = entry
+        removal = nil
         resultsFocused = false
     }
 
@@ -617,9 +627,15 @@ struct VocabularyDictionaryView: View {
             addQuery()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            guard !query.isEmpty else { return false }
-            query = ""
-            return true
+            if !query.isEmpty {
+                query = ""
+                return true
+            }
+            if removal != nil {
+                removal = nil
+                return true
+            }
+            return false
         case #selector(NSResponder.moveDown(_:)):
             guard let first = derived.filtered.first else { return false }
             keyboardResult = first.id

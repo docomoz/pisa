@@ -1415,6 +1415,26 @@ private final class LayoutSuite {
                             check(host.wait { host.frames[.dictionaryRow(entries[0].id)] != nil },
                                   "clicking Undo restores the removed dictionary term")
                         }
+                        if percent == 100,
+                           let restoredDelete = frames([.dictionaryDelete(entries[0].id)], in: host)?.first {
+                            let savedVocabulary = state.preferences.vocabulary
+                            host.click(restoredDelete.center)
+                            check(host.wait { host.frames[.dictionaryUndo] != nil },
+                                  "deleting a dictionary term shows the floating Undo banner")
+                            host.pressKey("\u{1b}", keyCode: 53)
+                            check(host.wait { host.frames[.dictionaryUndo] == nil },
+                                  "pressing Escape dismisses the dictionary Undo banner immediately")
+                            try? state.saveVocabulary(savedVocabulary)
+                            if let secondDelete = frames([.dictionaryDelete(entries[0].id)], in: host)?.first {
+                                host.click(secondDelete.center)
+                                check(host.wait { host.frames[.dictionaryUndo] != nil },
+                                      "deleting a dictionary term again shows the floating Undo banner before auto-dismiss")
+                                check(host.wait(seconds: 4.5) { host.frames[.dictionaryUndo] == nil },
+                                      "dictionary Undo banner auto-dismisses promptly instead of lingering for 8 seconds")
+                                try? state.saveVocabulary(savedVocabulary)
+                                _ = host.wait { host.frames[.dictionaryRow(entries[0].id)] != nil }
+                            }
+                        }
                     }
                 }
 
