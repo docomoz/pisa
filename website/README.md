@@ -24,11 +24,16 @@ Pisa снимает интерфейс в изолированном режим
 /path/to/Pisa.app/Contents/MacOS/Pisa --website-screenshots "$PWD/fixtures/meeting.json" /tmp/pisa-website-screenshots
 ```
 
-Команда сохраняет два файла, `transcript.png` и `welcome.png`. Скопируйте их в каталоги сайта и документации.
+Команда сохраняет снимки главного окна, первой настройки, разметки голосов и терминов, а также разделов настроек «Голоса», «Словарь» и «Экспорт и MCP». Скопируйте их в каталоги сайта и документации.
 
 ```sh
 cp /tmp/pisa-website-screenshots/transcript.png dist/assets/meeting.png
 cp /tmp/pisa-website-screenshots/transcript.png ../docs/images/transcript.png
 cp /tmp/pisa-website-screenshots/welcome.png dist/assets/welcome.png
 cp /tmp/pisa-website-screenshots/welcome.png ../docs/images/welcome.png
+cp /tmp/pisa-website-screenshots/speaker-labeling.png dist/assets/speaker-labeling.png
+cp /tmp/pisa-website-screenshots/term-labeling.png dist/assets/term-labeling.png
+cp /tmp/pisa-website-screenshots/settings-voices.png dist/assets/settings-voices.png
+cp /tmp/pisa-website-screenshots/settings-dictionary.png dist/assets/settings-dictionary.png
+cp /tmp/pisa-website-screenshots/settings-mcp.png dist/assets/settings-mcp.png
 ```

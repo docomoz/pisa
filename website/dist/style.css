@@ -273,7 +273,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   font-size: 14px;
 }
 
-.fine code, .chat-foot code, .chat-list code {
+.lead code, .fine code, .chat-foot code, .chat-list code {
   padding: 1px 6px;
   border-radius: 5px;
   background: rgb(0 0 0 / .06);
@@ -488,12 +488,51 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
 .feature-primary h3 { margin-top: 18px; font-size: 19.5px; letter-spacing: -.02em; }
 .feature-primary p { margin-top: 8px; font-size: 15.5px; }
 
+.gallery-head {
+  display: flex;
+  margin-top: clamp(28px, 4vw, 40px);
+}
+
+.gallery-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+}
+
+.gallery-tab {
+  padding: 7px 13px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 550;
+  line-height: 1.25;
+  transition: background .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+
+.gallery-tab:hover { color: var(--ink); }
+.gallery-tab[aria-selected="true"] {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .05);
+}
+
 .feature-gallery {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: clamp(16px, 3vw, 24px);
-  margin-top: clamp(24px, 4vw, 40px);
+  margin-top: 16px;
 }
+
+.feature-gallery[hidden] { display: none; }
 
 .feature-gallery a {
   position: relative;
@@ -770,9 +809,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   .header nav .nav-secondary, .header nav .header-source { display: none; }
   .header nav { gap: 12px; font-size: 14px; }
   .chat-bar { padding: 6px 8px; }
-  .chat-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 3px; }
+  .chat-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 2px; }
   .chat-tabs::-webkit-scrollbar { display: none; }
-  .chat-tab { padding: 6px 9px; font-size: 13px; }
+  .chat-tab { padding: 6px 7px; font-size: 12.5px; }
   .hero-product {
     width: calc(100% - var(--gutter));
     margin-inline: var(--gutter) 0;

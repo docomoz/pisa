@@ -469,7 +469,8 @@ final class AppState: ObservableObject {
         if !modelSetup.installedUsingCustomVerifier { preferences.modelBookmark = nil; preferences.modelDisplayPath = nil }
         savePreferences()
     }
-    var mcpPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
+    var mcpPathOverride: String?
+    var mcpPath: String { mcpPathOverride ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
     init(rootURL: URL? = nil, launchAtLogin: LaunchAtLogin? = nil) {
         self.launchAtLogin = launchAtLogin ?? LaunchAtLogin()
         let root = rootURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa", isDirectory: true)

@@ -11,14 +11,15 @@ document.querySelectorAll('.code').forEach(block => {
       window.setTimeout(() => { copy.textContent = 'Копировать'; }, 2200);
     } catch {
       copy.textContent = 'Выделите команду';
-      if (status) status.textContent = 'Не удалось скопировать. Выделите команду вручную';
+      if (status) status.textContent = 'Не удалось скопировать. Выделите команду вручную.';
     }
   });
 });
 
-// Scenario tabs in the MCP assistant showcase.
-const tabs = [...document.querySelectorAll('.chat-tab[role="tab"]')];
-if (tabs.length) {
+// Accessible tablists (MCP assistant scenarios and screenshot gallery).
+document.querySelectorAll('[role="tablist"]').forEach(tablist => {
+  const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+  if (!tabs.length) return;
   const selectTab = next => {
     tabs.forEach(tab => {
       const active = tab === next;
@@ -42,7 +43,7 @@ if (tabs.length) {
       target.focus();
     });
   });
-}
+});
 
 // Quick link handoff when visitors open the Mac app page on a phone.
 const shareButton = document.querySelector('.mobile-share');
@@ -72,7 +73,7 @@ if (lightbox && typeof lightbox.showModal === 'function') {
       event.preventDefault();
       opener = link;
       image.src = link.href;
-      image.alt = link.querySelector('img')?.alt ?? '';
+      image.alt = link.querySelector('img')?.alt ?? link.getAttribute('aria-label') ?? '';
       document.documentElement.classList.add('lightbox-open');
       lightbox.showModal();
     });

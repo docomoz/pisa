@@ -146,12 +146,13 @@ struct SettingsView: View {
     @State private var showMCPDetails = false
     @State private var showModelFolder = false
     @State private var microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-    @State private var dateReference = Date()
+    @State private var dateReference: Date
     @State private var mcpCopyFeedback: String?
     @State private var mcpCopyFeedbackID = UUID()
 
-    init(initialSection: SettingsSection = .general, escapeCoordinator: SettingsEscapeCoordinator? = nil) {
+    init(initialSection: SettingsSection = .general, dateReference: Date = Date(), escapeCoordinator: SettingsEscapeCoordinator? = nil) {
         _localSection = State(initialValue: initialSection)
+        _dateReference = State(initialValue: dateReference)
         self.bindsToState = false
         self.escapeCoordinator = escapeCoordinator
     }
@@ -162,6 +163,7 @@ struct SettingsView: View {
 
     init(bindsToState: Bool, escapeCoordinator: SettingsEscapeCoordinator? = nil) {
         _localSection = State(initialValue: .general)
+        _dateReference = State(initialValue: Date())
         self.bindsToState = bindsToState
         self.escapeCoordinator = escapeCoordinator
     }
