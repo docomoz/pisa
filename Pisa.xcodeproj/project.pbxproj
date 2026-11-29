@@ -113,6 +113,7 @@
 		888A1C0C1A3FB1E9E13A7696 /* MLXAudioSTT in Frameworks */ = {isa = PBXBuildFile; productRef = EA11E8BCF8D864CDD849F867 /* MLXAudioSTT */; };
 		89D0342747D130D7D4D3F2F4 /* AudioTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBBD143F7E54604E5465444E /* AudioTimeline.swift */; };
 		8AE92915767888EDC8A7007C /* SpeakerClustering.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F857C18E71DDC6C4FF38955 /* SpeakerClustering.swift */; };
+		8B0C05EEB0EA3B81DA26B43B /* PreparedTrackReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5577F898C44123AA01F39078 /* PreparedTrackReader.swift */; };
 		8B36C18DD52046EF1EC36A6F /* RecognitionNumberMagnitude.swift in Sources */ = {isa = PBXBuildFile; fileRef = 762B7DDB4278D997EF5E39CE /* RecognitionNumberMagnitude.swift */; };
 		8C534BB6D823B8DE68E7859B /* silero_vad.onnx in Resources */ = {isa = PBXBuildFile; fileRef = 40A51943BD52979BEC18AC42 /* silero_vad.onnx */; };
 		8D4786A7B7A1243D158F8112 /* RecognitionContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBE219ECCCC01FDF3464AB5E /* RecognitionContext.swift */; };
@@ -273,6 +274,7 @@
 		532BF576342D75A89052C231 /* TranscriptLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptLink.swift; sourceTree = "<group>"; };
 		5517DF5750CF205195C82361 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		5520B1A444827B410D00C8FA /* RecognitionPromptEcho.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecognitionPromptEcho.swift; sourceTree = "<group>"; };
+		5577F898C44123AA01F39078 /* PreparedTrackReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparedTrackReader.swift; sourceTree = "<group>"; };
 		5876C31605FCDE488079838B /* TranscriptTerms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptTerms.swift; sourceTree = "<group>"; };
 		59558E31DD6B72CCB917A254 /* RecognitionQualityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecognitionQualityTests.swift; sourceTree = "<group>"; };
 		5E0C6D268FE7B700EB176DE7 /* MeetingAudioArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingAudioArchive.swift; sourceTree = "<group>"; };
@@ -491,6 +493,7 @@
 				5067BFAEA91A5F259873DEE6 /* PCMRead.swift */,
 				83224764ACBA5C3B27DABFF0 /* PisaApp.swift */,
 				114A6BB73B85839658DAE664 /* PopupMenu.swift */,
+				5577F898C44123AA01F39078 /* PreparedTrackReader.swift */,
 				22607AFCF76389820EDE7D7A /* QuitShortcut.swift */,
 				DA7797D0B55DB223FE7D2585 /* RecognitionMeetingBenchmark.swift */,
 				A93F50E976C912315FB27E46 /* RecognitionMeetingPreview.swift */,
@@ -874,6 +877,7 @@
 				DEC0F9531425DA23E37819EB /* ParakeetRecognitionSession.swift in Sources */,
 				47F1FFF0F8D058F90F251306 /* PisaApp.swift in Sources */,
 				711BD3C57C72ED05EF7F741F /* PopupMenu.swift in Sources */,
+				8B0C05EEB0EA3B81DA26B43B /* PreparedTrackReader.swift in Sources */,
 				4FB0C4F26B96D6BC31330596 /* ProtectedFileRead.swift in Sources */,
 				3DDB5AFDA1C77D75E6439529 /* QuitShortcut.swift in Sources */,
 				02543D6A8911E2042C1484E9 /* RecognitionAudioFocus.swift in Sources */,

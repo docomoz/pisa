@@ -14,11 +14,36 @@ struct EchoAlignment {
     static func estimate(microphone: AVAudioFile, reference: AVAudioFile, offset: Double, referenceOffset: Double,
                          denseProbes: Bool = false,
                          progress: @escaping @Sendable (Double, String) async -> Void) async throws -> EchoAlignment {
-        let length = Double(microphone.length) / 16000
+        try await estimate(
+            microphoneLength: microphone.length,
+            readMicrophone: { try AcousticEcho.frame(microphone, at: $0, count: $1) },
+            readReference: { try AcousticEcho.frame(reference, at: $0, count: $1) },
+            offset: offset, referenceOffset: referenceOffset, denseProbes: denseProbes, progress: progress
+        )
+    }
+
+    static func estimate(microphone: PreparedTrackReader, reference: PreparedTrackReader, offset: Double, referenceOffset: Double,
+                         denseProbes: Bool = false,
+                         progress: @escaping @Sendable (Double, String) async -> Void) async throws -> EchoAlignment {
+        try await estimate(
+            microphoneLength: Int64(microphone.sampleCount),
+            readMicrophone: { microphone.samples(at: $0, count: $1) },
+            readReference: { reference.samples(at: $0, count: $1) },
+            offset: offset, referenceOffset: referenceOffset, denseProbes: denseProbes, progress: progress
+        )
+    }
+
+    private static func estimate(microphoneLength: Int64,
+                                 readMicrophone: (Int64, Int) throws -> [Float],
+                                 readReference: (Int64, Int) throws -> [Float],
+                                 offset: Double, referenceOffset: Double,
+                                 denseProbes: Bool,
+                                 progress: @escaping @Sendable (Double, String) async -> Void) async throws -> EchoAlignment {
+        let length = Double(microphoneLength) / 16000
         var probes: [(time: Double, evidence: EchoAnalysis.Evidence)] = []
         func probe(_ t: Double, duration: Double = 3) throws -> EchoAnalysis.Evidence {
-            let m = try AcousticEcho.frame(microphone, at: Int64(t * 16000), count: Int(duration * 16000))
-            let r = try AcousticEcho.frame(reference, at: Int64((t + offset - referenceOffset - 2) * 16000), count: Int((duration + 4) * 16000))
+            let m = try readMicrophone(Int64(t * 16000), Int(duration * 16000))
+            let r = try readReference(Int64((t + offset - referenceOffset - 2) * 16000), Int((duration + 4) * 16000))
             return EchoAnalysis.measure(EchoAnalysis.downsample(m), EchoAnalysis.downsample(r))
         }
         // Live transcription ordinarily supplies only 15 seconds at a time.
@@ -65,8 +90,8 @@ struct EchoAlignment {
                 // Large windows establish that a jump is real. A short comparison
                 // of the two already-known lags locates its actual sample boundary.
                 func score(_ t: Double, _ d: Double) throws -> Float {
-                    let m = try AcousticEcho.frame(microphone, at: Int64(t * 16000), count: 1920)
-                    let r = try AcousticEcho.frame(reference, at: Int64((t + offset - referenceOffset - d - 0.01) * 16000), count: 2240)
+                    let m = try readMicrophone(Int64(t * 16000), 1920)
+                    let r = try readReference(Int64((t + offset - referenceOffset - d - 0.01) * 16000), 2240)
                     return EchoAnalysis.measure(EchoAnalysis.downsample(m), EchoAnalysis.downsample(r), margin: 0.01).correlation
                 }
                 var newEvidence: Double?

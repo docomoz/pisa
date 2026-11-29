@@ -155,6 +155,38 @@ class BenchmarkComparisonTests(unittest.TestCase):
             path.write_text('{"kind":"progress"}\n' + row + "\nRECOGNITION_MEETING_BENCHMARK_OK\n")
             self.assertEqual(comparison.read_result(path)["seconds"], 100)
 
+    def test_performance_memory_and_thermal_gate_telemetry_are_reported(self):
+        self.before["peakMemoryBytes"] = 7_300_000_000
+        self.after["peakMemoryBytes"] = 2_800_000_000
+        self.after["primaryRecognizer"] = "parakeet-tdt-v3"
+        self.after["recognitionPerformance"] = {"parakeetCalls": 25, "gigaCalls": 25, "qwenCalls": 8}
+        self.after["speakerEmbeddingPerformance"] = {"calls": 18, "successfulCalls": 18, "seconds": 4.2}
+        self.after["thermalState"] = 1
+        self.after["thermalSeriousFraction"] = 0.05
+        self.after["thermalCriticalFraction"] = 0.0
+        result = comparison.compare(self.before, self.after)
+        self.assertAlmostEqual(result["baseline_rtf"], 100 / 3600)
+        self.assertAlmostEqual(result["candidate_rtf"], 80 / 3600)
+        self.assertEqual(result["baseline_peak_memory_bytes"], 7_300_000_000)
+        self.assertEqual(result["candidate_peak_memory_bytes"], 2_800_000_000)
+        self.assertEqual(result["candidate_model_calls"], {"parakeetCalls": 25, "gigaCalls": 25, "qwenCalls": 8, "speakerEmbeddingCalls": 18})
+        self.assertEqual(result["candidate_thermal_state"], 1)
+        self.assertEqual(result["candidate_thermal_serious_fraction"], 0.05)
+        self.assertEqual(result["candidate_thermal_critical_fraction"], 0.0)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "thermal.jsonl"
+            progress = [
+                json.dumps({"kind": "progress", "thermalState": 0}),
+                json.dumps({"kind": "progress", "thermalState": 2}),
+                json.dumps({"kind": "progress", "thermalState": 3}),
+                json.dumps({"kind": "progress", "thermalState": 1}),
+            ]
+            row = json.dumps(dict(self.before, kind="result"))
+            path.write_text("\n".join(progress + [row, "RECOGNITION_MEETING_BENCHMARK_OK"]) + "\n")
+            loaded = comparison.read_result(path)
+            self.assertAlmostEqual(loaded["thermalSeriousFraction"], 0.5)
+            self.assertAlmostEqual(loaded["thermalCriticalFraction"], 0.25)
+
 
 if __name__ == "__main__":
     unittest.main()

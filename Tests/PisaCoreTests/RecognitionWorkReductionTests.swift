@@ -192,4 +192,101 @@ final class RecognitionWorkReductionTests: XCTestCase {
         XCTAssertTrue(RussianRecognition.canRevise(original: source, corroboration: raw,
             hypothesis: hint, vocabulary: "YClients, Retail Media"))
     }
+
+    func testBatchDecodeCacheRetainsArchivedTextOutputsAfterTensorEviction() {
+        let cache = RecognitionDecodeCache<Int, String>(clipLimit: 2, sampleBudget: 32_000, retainEvictedResults: true)
+        var preparations = 0
+        var generations = 0
+        func decode(_ samples: [Float], context: String = "", language: String? = "Russian",
+                    maxTokens: Int = 64, tokens: Int? = 8) -> String {
+            cache.value(samples: samples, context: context, language: language, maxTokens: maxTokens,
+                        prepare: { preparations += 1; return preparations },
+                        generate: { _ in generations += 1; return "gen-\(generations)" },
+                        completedTokens: { _ in tokens })
+        }
+        let a: [Float] = [1, 2, 3]
+        let b: [Float] = [4, 5, 6]
+        let c: [Float] = [7, 8, 9]
+        XCTAssertEqual(decode(a), "gen-1")
+        XCTAssertEqual(decode(b), "gen-2")
+        // Third clip evicts `a` from the tensor LRU, archiving its text result.
+        XCTAssertEqual(decode(c), "gen-3")
+        XCTAssertEqual(preparations, 3)
+        XCTAssertEqual(generations, 3)
+        // Re-querying `a` hits the archived text output with zero tensor prep or generation.
+        XCTAssertEqual(decode(a), "gen-1")
+        XCTAssertEqual(decode(a, maxTokens: 96), "gen-1")
+        XCTAssertEqual(preparations, 3)
+        XCTAssertEqual(generations, 3)
+        XCTAssertEqual(cache.hitCount, 2)
+        // Changed prompt or bitwise-different PCM still triggers a fresh decode.
+        XCTAssertEqual(decode(a, context: "ClickHouse"), "gen-4")
+        XCTAssertEqual(decode([-0.0, 2, 3]), "gen-5")
+        XCTAssertEqual(generations, 5)
+    }
+
+    func testCanReviseRejectsProtectedAndUnrepairableDifferencesWhilePreservingAcceptedCases() {
+        // Disagreement only on negation or affirmation cannot be accepted by revisedText.
+        let negationOrig = "Мы сегодня не планируем менять этот модуль"
+        let negationHeard = "Мы сегодня точно планируем менять этот модуль"
+        XCTAssertFalse(RussianRecognition.canRevise(original: negationOrig, corroboration: negationHeard,
+            hypothesis: negationHeard, vocabulary: ""))
+        XCTAssertNil(RussianRecognition.revisedText(original: negationOrig, candidate: negationHeard,
+            corroboration: negationHeard, hypothesis: negationHeard, vocabulary: "", usesCyrillicHints: false))
+
+        let affirmOrig = "Мы обсудили да этот вариант вчера"
+        let affirmHeard = "Мы обсудили ага этот вариант вчера"
+        XCTAssertFalse(RussianRecognition.canRevise(original: affirmOrig, corroboration: affirmHeard,
+            hypothesis: affirmHeard, vocabulary: ""))
+        XCTAssertNil(RussianRecognition.revisedText(original: affirmOrig, candidate: affirmHeard,
+            corroboration: affirmHeard, hypothesis: affirmHeard, vocabulary: "", usesCyrillicHints: false))
+
+        // Protected glossary term difference must not trigger consensus rewrite when not improved.
+        let glossaryOrig = "Мы обсудили ClickHouse сегодня утром"
+        let glossaryHeard = "Мы обсудили кликхаус сегодня утром"
+        XCTAssertFalse(RussianRecognition.canRevise(original: glossaryOrig, corroboration: glossaryHeard,
+            hypothesis: glossaryHeard, vocabulary: "ClickHouse", dictionaryCorroboration: glossaryOrig))
+
+        // Island-anchored 5-word repair still passes canRevise.
+        let islandOrig = "Сегодня мы быстро проверили старую версию тестового стенда на сервере"
+        let islandHeard = "Сегодня мы быстро проверили новую версию рабочего стенда на сервере"
+        XCTAssertTrue(RussianRecognition.canRevise(original: islandOrig, corroboration: islandHeard,
+            hypothesis: islandHeard, vocabulary: ""))
+    }
+
+    func testGlossaryRangesCacheMatchesLargeVocabularyAndSubranges() {
+        let extra = (0..<220).map { "Термин\($0)" }
+        let vocabulary = (extra + ["ClickHouse", "Яндекс Метрика", "2ГИС", "ёлка лесная"]).joined(separator: ", ")
+        let text = "Вчера проверили Яндекс Метрика, ClickHouse и елка лесная в отчёте 2ГИС."
+        let full = NSRange(text.startIndex..., in: text)
+        let first = TranscriptOrthography.glossaryRanges(in: text, vocabulary: vocabulary, range: full)
+        let second = TranscriptOrthography.glossaryRanges(in: text, vocabulary: vocabulary, range: full)
+        XCTAssertEqual(first, second)
+        let matched = Set(first.compactMap { Range($0, in: text).map { String(text[$0]) } })
+        XCTAssertTrue(matched.contains("ClickHouse"))
+        XCTAssertTrue(matched.contains("Яндекс Метрика"))
+        XCTAssertTrue(matched.contains("2ГИС"))
+        XCTAssertTrue(matched.contains("елка лесная"))
+        let multi = TranscriptOrthography.glossaryRanges(in: text, vocabulary: vocabulary, range: full, minimumWordCount: 2)
+        let multiMatched = Set(multi.compactMap { Range($0, in: text).map { String(text[$0]) } })
+        XCTAssertEqual(multiMatched, Set(["Яндекс Метрика", "елка лесная"]))
+        let emptyMatch = TranscriptOrthography.glossaryRanges(in: "Обычная русская фраза без терминов.", vocabulary: vocabulary, range: NSRange(location: 0, length: 35))
+        XCTAssertTrue(emptyMatch.isEmpty)
+    }
+
+    func testRemoteWindowsInArbitrarySpanCoversWholeSpan() {
+        let rate = 16_000
+        let spanStart = 25 * rate
+        let spanEnd = 160 * rate
+        let windows = SpeechChunking.remoteWindows(in: spanStart..<spanEnd, sampleRate: rate) { slice in
+            [Float](repeating: 0.05, count: slice.count)
+        }
+        XCTAssertEqual(windows.first?.lowerBound, spanStart)
+        XCTAssertEqual(windows.last?.upperBound, spanEnd)
+        XCTAssertGreaterThanOrEqual(windows.count, 3)
+        for (a, b) in zip(windows, windows.dropFirst()) {
+            XCTAssertEqual(a.upperBound, b.lowerBound)
+            XCTAssertLessThanOrEqual(a.count, 60 * rate)
+        }
+    }
 }

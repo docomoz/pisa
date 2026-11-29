@@ -757,42 +757,218 @@ enum RussianRecognition {
         return !first.isEmpty && first != second && similarLength(first, second)
     }
 
-    /// Necessary evidence for the existing broad-retry acceptance paths, not
-    /// permission to edit. Keep every possible local disagreement, even when
-    /// the verifier differs elsewhere; the fresh decode still has to corroborate it.
+    private final class CachedNormalizer {
+        let value: SpokenVocabulary
+        init(_ value: SpokenVocabulary) { self.value = value }
+    }
+
+    private static let normalizerCache: NSCache<NSData, CachedNormalizer> = {
+        let cache = NSCache<NSData, CachedNormalizer>()
+        cache.countLimit = 64
+        return cache
+    }()
+
+    private static func cachedNormalizer(for vocabulary: String) -> SpokenVocabulary {
+        let key = Data(vocabulary.utf8) as NSData
+        if let cached = normalizerCache.object(forKey: key) { return cached.value }
+        let built = SpokenVocabulary(vocabulary)
+        normalizerCache.setObject(CachedNormalizer(built), forKey: key)
+        return built
+    }
+
+    private final class ParsedTerms {
+        let all: [String]
+        let singleOrHyphenated: [String]
+        let surnameFolded: [(term: String, folded: String)]
+        let phoneticEligible: Set<String>
+
+        init(_ vocabulary: String) {
+            let allTerms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            all = allTerms
+            singleOrHyphenated = allTerms.filter { term in
+                if RussianRecognition.words(term).count == 1 { return true }
+                let parts = term.split(separator: "-", omittingEmptySubsequences: false)
+                return parts.count == 2 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isLetter) }
+            }
+            surnameFolded = singleOrHyphenated.compactMap { term in
+                let folded = term.lowercased().replacingOccurrences(of: "ё", with: "е")
+                guard term.first?.isUppercase == true, term.dropFirst().allSatisfy(\.isLowercase),
+                      ["ов", "ев", "ин", "ын"].contains(where: folded.hasSuffix) else { return nil }
+                return (term, folded)
+            }
+            var counts: [String: Int] = [:]
+            for term in allTerms where term.count >= 5 && term.unicodeScalars.allSatisfy({ (65...90).contains($0.value) || (97...122).contains($0.value) }) {
+                counts[term, default: 0] += 1
+            }
+            phoneticEligible = Set(counts.filter { $0.value == 1 }.keys)
+        }
+    }
+
+    private static let parsedTermsCache: NSCache<NSData, ParsedTerms> = {
+        let cache = NSCache<NSData, ParsedTerms>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    private static func parsedTerms(for vocabulary: String) -> ParsedTerms {
+        let key = Data(vocabulary.utf8) as NSData
+        if let cached = parsedTermsCache.object(forKey: key) { return cached }
+        let built = ParsedTerms(vocabulary)
+        parsedTermsCache.setObject(built, forKey: key)
+        return built
+    }
+
+    /// Necessary evidence for all 6 broad-retry acceptance paths in `revisedText`,
+    /// never permission to edit. If this returns `false`, `revisedText` is
+    /// guaranteed to return `nil` for any verifier candidate string.
     static func canRevise(original: String, corroboration: String, hypothesis: String,
                           vocabulary: String, dictionaryCorroboration: String? = nil) -> Bool {
+        // Path 1: split word-boundary disagreement.
         if RecognitionConsensus.hasSplitDisagreement(original: original, corroboration: corroboration, vocabulary: vocabulary) { return true }
-        let evidence = Set([corroboration, hypothesis,
-            dictionaryCorroboration ?? SpokenVocabulary(vocabulary).apply(to: corroboration)])
-        for heard in evidence {
-            // Fused names and initialisms can use right-only anchors. Check
-            // each proposal alone: a candidate may contain just one of several
-            // conflicting proposals in the independent output.
+        let canonical = dictionaryCorroboration ?? cachedNormalizer(for: vocabulary).apply(to: corroboration)
+        // Paths 2 & 5: localizedRepair (corroboration) and localizedDictionaryRepair (hypothesis).
+        for heard in Set([corroboration, hypothesis, canonical]) {
             let proposals = repairProposals(in: heard)
             for proposal in proposals {
                 if applyRepairs(original: original, proposals: [proposal], matching: proposals,
                                 vocabulary: vocabulary) != nil { return true }
             }
-            if hasAnchoredDifference(original, heard) { return true }
+        }
+        // Paths 3 & 4: generalDictionaryRepair (on canonical) and phoneticDictionaryRepair (on hypothesis).
+        if !vocabulary.isEmpty,
+           hasGlossaryAnchoredCandidate(original: original, canonical: canonical, hypothesis: hypothesis, vocabulary: vocabulary) {
+            return true
+        }
+        // Path 6: RecognitionConsensus.revisedText (anchored 0..4 word edit or island-anchored phrase repair).
+        return RecognitionConsensus.hasRepairableDisagreement(original: original, corroboration: corroboration, vocabulary: vocabulary)
+    }
+
+    private static func hasGlossaryAnchoredCandidate(original: String, canonical: String,
+                                                     hypothesis: String, vocabulary: String) -> Bool {
+        let source = tokens(in: original)
+        guard source.count >= 3, source.filter({ isCyrillic($0.key) }).count * 2 > source.count else { return false }
+        let parsed = parsedTerms(for: vocabulary)
+        guard !parsed.all.isEmpty else { return false }
+
+        func anchorMatches(_ toks: [Token], left: String, right: String, maximum: Int) -> [Range<Int>] {
+            guard toks.count >= 3 else { return [] }
+            var spans: [Range<Int>] = []
+            for leftIndex in 0..<(toks.count - 2) where toks[leftIndex].key == left {
+                for rightIndex in (leftIndex + 2)..<min(toks.count, leftIndex + maximum + 2) where toks[rightIndex].key == right {
+                    spans.append((leftIndex + 1)..<rightIndex)
+                }
+            }
+            return spans
+        }
+
+        // Check generalDictionaryRepair necessary condition on `canonical`.
+        if canonical != original, !parsed.singleOrHyphenated.isEmpty {
+            let canonicalFolded = canonical.lowercased().replacingOccurrences(of: "ё", with: "е")
+            var presentTerms = parsed.singleOrHyphenated.filter {
+                RecognitionVocabulary.contains($0, in: canonical, foldedText: canonicalFolded)
+            }
+            for entry in parsed.surnameFolded where canonicalFolded.contains(entry.folded) {
+                if !presentTerms.contains(entry.term) { presentTerms.append(entry.term) }
+            }
+            if !presentTerms.isEmpty {
+                let evidence = tokens(in: canonical)
+                if evidence.count >= 3 {
+                    let presentSet = Set(presentTerms)
+                    let presentSurnames = parsed.surnameFolded.filter { presentSet.contains($0.term) }
+                    func matchesAnyPresent(_ spelling: String) -> Bool {
+                        let folded = spelling.lowercased().replacingOccurrences(of: "ё", with: "е")
+                        for term in presentTerms {
+                            if words(term).count == 2 {
+                                if spelling == term { return true }
+                            } else if RecognitionVocabulary.contains(term, in: spelling, foldedText: folded) {
+                                return true
+                            }
+                        }
+                        for entry in presentSurnames where folded.hasPrefix(entry.folded) {
+                            if ["ым", "ыми", "ых"].contains(String(folded.dropFirst(entry.folded.count))) { return true }
+                        }
+                        return false
+                    }
+                    // Look for any anchored span in `evidence` (width 1..4) containing a present term
+                    // whose aligned span in `source` differs from `canonical`.
+                    for i in 1..<(evidence.count - 1) {
+                        var hitWidth = 0
+                        if matchesAnyPresent(evidence[i].text) {
+                            hitWidth = 1
+                        } else if i + 2 < evidence.count {
+                            let sep = canonical[evidence[i].range.upperBound..<evidence[i + 1].range.lowerBound]
+                            if sep == "'" || sep == "’" || sep == "-" {
+                                let pair = String(canonical[evidence[i].range.lowerBound..<evidence[i + 1].range.upperBound])
+                                if matchesAnyPresent(pair) { hitWidth = 2 }
+                            }
+                        }
+                        guard hitWidth > 0 else { continue }
+                        let minStart = max(1, i - 1) // allows leading preposition по/с/к/в/у
+                        let maxEnd = min(evidence.count - 1, i + hitWidth + 2) // allows 2..3x repetition
+                        for start in minStart...i {
+                            for end in (i + hitWidth)...min(maxEnd, start + 4) {
+                                let left = evidence[start - 1].key, right = evidence[end].key
+                                let sourceMatches = anchorMatches(source, left: left, right: right, maximum: 3)
+                                guard sourceMatches.count == 1, let old = sourceMatches.first else { continue }
+                                let oldRange = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
+                                let heardRange = evidence[start].range.lowerBound..<evidence[end - 1].range.upperBound
+                                if original[oldRange] != canonical[heardRange] { return true }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check phoneticDictionaryRepair necessary condition on `hypothesis`.
+        if !parsed.phoneticEligible.isEmpty {
+            let hypTokens = tokens(in: hypothesis)
+            if hypTokens.count >= 3 {
+                for index in 1..<(hypTokens.count - 1) where parsed.phoneticEligible.contains(hypTokens[index].text) {
+                    for preposition in [false, true] {
+                        let start = index - (preposition ? 1 : 0)
+                        guard start > 0 else { continue }
+                        if preposition && !["в", "к", "с", "у"].contains(hypTokens[start].key) { continue }
+                        for conjunction in [false, true] {
+                            let end = index + 1 + (conjunction ? 1 : 0)
+                            guard end < hypTokens.count else { continue }
+                            if conjunction && hypTokens[index + 1].key != "и" { continue }
+                            let left = hypTokens[start - 1].key, right = hypTokens[end].key
+                            let sourceMatches = anchorMatches(source, left: left, right: right, maximum: 3)
+                            guard sourceMatches.count == 1, let old = sourceMatches.first,
+                                  old.allSatisfy({ isCyrillic(source[$0].key) }) else { continue }
+                            return true
+                        }
+                    }
+                }
+            }
         }
         return false
     }
 
+    private static let vocalizedHesitation = try! NSRegularExpression(
+        pattern: #"(?i)(?<![\p{L}\p{N}])(?:а|э|м|и)(?:[-‐‑](?:а|э|м|и))+(?![\p{L}\p{N}])"#)
+
     private static func hasAnchoredDifference(_ original: String, _ evidence: String) -> Bool {
         struct Anchor: Hashable { let left: String; let right: String }
-        func intervals(_ text: String) -> [Anchor: Set<String>] {
-            let words = tokens(in: text)
+        func stripHesitations(_ text: String) -> String {
+            vocalizedHesitation.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
+        }
+        func intervals(_ text: String) -> [Anchor: Set<[String]>] {
+            let words = tokens(in: stripHesitations(text))
             guard words.count >= 2 else { return [:] }
-            var result: [Anchor: Set<String>] = [:]
+            var result: [Anchor: Set<[String]>] = [:]
             for left in 0..<(words.count - 1) {
                 // Consensus permits zero to four words between its anchors;
-                // dictionary repairs permit at most four. This deliberately
-                // ignores their stricter uniqueness/literal/meaning checks.
+                // dictionary repairs permit at most four. Compare normalized
+                // token keys rather than raw punctuation/whitespace so commas,
+                // casing, or vocalized hesitations ("а-а", "э-э") alone never
+                // trigger speculative Qwen reruns.
                 for right in (left + 1)...min(words.count - 1, left + 5) {
                     let anchor = Anchor(left: words[left].key, right: words[right].key)
-                    let interval = String(text[words[left].range.upperBound..<words[right].range.lowerBound])
-                    result[anchor, default: []].insert(interval)
+                    let spanKeys = (left + 1 < right) ? words[(left + 1)..<right].map(\.key) : []
+                    result[anchor, default: []].insert(spanKeys)
                 }
             }
             return result
@@ -804,8 +980,8 @@ enum RussianRecognition {
         }
     }
 
-    static func context(vocabulary: String, hypothesis: String) -> String {
-        [vocabulary, hypothesis].filter { !$0.isEmpty }.joined(separator: "\n")
+    static func context(vocabulary: String, hypothesis: String, previousTail: String? = nil) -> String {
+        [vocabulary, previousTail ?? "", hypothesis].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     static func accepts(candidate: String, original: String, vocabulary: String) -> Bool {
@@ -824,7 +1000,7 @@ enum RussianRecognition {
         let acoustic = localizedRepair(original: split, candidate: candidate,
                                        corroboration: corroboration, vocabulary: vocabulary) ?? split
         if let revised = generalDictionaryRepair(original: acoustic, candidate: candidate,
-                                                  hypothesis: dictionaryCorroboration ?? SpokenVocabulary(vocabulary).apply(to: corroboration), vocabulary: vocabulary) {
+                                                  hypothesis: dictionaryCorroboration ?? cachedNormalizer(for: vocabulary).apply(to: corroboration), vocabulary: vocabulary) {
             return revised
         }
         if let revised = phoneticDictionaryRepair(original: acoustic, candidate: candidate,
@@ -880,7 +1056,7 @@ enum RussianRecognition {
         guard !terms.isEmpty else { return nil }
         let source = tokens(in: original), retry = tokens(in: candidate), evidence = tokens(in: hypothesis)
         guard source.filter({ isCyrillic($0.key) }).count * 2 > source.count else { return nil }
-        let normalizer = SpokenVocabulary(vocabulary)
+        let normalizer = cachedNormalizer(for: vocabulary)
         let families = AbbreviationFamilies(vocabulary)
         let protected: Set<String> = ["не", "ни", "нет", "нельзя", "никогда", "никто", "ничего", "нигде", "никак", "без", "или", "либо", "да", "ага", "угу"]
         let originalLiterals = TranscriptOrthography.literalRanges(in: original)
@@ -1105,7 +1281,7 @@ enum RussianRecognition {
             term.count >= 5 && term.unicodeScalars.allSatisfy { (65...90).contains($0.value) || (97...122).contains($0.value) }
         }
         guard !eligible.isEmpty else { return nil }
-        let normalizer = SpokenVocabulary(vocabulary)
+        let normalizer = cachedNormalizer(for: vocabulary)
         let source = tokens(in: original), retry = tokens(in: candidate), evidence = tokens(in: hypothesis)
         guard retry.count >= 3, source.filter({ isCyrillic($0.key) }).count * 2 > source.count else { return nil }
         func matches(_ tokens: [Token], _ left: String, _ right: String) -> [Range<Int>] {
@@ -1241,7 +1417,7 @@ enum RussianRecognition {
                 // The glossary may suggest one omitted repeated letter, but
                 // only a fresh decode at the same anchored location can accept it.
                 return transliteration.count == token.key.count + 1
-                    && SpokenVocabulary(vocabulary).promptHypothesis(token.text) == replacement
+                    && RussianRecognition.cachedNormalizer(for: vocabulary).promptHypothesis(token.text) == replacement
             }
             return RussianRecognition.withinOneEdit(token.key, transliteration)
         }

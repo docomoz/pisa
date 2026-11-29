@@ -1,0 +1,46 @@
+diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift
+--- a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift
++++ b/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift
+@@ -1897,9 +1897,10 @@
+             weights.merge(fileWeights) { _, new in new }
+         }
+ 
+-        // Sanitize weights
++        // Sanitize weights and immediately release the raw safetensors map.
+         let skipLmHead = config.textConfig.tieWordEmbeddings
+-        let sanitizedWeights = Qwen3ASRModel.sanitize(weights: weights, skipLmHead: skipLmHead)
++        var sanitizedWeights = Qwen3ASRModel.sanitize(weights: weights, skipLmHead: skipLmHead)
++        weights.removeAll()
+ 
+         // Quantize if needed
+         if perLayerQuantization != nil {
+@@ -1916,9 +1917,28 @@
+             }
+         }
+ 
++        // Materialize weights in bounded chunks so transient safetensors buffers
++        // are freed incrementally instead of spiking unified memory during eval(model).
++        var evalChunk: [MLXArray] = []
++        evalChunk.reserveCapacity(8)
++        for (_, tensor) in sanitizedWeights {
++            evalChunk.append(tensor)
++            if evalChunk.count == 8 {
++                eval(evalChunk)
++                evalChunk.removeAll(keepingCapacity: true)
++                Memory.clearCache()
++            }
++        }
++        if !evalChunk.isEmpty {
++            eval(evalChunk)
++            evalChunk.removeAll()
++            Memory.clearCache()
++        }
++
+         // Load weights into model
+         try model.update(parameters: ModuleParameters.unflattened(sanitizedWeights), verify: .all)
+-        eval(model)
++        sanitizedWeights.removeAll()
++        Memory.clearCache()
+ 
+         return model
+     }

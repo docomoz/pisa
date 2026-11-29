@@ -108,7 +108,7 @@ public enum TranscriptOrthography {
 
     private static func normalizeSpelling(in text: String, vocabulary: String) -> String {
         let phrases = glossaryRanges(in: text, vocabulary: vocabulary, range: NSRange(text.startIndex..., in: text), minimumWordCount: 2)
-        let text = AbbreviationFamilies(vocabulary).normalize(in: text, includeInferred: true, protecting: phrases)
+        let text = RecognitionVocabulary.abbreviationFamilies(for: vocabulary).normalize(in: text, includeInferred: true, protecting: phrases)
         let entireText = NSRange(text.startIndex..<text.endIndex, in: text)
         let matches = candidates.matches(in: text, range: entireText).filter { match in
             guard let word = Range(match.range(at: 3), in: text) else { return true }
@@ -242,16 +242,55 @@ public enum TranscriptOrthography {
             && following.allSatisfy(TranscriptTerms.isCommonRussianWord)
     }
 
+    private final class CompiledGlossaryMatcher {
+        let expression: NSRegularExpression?
+        let firstWordTokens: Set<String>
+
+        init(vocabulary: String, minimumWordCount: Int) {
+            let terms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+                .map(RussianRecognition.words).filter { $0.count >= minimumWordCount }
+            guard !terms.isEmpty else {
+                expression = nil
+                firstWordTokens = []
+                return
+            }
+            var firsts = Set<String>()
+            firsts.reserveCapacity(terms.count)
+            for words in terms {
+                if let first = words.first { firsts.insert(first) }
+            }
+            firstWordTokens = firsts
+            let alternatives = terms.map { words in
+                words.map { NSRegularExpression.escapedPattern(for: $0).replacingOccurrences(of: "е", with: "[её]") }
+                    .joined(separator: #"[^\p{L}\p{N}]+"#)
+            }.sorted { $0.count > $1.count }.joined(separator: "|")
+            let pattern = #"(?i)(?=(?<![\p{L}\p{N}])("# + alternatives + #")(?![\p{L}\p{N}]))"#
+            expression = try? NSRegularExpression(pattern: pattern)
+        }
+    }
+
+    private static let glossaryMatcherCache: NSCache<NSData, CompiledGlossaryMatcher> = {
+        let cache = NSCache<NSData, CompiledGlossaryMatcher>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    private static func glossaryMatcher(for vocabulary: String, minimumWordCount: Int) -> CompiledGlossaryMatcher {
+        let key = Data("\(minimumWordCount)\0\(vocabulary)".utf8) as NSData
+        if let cached = glossaryMatcherCache.object(forKey: key) { return cached }
+        let built = CompiledGlossaryMatcher(vocabulary: vocabulary, minimumWordCount: minimumWordCount)
+        glossaryMatcherCache.setObject(built, forKey: key)
+        return built
+    }
+
     static func glossaryRanges(in text: String, vocabulary: String, range: NSRange, minimumWordCount: Int = 1) -> [NSRange] {
-        let terms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
-            .map(RussianRecognition.words).filter { $0.count >= minimumWordCount }
-        guard !terms.isEmpty else { return [] }
-        let alternatives = terms.map { words in
-            words.map { NSRegularExpression.escapedPattern(for: $0).replacingOccurrences(of: "е", with: "[её]") }
-                .joined(separator: #"[^\p{L}\p{N}]+"#)
-        }.sorted { $0.count > $1.count }.joined(separator: "|")
-        let pattern = #"(?i)(?=(?<![\p{L}\p{N}])("# + alternatives + #")(?![\p{L}\p{N}]))"#
-        guard let expression = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard !vocabulary.isEmpty, range.length > 0 else { return [] }
+        let matcher = glossaryMatcher(for: vocabulary, minimumWordCount: minimumWordCount)
+        guard let expression = matcher.expression else { return [] }
+        let ns = text as NSString
+        let slice = (range.location == 0 && range.length == ns.length) ? text : ns.substring(with: range)
+        let sliceWords = RussianRecognition.words(slice)
+        guard sliceWords.contains(where: matcher.firstWordTokens.contains) else { return [] }
         return expression.matches(in: text, range: range).map { $0.range(at: 1) }
     }
 }

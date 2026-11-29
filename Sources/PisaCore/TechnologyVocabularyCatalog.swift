@@ -259,13 +259,13 @@ enum TechnologyVocabularyCatalog {
     JIT|+
     AOT|+
     ECMAScript||экмаскрипт;экма скрипт
-    JavaScript||джава скрипт;жава скрипт;=Javascript
-    TypeScript||тайп скрипт;тайпскрипт;=Typescript
+    JavaScript|i|джава скрипт;жава скрипт;=Javascript
+    TypeScript|i|тайп скрипт;тайпскрипт;=Typescript
     CPython||си пайтон;си питон
-    Python||пайтон;пай тон
-    Java||джава
+    Python|i|пайтон;пай тон
+    Java|i|джава
     Kotlin|?|котлин
-    SwiftUI||свифт ю ай
+    SwiftUI|i|свифт ю ай
     Objective-C||обджектив си;объектив си
     C++||си плюс плюс
     C#||си шарп
@@ -345,16 +345,16 @@ enum TechnologyVocabularyCatalog {
     React Native||реакт нейтив;реэкт нэйтив
     Spring Boot||спринг бут
     Jetpack Compose||джетпак компоуз
-    Xcode||икс код;икскод
+    Xcode|i|икс код;икскод
     VS Code||ви эс код;ви эс коуд
     Visual Studio||вижуал студио
     npm|+|эн пи эм
     pnpm|+|пи эн пи эм
     Webpack||вебпак
     TypeScript compiler
-    GitHub||гит хаб;гитхаб
-    GitLab||гит лаб;гитлаб
-    Bitbucket||битбакет;бит бакет
+    GitHub|i|гит хаб;гитхаб
+    GitLab|i|гит лаб;гитлаб
+    Bitbucket|i|битбакет;бит бакет
     GitHub Actions||гитхаб экшнс;гит хаб экшенс
     merge request||мёрдж реквест;мердж реквест
     pull request||пул реквест;пулл реквест
@@ -412,18 +412,18 @@ enum TechnologyVocabularyCatalog {
     RPO|+
     PoC||пи оу си
     QoS||кью оу эс
-    Docker|?|докер
+    Docker|?i|докер
     Dockerfile||докер файл
-    Kubernetes||кубернетес;кубернетис;кубернетэс
+    Kubernetes|i|кубернетес;кубернетис;кубернетэс
     K8s||кей эйт эс;ка восемь эс;=K8S
     Helm||хелм;хэльм
-    Terraform||терраформ;терра форм
-    Prometheus||прометеус
-    Grafana||графана
+    Terraform|i|терраформ;терра форм
+    Prometheus|i|прометеус
+    Grafana|i|графана
     OpenTelemetry||опен телеметри;оупен телеметри
     OTel||оу тел
     RabbitMQ||рэббит эм кью;раббит эм кью
-    Kafka
+    Kafka|i|кафка;кавка
     Apache Kafka||апачи кафка
     Kubernetes operator
     GitOps||гит опс;гитопс
@@ -480,22 +480,23 @@ enum TechnologyVocabularyCatalog {
     SQL|+|эс ку эль;эс кью эл;эс ку эл;сиквел
     NoSQL||ноу сиквел;ноу эс кью эл;ноу эс ку эль
     T-SQL||ти эс кью эл
-    PostgreSQL||постгрес кью эл;постгрес ку эль;постгре эс кью эл
-    Postgres||постгрес
-    MySQL||май сиквел;май эс кью эл;май эс ку эль
-    SQLite||эс кью эл лайт;эс ку эль лайт;сиквелайт
+    PostgreSQL|i|постгрес кью эл;постгрес ку эль;постгре эс кью эл
+    Postgres|i|постгрес
+    MySQL|i|май сиквел;май эс кью эл;май эс ку эль
+    SQLite|i|эс кью эл лайт;эс ку эль лайт;сиквелайт
     pgvector||пи джи вектор
-    Redis
-    ClickHouse||кликхаус;клик хаус;=Clickhouse
-    MongoDB||монго ди би;монгодиби
-    DuckDB||дак ди би;дак диби
+    Redis|?i|редис;рэдис
+    Wiki|?i|вики
+    ClickHouse|i|кликхаус;клик хаус;=Clickhouse
+    MongoDB|i|монго ди би;монгодиби
+    DuckDB|i|дак ди би;дак диби
     BigQuery||биг квери;биг куэри
-    Airflow||эйрфлоу;эйр флоу
+    Airflow|i|эйрфлоу;эйр флоу
     dbt|+|ди би ти
     pandas
     NumPy||нампай;нам пай
-    PyTorch||пайторч;пай торч
-    TensorFlow||тензорфлоу;тензор флоу
+    PyTorch|i|пайторч;пай торч
+    TensorFlow|i|тензорфлоу;тензор флоу
     Hugging Face||хаггинг фейс;хагинг фейс
     AI|+|эй ай
     AGI|+
@@ -515,7 +516,7 @@ enum TechnologyVocabularyCatalog {
     VLM|+
     GPT|+|джи пи ти
     GPT-4||джи пи ти четыре;джи пи ти фор
-    ChatGPT||чат джи пи ти;чат джипити
+    ChatGPT|i|чат джи пи ти;чат джипити
     RAG||рэг;ар эй джи
     LoRA
     QLoRA||кью лора
@@ -543,10 +544,10 @@ enum TechnologyVocabularyCatalog {
     model serving
     prompt injection||промпт инджекшен;промпт инджекшн
     # Common tools and platforms
-    Figma||фигма
-    Jira||джира
-    Confluence||конфлюенс;конфлуенс
-    YouTrack||ютрек;ю трек
+    Figma|i|фигма
+    Jira|i|джира
+    Confluence|i|конфлюенс;конфлуенс
+    YouTrack|i|ютрек;ю трек
     JetBrains||джетбрейнс;джет брейнс
     TensorRT||тензор ар ти
     Google Cloud||гугл клауд
@@ -555,12 +556,13 @@ enum TechnologyVocabularyCatalog {
     Amazon Web Services
     Microsoft Azure||майкрософт ажур;майкрософт эжур
     Azure DevOps
-    OpenSearch||оупен сёрч;опен серч
-    Elasticsearch||эластиксёрч;эластик серч
-    Sentry
-    Keycloak||киклоак;ки клоук
-    TeamCity||тимсити;тим сити
-    Mattermost||маттермост;мэттермост
+    OpenSearch|i|оупен сёрч;опен серч
+    Elasticsearch|i|эластиксёрч;эластик серч
+    Kibana|i|кибана
+    Sentry|i|сентри;сэнтри
+    Keycloak|i|киклоак;ки клоук
+    TeamCity|i|тимсити;тим сити
+    Mattermost|i|маттермост;мэттермост
     Rocket.Chat||рокет чат
     Yandex Cloud||яндекс клауд
     YandexGPT||яндекс джи пи ти
@@ -579,15 +581,15 @@ enum TechnologyVocabularyCatalog {
     Meta|c|мета
     Facebook||фейсбук;фэйсбук;фейс бук
     Instagram||инстаграм;инстаграмм
-    WhatsApp||вотсап;ватсап;вацап;уотсап;вотс апп
-    Telegram||телеграм
+    WhatsApp|i|вотсап;ватсап;вацап;уотсап;вотс апп
+    Telegram|i|телеграм
     TikTok||тикток;тик ток
-    YouTube||ютуб;ю туб;ютьюб;ю тьюб
+    YouTube|i|ютуб;ю туб;ютьюб;ю тьюб
     LinkedIn||линкедин;линкед ин;линкдин;линктин
     Reddit||реддит;реддитт
     Pinterest||пинтерест;пинтрест
     Snapchat||снэпчат;снапчат;снэп чат
-    Discord||дискорд
+    Discord|i|дискорд
     Twitch||твич
     Netflix||нетфликс;нэтфликс
     Spotify||спотифай;спотифаи
@@ -643,12 +645,12 @@ enum TechnologyVocabularyCatalog {
     Mastercard||мастеркард;мастер кард
     Visa|c|виза
     Zoom|c|зум
-    Slack||слэк;слэкк;слак
-    Dropbox||дропбокс;дроп бокс
-    Notion||ноушен;ноушн;ноушэн
+    Slack|i|слэк;слэкк;слак
+    Dropbox|i|дропбокс;дроп бокс
+    Notion|i|ноушен;ноушн;ноушэн
     Atlassian||атлассиан;атлассиэн
     Asana|c|асана
-    Trello||трелло
+    Trello|i|трелло
     Miro|c|миро
     monday.com||мандей ком;мандэй ком
     Airtable||эйртейбл;эйр тейбл
@@ -659,7 +661,7 @@ enum TechnologyVocabularyCatalog {
     Workday||воркдей;ворк дей
     Zendesk||зендеск;зэн деск
     Docusign||докусайн;доку сайн;=DocuSign
-    Cloudflare||клаудфлэр;клауд флер
+    Cloudflare|i|клаудфлэр;клауд флер
     Akamai||акамай
     Fastly||фастли;фэстли
     Red Hat||ред хат;рэд хэт
@@ -670,9 +672,9 @@ enum TechnologyVocabularyCatalog {
     DigitalOcean||диджитал оушен;диджитал оушн
     Hetzner||хетцнер;хецнер
     OVHcloud||о ви эйч клауд;о вэ аш клауд
-    Datadog||датадог;дата дог
-    Databricks||датабрикс;дата брикс
-    Snowflake||сноуфлейк;сноуфлэйк;сноу флейк
+    Datadog|i|датадог;дата дог
+    Databricks|i|датабрикс;дата брикс
+    Snowflake|i|сноуфлейк;сноуфлэйк;сноу флейк
     Confluent||конфлуэнт;конфлюэнт
     Elastic|c|эластик
     Splunk||спланк;сплунк
@@ -681,10 +683,10 @@ enum TechnologyVocabularyCatalog {
     CrowdStrike||краудстрайк;крауд страйк
     Check Point||чек пойнт;чекпоинт
     Zscaler||зи скейлер;зед скейлер
-    OpenAI||оупен эй ай;опен эй ай;опен аи
+    OpenAI|i|оупен эй ай;опен эй ай;опен аи
     DeepMind||дип майнд;дипмайнд
-    DeepSeek||дип сик;дипсик
-    Anthropic||антропик
+    DeepSeek|i|дип сик;дипсик
+    Anthropic|i|антропик
     Mistral AI||мистраль эй ай;мистрал эй ай
     Perplexity||перплексити;пёрплексити
     ElevenLabs||илевен лабс;элевен лабс;илевен лэбс

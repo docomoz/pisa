@@ -490,4 +490,89 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertEqual(vocabulary.apply(to: "Kastor и Kastor"), "Kastor и Castor")
     }
 
+    func testLatinBrandsOutputInvariantBaseAcrossAllRussianCases() {
+        let vocabulary = SpokenVocabulary("Okta, Kibana, Jira, Kafka, Figma, Grafana, ClickHouse, Confluence, Kubernetes, Docker, GitHub, Slack, Telegram, Notion")
+        XCTAssertEqual(vocabulary.apply(to: "Завели задачу в джире и забрали события из кафки."),
+                       "Завели задачу в Jira и забрали события из Kafka.")
+        XCTAssertEqual(vocabulary.apply(to: "Забрали события из кавки и проверили топик."),
+                       "Забрали события из Kafka и проверили топик.")
+        let withWiki = SpokenVocabulary("Wiki, Redis, Docker")
+        XCTAssertEqual(withWiki.apply(to: "Обновили документацию в вики перед релизом."),
+                       "Обновили документацию в Wiki перед релизом.")
+        XCTAssertEqual(withWiki.apply(to: "Я напишу Вике про редис в салате."),
+                       "Я напишу Вике про редис в салате.")
+        XCTAssertEqual(vocabulary.apply(to: "Посмотрели макеты с фигмой и метрики в графане."),
+                       "Посмотрели макеты с Figma и метрики в Grafana.")
+        XCTAssertEqual(vocabulary.apply(to: "Отправили логи в кликхаусе, описали в конфлюенсе и выкатили в кубернетесе."),
+                       "Отправили логи в ClickHouse, описали в Confluence и выкатили в Kubernetes.")
+        XCTAssertEqual(vocabulary.apply(to: "Открыли пул в гитхабе, написали в слэке, телеграме и ноушене."),
+                       "Открыли пул в GitHub, написали в Slack, Telegram и Notion.")
+        XCTAssertEqual(vocabulary.apply(to: "Настроили авторизацию в окте и дашборды в кибане."),
+                       "Настроили авторизацию в Okta и дашборды в Kibana.")
+        XCTAssertEqual(vocabulary.apply(to: "Запустили сервис в докере и проверили кластер."),
+                       "Запустили сервис в Docker и проверили кластер.")
+        XCTAssertEqual(vocabulary.apply(to: "Сбросили кэш в редисе перед релизом."),
+                       "Сбросили кэш в Redis перед релизом.")
+        let abbrevs = SpokenVocabulary("API, LLM, 2ГИС")
+        XCTAssertEqual(abbrevs.apply(to: "Интегрировали с APIшкой, собрали LLMки и сверили с 2ГИСом."),
+                       "Интегрировали с API'шкой, собрали LLM'ки и сверили с 2ГИС'ом.")
+    }
+
+    func testExplicitCyrillicDictionaryOverridesLatinAndKeepsJoinedDeclension() {
+        let vocabulary = SpokenVocabulary("Джира, Кафка, Кликхаус, Сбер, Контур.Толк, дизайн-система, код-ревью")
+        XCTAssertEqual(vocabulary.apply(to: "Посмотрели задачу в джире, события из кафки, таблицу в кликхаусе и интеграцию со сбером."),
+                       "Посмотрели задачу в Джире, события из Кафки, таблицу в Кликхаусе и интеграцию со Сбером.")
+        XCTAssertEqual(vocabulary.apply(to: "Созвонились в контур толке, обсудили дизайн систему и код ревью."),
+                       "Созвонились в Контур.Толке, обсудили дизайн-систему и код-ревью.")
+    }
+
+    func testHomonymsColloquialShorteningsAndDenominalDerivativesStayUntouched() {
+        let vocabulary = SpokenVocabulary("Jira, Kafka, Figma, Wiki, Miro, Meta, Docker, HeadHunter, Kubernetes, Postgres, ЖД",
+                                          pronunciations: "wiki W IH1 K IY0")
+        let protected = [
+            "Плавает в жире и масле.",
+            "Я напишу Вике и зайду к Вике Петровой.",
+            "Мы живём в мире и согласии с миром.",
+            "Находимся в мете и обсуждаем метку.",
+            "Мы наняли докера в порту и наняли хедхантера.",
+            "Добавили свежий редис в салат.",
+            "Выкатили в кубере, постгря держит нагрузку.",
+            "Это кафковский топик, фигмовский компонент, нужно докеризовать сервис.",
+            "Мы с трепетом ждем и ждём новостей от РЖД."
+        ]
+        for sentence in protected {
+            XCTAssertEqual(vocabulary.apply(to: sentence), sentence, sentence)
+        }
+    }
+
+    func testRussianITLoanwordPronunciationsNormalizeFromUserGlossary() {
+        let vocabulary = SpokenVocabulary("Router, Cache, Header, Query, Merge, Stage, Agile")
+        XCTAssertEqual(vocabulary.apply(to: "Обновили роутер, сбросили кеш и поправили хедер."),
+                       "Обновили Router, сбросили Cache и поправили Header.")
+        XCTAssertEqual(vocabulary.apply(to: "Оптимизировали квери, сделали мердж на стейдж по аджайл."),
+                       "Оптимизировали Query, сделали Merge на Stage по Agile.")
+    }
+
+    func testGigaHotwordsGeneratesSafeCyrillicPhrasesAndExcludesCommonWords() {
+        let vocabulary = SpokenVocabulary("ClickHouse, PNL, 2ГИС, Бронегис, панель, пенал, клиенты")
+        let hotwords = vocabulary.gigaHotwords()
+        XCTAssertTrue(hotwords.contains("бронегис"))
+        XCTAssertTrue(hotwords.contains("два гис"))
+        XCTAssertTrue(hotwords.contains("пи эн эл"))
+        XCTAssertFalse(hotwords.contains("панель"))
+        XCTAssertFalse(hotwords.contains("пенал"))
+        XCTAssertFalse(hotwords.contains("клиенты"))
+    }
+
+    func testVerificationVocabularyKeepsSmallGlossariesAndNearMissesInLargeGlossaries() {
+        let small = SpokenVocabulary("Бронегис, Геопэй")
+        XCTAssertEqual(small.verificationVocabulary(in: ["На следующей встрече обсудим Бронеги с Эгиопой."]), "Бронегис, Геопэй")
+        let extra = (1...30).map { "Термин\($0)" } + ["Бронегис", "Геопэй"]
+        let large = SpokenVocabulary(extra.joined(separator: ", "))
+        let shortlisted = large.verificationVocabulary(in: ["На следующей встрече обсудим Бронеги с Эгиопой.", "На следующей встрече обсудим бронегис и гиопей."])
+        XCTAssertTrue(shortlisted.contains("Бронегис"), shortlisted)
+        XCTAssertTrue(shortlisted.contains("Геопэй"), shortlisted)
+        XCTAssertLessThan(shortlisted.split(separator: ",").count, 10)
+    }
+
 }

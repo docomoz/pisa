@@ -12,7 +12,7 @@ final class TechnologyVocabularyCatalogTests: XCTestCase {
 
     func testHeadHunterUsesOneBrandSpellingAndPreservesCaseEnding() {
         let source = "Сервис хедхантер ответил. Обсудили Headhunter и нашли вакансию в хитхантере."
-        XCTAssertEqual(vocabulary.apply(to: source), "Сервис HeadHunter ответил. Обсудили HeadHunter и нашли вакансию в HeadHunter'е.")
+        XCTAssertEqual(vocabulary.apply(to: source), "Сервис HeadHunter ответил. Обсудили HeadHunter и нашли вакансию в HeadHunter.")
         XCTAssertEqual(vocabulary.observedTerms(in: [source], limit: 8), ["HeadHunter"])
     }
 

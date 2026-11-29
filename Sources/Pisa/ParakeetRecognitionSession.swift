@@ -4,48 +4,110 @@ import MLXAudioSTT
 
 /// Actor-confined models for one meeting/live session. Parakeet always owns the
 /// first pass; Qwen is loaded only after a concrete verification plan exists.
+/// In batch mode (`keepPrimaryResident == false`), Parakeet is explicitly unloaded
+/// before Qwen loads so both large MLX models never coexist in unified memory.
 final class ParakeetRecognitionSession {
-    let primary: ParakeetModel
+    private var loadedPrimary: ParakeetModel?
     let primaryDirectory: URL
     let verifierDirectory: URL
+    let computeDType: DType
+    let keepPrimaryResident: Bool
     private let scopedVerifierDirectory: URL
     private let verifierScopeGranted: Bool
-    let verificationCache = RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>()
+    var verificationCache: RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>
     private var loadedVerifier: Qwen3ASRModel?
     private(set) var verifierLoadCount = 0
     private(set) var verifierLoadSeconds: Double = 0
-    let primaryLoadSeconds: Double
+    private(set) var primaryLoadSeconds: Double
     private let verifierConfigured: Bool
     private(set) var verifierLoadFailures = 0
     private var verifierUnavailable = false
     struct VerifierUnavailable: Error {}
     var canVerify: Bool { verifierConfigured && !verifierUnavailable }
+    var isPrimaryLoaded: Bool { loadedPrimary != nil }
+    var isVerifierLoaded: Bool { loadedVerifier != nil }
+    var loadedPrimaryIdentity: ObjectIdentifier? { loadedPrimary.map(ObjectIdentifier.init) }
 
-    init(primaryDirectory: URL, verifierDirectory: URL) throws {
+    private static func makeVerificationCache(keepPrimaryResident: Bool) -> RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput> {
+        keepPrimaryResident
+            ? RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>()
+            : RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>(
+                clipLimit: 2, sampleBudget: 30 * 16_000, retainEvictedResults: true
+            )
+    }
+
+    init(primaryDirectory: URL, verifierDirectory: URL, computeDType: DType = .bfloat16,
+         keepPrimaryResident: Bool = true, preloadPrimary: Bool = true) throws {
         self.primaryDirectory = primaryDirectory.standardizedFileURL
         self.verifierDirectory = verifierDirectory.standardizedFileURL
+        self.computeDType = computeDType
+        self.keepPrimaryResident = keepPrimaryResident
+        self.verificationCache = Self.makeVerificationCache(keepPrimaryResident: keepPrimaryResident)
         scopedVerifierDirectory = verifierDirectory
         let granted = verifierDirectory.startAccessingSecurityScopedResource()
         verifierScopeGranted = granted
         verifierConfigured = SpeechModelFiles.isUsable(at: verifierDirectory, kind: .qwen)
-        let began = ProcessInfo.processInfo.systemUptime
-        do {
-            primary = try ParakeetModel.fromDirectory(primaryDirectory, computeDType: .float32)
-        } catch {
-            if granted { verifierDirectory.stopAccessingSecurityScopedResource() }
-            throw error
+        if preloadPrimary {
+            if !keepPrimaryResident {
+                Memory.cacheLimit = 64 * 1024 * 1024
+            }
+            let began = ProcessInfo.processInfo.systemUptime
+            do {
+                loadedPrimary = try ParakeetModel.fromDirectory(primaryDirectory, computeDType: computeDType)
+            } catch {
+                if granted { verifierDirectory.stopAccessingSecurityScopedResource() }
+                throw error
+            }
+            primaryLoadSeconds = ProcessInfo.processInfo.systemUptime - began
+        } else {
+            loadedPrimary = nil
+            primaryLoadSeconds = 0
         }
-        primaryLoadSeconds = ProcessInfo.processInfo.systemUptime - began
     }
 
     deinit {
+        loadedPrimary = nil
+        loadedVerifier = nil
         if verifierScopeGranted { scopedVerifierDirectory.stopAccessingSecurityScopedResource() }
+    }
+
+    func primaryModel() throws -> ParakeetModel {
+        if let loadedPrimary { return loadedPrimary }
+        if !keepPrimaryResident, loadedVerifier != nil {
+            releaseVerifier()
+        }
+        let began = ProcessInfo.processInfo.systemUptime
+        let model = try ParakeetModel.fromDirectory(primaryDirectory, computeDType: computeDType)
+        primaryLoadSeconds += ProcessInfo.processInfo.systemUptime - began
+        loadedPrimary = model
+        return model
+    }
+
+    func releasePrimary() {
+        guard loadedPrimary != nil else { return }
+        loadedPrimary = nil
+        Memory.clearCache()
+    }
+
+    func releaseVerifier() {
+        let hadVerifier = loadedVerifier != nil
+        loadedVerifier = nil
+        verificationCache = Self.makeVerificationCache(keepPrimaryResident: keepPrimaryResident)
+        if hadVerifier {
+            Memory.clearCache()
+        }
     }
 
     func verifier() async throws -> Qwen3ASRModel {
         try Task.checkCancellation()
         if let loadedVerifier { return loadedVerifier }
         guard canVerify else { throw VerifierUnavailable() }
+        // In batch mode never hold Parakeet and Qwen simultaneously in unified memory,
+        // and cap MLX Metal allocator cache so unified memory stays within budget.
+        if !keepPrimaryResident {
+            releasePrimary()
+            Memory.cacheLimit = 32 * 1024 * 1024
+        }
         let began = ProcessInfo.processInfo.systemUptime
         verifierLoadCount += 1
         defer { verifierLoadSeconds += ProcessInfo.processInfo.systemUptime - began }
@@ -72,7 +134,22 @@ final class ParakeetRecognitionSession {
     }
 
     func generate(_ samples: [Float]) -> STTOutput {
-        primary.generate(audio: MLXArray(samples),
-                         generationParameters: Self.primaryParameters)
+        guard let model = try? primaryModel() else {
+            return STTOutput(text: "", segments: nil, language: nil)
+        }
+        return model.generate(audio: MLXArray(samples),
+                              generationParameters: Self.primaryParameters)
+    }
+
+    func generateBatch(_ clips: [[Float]]) throws -> [STTOutput] {
+        guard !clips.isEmpty else { return [] }
+        let model = try primaryModel()
+        if clips.count == 1 || clips.contains(where: { $0.count > 16_000 * 30 }) {
+            return clips.map {
+                model.generate(audio: MLXArray($0), generationParameters: Self.primaryParameters)
+            }
+        }
+        let arrays = clips.map { MLXArray($0) }
+        return try model.generateBatch(audios: arrays, generationParameters: Self.primaryParameters)
     }
 }

@@ -42,7 +42,7 @@ enum ParakeetRecognitionPolicy {
     }
 
     static let checkpointVariants = [
-        "primary": ["parakeet-tdt-v3", "weights-float32", "audio-float32"],
+        "primary": ["parakeet-tdt-v3", "weights-bfloat16", "audio-float32"],
         "verifier": ["qwen-selective"]
     ]
 }

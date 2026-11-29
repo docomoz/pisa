@@ -1,0 +1,69 @@
+diff --git a/Sources/MLXAudioSTT/Models/Parakeet/ParakeetModel.swift b/Sources/MLXAudioSTT/Models/Parakeet/ParakeetModel.swift
+index d3901e5..4472c5f 100644
+--- a/Sources/MLXAudioSTT/Models/Parakeet/ParakeetModel.swift
++++ b/Sources/MLXAudioSTT/Models/Parakeet/ParakeetModel.swift
+@@ -1078,8 +1078,8 @@ public extension ParakeetModel {
+                 }
+             }
+         }
+-        let adapted = try redux?.sanitize(weights) ?? weights
+-        let sanitized = sanitize(weights: adapted, variant: model.variant)
++        var adapted = try redux?.sanitize(weights) ?? weights
++        var sanitized = sanitize(weights: adapted, variant: model.variant)
+ 
+         if let redux { try redux.configure(model, weights: sanitized) }
+         if phonon2 == nil, redux == nil, let perLayerQuant = quantConfig.perLayerQuantization {
+@@ -1091,24 +1091,40 @@ public extension ParakeetModel {
+             }
+         }
+ 
+-        try model.update(parameters: ModuleParameters.unflattened(sanitized), verify: .all)
++        weights.removeAll()
++        adapted.removeAll()
+ 
+         let computeDType = computeDType ?? (redux != nil ? .float32 : .bfloat16)
+         model.computeDType = computeDType
+ 
+-        // Cast dense floating-point parameters to the requested compute dtype.
+-        // Packed weights and their learned scales/palettes retain checkpoint dtypes.
+-        let casted = Dictionary(
+-            uniqueKeysWithValues: model.parameters().flattened().map { key, value -> (String, MLXArray) in
+-                guard value.dtype.isFloatingPoint, value.dtype != computeDType,
+-                    !(phonon2 != nil && (key.hasSuffix(".row_lo") || key.hasSuffix(".row_hi"))),
+-                    !(redux != nil && (key.hasSuffix(".scales") || key.hasSuffix(".biases"))) else {
+-                    return (key, value)
+-                }
+-                return (key, value.asType(computeDType))
++        // Stream floating-point casts in small chunks so lazy FP32 safetensors
++        // buffers are freed incrementally instead of coexisting with all casted
++        // BF16 weights during one monolithic eval(model).
++        var casted: [String: MLXArray] = [:]
++        casted.reserveCapacity(sanitized.count)
++        let keys = Array(sanitized.keys)
++        var chunk: [MLXArray] = []
++        chunk.reserveCapacity(32)
++        for key in keys {
++            guard let value = sanitized.removeValue(forKey: key) else { continue }
++            let shouldCast = value.dtype.isFloatingPoint && value.dtype != computeDType
++                && !(phonon2 != nil && (key.hasSuffix(".row_lo") || key.hasSuffix(".row_hi")))
++                && !(redux != nil && (key.hasSuffix(".scales") || key.hasSuffix(".biases")))
++            let finalArray = shouldCast ? value.asType(computeDType) : value
++            casted[key] = finalArray
++            chunk.append(finalArray)
++            if chunk.count == 32 {
++                eval(chunk)
++                chunk.removeAll(keepingCapacity: true)
++                Memory.clearCache()
+             }
+-        )
+-        try model.update(parameters: ModuleParameters.unflattened(casted), verify: .noUnusedKeys)
++        }
++        if !chunk.isEmpty {
++            eval(chunk)
++            chunk.removeAll()
++            Memory.clearCache()
++        }
++        try model.update(parameters: ModuleParameters.unflattened(casted), verify: .all)
+         for layer in packedLayers { layer.materialize() }
+ 
+         model.train(false)

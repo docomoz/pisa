@@ -19,20 +19,34 @@ struct TechnologyVocabulary {
         let requiresContext: Bool
         let requiresCompanyCue: Bool
         let inflectable: Bool
+        let isAbbreviation: Bool
+        let vowelStem: Bool
     }
 
     private static let token = try! NSRegularExpression(pattern:
         #"[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*(?:(?i:"#
         + AbbreviationFamilies.hyphenatedEndingPattern + #")(?![\p{L}\p{M}\p{N}]))?|[.+#/&]"#)
     private static let suffixSeparators = "'’" + AbbreviationFamilies.hyphens
-    private static let endingLastLetters = Set(AbbreviationFamilies.endings.compactMap(\.last))
+    private static let latinBrandCaseEndings = [
+        "ами", "ями", "ам", "ах", "ям", "ях", "ою", "ею", "ой", "ей", "ов", "ом", "ем", "а", "у", "е", "ы", "и", "ю"
+    ]
+    private static let vowelStemEndings = [
+        "ами", "ам", "ах", "ою", "ой", "ею", "ей", "ы", "и", "е", "у", "ю"
+    ]
+    private static let endingLastLetters = Set((AbbreviationFamilies.endings + latinBrandCaseEndings).compactMap(\.last))
     private static let attached = "_/@\\"
     private static let hyphens = "-‐‑"
     private static let dataAmountNouns: Set<String> = ["данных", "памяти", "трафика", "места", "информации"]
     private static let dockerCue = try! NSRegularExpression(pattern:
-        #"(?i)\b(?:кубернетес[а-яё]*|kubernetes|dockerfile|podman|депло[яй][а-яё]*|образ[а-яё]*\p{Zs}+контейнер[а-яё]*)\b"#)
+        #"(?i)\b(?:кубернетес[а-яё]*|kubernetes|dockerfile|podman|депло[яй][а-яё]*|образ[а-яё]*\p{Zs}+контейнер[а-яё]*|контейнеризац[а-яё]*|кластер[а-яё]*|микросервис[а-яё]*|бэкенд[а-яё]*|сервис[а-яё]*|запусти[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*|поднял[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*|собра[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*|крутит[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*)\b"#)
+    private static let redisCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:кеш[а-яё]*|кэш[а-яё]*|баз[а-яё]*|ключ[а-яё]*|кластер[а-яё]*|очеред[а-яё]*|сесси[а-яё]*|бэкенд[а-яё]*|сервис[а-яё]*|брокер[а-яё]*|хранилищ[а-яё]*|инстанс[а-яё]*|cache|in-memory)\b"#)
+    private static let wikiCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:страниц[а-яё]*|стать[яиюей][а-яё]*|документац[а-яё]*|раздел[а-яё]*|портал[а-яё]*|проект[а-яё]*|команд[а-яё]*|сервис[а-яё]*|продукт[а-яё]*|конфлюенс[а-яё]*|confluence|баз[а-яё]*\p{Zs}+знаний|корпоративн[а-яё]*|внутренн[а-яё]*|ссылк[а-яё]*|откро[яйе][а-яё]*\p{Zs}+вики|описа[а-яё]*\p{Zs}+в\p{Zs}+вики|обнови[а-яё]*\p{Zs}+в\p{Zs}+вики)\b"#)
     private static let nearbyCues: [String: NSRegularExpression] = [
         "Docker": dockerCue,
+        "Redis": redisCue,
+        "Wiki": wikiCue,
         "white-label": try! NSRegularExpression(pattern:
             #"\b(?:продукт[а-яё]*|решени[а-яё]*|технолог[а-яё]*|бренд[а-яё]*|бизнес[а-яё]*|платформ[а-яё]*|направлени[а-яё]*|модел[а-яё]*|партн[её]р[а-яё]*|предлага[а-яё]*|products?|solutions?|services?|platforms?|brands?|business|offer[а-яёa-z]*)\b"#,
             options: .caseInsensitive)
@@ -119,9 +133,9 @@ struct TechnologyVocabulary {
                 continue
             }
             let start = tokens[index].1.lowercased()
-            var patterns = Self.index[start] ?? []
+            var patterns = (Self.index[start] ?? []).filter { !$0.vowelStem }
             if Self.mayHaveEnding(start) {
-                for (stem, _) in Self.declinedForms(start) {
+                for (stem, _) in Self.declinedForms(start, includeDerived: true) {
                     patterns += (Self.index[stem] ?? []).filter { $0.words.count == 1 && $0.inflectable }
                 }
             }
@@ -142,9 +156,11 @@ struct TechnologyVocabulary {
                 guard tokens[index..<lastIndex].map({ $0.1.lowercased() }).elementsEqual(pattern.words.dropLast()) else { continue }
                 let lastToken = tokens[lastIndex].1.lowercased()
                 let ending: String
-                if lastToken == pattern.words.last {
+                if !pattern.vowelStem && lastToken == pattern.words.last {
                     ending = ""
-                } else if pattern.inflectable, let suffix = Self.declinedForms(lastToken).first(where: { $0.0 == pattern.words.last })?.1 {
+                } else if pattern.inflectable {
+                    let allowed = Self.declinedForms(lastToken, includeDerived: pattern.isAbbreviation, vowelStem: pattern.vowelStem)
+                    guard let suffix = allowed.first(where: { $0.0 == pattern.words.last })?.1 else { continue }
                     ending = suffix
                 } else { continue }
 
@@ -161,6 +177,12 @@ struct TechnologyVocabulary {
                     }
                     guard gaps.allSatisfy(Self.isSpokenGap),
                           !hasPersonalSpokenSpelling(base) else { continue }
+                    // Guard against matching declined ordinary Russian homonyms
+                    // when no explicit company/technical cue is required.
+                    if !pattern.isAbbreviation, !ending.isEmpty, !pattern.requiresCompanyCue, !pattern.requiresContext,
+                       TranscriptTerms.isCommonRussianWord(source.lowercased().replacingOccurrences(of: "ё", with: "е")) {
+                        continue
+                    }
                 } else if !Self.writtenMatch(base, spelling: pattern.spelling) { continue }
 
                 let range = NSRange(first..<last, in: text)
@@ -173,7 +195,9 @@ struct TechnologyVocabulary {
                 // A personal entry chooses the spelling; it must not disable
                 // the curated pronunciations and written aliases of that term.
                 let term = numericSpellings.first ?? preferredSpellings[Self.key(pattern.term)] ?? pattern.term
-                let canonical = ending.isEmpty ? term : term + "'" + ending
+                // Abbreviations keep apostrophe + Russian ending (API'шкой, 2ГИС'ом);
+                // non-abbreviation Latin brands stay in invariant base form (в Jira, из Kafka, на HeadHunter).
+                let canonical = ending.isEmpty || !AbbreviationFamilies.isBase(term) ? term : term + "'" + ending
                 let replacement = pattern.spoken || !ending.isEmpty || pattern.spelling != pattern.term ? canonical : nil
                 let match = Match(term: term, range: range, ending: ending, replacement: replacement)
                 choices.append((match, pattern.words.count, pattern.spoken))
@@ -293,10 +317,23 @@ struct TechnologyVocabulary {
         contextualCompanyKeys.contains(key(term))
     }
 
+    /// Curated inflectable homonyms (`Docker`, `Redis`, `Wiki`) always require
+    /// domain context cues even when saved in the user's personal dictionary.
+    static func requiresNearbyContext(_ term: String) -> Bool {
+        contextualNearbyKeys.contains(key(term))
+    }
+
     private static let contextualCompanyKeys: Set<String> = Set(
         TechnologyVocabularyCatalog.entries.split(whereSeparator: \.isNewline).compactMap { (line: Substring) -> String? in
             let fields: [Substring] = line.split(separator: "|", omittingEmptySubsequences: false)
             guard fields.count > 1, fields[1].contains("i"), fields[1].contains("c") else { return nil }
+            return key(String(fields[0]))
+        })
+
+    private static let contextualNearbyKeys: Set<String> = Set(
+        TechnologyVocabularyCatalog.entries.split(whereSeparator: \.isNewline).compactMap { (line: Substring) -> String? in
+            let fields: [Substring] = line.split(separator: "|", omittingEmptySubsequences: false)
+            guard fields.count > 1, fields[1].contains("i"), fields[1].contains("?") else { return nil }
             return key(String(fields[0]))
         })
 
@@ -316,13 +353,22 @@ struct TechnologyVocabulary {
         word.count >= 3 && word.last.map(endingLastLetters.contains) == true
     }
 
-    private static func declinedForms(_ word: String) -> [(String, String)] {
-        if let separator = word.lastIndex(where: suffixSeparators.contains) {
+    private static func declinedForms(_ word: String, includeDerived: Bool = true, vowelStem: Bool = false) -> [(String, String)] {
+        if !vowelStem, let separator = word.lastIndex(where: suffixSeparators.contains) {
             let tail = String(word[word.index(after: separator)...])
             guard let ending = AbbreviationFamilies.ending(tail, numeric: false, separator: word[separator]) else { return [] }
+            if !includeDerived && !latinBrandCaseEndings.contains(ending) { return [] }
             return [(String(word[..<separator]), ending)]
         }
-        let endings = AbbreviationFamilies.caseEndings + AbbreviationFamilies.matchingDerivedEndings(in: word)
+        let endings: [String]
+        if vowelStem {
+            endings = vowelStemEndings
+        } else if includeDerived {
+            endings = AbbreviationFamilies.caseEndings + AbbreviationFamilies.matchingDerivedEndings(in: word)
+                + latinBrandCaseEndings.filter { !AbbreviationFamilies.caseEndings.contains($0) }
+        } else {
+            endings = latinBrandCaseEndings
+        }
         return endings.compactMap { ending in
             guard word.count > ending.count, word.hasSuffix(ending) else { return nil }
             return (String(word.dropLast(ending.count)), ending)
@@ -419,7 +465,8 @@ struct TechnologyVocabulary {
             let fields = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
             let term = fields[0]
             let mode = fields.count > 1 ? fields[1] : ""
-            let inflectable = AbbreviationFamilies.isBase(term) || mode.contains("i")
+            let isAbbreviation = AbbreviationFamilies.isBase(term)
+            let inflectable = isAbbreviation || mode.contains("i")
             let aliases = fields.count > 2 ? fields[2].split(separator: ";").map(String.init) : []
             var spoken = aliases.filter { !$0.hasPrefix("=") }.map { alias in
                 let personalOnly = alias.hasPrefix("~")
@@ -435,15 +482,30 @@ struct TechnologyVocabulary {
             var patterns = ([term] + aliases.filter { $0.hasPrefix("=") }.map { String($0.dropFirst()) }).map { spelling in
                 Pattern(term: term, words: words(in: spelling), spelling: spelling, spoken: false, personalOnly: false,
                         requiresContext: false, requiresCompanyCue: mode.contains("c") && spelledLikeAlias(spelling, spoken.map(\.syllables)),
-                        inflectable: inflectable)
+                        inflectable: inflectable, isAbbreviation: isAbbreviation, vowelStem: false)
             }
             var seen = Set<[String]>()
+            var seenVowelStems = Set<[String]>()
             for (syllables, personalOnly) in spoken where syllables.count <= 8 {
+                let needsCue = mode.contains("?") || (mode == "w" && syllables.joined().allSatisfy(\.isASCII))
                 for spelling in spellings(for: syllables) where seen.insert(spelling).inserted {
                     patterns.append(Pattern(term: term, words: spelling, spelling: "", spoken: true, personalOnly: personalOnly,
-                                            requiresContext: mode == "?" || (mode == "w" && syllables.joined().allSatisfy(\.isASCII)),
+                                            requiresContext: needsCue,
                                             requiresCompanyCue: mode.contains("c"),
-                                            inflectable: inflectable))
+                                            inflectable: inflectable, isAbbreviation: isAbbreviation, vowelStem: false))
+                    // Register vowel-stripped stems for Russian -а/-я spoken brand aliases
+                    // (e.g. джира -> джир + е/ы/у/ой, кафка -> кафк + и/е/у/ой, фигма -> фигм + ой/е/ы).
+                    if inflectable, !isAbbreviation, let last = spelling.last,
+                       last.count >= 5, last.hasSuffix("а") || last.hasSuffix("я") {
+                        var stemmed = spelling
+                        stemmed[stemmed.count - 1] = String(last.dropLast())
+                        if seenVowelStems.insert(stemmed).inserted {
+                            patterns.append(Pattern(term: term, words: stemmed, spelling: "", spoken: true, personalOnly: personalOnly,
+                                                    requiresContext: needsCue,
+                                                    requiresCompanyCue: mode.contains("c"),
+                                                    inflectable: true, isAbbreviation: false, vowelStem: true))
+                        }
+                    }
                 }
             }
             for pattern in patterns {

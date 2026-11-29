@@ -444,7 +444,7 @@ public enum TranscriptTerms {
         let base = explicitlyInflectedBase(trimmed) ?? trimmed
         guard !family.ending.isEmpty else { return base }
         guard AbbreviationFamilies.isBase(base) || TechnologyVocabulary.supportsEndings(for: base) else { return nil }
-        return AbbreviationFamilies.Form(base: base, ending: family.ending).text
+        return AbbreviationFamilies.isBase(base) ? AbbreviationFamilies.Form(base: base, ending: family.ending).text : base
     }
 
     public static func replacementSearchTerm(for occurrences: [TermOccurrence], with replacement: String) -> String {

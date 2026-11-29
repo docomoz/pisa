@@ -8,12 +8,27 @@ final class TranscriptionPerformance: TaskExecutor {
         case quiet, normal, turbo
 
         func pausesForHeat(_ thermal: ProcessInfo.ThermalState) -> Bool {
-            thermal == .critical || (thermal == .serious && self != .turbo)
+            thermal == .serious || thermal == .critical
         }
 
         func pause(after elapsed: TimeInterval, thermal: ProcessInfo.ThermalState) -> Duration {
             guard self == .quiet || pausesForHeat(thermal) else { return .zero }
+            if self == .turbo && thermal == .serious {
+                // Soft duty-cycle cooling prevents Apple Silicon from falling
+                // into deep hardware .critical throttling while staying fast.
+                return .seconds(min(0.8, max(0.05, elapsed * 0.12)))
+            }
             return .seconds(min(3, max(0.1, elapsed * (self == .quiet ? 0.6 : 0.2))))
+        }
+
+        /// Background compute QoS keeps UI and audio capture responsive while
+        /// letting Turbo schedule parallel CPU stages on performance cores.
+        var computeQoS: DispatchQoS.QoSClass {
+            self == .turbo ? .default : .utility
+        }
+
+        var taskPriority: TaskPriority {
+            self == .turbo ? .userInitiated : .utility
         }
     }
 

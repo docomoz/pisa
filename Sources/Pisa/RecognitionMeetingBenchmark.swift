@@ -1,8 +1,37 @@
+import Darwin
 import Foundation
 
 /// Opt-in full-meeting replay. Source tracks are copied before inference;
 /// neither the meeting library nor saved voice profiles are written.
 enum RecognitionMeetingBenchmark {
+    private static func currentPhysFootprintBytes() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return kr == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    private final class MemoryTracker: @unchecked Sendable {
+        private let lock = NSLock()
+        private var peak: UInt64 = 0
+        func sample() -> UInt64 {
+            let current = RecognitionMeetingBenchmark.currentPhysFootprintBytes()
+            lock.lock()
+            if current > peak { peak = current }
+            let value = peak
+            lock.unlock()
+            return value
+        }
+        var peakBytes: UInt64 {
+            lock.lock()
+            defer { lock.unlock() }
+            return peak
+        }
+    }
     private struct Request: Decodable {
         let meeting: Meeting
         let vocabulary: String
@@ -65,26 +94,40 @@ enum RecognitionMeetingBenchmark {
         await transcriber.resetRecognitionPerformanceDiagnostics()
         SpeakerEmbeddingExtractor.resetInferenceMetrics()
         let began = DispatchTime.now().uptimeNanoseconds
+        let memoryTracker = MemoryTracker()
+        _ = memoryTracker.sample()
+        let memorySampler = Task.detached(priority: .utility) {
+            while !Task.isCancelled {
+                _ = memoryTracker.sample()
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+        defer { memorySampler.cancel() }
         let segments = try await Task(executorPreference: performance, priority: .userInitiated) {
             try await transcriber.transcribe(files: files, modelDirectory: model,
                 context: request.vocabulary, speakerDirectory: speakers, verifierDirectory: verifier,
                 profiles: request.profiles, performance: performance, collectDiagnostics: true) { fraction, phase in
+                    let peak = memoryTracker.sample()
                     let event: [String: Any] = ["kind": "progress", "fraction": fraction, "phase": phase,
-                        "elapsedSeconds": elapsed(since: began), "thermalState": ProcessInfo.processInfo.thermalState.rawValue]
+                        "elapsedSeconds": elapsed(since: began), "thermalState": ProcessInfo.processInfo.thermalState.rawValue,
+                        "physFootprintBytes": currentPhysFootprintBytes(), "peakMemoryBytes": peak]
                     if let data = try? JSONSerialization.data(withJSONObject: event, options: [.sortedKeys]) {
                         FileHandle.standardOutput.write(data + Data([10]))
                     }
                 }
         }.value
+        memorySampler.cancel()
+        let peakMemoryBytes = memoryTracker.sample()
         let seconds = elapsed(since: began)
         let embeddingMetrics = SpeakerEmbeddingExtractor.inferenceMetrics
         let encodedSegments = try JSONSerialization.jsonObject(with: JSONEncoder().encode(segments))
         let result: [String: Any] = [
             "kind": "result", "mode": "batch-turbo", "turboActivityHeld": true,
-            "primaryRecognizer": "parakeet-tdt-v3", "primaryPrecision": "float32",
+            "primaryRecognizer": "parakeet-tdt-v3", "primaryPrecision": "bfloat16",
             "meetingID": request.meeting.id.uuidString,
             "audioSHA256": audioHashes,
             "audioSeconds": request.meeting.duration, "seconds": seconds,
+            "peakMemoryBytes": peakMemoryBytes,
             "segments": encodedSegments,
             "contextDiagnostics": await transcriber.recognitionContextDiagnostics(),
             "recognitionPerformance": await transcriber.recognitionPerformanceDiagnostics(),

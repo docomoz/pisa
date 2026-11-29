@@ -289,4 +289,58 @@ final class RecognitionConsensusTests: XCTestCase {
         }
     }
 
+    func testIslandAnchoredPhraseRepairHandlesFiveWordAcousticallyCompatiblePhrase() {
+        let original = "Сегодня мы быстро закрывали текущем проекте рабочие задачи перед релизом."
+        let agreed = "Сегодня мы быстро закрыли в текущем проекте рабочие задачи перед релизом."
+        XCTAssertEqual(RecognitionConsensus.revisedText(original: original, candidate: agreed,
+            corroboration: agreed, vocabulary: ""), agreed)
+    }
+
+    func testResolveLocalDisagreementsFixesPrepositionCaseParticlesAndHesitationsLocally() {
+        // Preposition + case government (в этом проекта -> в этом проекте) resolved locally.
+        let prep = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Мы работаем в этом проекта уже неделю.",
+            corroboration: "Мы работаем в этом проекте уже неделю.",
+            vocabulary: "")
+        XCTAssertEqual(prep.text, "Мы работаем в этом проекте уже неделю.")
+        XCTAssertTrue(prep.fullyResolved)
+        XCTAssertEqual(prep.localEdits, 1)
+
+        // Vocalized hesitations in acoustic stream do not force Qwen.
+        let filler = RecognitionConsensus.resolveLocalDisagreements(
+            original: "По причине того, что мы хотим получить программу.",
+            corroboration: "А-а, по причине того, что мы хотим получить программу, а-а.",
+            vocabulary: "")
+        XCTAssertEqual(filler.text, "По причине того, что мы хотим получить программу.")
+        XCTAssertTrue(filler.fullyResolved)
+        XCTAssertEqual(filler.localEdits, 0)
+
+        // чтобы / что бы disambiguation.
+        let conj = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Мы собрались что бы обсудить план.",
+            corroboration: "Мы собрались чтобы обсудить план.",
+            vocabulary: "")
+        XCTAssertEqual(conj.text, "Мы собрались чтобы обсудить план.")
+        XCTAssertTrue(conj.fullyResolved)
+
+        // -ть vs -ться before direct accusative object.
+        let reflexive = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Нужно решиться задачу до вечера.",
+            corroboration: "Нужно решить задачу до вечера.",
+            vocabulary: "")
+        XCTAssertEqual(reflexive.text, "Нужно решить задачу до вечера.")
+        XCTAssertTrue(reflexive.fullyResolved)
+
+        // Negation, numbers, and substantive lexical differences stay unresolved (sent to Qwen).
+        for protectedPair in [
+            ("Мы не готовы запускать релиз.", "Мы готовы запускать релиз."),
+            ("Мы ожидаем 15 заявок сегодня.", "Мы ожидаем 16 заявок сегодня.")
+        ] {
+            let res = RecognitionConsensus.resolveLocalDisagreements(
+                original: protectedPair.0, corroboration: protectedPair.1, vocabulary: "")
+            XCTAssertEqual(res.text, protectedPair.0)
+            XCTAssertFalse(res.fullyResolved)
+        }
+    }
+
 }

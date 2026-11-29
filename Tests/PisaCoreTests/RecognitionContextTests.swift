@@ -1482,4 +1482,58 @@ final class RecognitionContextTests: XCTestCase {
             corroboration: acoustic, retry: retry, vocabulary: vocabulary), expected)
     }
 
+    func testGlossaryNearMissTargetsRareGarbledUserTermAndProtectsCommonWords() throws {
+        let vocabulary = "ClickHouse, PNL, YClients"
+        let spoken = SpokenVocabulary(vocabulary)
+        // Rare user glossary term garbled similarly by both primary decoders -> scheduled for acoustic verification.
+        let garbled = segment(20, 26, "Сегодня проверили выгрузку в Кликхаузе для нового отчёта.")
+        let retry = try XCTUnwrap(RecognitionContext(segments: [garbled]).plan(
+            for: garbled, independent: garbled.text, vocabulary: vocabulary, spokenVocabulary: spoken))
+        XCTAssertTrue(retry.glossaryNearMissTerms.contains("ClickHouse"))
+        let spans = retry.targetSpans(in: garbled.text, corroboration: garbled.text)
+        XCTAssertTrue(spans.contains { garbled.text[$0] == "Кликхаузе" })
+        // Confirmed only when acoustic verifier actually hears the term.
+        let confirmed = "Сегодня проверили выгрузку в ClickHouse для нового отчёта."
+        XCTAssertEqual(RecognitionContext.revisedText(original: garbled.text, candidate: confirmed,
+            corroboration: garbled.text, retry: retry, vocabulary: vocabulary, candidateIsAcoustic: true), confirmed)
+        // Non-acoustic guess must not apply a near-miss substitution.
+        XCTAssertNil(RecognitionContext.revisedText(original: garbled.text, candidate: confirmed,
+            corroboration: garbled.text, retry: retry, vocabulary: vocabulary, candidateIsAcoustic: false))
+        // Competing spellings in the same dictionary stay guarded against arbitrary disambiguation.
+        let competing = "ClickHouse, Кликхаус"
+        let ambiguousPlan = RecognitionContext(segments: [garbled]).plan(
+            for: garbled, independent: garbled.text, vocabulary: competing, spokenVocabulary: SpokenVocabulary(competing))
+        XCTAssertTrue(ambiguousPlan?.glossaryNearMissTerms.isEmpty ?? true)
+
+        // Negative controls: ordinary Russian words ("панель", "пенал", "эти клиенты") must NEVER trigger near-miss retries.
+        for negative in [
+            "Проверь верхнюю панель для нового отчёта.",
+            "Ребёнок забыл школьный пенал на первом уроке.",
+            "Эти клиенты просили перенести встречу на завтра."
+        ] {
+            let clean = segment(40, 46, negative)
+            let plan = RecognitionContext(segments: [clean]).plan(
+                for: clean, independent: clean.text, vocabulary: vocabulary, spokenVocabulary: spoken)
+            XCTAssertTrue(plan?.glossaryNearMissTerms.isEmpty ?? true, "Unexpected near-miss trigger for: \(negative)")
+        }
+    }
+
+    func testPreviousSameSpeakerTailProvidesShortContinuityWithinFiveSeconds() {
+        var first = segment(10, 18, "Сегодня мы разобрали все критические задачи и решили перенести запуск новой версии сервиса на следующий четверг.")
+        first.embedding = [1, 0, 0]
+        var second = segment(20.5, 26, "Поэтому тестирование нужно закончить вовремя.")
+        second.embedding = [0.98, 0.1, 0]
+        let tail = RecognitionContext.previousSameSpeakerTail(before: second, in: [first, second], maxGap: 5.0, maxWords: 8)
+        XCTAssertNotNil(tail)
+        XCTAssertTrue(tail?.contains("следующий четверг") == true)
+        XCTAssertLessThanOrEqual(RussianRecognition.words(tail ?? "").count, 8)
+        // Distant turn (> 5s gap) or different speaker returns nil.
+        var distant = segment(35, 40, "Дальше обсудим бюджет.")
+        distant.embedding = [1, 0, 0]
+        XCTAssertNil(RecognitionContext.previousSameSpeakerTail(before: distant, in: [first, second, distant], maxGap: 5.0))
+        var otherSpeaker = segment(20.5, 26, "Согласен с этим планом.")
+        otherSpeaker.embedding = [0, 1, 0]
+        XCTAssertNil(RecognitionContext.previousSameSpeakerTail(before: otherSpeaker, in: [first, otherSpeaker], maxGap: 5.0))
+    }
+
 }

@@ -32,6 +32,29 @@ def distance(reference, actual):
     return previous[-1]
 
 
+def char_sequence(text):
+    return " ".join(words(text))
+
+
+def char_distance(reference, actual):
+    ref, act = char_sequence(reference), char_sequence(actual)
+    previous = list(range(len(act) + 1))
+    for i, ch in enumerate(ref, 1):
+        current = [i]
+        for j, cand in enumerate(act, 1):
+            current.append(min(current[-1] + 1, previous[j] + 1,
+                               previous[j - 1] + (ch != cand)))
+        previous = current
+    return previous[-1], len(ref)
+
+
+BRAND_APOSTROPHE_LEAK = re.compile(
+    r"\b(?:Jira|Kafka|Figma|Grafana|ClickHouse|Confluence|Kubernetes|Docker|GitHub|Slack|Telegram|Notion|HeadHunter|Okta|Kibana|Redis|Postgres|YClients)['’][а-яё]+\b",
+    re.IGNORECASE,
+)
+FOREIGN_CYRILLIC_LEAK = re.compile(r"[іїєґІЇЄҐўЎ]")
+
+
 def synthetic_corpus(root):
     phrases = [
         ("opening-greeting", "Привет.", 170, ""),
@@ -52,6 +75,11 @@ def synthetic_corpus(root):
         ("cyrillic-name", "Обсудим с Анжелой детали и вернёмся с ответом.", 170, "ЦРТС, Анжела"),
         ("spoken-subtitle-credit", "Субтитры сделал Михаил.", 170, ""),
         ("spoken-outro", "Продолжение следует.", 170, ""),
+        ("it-oblique-latin-brands", "Завели задачу в Jira, забрали события из Kafka и посмотрели макеты с Figma.", 165, "Jira, Kafka, Figma"),
+        ("it-tools-oblique", "Открыли задачу в GitHub, написали в Telegram и выкатили сервис в Docker.", 165, "GitHub, Telegram, Docker"),
+        ("it-cyrillic-override", "Посмотрели таблицу в Кликхаусе и интеграцию со Сбером.", 150, "Кликхаус, Сбер"),
+        ("it-homonyms-negative-control", "Я напишу Вике про редис в салате. Мы живём в мире, а в порту наняли докера.", 165, "Wiki, Redis, Miro, Docker"),
+        ("it-colloquial-and-compounds", "Выкатили в кубере, провели код-ревью и обновили дизайн-систему.", 165, "Kubernetes, код-ревью, дизайн-система"),
     ]
     fixtures = []
     for name, reference, rate, context in phrases:
@@ -68,6 +96,14 @@ def synthetic_corpus(root):
             spoken = reference.replace("ЦРТС", "цэ эр тэ эс")
         if name == "json-and-name":
             spoken = reference.replace("JSON", "джейсон")
+        if name == "it-oblique-latin-brands":
+            spoken = reference.replace("Jira", "джире").replace("Kafka", "кафки").replace("Figma", "фигмой")
+        if name == "it-tools-oblique":
+            spoken = reference.replace("GitHub", "гитхабе").replace("Telegram", "телеграме").replace("Docker", "докере")
+        if name == "it-cyrillic-override":
+            spoken = reference.replace("Кликхаусе", "клик хаусе")
+        if name == "it-colloquial-and-compounds":
+            spoken = reference.replace("код-ревью", "код ревью").replace("дизайн-систему", "дизайн систему")
         subprocess.run(["say", "-v", voice, "-r", str(rate), "-o", str(aiff), spoken], check=True)
         subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", str(aiff), str(wav)], check=True)
         with wave.open(str(wav), "rb") as audio:
@@ -80,12 +116,26 @@ def synthetic_corpus(root):
                     "spoken-english-vocabulary": ["YClients", "Retail Media"],
                     "spoken-acronyms": ["B2C", "PNL"],
                     "cyrillic-acronym": ["ЦРТС"],
-                    "cyrillic-name": ["с Анжелой"]}.get(name, [])
+                    "cyrillic-name": ["с Анжелой"],
+                    "it-oblique-latin-brands": ["Jira", "Kafka", "Figma"],
+                    "it-tools-oblique": ["GitHub", "Telegram", "Docker"],
+                    "it-cyrillic-override": ["Кликхаусе", "Сбером"],
+                    "it-colloquial-and-compounds": ["кубере", "код-ревью", "дизайн-систему"]}.get(name, [])
+        forbidden = {"dictionary-near-misses": ["YClients", "Retail Media", "B2C", "PNL"],
+                     "it-cyrillic-override": ["ClickHouse"],
+                     "it-homonyms-negative-control": ["Wiki", "Redis", "Miro", "Docker"],
+                     "it-colloquial-and-compounds": ["Kubernetes"]}.get(name, [])
         # The fixed microphone fixtures currently lose one conjunction or
         # inflection; keep those errors in WER and require every canonical term.
+        max_errors = 0
+        if name in {"long-turn", "spoken-english-vocabulary", "spoken-acronyms"}:
+            max_errors = 1
+        elif name in {"it-oblique-latin-brands", "it-tools-oblique", "it-cyrillic-override",
+                      "it-homonyms-negative-control", "it-colloquial-and-compounds"}:
+            max_errors = 2
         fixtures.append(dict(name=name, reference=reference, samples=samples, context=context,
-                             required_spellings=required,
-                             maximum_errors=1 if name in {"long-turn", "spoken-english-vocabulary", "spoken-acronyms"} else 0))
+                             required_spellings=required, forbidden_spellings=forbidden,
+                             maximum_errors=max_errors))
     # Preserve genuine English sentences. The explicit Russian conversation
     # preference spells short affirmatives/fillers in Russian even when the
     # recognizer uses their English spelling. Keep identical audio for both.
@@ -144,9 +194,13 @@ def main():
             print(args.output.read_text())
             raise SystemExit(result.returncode)
         references = {fixture["name"]: words(fixture["reference"]) for fixture in fixtures}
+        raw_references = {fixture["name"]: fixture["reference"] for fixture in fixtures}
         limits = {fixture["name"]: fixture.get("maximum_errors") for fixture in fixtures}
         spellings = {fixture["name"]: fixture.get("required_spellings", []) for fixture in fixtures}
+        forbidden_spellings = {fixture["name"]: fixture.get("forbidden_spellings", []) for fixture in fixtures}
         totals = {}
+        term_totals = {}
+        grammar_totals = {}
         seen = set()
         failed = False
         for line in args.output.read_text().splitlines():
@@ -159,24 +213,53 @@ def main():
             seen.add(key)
             reference = references[row["name"]]
             errors = distance(reference, words(row["text"]))
-            total = totals.setdefault(row["mode"], [0, 0, 0.])
+            c_errors, c_len = char_distance(raw_references[row["name"]], row["text"])
+            total = totals.setdefault(row["mode"], [0, 0, 0., 0, 0])
             total[0] += errors; total[1] += len(reference); total[2] += row["seconds"]
-            print(f'{row["name"]:20} {row["mode"]:22} {errors}/{len(reference)} {row["text"]}')
+            total[3] += c_errors; total[4] += c_len
+            print(f'{row["name"]:28} {row["mode"]:22} {errors}/{len(reference)} {row["text"]}')
             limit = limits[row["name"]]
             if row["mode"] == "pipeline" and limit is not None and errors > limit:
                 print(f'FAILED {row["name"]}: expected at most {limit} word errors')
                 failed = True
             if row["mode"] == "pipeline":
+                t_stat = term_totals.setdefault(row["mode"], [0, 0, 0, 0])
                 for spelling in spellings[row["name"]]:
-                    if not re.search(r"(?<!\w)" + re.escape(spelling) + r"(?!\w)", row["text"]):
+                    t_stat[1] += 1
+                    if re.search(r"(?<!\w)" + re.escape(spelling) + r"(?!\w)", row["text"]):
+                        t_stat[0] += 1
+                    else:
                         print(f'FAILED {row["name"]}: missing canonical spelling {spelling}')
                         failed = True
+                for forbidden in forbidden_spellings[row["name"]]:
+                    t_stat[3] += 1
+                    if not re.search(r"(?<!\w)" + re.escape(forbidden) + r"(?!\w)", row["text"]):
+                        t_stat[2] += 1
+                    else:
+                        print(f'FAILED {row["name"]}: unexpected forbidden spelling {forbidden}')
+                        failed = True
+                g_stat = grammar_totals.setdefault(row["mode"], [0, 0])
+                if FOREIGN_CYRILLIC_LEAK.search(row["text"]):
+                    g_stat[0] += 1
+                if BRAND_APOSTROPHE_LEAK.search(row["text"]):
+                    g_stat[1] += 1
+                    print(f'FAILED {row["name"]}: apostrophe leak on non-abbreviation brand in {row["text"]}')
+                    failed = True
         expected = {(fixture["name"], mode) for fixture in fixtures for mode in args.modes}
         if seen != expected:
             raise SystemExit("Missing benchmark results")
-        for mode, (errors, count, seconds) in totals.items():
+        for mode, (errors, count, seconds, c_errors, c_len) in totals.items():
             wer = errors / max(1, count)
-            print(f"TOTAL {mode}: WER={wer:.2%} ({errors}/{count}), inference={seconds:.1f}s")
+            cer = c_errors / max(1, c_len)
+            print(f"TOTAL {mode}: WER={wer:.2%} ({errors}/{count}), CER={cer:.2%} ({c_errors}/{c_len}), inference={seconds:.1f}s")
+            if mode in term_totals:
+                hit, req, clean, forb = term_totals[mode]
+                recall = hit / max(1, req)
+                neg_prec = clean / max(1, forb)
+                print(f"TERMS {mode}: recall={recall:.2%} ({hit}/{req}), negative_control_precision={neg_prec:.2%} ({clean}/{forb})")
+            if mode in grammar_totals:
+                script_leaks, brand_leaks = grammar_totals[mode]
+                print(f"GRAMMAR {mode}: script_anomalies={script_leaks}, apostrophe_brand_leaks={brand_leaks}")
             failed |= args.maximum_wer is not None and wer > args.maximum_wer
         if failed:
             raise SystemExit("Recognition word error threshold exceeded")

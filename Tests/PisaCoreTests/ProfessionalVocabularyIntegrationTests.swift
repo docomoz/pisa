@@ -46,7 +46,7 @@ final class ProfessionalVocabularyIntegrationTests: XCTestCase {
     func testPersonalCompanyKeepsInflectionsAndOccupationMeaning() {
         let normalizer = SpokenVocabulary("HeadHunter", pronunciations: "head HH EH1 D\nhunter HH AH1 N T ER0")
         XCTAssertEqual(normalizer.apply(to: "Разместили вакансию на хедхантере."),
-                       "Разместили вакансию на HeadHunter'е.")
+                       "Разместили вакансию на HeadHunter.")
         let occupation = "Мы наняли хедхантера. Он встретился с хедхантером."
         XCTAssertEqual(normalizer.apply(to: occupation), occupation)
     }

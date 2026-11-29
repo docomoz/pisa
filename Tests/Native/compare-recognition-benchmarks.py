@@ -97,6 +97,26 @@ def compare(before, after):
         raise ValueError("Elapsed times must be finite and positive")
     report["speedup"] = before["seconds"] / after["seconds"]
     report["time_saved_percent"] = 100 * (before["seconds"] - after["seconds"]) / before["seconds"]
+    audio_seconds = before["audioSeconds"]
+    if math.isfinite(audio_seconds) and audio_seconds > 0:
+        report["baseline_rtf"] = before["seconds"] / audio_seconds
+        report["candidate_rtf"] = after["seconds"] / audio_seconds
+    for prefix, result in [("baseline", before), ("candidate", after)]:
+        if isinstance(result.get("peakMemoryBytes"), (int, float)):
+            report[f"{prefix}_peak_memory_bytes"] = int(result["peakMemoryBytes"])
+        rp = result.get("recognitionPerformance", {})
+        calls = {k: int(rp[k]) for k in ("parakeetCalls", "gigaCalls", "qwenCalls")
+                 if isinstance(rp.get(k), (int, float)) and math.isfinite(rp[k])}
+        emb = result.get("speakerEmbeddingPerformance", {})
+        if isinstance(emb, dict) and isinstance(emb.get("calls"), (int, float)) and math.isfinite(emb["calls"]):
+            calls["speakerEmbeddingCalls"] = int(emb["calls"])
+        if calls:
+            report[f"{prefix}_model_calls"] = calls
+        for field, key in [("thermalState", "thermal_state"),
+                           ("thermalSeriousFraction", "thermal_serious_fraction"),
+                           ("thermalCriticalFraction", "thermal_critical_fraction")]:
+            if isinstance(result.get(field), (int, float)) and math.isfinite(result[field]):
+                report[f"{prefix}_{key}"] = result[field]
     report["baseline_segment_count"], report["candidate_segment_count"] = len(before["segments"]), len(after["segments"])
     report["interpretation"] = "Agreement with baseline, not WER against a human transcript"
     return report
@@ -106,10 +126,17 @@ def read_result(path):
     lines = path.read_text().splitlines()
     if "RECOGNITION_MEETING_BENCHMARK_OK" not in lines:
         raise ValueError(f"Incomplete benchmark: {path}")
-    results = [row for row in (json.loads(line) for line in lines if line.startswith("{")) if row.get("kind") == "result"]
+    rows = [json.loads(line) for line in lines if line.startswith("{")]
+    results = [row for row in rows if row.get("kind") == "result"]
     if len(results) != 1:
         raise ValueError(f"Expected exactly one completed result: {path}")
-    return results[0]
+    result = results[0]
+    progress_thermal = [row["thermalState"] for row in rows
+                        if row.get("kind") == "progress" and isinstance(row.get("thermalState"), (int, float))]
+    if progress_thermal:
+        result.setdefault("thermalSeriousFraction", sum(1 for s in progress_thermal if s >= 2) / len(progress_thermal))
+        result.setdefault("thermalCriticalFraction", sum(1 for s in progress_thermal if s >= 3) / len(progress_thermal))
+    return result
 
 
 def main():

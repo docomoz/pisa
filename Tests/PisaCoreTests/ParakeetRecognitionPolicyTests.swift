@@ -271,7 +271,7 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
     }
 
     func testEngineIdentityDistinguishesPrimaryAndVerifierRoles() {
-        XCTAssertEqual(ParakeetRecognitionPolicy.checkpointVariants["primary"], ["parakeet-tdt-v3", "weights-float32", "audio-float32"])
+        XCTAssertEqual(ParakeetRecognitionPolicy.checkpointVariants["primary"], ["parakeet-tdt-v3", "weights-bfloat16", "audio-float32"])
         XCTAssertEqual(ParakeetRecognitionPolicy.checkpointVariants["verifier"], ["qwen-selective"])
     }
 

@@ -212,16 +212,16 @@ enum RecognitionQualityTests {
                     if mode == "parakeet-compiled" {
                         // Diagnostic only: one input retains the serial decoder
                         // and FP32 audio while comparing the compiled encoder.
-                        result = try session.primary.generateBatch(audios: [MLXArray(fixture.samples)],
+                        result = try session.primaryModel().generateBatch(audios: [MLXArray(fixture.samples)],
                             generationParameters: ParakeetRecognitionSession.primaryParameters)[0]
                     } else if mode == "parakeet-bfloat16-audio" {
-                        result = session.primary.generate(audio: MLXArray(fixture.samples).asType(.bfloat16),
+                        result = try session.primaryModel().generate(audio: MLXArray(fixture.samples).asType(.bfloat16),
                             generationParameters: ParakeetRecognitionSession.primaryParameters)
                     } else {
                         result = session.generate(fixture.samples)
                     }
                     var extra: [String: Any] = [
-                        "model": mode == "parakeet-bfloat16-audio" ? "parakeet-native-float32-bfloat16-audio" : "parakeet-native-float32-audio",
+                        "model": mode == "parakeet-bfloat16-audio" ? "parakeet-native-bfloat16-bfloat16-audio" : "parakeet-native-bfloat16-audio",
                         "primaryLoadSeconds": session.primaryLoadSeconds,
                         "encoder": mode == "parakeet-compiled" ? "compiled" : "default"]
                     if request.diagnostics == true { extra["segments"] = result.segments ?? [] }

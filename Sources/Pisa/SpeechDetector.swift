@@ -29,34 +29,25 @@ final class SpeechDetector {
     /// Run one continuous VAD stream across the entire file, so input chunk boundaries
     /// cannot split a short answer into two rejected fragments. Only time ranges remain.
     func regions(in url: URL) throws -> [VoiceRegion] {
-        let file = try AVAudioFile(forReading: url)
-        let target = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
-        guard let converter = AVAudioConverter(from: file.processingFormat, to: target) else { throw PisaError.message("Не удалось прочитать микрофонную дорожку") }
-        let duration = Double(file.length) / file.processingFormat.sampleRate
+        let reader = try PreparedTrackReader(url: url)
+        return try regions(in: reader)
+    }
+
+    func regions(in reader: PreparedTrackReader) throws -> [VoiceRegion] {
+        let duration = reader.duration
         startStream()
         var result: [VoiceRegion] = []
-        while true {
-            try Task.checkCancellation()
-            let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: 16000)!
-            var conversionError: NSError?, readError: Error?
-            let status = converter.convert(to: output, error: &conversionError) { requested, state in
-                guard file.framePosition < file.length else { state.pointee = .endOfStream; return nil }
-                do {
-                    let count = AVAudioFrameCount(min(Int64(requested), file.length - file.framePosition))
-                    let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: count)!
-                    try file.read(into: input, frameCount: count)
-                    state.pointee = input.frameLength > 0 ? .haveData : .endOfStream; return input
-                } catch { readError = error; state.pointee = .endOfStream; return nil }
+        try reader.withUnsafeSamples { buffer in
+            guard let base = buffer.baseAddress else { return }
+            let total = buffer.count
+            var start = 0
+            while start < total {
+                if start % 65_536 == 0 { try Task.checkCancellation() }
+                let count = min(512, total - start)
+                SherpaOnnxVoiceActivityDetectorAcceptWaveform(detector, base.advanced(by: start), Int32(count))
+                result += drain(duration: duration)
+                start += count
             }
-            if let readError { throw readError }; if let conversionError { throw conversionError }
-            if output.frameLength > 0 {
-                for start in stride(from: 0, to: Int(output.frameLength), by: 512) {
-                    let count = min(512, Int(output.frameLength) - start)
-                    SherpaOnnxVoiceActivityDetectorAcceptWaveform(detector, output.floatChannelData![0].advanced(by: start), Int32(count))
-                    result += drain(duration: duration)
-                }
-            }
-            if status == .endOfStream { break }
         }
         finishStream()
         result += drain(duration: duration)
@@ -83,9 +74,12 @@ final class SpeechDetector {
     }
     func regions(_ samples: [Float]) -> [VoiceRegion] {
         startStream()
-        for start in stride(from: 0, to: samples.count, by: 512) {
-            let chunk = Array(samples[start..<min(samples.count, start + 512)])
-            SherpaOnnxVoiceActivityDetectorAcceptWaveform(detector, chunk, Int32(chunk.count))
+        samples.withUnsafeBufferPointer { buffer in
+            guard let base = buffer.baseAddress else { return }
+            for start in stride(from: 0, to: buffer.count, by: 512) {
+                let count = min(512, buffer.count - start)
+                SherpaOnnxVoiceActivityDetectorAcceptWaveform(detector, base.advanced(by: start), Int32(count))
+            }
         }
         finishStream()
         var regions: [VoiceRegion] = []

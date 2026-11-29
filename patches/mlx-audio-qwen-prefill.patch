@@ -15,7 +15,7 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
      // MARK: - Single Chunk Generation (internal)
 
      private func generateSingleChunk(
-@@ -1257,14 +1264,8 @@
+@@ -1257,14 +1264,10 @@
          while totalTokens - processedTokens > 1 {
              let remaining = (totalTokens - processedTokens) - 1
              let n = min(prefillStepSize, remaining)
@@ -27,9 +27,12 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
 -                cache: cache
 -            )
 -            eval(chunkLogits)
+-            Memory.clearCache()
 +            prefillChunk(chunkEmbeds, cache: cache)
-             Memory.clearCache()
              processedTokens += n
++            if totalTokens - processedTokens > 1 {
++                Memory.clearCache()
++            }
          }
 diff --git a/Tests/Qwen3ASRPrefillTests.swift b/Tests/Qwen3ASRPrefillTests.swift
 new file mode 100644

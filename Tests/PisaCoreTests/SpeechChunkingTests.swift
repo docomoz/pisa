@@ -38,4 +38,36 @@ final class SpeechChunkingTests: XCTestCase {
         XCTAssertTrue(ranges.allSatisfy { !$0.isEmpty && $0.count <= 24_000 })
         for pair in zip(ranges, ranges.dropFirst()) { XCTAssertEqual(pair.0.upperBound, pair.1.lowerBound) }
     }
+
+    func testRemoteWindowsCutInsideQuietPauseInsteadOfFixedSixtySeconds() {
+        let rate = 1000
+        var samples = [Float](repeating: 0.25, count: 130 * rate)
+        // Put a clear silence gap at 54.0..54.5s and 109.0..109.5s.
+        samples.replaceSubrange(54_000..<54_500, with: repeatElement(0, count: 500))
+        samples.replaceSubrange(109_000..<109_500, with: repeatElement(0, count: 500))
+        let windows = SpeechChunking.remoteWindows(totalSamples: samples.count, sampleRate: rate) { slice in
+            Array(samples[slice])
+        }
+        XCTAssertEqual(windows.count, 3)
+        XCTAssertTrue((54_000...54_500).contains(windows[0].upperBound), "Expected cut in first silence pause: \(windows[0])")
+        XCTAssertTrue((109_000...109_500).contains(windows[1].upperBound), "Expected cut in second silence pause: \(windows[1])")
+        XCTAssertEqual(windows.first?.lowerBound, 0)
+        XCTAssertEqual(windows.last?.upperBound, samples.count)
+        for pair in zip(windows, windows.dropFirst()) { XCTAssertEqual(pair.0.upperBound, pair.1.lowerBound) }
+    }
+
+    func testCoherentTurnGroupsMergeSameSpeakerBriefPausesAndSeparateDistinctSpeakers() {
+        let spkA: [Float] = [1, 0, 0, 0]
+        let spkB: [Float] = [0, 1, 0, 0]
+        let turns: [SpeechChunking.CoherentTurnInput] = [
+            .init(start: 0, end: 5, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false, embedding: spkA, embeddingDuration: 5),
+            .init(start: 5.5, end: 11, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false, embedding: spkA, embeddingDuration: 5.5),
+            .init(start: 11.4, end: 16, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false, embedding: spkB, embeddingDuration: 4.6),
+            .init(start: 16.5, end: 21, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false, embedding: spkB, embeddingDuration: 4.5),
+            // Gap > 1.2s must not merge even for same speaker.
+            .init(start: 23.0, end: 27, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false, embedding: spkB, embeddingDuration: 4.0)
+        ]
+        let groups = SpeechChunking.coherentTurnGroups(turns)
+        XCTAssertEqual(groups, [[0, 1], [2, 3], [4]])
+    }
 }

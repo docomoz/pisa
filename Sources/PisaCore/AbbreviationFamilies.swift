@@ -169,9 +169,9 @@ struct AbbreviationFamilies {
             if separator != nil { tail.removeFirst() }
             guard let ending = ending(tail, numeric: base.first?.isNumber == true, separator: separator) else { continue }
             // A lowercase acronym prefix can coincide with an ordinary word,
-            // e.g. a saved СОТ in «сотниками». A written separator or uppercase
-            // base establishes where the derivational suffix starts.
-            if separator == nil, prefix != prefix.uppercased(), derivedEndingSet.contains(ending),
+            // e.g. a saved СОТ in «сотниками» or ЖД in «ждем». A written
+            // separator or uppercase base establishes an actual abbreviation.
+            if separator == nil, prefix != prefix.uppercased(),
                TranscriptTerms.isCommonRussianWord(key(token).replacingOccurrences(of: "ё", with: "е")) { continue }
             return Form(base: base, ending: ending)
         }

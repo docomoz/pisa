@@ -1,6 +1,6 @@
 import Foundation
 
-struct VoiceRegion {
+struct VoiceRegion: Sendable {
     var start: Double
     var end: Double
     var embedding: [Float]?
@@ -14,24 +14,74 @@ struct VoiceRegion {
     var embeddingRange: Range<Int>? = nil
 }
 final class SpeakerEngine {
-    private var diarizer: OpaquePointer?
-    private let extractor: SpeakerEmbeddingExtractor
+    /// Adaptive CPU thread count for standalone embedding extraction on Apple Silicon.
+    /// Empirically ~37% faster than 2 threads on M3 for TitaNet embeddings.
+    static var batchThreadCount: Int32 {
+        Int32(min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2)))
+    }
 
-    init(directory: URL) throws {
+    /// Parallel CPU worker pool for independent remote diarization windows.
+    /// 2 workers x 2 threads = 4 threads matches Apple Silicon P-cores and keeps
+    /// macOS xzone Malloc Large high-water mark low (~450 MB instead of ~1.1 GB).
+    static func batchDiarizationWorkerCount(for mode: TranscriptionPerformance.Mode) -> Int {
+        switch mode {
+        case .turbo:
+            return min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 4))
+        case .normal:
+            return 2
+        case .quiet:
+            return 1
+        }
+    }
+
+    /// Parallel CPU worker pool for standalone TitaNet embeddings in batch Phase A.
+    static func batchEmbeddingWorkerCount(for mode: TranscriptionPerformance.Mode) -> Int {
+        switch mode {
+        case .turbo:
+            return min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 4))
+        case .normal, .quiet:
+            return 1
+        }
+    }
+
+    private var diarizer: OpaquePointer?
+    private let segmentationPath: String
+    private let embeddingModelURL: URL
+    private let embeddingThreadCount: Int32
+    private var loadedExtractor: SpeakerEmbeddingExtractor?
+
+    init(directory: URL, numThreads: Int32 = 2, embeddingThreads: Int32? = nil, provider: String = "cpu", preloadExtractor: Bool = false) throws {
         let segmentation = directory.appendingPathComponent("segmentation.onnx").path
         let embedding = directory.appendingPathComponent("titanet.onnx")
-        guard FileManager.default.fileExists(atPath: segmentation) else { throw PisaError.message("Не найдены модели разметки голосов") }
-        extractor = try SpeakerEmbeddingExtractor(model: embedding)
-        diarizer = segmentation.withCString { segmentation in
-            embedding.path.withCString { embedding in
-                "cpu".withCString { cpu in
+        guard FileManager.default.fileExists(atPath: segmentation),
+              FileManager.default.fileExists(atPath: embedding.path) else {
+            throw PisaError.message("Не найдены модели разметки голосов")
+        }
+        self.segmentationPath = segmentation
+        self.embeddingModelURL = embedding
+        let diarizerThreads = max(1, numThreads)
+        self.embeddingThreadCount = max(1, embeddingThreads ?? diarizerThreads)
+        if preloadExtractor {
+            loadedExtractor = try SpeakerEmbeddingExtractor(model: embedding, numThreads: self.embeddingThreadCount)
+        }
+        // CoreML EP accelerates pyannote + internal TitaNet diarization on Apple Silicon (~32% faster on M3).
+        // Fall back seamlessly to CPU if CoreML cannot initialize, while standalone FP32 embeddings stay on CPU.
+        diarizer = Self.createDiarizer(segmentation: segmentation, embedding: embedding.path, provider: provider, threads: diarizerThreads)
+            ?? (provider == "cpu" ? nil : Self.createDiarizer(segmentation: segmentation, embedding: embedding.path, provider: "cpu", threads: diarizerThreads))
+        guard diarizer != nil else { throw PisaError.message("Не удалось загрузить модели голосов") }
+    }
+
+    private static func createDiarizer(segmentation: String, embedding: String, provider: String, threads: Int32) -> OpaquePointer? {
+        segmentation.withCString { segmentation in
+            embedding.withCString { embedding in
+                provider.withCString { provider in
                     var config = SherpaOnnxOfflineSpeakerDiarizationConfig()
                     config.segmentation.pyannote.model = segmentation
-                    config.segmentation.num_threads = 2
-                    config.segmentation.provider = cpu
+                    config.segmentation.num_threads = threads
+                    config.segmentation.provider = provider
                     config.embedding.model = embedding
-                    config.embedding.num_threads = 2
-                    config.embedding.provider = cpu
+                    config.embedding.num_threads = threads
+                    config.embedding.provider = provider
                     config.clustering.num_clusters = -1
                     config.clustering.threshold = 0.65
                     config.min_duration_on = 0.5
@@ -40,14 +90,35 @@ final class SpeakerEngine {
                 }
             }
         }
-        guard diarizer != nil else { throw PisaError.message("Не удалось загрузить модели голосов") }
     }
 
-    deinit { if let diarizer { SherpaOnnxDestroyOfflineSpeakerDiarization(diarizer) } }
+    deinit { releaseDiarizer() }
+
+    /// Free pyannote + Sherpa's internal TitaNet instance before extracting standalone
+    /// embeddings or loading large ASR weights so two copies of titanet.onnx never coexist.
+    func releaseDiarizer() {
+        if let diarizer {
+            SherpaOnnxDestroyOfflineSpeakerDiarization(diarizer)
+            self.diarizer = nil
+        }
+    }
+
+    private func extractor() -> SpeakerEmbeddingExtractor? {
+        if let loadedExtractor { return loadedExtractor }
+        let created = try? SpeakerEmbeddingExtractor(model: embeddingModelURL, numThreads: embeddingThreadCount)
+        loadedExtractor = created
+        return created
+    }
 
     func regions(_ samples: [Float], extractEmbeddings: Bool = true) -> [VoiceRegion] {
+        guard let diarizer else { return [] }
+        return Self.diarizeWindow(samples, using: diarizer, extractor: extractEmbeddings ? { self.embedding($0, in: $1, excluding: $2) } : nil)
+    }
+
+    private static func diarizeWindow(_ samples: [Float], using diarizer: OpaquePointer,
+                                      extractor: (([Float], Range<Int>, [Range<Int>]) -> (vector: [Float], duration: Double)?)?) -> [VoiceRegion] {
         let sampleRate = SpeakerEmbeddingExtractor.sampleRate
-        guard let diarizer, samples.count >= sampleRate,
+        guard samples.count >= sampleRate,
               let result = SherpaOnnxOfflineSpeakerDiarizationProcess(diarizer, samples, Int32(samples.count)) else { return [] }
         defer { SherpaOnnxOfflineSpeakerDiarizationDestroyResult(result) }
         let count = Int(SherpaOnnxOfflineSpeakerDiarizationResultGetNumSegments(result))
@@ -67,8 +138,8 @@ final class SpeakerEngine {
             guard region.partitioned || region.range.count >= sampleRate / 2 else { return nil }
             // Local IDs are only used to locate overlap. Each clean interval has
             // its own acoustic evidence; no pooled audio can mix separate voices.
-            let evidence = extractEmbeddings ? embedding(samples, in: region.range, excluding: region.exclusions) : nil
-            let mixed: Bool? = extractEmbeddings || region.partitioned
+            let evidence = extractor?(samples, region.range, region.exclusions)
+            let mixed: Bool? = extractor != nil || region.partitioned
                 ? SpeakerEmbeddingInput(range: region.range, exclusions: region.exclusions)
                     .hasSustainedOverlap(sampleCount: samples.count, sampleRate: sampleRate) : nil
             return VoiceRegion(start: Double(region.range.lowerBound) / Double(sampleRate),
@@ -124,7 +195,7 @@ final class SpeakerEngine {
     }
 
     func vector(_ samples: [Float]) -> [Float]? {
-        extractor.vector(samples)
+        extractor()?.vector(samples)
     }
 }
 
@@ -162,13 +233,14 @@ final class SpeakerEmbeddingExtractor {
     static let minimumSamples = 24000
     private let extractor: OpaquePointer
 
-    init(model: URL) throws {
+    init(model: URL, numThreads: Int32 = 2) throws {
         guard FileManager.default.fileExists(atPath: model.path) else { throw PisaError.message("Не найдены модели разметки голосов") }
+        let threads = max(1, numThreads)
         let extractor = model.path.withCString { path in
             "cpu".withCString { cpu in
                 var config = SherpaOnnxSpeakerEmbeddingExtractorConfig()
                 config.model = path
-                config.num_threads = 2
+                config.num_threads = threads
                 config.provider = cpu
                 return SherpaOnnxCreateSpeakerEmbeddingExtractor(&config)
             }

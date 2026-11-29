@@ -6,7 +6,7 @@ enum RecognitionVocabulary {
     // The same spelling rules are used for many candidate spans in a turn.
     private static let expressions: NSCache<NSData, NSRegularExpression> = {
         let cache = NSCache<NSData, NSRegularExpression>()
-        cache.countLimit = 256
+        cache.countLimit = 4096
         return cache
     }()
 
@@ -18,61 +18,228 @@ enum RecognitionVocabulary {
         return expression
     }
 
-    static func apply(to text: String, vocabulary: String) -> String {
-        let terms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-            .sorted { $0.count > $1.count }
-        let families = AbbreviationFamilies(vocabulary)
-        var result = families.normalize(in: text)
-        for term in terms {
-            if AbbreviationFamilies.isBase(term), numericForms(for: term) == nil { continue }
-            let digits = String(term.prefix(while: \.isNumber))
-            var pattern = term.split(whereSeparator: \.isWhitespace)
-                .map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"\s+"#)
-            var numericAcronym = false
-            // A numeric acronym can be spoken with a Russian number and case
-            // ending. Derive the forms from the user's entry (e.g. 7АБВ).
-            if let forms = numericForms(for: term) {
-                let stems = AbbreviationFamilies.aliases(for: term).map { String($0.dropFirst(digits.count)) }
-                    .map(NSRegularExpression.escapedPattern).joined(separator: "|")
-                // ASR can merge the numeral with the name and spell an unstressed
-                // а/о differently. Restrict this equivalence to the known numeral
-                // prefix of an explicit dictionary acronym, not arbitrary words.
-                let spoken = forms.map { form in
-                    form.map { "ао".contains($0) ? "[ао]" : ($0 == "ё" || $0 == "е" ? "[её]" : NSRegularExpression.escapedPattern(for: String($0))) }.joined()
-                }.joined(separator: "|")
-                pattern = "(?:\(NSRegularExpression.escapedPattern(for: digits))|\(spoken))[\\s-]*(\(stems))(\(AbbreviationFamilies.writtenEndingPattern(numeric: true)))?"
-                numericAcronym = true
+    // Cache compiled per-vocabulary rules so applying a large user glossary
+    // across dozens of turns does not re-parse terms or run hundreds of regexes.
+    private final class PreparedVocabulary {
+        struct DirectRule {
+            let term: String
+            let digits: String
+            let numericAcronym: Bool
+            let expression: NSRegularExpression
+            let requiredSubstrings: [String] // any-of substrings in lowercased ё->е text
+        }
+        struct CyrillicRule {
+            let stem: String
+            let expression: NSRegularExpression
+            let prefixKey: String
+            let suffixKey: String
+        }
+        let families: AbbreviationFamilies
+        let directRules: [DirectRule]
+        let cyrillicRules: [CyrillicRule]
+
+        init(_ vocabulary: String) {
+            let terms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                .sorted { $0.count > $1.count }
+            families = AbbreviationFamilies(vocabulary)
+            var direct: [DirectRule] = []
+            direct.reserveCapacity(terms.count)
+            for term in terms {
+                if AbbreviationFamilies.isBase(term), RecognitionVocabulary.numericForms(for: term) == nil { continue }
+                let digits = String(term.prefix(while: \.isNumber))
+                var pattern = term.split(whereSeparator: \.isWhitespace)
+                    .map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"\s+"#)
+                var numericAcronym = false
+                var required: [String] = []
+                if let forms = RecognitionVocabulary.numericForms(for: term) {
+                    let aliasStems = AbbreviationFamilies.aliases(for: term).map { String($0.dropFirst(digits.count)) }
+                    let stems = aliasStems.map(NSRegularExpression.escapedPattern).joined(separator: "|")
+                    let spoken = forms.map { form in
+                        form.map { "ао".contains($0) ? "[ао]" : ($0 == "ё" || $0 == "е" ? "[её]" : NSRegularExpression.escapedPattern(for: String($0))) }.joined()
+                    }.joined(separator: "|")
+                    pattern = "(?:\(NSRegularExpression.escapedPattern(for: digits))|\(spoken))[\\s-]*(\(stems))(\(AbbreviationFamilies.writtenEndingPattern(numeric: true)))?"
+                    numericAcronym = true
+                    required = aliasStems.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }.filter { !$0.isEmpty }
+                } else {
+                    if let firstWord = term.split(whereSeparator: \.isWhitespace).first {
+                        required = [String(firstWord).lowercased().replacingOccurrences(of: "ё", with: "е")]
+                    }
+                }
+                guard let expression = RecognitionVocabulary.expression(for: #"(?<![\p{L}\p{N}])(?:"# + pattern + #")(?![\p{L}\p{N}])"#) else { continue }
+                direct.append(DirectRule(term: term, digits: digits, numericAcronym: numericAcronym,
+                                         expression: expression, requiredSubstrings: required))
             }
-            guard let expression = expression(for: #"(?<![\p{L}\p{N}])(?:"# + pattern + #")(?![\p{L}\p{N}])"#) else { continue }
+            directRules = direct
+
+            let separateWords: Set<String> = ["без", "для", "при", "под", "над", "про", "как", "что", "или", "это", "тот", "через", "перед", "между"]
+            let keyCounts = Dictionary(grouping: terms, by: RecognitionVocabulary.spellingKey).mapValues(\.count)
+            var cyrillic: [CyrillicRule] = []
+            for term in terms {
+                guard let (stem, endings) = RecognitionVocabulary.cyrillicForm(term) else { continue }
+                guard (keyCounts[RecognitionVocabulary.spellingKey(term)] ?? 0) == 1 else { continue }
+                let letters = Array(stem)
+                let splits = letters.count >= 6 && !stem.contains("-") && !stem.contains(".") ? (3...(letters.count - 3)).compactMap { index -> String? in
+                    let left = String(letters[..<index]), right = String(letters[index...])
+                    guard !separateWords.contains(left.lowercased()), !separateWords.contains(right.lowercased()) else { return nil }
+                    return RecognitionVocabulary.spellingPattern(left) + #"(?:\s+|[-‐‑])"# + RecognitionVocabulary.spellingPattern(right)
+                } : []
+                let alternatives = [RecognitionVocabulary.spellingPattern(stem)] + splits
+                let endingPattern = "(" + endings.joined(separator: "|") + ")"
+                let pattern = #"(?<![\p{L}\p{N}])(?:"# + alternatives.joined(separator: "|") + ")" + endingPattern + #"(?![\p{L}\p{N}])"#
+                guard let expression = RecognitionVocabulary.expression(for: pattern) else { continue }
+                let foldedStem = stem.lowercased().replacingOccurrences(of: "ё", with: "е")
+                let parts = foldedStem.split { $0 == "-" || $0 == "." }
+                let firstPart = String(parts.first ?? Substring(foldedStem))
+                let lastPart = String(parts.last ?? Substring(foldedStem))
+                let prefixKey = String(firstPart.prefix(min(3, firstPart.count)))
+                let suffixKey = String(lastPart.suffix(min(3, lastPart.count)))
+                cyrillic.append(CyrillicRule(stem: stem, expression: expression, prefixKey: prefixKey, suffixKey: suffixKey))
+            }
+            cyrillicRules = cyrillic
+        }
+    }
+
+    private static let preparedCache: NSCache<NSData, PreparedVocabulary> = {
+        let cache = NSCache<NSData, PreparedVocabulary>()
+        cache.countLimit = 1024
+        return cache
+    }()
+
+    private static func prepared(for vocabulary: String) -> PreparedVocabulary {
+        let key = Data(vocabulary.utf8) as NSData
+        if let cached = preparedCache.object(forKey: key) { return cached }
+        let built = PreparedVocabulary(vocabulary)
+        preparedCache.setObject(built, forKey: key)
+        return built
+    }
+
+    static func abbreviationFamilies(for vocabulary: String) -> AbbreviationFamilies {
+        prepared(for: vocabulary).families
+    }
+
+    private final class ContainsRule {
+        let acronym: Bool
+        let requiresExactCase: Bool
+        let exactCaseAnySubstrings: [String]
+        let foldedAnySubstrings: [String]
+        let foldedAllSubstrings: [String]
+        let expression: NSRegularExpression
+
+        init?(term: String) {
+            let body: String
+            let acronym = AbbreviationFamilies.isBase(term)
+            let requiresExactCase = acronym && AbbreviationFamilies.isRussianFunctionWord(term)
+            var exactAny: [String] = []
+            var foldedAny: [String] = []
+            var foldedAll: [String] = []
+            func isSimpleKey(_ s: String) -> Bool {
+                !s.isEmpty && s.unicodeScalars.allSatisfy { v in
+                    (0x30...0x39).contains(v.value) || (0x61...0x7A).contains(v.value)
+                        || (0x430...0x44F).contains(v.value)
+                }
+            }
+            if acronym {
+                let rawAliases = AbbreviationFamilies.aliases(for: term)
+                let aliases = rawAliases.map(NSRegularExpression.escapedPattern).joined(separator: "|")
+                let base = requiresExactCase ? "(?-i:\(aliases))" : "(?:\(aliases))"
+                body = base + AbbreviationFamilies.writtenEndingPattern(numeric: term.first?.isNumber == true) + "?"
+                if requiresExactCase {
+                    if rawAliases.allSatisfy({ !$0.isEmpty }) { exactAny = rawAliases }
+                } else {
+                    let foldedAliases = rawAliases.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
+                    if !foldedAliases.isEmpty && foldedAliases.allSatisfy(isSimpleKey) {
+                        foldedAny = foldedAliases
+                    }
+                }
+            } else if let (stem, endings) = RecognitionVocabulary.cyrillicForm(term) {
+                body = RecognitionVocabulary.spellingPattern(stem) + "(?:" + endings.joined(separator: "|") + ")"
+                let parts = stem.lowercased().replacingOccurrences(of: "ё", with: "е")
+                    .split { $0 == "-" || $0 == "." }.map(String.init)
+                if !parts.isEmpty && parts.allSatisfy(isSimpleKey) {
+                    foldedAll = parts
+                }
+            } else {
+                let parts = term.split(whereSeparator: \.isWhitespace).map(String.init)
+                body = parts.map(NSRegularExpression.escapedPattern)
+                    .joined(separator: #"\s+"#) + #"(?:['’]?(?:ками|кой|ках|кам|ка|ку|ке|ки|ами|ями|ого|ому|ов|ом|ем|ам|ах|ям|ях|а|у|е|ы|и))?"#
+                let foldedParts = parts.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
+                if !foldedParts.isEmpty && foldedParts.allSatisfy(isSimpleKey) {
+                    foldedAll = foldedParts
+                }
+            }
+            let leading = requiresExactCase
+                ? #"(?<![\p{L}\p{M}\p{N}_/@\\\-‐‑])(?<![\p{L}\p{M}\p{N}]['’])"# : #"(?<![\p{L}\p{N}])"#
+            let trailing = requiresExactCase
+                ? #"(?![\p{L}\p{M}\p{N}_/@\\\-‐‑])(?!['’][\p{L}\p{M}\p{N}])"# : #"(?![\p{L}\p{N}])"#
+            let pattern = leading + "(?:" + body + ")" + trailing
+            guard let expression = RecognitionVocabulary.expression(for: pattern) else { return nil }
+            self.acronym = acronym
+            self.requiresExactCase = requiresExactCase
+            self.exactCaseAnySubstrings = exactAny
+            self.foldedAnySubstrings = foldedAny
+            self.foldedAllSubstrings = foldedAll
+            self.expression = expression
+        }
+    }
+
+    private static let containsRuleCache: NSCache<NSData, ContainsRule> = {
+        let cache = NSCache<NSData, ContainsRule>()
+        cache.countLimit = 2048
+        return cache
+    }()
+
+    private static func containsRule(for term: String) -> ContainsRule? {
+        let key = Data(term.utf8) as NSData
+        if let cached = containsRuleCache.object(forKey: key) { return cached }
+        guard let built = ContainsRule(term: term) else { return nil }
+        containsRuleCache.setObject(built, forKey: key)
+        return built
+    }
+
+    static func apply(to text: String, vocabulary: String) -> String {
+        guard !text.isEmpty, !vocabulary.isEmpty else { return text }
+        let vocab = prepared(for: vocabulary)
+        var result = vocab.families.normalize(in: text)
+        var folded = result.lowercased().replacingOccurrences(of: "ё", with: "е")
+        for rule in vocab.directRules {
+            if !rule.requiredSubstrings.isEmpty && !rule.requiredSubstrings.contains(where: folded.contains) {
+                continue
+            }
             let ns = result as NSString
-            let matches = expression.matches(in: result, range: NSRange(location: 0, length: ns.length))
+            let matches = rule.expression.matches(in: result, range: NSRange(location: 0, length: ns.length))
             guard !matches.isEmpty else { continue }
             let protected = TranscriptOrthography.literalRanges(in: result)
             let output = NSMutableString(string: result)
-            if numericAcronym {
+            var changed = false
+            if rule.numericAcronym {
                 for match in matches.reversed()
                 where !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
                     let source = ns.substring(with: match.range)
-                    guard !families.isExplicit(source) || AbbreviationFamilies.key(source) == AbbreviationFamilies.key(term) else { continue }
+                    guard !vocab.families.isExplicit(source) || AbbreviationFamilies.key(source) == AbbreviationFamilies.key(rule.term) else { continue }
                     let range = match.range(at: 2)
                     let suffix = range.location == NSNotFound ? "" : ns.substring(with: range)
                     if suffix.first.map(AbbreviationFamilies.hyphens.contains) == true,
                        let span = Range(match.range, in: result),
                        result[span.upperBound...].first.map(AbbreviationFamilies.hyphens.contains) == true { continue }
-                    let written = digits + ns.substring(with: match.range(at: 1)) + suffix
-                    guard let form = families.known(written), form.base == term else { continue }
+                    let written = rule.digits + ns.substring(with: match.range(at: 1)) + suffix
+                    guard let form = vocab.families.known(written), form.base == rule.term else { continue }
                     output.replaceCharacters(in: match.range, with: form.text)
+                    changed = true
                 }
             } else {
                 for match in matches.reversed()
                 where !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
-                    output.replaceCharacters(in: match.range, with: sentenceCase(term, replacing: match.range, in: result))
+                    output.replaceCharacters(in: match.range, with: sentenceCase(rule.term, replacing: match.range, in: result))
+                    changed = true
                 }
             }
-            result = output as String
+            if changed {
+                result = output as String
+                folded = result.lowercased().replacingOccurrences(of: "ё", with: "е")
+            }
         }
-        return normalizeCyrillicSpelling(in: result, terms: terms)
+        return normalizeCyrillicSpelling(in: result, folded: folded, rules: vocab.cyrillicRules)
     }
 
     private static let cardinalForms = [
@@ -101,71 +268,84 @@ enum RecognitionVocabulary {
         return cardinalForms[number]
     }
 
-    private static func normalizeCyrillicSpelling(in text: String, terms: [String]) -> String {
+    private static func normalizeCyrillicSpelling(in text: String, folded initialFolded: String, rules: [PreparedVocabulary.CyrillicRule]) -> String {
         var result = text
-        let separateWords: Set<String> = ["без", "для", "при", "под", "над", "про", "как", "что", "или", "это", "тот", "через", "перед", "между"]
-        for term in terms {
-            guard let (stem, endings) = cyrillicForm(term) else { continue }
-            // Explicit competing spacing, hyphenation or е/ё spellings defeat
-            // normalization, including their case endings.
-            guard !terms.contains(where: { other in
-                other != term && spellingKey(other) == spellingKey(term)
-            }) else { continue }
-            let letters = Array(stem)
-            let splits = letters.count >= 6 && !stem.contains("-") ? (3...(letters.count - 3)).compactMap { index -> String? in
-                let left = String(letters[..<index]), right = String(letters[index...])
-                guard !separateWords.contains(left.lowercased()), !separateWords.contains(right.lowercased()) else { return nil }
-                return spellingPattern(left) + #"(?:\s+|[-‐‑])"# + spellingPattern(right)
-            } : []
-            // Preserve the ending already present in the audio transcript.
-            // Only spacing, hyphenation, ё and dictionary case are normalized.
-            let alternatives = [spellingPattern(stem)] + splits
-            let endingPattern = "(" + endings.joined(separator: "|") + ")"
-            let pattern = #"(?<![\p{L}\p{N}])(?:"# + alternatives.joined(separator: "|") + ")" + endingPattern + #"(?![\p{L}\p{N}])"#
-            guard let expression = expression(for: pattern) else { continue }
+        var folded = initialFolded
+        for rule in rules {
+            guard folded.contains(rule.prefixKey), folded.contains(rule.suffixKey) else { continue }
             let ns = result as NSString
-            let matches = expression.matches(in: result, range: NSRange(location: 0, length: ns.length))
+            let matches = rule.expression.matches(in: result, range: NSRange(location: 0, length: ns.length))
             guard !matches.isEmpty else { continue }
             let output = NSMutableString(string: result)
             let protected = TranscriptOrthography.literalRanges(in: result)
+            var changed = false
             for match in matches.reversed()
             where !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
                 let ending = match.range(at: 1)
                 let suffix = ending.location == NSNotFound ? "" : ns.substring(with: ending).lowercased()
-                output.replaceCharacters(in: match.range, with: sentenceCase(stem + suffix, replacing: match.range, in: result))
+                output.replaceCharacters(in: match.range, with: sentenceCase(rule.stem + suffix, replacing: match.range, in: result))
+                changed = true
             }
-            result = output as String
+            if changed {
+                result = output as String
+                folded = result.lowercased().replacingOccurrences(of: "ё", with: "е")
+            }
         }
         return result
     }
 
     /// Exact dictionary spelling and regular endings, never a phonetic guess.
-    static func contains(_ term: String, in text: String) -> Bool {
-        let body: String
-        let acronym = AbbreviationFamilies.isBase(term)
-        let requiresExactCase = acronym && AbbreviationFamilies.isRussianFunctionWord(term)
-        if acronym {
-            let aliases = AbbreviationFamilies.aliases(for: term).map(NSRegularExpression.escapedPattern).joined(separator: "|")
-            let base = requiresExactCase ? "(?-i:\(aliases))" : "(?:\(aliases))"
-            body = base + AbbreviationFamilies.writtenEndingPattern(numeric: term.first?.isNumber == true) + "?"
-        } else if let (stem, endings) = cyrillicForm(term) {
-            body = spellingPattern(stem) + "(?:" + endings.joined(separator: "|") + ")"
-        } else {
-            body = term.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
-                .joined(separator: #"\s+"#) + #"(?:['’]?(?:ками|кой|ках|кам|ка|ку|ке|ки|ами|ями|ого|ому|ов|ом|ем|ам|ах|ям|ях|а|у|е|ы|и))?"#
+    static func contains(_ term: String, in text: String, foldedText: String? = nil) -> Bool {
+        guard !text.isEmpty, !term.isEmpty, let rule = containsRule(for: term) else { return false }
+        if !rule.exactCaseAnySubstrings.isEmpty {
+            guard rule.exactCaseAnySubstrings.contains(where: text.contains) else { return false }
+        } else if !rule.foldedAnySubstrings.isEmpty {
+            let folded = foldedText ?? text.lowercased().replacingOccurrences(of: "ё", with: "е")
+            guard rule.foldedAnySubstrings.contains(where: folded.contains) else { return false }
+        } else if !rule.foldedAllSubstrings.isEmpty {
+            let folded = foldedText ?? text.lowercased().replacingOccurrences(of: "ё", with: "е")
+            guard rule.foldedAllSubstrings.allSatisfy(folded.contains) else { return false }
         }
-        let leading = requiresExactCase
-            ? #"(?<![\p{L}\p{M}\p{N}_/@\\\-‐‑])(?<![\p{L}\p{M}\p{N}]['’])"# : #"(?<![\p{L}\p{N}])"#
-        let trailing = requiresExactCase
-            ? #"(?![\p{L}\p{M}\p{N}_/@\\\-‐‑])(?!['’][\p{L}\p{M}\p{N}])"# : #"(?![\p{L}\p{N}])"#
-        let pattern = leading + "(?:" + body + ")" + trailing
-        guard let expression = expression(for: pattern) else { return false }
         let range = NSRange(text.startIndex..., in: text)
-        if !acronym { return expression.firstMatch(in: text, range: range) != nil }
-        return expression.matches(in: text, range: range).contains { match in
+        if !rule.acronym { return rule.expression.firstMatch(in: text, range: range) != nil }
+        return rule.expression.matches(in: text, range: range).contains { match in
             guard let indices = Range(match.range, in: text) else { return false }
             return AbbreviationFamilies.parse(String(text[indices]), as: term) != nil
         }
+    }
+
+    static func establishPrecheckKeys(for term: String) -> (anyOf: [String], allOf: [String])? {
+        func isSimpleKey(_ s: String) -> Bool {
+            !s.isEmpty && s.unicodeScalars.allSatisfy { v in
+                (0x30...0x39).contains(v.value) || (0x61...0x7A).contains(v.value)
+                    || (0x430...0x44F).contains(v.value)
+            }
+        }
+        if numericForms(for: term) != nil {
+            let digits = String(term.prefix(while: \.isNumber))
+            let stems = AbbreviationFamilies.aliases(for: term)
+                .map { String($0.dropFirst(digits.count)).lowercased().replacingOccurrences(of: "ё", with: "е") }
+                .filter { !$0.isEmpty }
+            return (!stems.isEmpty && stems.allSatisfy(isSimpleKey)) ? (stems, []) : nil
+        }
+        if AbbreviationFamilies.isBase(term) {
+            let aliases = AbbreviationFamilies.aliases(for: term)
+                .map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
+            return (!aliases.isEmpty && aliases.allSatisfy(isSimpleKey)) ? (aliases, []) : nil
+        }
+        if let (stem, _) = cyrillicForm(term) {
+            let folded = stem.lowercased().replacingOccurrences(of: "ё", with: "е")
+            let parts = folded.split { $0 == "-" || $0 == "." }.map(String.init)
+            guard let first = parts.first, let last = parts.last,
+                  isSimpleKey(first), isSimpleKey(last) else { return nil }
+            let prefix = String(first.prefix(min(3, first.count)))
+            let suffix = String(last.suffix(min(3, last.count)))
+            return ([], prefix == suffix ? [prefix] : [prefix, suffix])
+        }
+        let parts = term.split(whereSeparator: \.isWhitespace)
+            .map { String($0).lowercased().replacingOccurrences(of: "ё", with: "е") }
+        guard !parts.isEmpty, parts.allSatisfy(isSimpleKey) else { return nil }
+        return ([], parts)
     }
 
     static func cyrillicInflections(of term: String) -> [String] {
@@ -175,8 +355,12 @@ enum RecognitionVocabulary {
 
     private static func cyrillicForm(_ term: String) -> (stem: String, endings: [String])? {
         guard term.count >= 3, term != term.uppercased(), term.unicodeScalars.allSatisfy({
-            (0x410...0x44f).contains($0.value) || $0.value == 0x401 || $0.value == 0x451 || $0.value == 45
+            (0x410...0x44f).contains($0.value) || $0.value == 0x401 || $0.value == 0x451 || $0.value == 45 || $0.value == 46
         }) else { return nil }
+        if term.contains(".") {
+            let parts = term.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count >= 2, parts.allSatisfy({ $0.count >= 3 && !$0.contains("-") }) else { return nil }
+        }
         if term.hasSuffix("а") { return (String(term.dropLast()), ["ами", "ам", "ах", "ою", "ой", "а", "ы", "и", "е", "у"]) }
         if term.hasSuffix("ь") { return (String(term.dropLast()), ["ями", "ям", "ях", "ем", "ей", "ь", "я", "ю", "е", "и"]) }
         return (term, term.last.map { "бвгджзклмнпрстфхцчшщ".contains($0) } == true
@@ -193,13 +377,14 @@ enum RecognitionVocabulary {
     }
 
     private static func spellingKey(_ text: String) -> String {
-        text.filter { !$0.isWhitespace && $0 != "-" }.lowercased().replacingOccurrences(of: "ё", with: "е")
+        text.filter { !$0.isWhitespace && $0 != "-" && $0 != "." }.lowercased().replacingOccurrences(of: "ё", with: "е")
     }
 
     private static func spellingPattern(_ text: String) -> String {
         text.map { character in
             if character == "ё" || character == "Ё" { return "[её]" }
             if character == "-" { return #"(?:[-‐‑]|\s+)?"# }
+            if character == "." { return #"(?:\.|\s+|[-‐‑])"# }
             return NSRegularExpression.escapedPattern(for: String(character))
         }.joined()
     }
