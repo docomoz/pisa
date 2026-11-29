@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SectionHeading: View {
     enum Style {
-        case section, dialog, window, page, feature
+        case section, dialog, window, page, feature, settingsSection, settingsPanel
         var textStyle: PisaDesign.Typography.Style {
             switch self {
             case .section: return PisaDesign.Typography.sectionTitle
@@ -10,6 +10,22 @@ struct SectionHeading: View {
             case .window: return PisaDesign.Typography.windowTitle
             case .page: return PisaDesign.Typography.pageTitle
             case .feature: return PisaDesign.Typography.footnoteMedium
+            case .settingsSection: return PisaDesign.Typography.bodyStrong
+            case .settingsPanel: return PisaDesign.Typography.dialogTitle
+            }
+        }
+        var subtitleStyle: PisaDesign.Typography.Style {
+            switch self {
+            case .feature: return PisaDesign.Typography.micro
+            case .settingsSection, .settingsPanel: return PisaDesign.Typography.caption
+            default: return PisaDesign.Typography.body
+            }
+        }
+        var spacing: CGFloat {
+            switch self {
+            case .feature: return PisaDesign.Spacing.textLine
+            case .settingsSection: return PisaDesign.Spacing.compact
+            default: return PisaDesign.Spacing.inline
             }
         }
     }
@@ -20,10 +36,10 @@ struct SectionHeading: View {
         self.title = title; self.subtitle = subtitle; self.style = style
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: style == .feature ? PisaDesign.Spacing.textLine : PisaDesign.Spacing.inline) {
+        VStack(alignment: .leading, spacing: style.spacing) {
             screenText(title).textStyle(style.textStyle)
             if let subtitle {
-                SupportingText(subtitle, style: style == .feature ? PisaDesign.Typography.micro : PisaDesign.Typography.body)
+                SupportingText(subtitle, style: style.subtitleStyle)
             }
         }.fixedSize(horizontal: false, vertical: true)
     }
@@ -72,13 +88,14 @@ struct ConfirmationSheet: View {
 struct FormSection<Content: View>: View {
     let title: String
     let subtitle: String?
+    let headingStyle: SectionHeading.Style
     let content: Content
-    init(_ title: String, subtitle: String? = nil, @ViewBuilder content: () -> Content) {
-        self.title = title; self.subtitle = subtitle; self.content = content()
+    init(_ title: String, subtitle: String? = nil, headingStyle: SectionHeading.Style = .section, @ViewBuilder content: () -> Content) {
+        self.title = title; self.subtitle = subtitle; self.headingStyle = headingStyle; self.content = content()
     }
     var body: some View {
         VStack(alignment: .leading, spacing: subtitle == nil ? PisaDesign.Spacing.related : PisaDesign.Spacing.content) {
-            SectionHeading(title, subtitle: subtitle)
+            SectionHeading(title, subtitle: subtitle, style: headingStyle)
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) { content }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -88,23 +105,36 @@ struct SearchField: View {
     let title: String
     @Binding var text: String
     var compact = false
+    var surface: Color? = nil
+    var fontStyle: PisaDesign.Typography.Style? = nil
     var isFocused: Binding<Bool>?
     var onCommand: ((Selector) -> Bool)?
+
+    private var resolvedStyle: PisaDesign.Typography.Style {
+        fontStyle ?? (compact ? PisaDesign.Typography.footnote : PisaDesign.Typography.body)
+    }
 
     var body: some View {
         HStack(spacing: PisaDesign.Spacing.inline) {
             Image(systemName: "magnifyingglass").foregroundStyle(Color.mutedInk)
-            SingleLineTextField(title: title, text: $text, compact: compact, isFocused: isFocused, onCommand: onCommand)
+            SingleLineTextField(
+                title: title,
+                text: $text,
+                compact: compact,
+                fontStyle: fontStyle,
+                isFocused: isFocused,
+                onCommand: onCommand
+            )
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .shapeAwarePlainButton(Circle()).screenHelp("Очистить поиск")
             }
-        }.textStyle(compact ? PisaDesign.Typography.footnote : PisaDesign.Typography.body)
+        }.textStyle(resolvedStyle)
             .padding(.horizontal, PisaDesign.Spacing.related)
-            .padding(.vertical, compact ? PisaDesign.Spacing.related : PisaDesign.Spacing.none)
-            .frame(minHeight: compact ? nil : PisaDesign.Metrics.regularHeight)
-            .background(compact ? PisaDesign.Colors.paper : PisaDesign.Colors.secondary,
-                        in: RoundedRectangle(cornerRadius: compact ? PisaDesign.Metrics.surfaceRadius : PisaDesign.Metrics.cornerRadius))
+            .padding(.vertical, compact ? (surface == nil ? PisaDesign.Spacing.related : PisaDesign.Spacing.none) : PisaDesign.Spacing.none)
+            .frame(minHeight: compact ? (surface == nil ? nil : PisaDesign.Metrics.smallHeight) : PisaDesign.Metrics.regularHeight)
+            .background(surface ?? (compact ? PisaDesign.Colors.paper : PisaDesign.Colors.secondary),
+                        in: RoundedRectangle(cornerRadius: compact && surface == nil ? PisaDesign.Metrics.surfaceRadius : PisaDesign.Metrics.cornerRadius))
     }
 }
 
@@ -131,6 +161,54 @@ struct AlignedIconLabelStyle: LabelStyle {
         HStack(spacing: PisaDesign.Spacing.inline) {
             configuration.icon.frame(width: PisaDesign.Metrics.labelIconWidth, alignment: .leading)
             configuration.title
+        }
+    }
+}
+
+struct FlowLayout: Layout {
+    var horizontalSpacing: CGFloat
+    var verticalSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxUsedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil))
+            let width = maxWidth.isFinite ? min(size.width, maxWidth) : size.width
+            if x > 0 && x + horizontalSpacing + width > maxWidth + 0.5 {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            if x > 0 { x += horizontalSpacing }
+            x += width
+            rowHeight = max(rowHeight, size.height)
+            maxUsedWidth = max(maxUsedWidth, x)
+        }
+        return CGSize(width: maxWidth.isFinite ? maxWidth : maxUsedWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            let width = min(size.width, bounds.width)
+            if x > bounds.minX && x + horizontalSpacing + width > bounds.maxX + 0.5 {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            if x > bounds.minX { x += horizontalSpacing }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: width, height: size.height))
+            x += width
+            rowHeight = max(rowHeight, size.height)
         }
     }
 }

@@ -26,6 +26,7 @@ extension PisaDesign {
         static let detailStrong = Style(size: 14, weight: .semibold, lineSpacing: Spacing.compact)
         static let caption = Style(size: 13, lineSpacing: Spacing.compact)
         static let captionMedium = Style(size: 13, weight: .medium, lineSpacing: Spacing.compact)
+        static let captionStrong = Style(size: 13, weight: .semibold, lineSpacing: Spacing.compact)
         static let footnote = Style(size: 12, lineSpacing: Spacing.compact)
         static let footnoteMedium = Style(size: 12, weight: .medium, lineSpacing: Spacing.compact)
         static let micro = Style(size: 11, lineSpacing: Spacing.hairline)
@@ -33,6 +34,7 @@ extension PisaDesign {
         static let overline = Style(size: 10, weight: .semibold, lineSpacing: Spacing.hairline, tracking: 1.5)
         static let transcriptHeading = Style(size: 12, weight: .medium, lineSpacing: Spacing.compact, tracking: 1.5)
         static let code = Style(size: 13, design: .monospaced, lineSpacing: Spacing.compact)
+        static let footnoteCode = Style(size: 12, design: .monospaced, lineSpacing: Spacing.compact)
         static let elapsed = Style(size: 11, design: .monospaced, lineSpacing: Spacing.none)
         static let button = Style(size: body.size, weight: .medium, lineSpacing: Spacing.none)
         static let smallButton = Style(size: 13, weight: .medium, lineSpacing: Spacing.none)
@@ -87,9 +89,18 @@ extension View {
 }
 
 enum AppTypography {
-    static func singleLineField(scale: CGFloat, compact: Bool) -> NSFont {
-        let style = compact ? PisaDesign.Typography.footnote : PisaDesign.Typography.body
-        return .systemFont(ofSize: style.size * scale)
+    static func singleLineField(scale: CGFloat, compact: Bool, style: PisaDesign.Typography.Style? = nil) -> NSFont {
+        let resolved = style ?? (compact ? PisaDesign.Typography.footnote : PisaDesign.Typography.body)
+        return .systemFont(ofSize: resolved.size * scale, weight: nsFontWeight(resolved.weight))
+    }
+
+    private static func nsFontWeight(_ weight: Font.Weight) -> NSFont.Weight {
+        switch weight {
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        default: return .regular
+        }
     }
 
     // AppKit owns the menu's size, matching the other system menus.

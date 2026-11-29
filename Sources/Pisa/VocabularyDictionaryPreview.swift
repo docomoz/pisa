@@ -26,9 +26,15 @@ enum VocabularyDictionaryPreview {
         editMenu.addItem(withTitle: "Вставить", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Выделить всё", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = editMenu; menu.addItem(editItem); app.mainMenu = menu
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowController.defaultSize),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
         window.title = "Pisa · Словарь"
-        let hosting = NSHostingView(rootView: SettingsView(initialSection: "Словарь").environmentObject(state)
+        window.appearance = NSAppearance(named: .aqua)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.minSize = SettingsWindowController.minSize
+        let hosting = NSHostingView(rootView: SettingsView(initialSection: .dictionary).environmentObject(state)
             .preferredColorScheme(.light).environment(\.locale, Locale(identifier: "ru_RU"))
             .environment(\.appTextScale, (CommandLine.arguments.contains("--large-text-preview") || Bundle.main.object(forInfoDictionaryKey: "PisaDictionaryLargeText") as? Bool == true) ? 1.2 : 1))
         hosting.sizingOptions = []

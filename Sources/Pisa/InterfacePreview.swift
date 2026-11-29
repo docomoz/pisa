@@ -9,6 +9,7 @@ final class InterfacePreview: NSObject {
     private let state: AppState
     private let meeting: Meeting
     private let window: NSWindow
+    private let settingsWindow = SettingsWindowController()
 
     private init(root: URL) throws {
         state = AppState(rootURL: root)
@@ -150,6 +151,17 @@ final class InterfacePreview: NSObject {
         state.preferences.vocabulary = Array(repeating: "2ГИС, Бронегис, Геопэй, названия проектов для проверки длинного словаря", count: 18).joined(separator: "\n")
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         super.init()
+        state.onOpenSettings = { [weak self] section in
+            guard let self else { return }
+            self.settingsWindow.show(state: self.state, section: section)
+        }
+        state.onCloseSettings = { [weak self] in
+            self?.settingsWindow.close()
+        }
+        state.onFocusMainWindow = { [weak self] in
+            self?.window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
         window.title = "Pisa · Проверка интерфейса"
         window.minSize = NSSize(width: 980, height: 660)
         let hosting = NSHostingView(rootView: InterfacePreviewRoot(state: state, setup: state.modelSetup)
@@ -237,11 +249,11 @@ final class InterfacePreview: NSObject {
         switch sender.tag {
         case 0: state.select(nil)
         case 1: state.select(meeting.id)
-        case 2: state.showingSettings = true
-        case 3: state.voiceProfiles = []; state.showingSettings = true
+        case 2: state.openSettings(.general)
+        case 3: state.voiceProfiles = []; state.openSettings(.people)
         case 4:
             state.voiceProfiles = (try? state.library.voices()) ?? []
-            state.showingSettings = true
+            state.openSettings(.people)
         case 10, 11:
             window.setContentSize(sender.tag == 10 ? NSSize(width: 1200, height: 800) : NSSize(width: 980, height: 660))
             window.center()
@@ -798,7 +810,6 @@ private struct InterfacePreviewRoot: View {
     @ObservedObject var setup: ModelSetup
     var body: some View {
         MainView().environmentObject(state)
-            .sheet(isPresented: $state.showingSettings) { SettingsView().environmentObject(state) }
             .sheet(isPresented: $setup.presented) { ModelSetupView(setup: setup, onReady: {}) }
     }
 }
