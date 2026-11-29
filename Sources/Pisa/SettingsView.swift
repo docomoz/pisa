@@ -26,9 +26,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     func show(state: AppState, section: SettingsSection?) {
         self.state = state
         if let section { state.settingsSection = section }
-        if !state.showingSettings { state.showingSettings = true }
 
         if let window {
+            if !state.showingSettings { state.showingSettings = true }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
@@ -57,6 +57,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.setContentSize(Self.defaultSize)
         window.center()
         self.window = window
+        if !state.showingSettings { state.showingSettings = true }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.async { [weak window] in
@@ -69,11 +70,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard window != nil else { return }
+        window = nil
         state?.stopPlayback()
         if state?.showingSettings == true {
             state?.showingSettings = false
         }
-        window = nil
         onClose?()
     }
 }

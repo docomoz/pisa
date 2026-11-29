@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import Combine
 
 struct PisaApp: App {
     @NSApplicationDelegateAdaptor(PisaDelegate.self) private var delegate
@@ -116,7 +115,6 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
     weak var state: AppState?
     private let aboutWindow = AboutWindowController()
     private let settingsWindow = SettingsWindowController()
-    private var settingsObservation: AnyCancellable?
     private var statusController: StatusBarController?
     private var quitShortcutMonitor: Any?
     private var openMain: (() -> Void)?
@@ -137,10 +135,7 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         let urls = pendingURLs; pendingURLs.removeAll()
         for url in urls { state.openSource(url) }
     }
-    func connect(_ state: AppState, openMain: @escaping () -> Void) {
-        self.state = state
-        Analytics.startMCPTracking(root: state.library.root)
-        self.openMain = openMain
+    func connectSettings(_ state: AppState) {
         state.onOpenSettings = { [weak self, weak state] section in
             guard let self, let state else { return }
             self.settingsWindow.show(state: state, section: section)
@@ -148,22 +143,18 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         state.onCloseSettings = { [weak self] in
             self?.settingsWindow.close()
         }
+    }
+    func connect(_ state: AppState, openMain: @escaping () -> Void) {
+        self.state = state
+        Analytics.startMCPTracking(root: state.library.root)
+        self.openMain = openMain
+        connectSettings(state)
         state.onFocusMainWindow = { [weak self] in
             self?.focusMainWindow()
         }
         state.onOpenAbout = { [weak self] in
             let stored = UserDefaults.standard.object(forKey: "appTextSize") as? Int ?? AppTextSize.normal
             self?.showAboutWindow(textScale: AppTextSize.factor(for: stored))
-        }
-        settingsObservation = state.$showingSettings.dropFirst().sink { [weak self, weak state] showing in
-            guard let self, let state else { return }
-            if showing {
-                if !self.settingsWindow.isOpen {
-                    self.settingsWindow.show(state: state, section: nil)
-                }
-            } else {
-                self.settingsWindow.close()
-            }
         }
         deliverURLs()
         if statusController == nil { statusController = StatusBarController(state: state, openMain: openMain) }

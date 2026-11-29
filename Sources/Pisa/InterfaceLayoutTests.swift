@@ -196,6 +196,7 @@ enum InterfaceLayoutTests {
                 meeting.segments = [.init(start: 0, end: 1, speaker: "Анна", text: "Обсудили сроки и проверили написание названия Писая.")]
                 state.update(meeting)
                 state.preferences.vocabulary = "Писая\nЯндекс"
+                suite.checkSettingsWindowLifecycle(state: state)
                 try suite.checkTextScaleLiveUpdate(state: state)
                 for scale in [1.0, 1.1, 1.2] {
                     try suite.checkForms(state: state, meeting: meeting, scale: scale)
@@ -692,6 +693,7 @@ private final class LayoutSuite {
         try checkLargeLibrarySidebarStability(root: state.library.root)
         if mainWindowOnly { return }
         try checkSavedAudioModelReadiness(state: state, saved: saved)
+        checkSettingsWindowLifecycle(state: state)
         try checkTextScaleLiveUpdate(state: state)
         var voiceMeeting = ready
         voiceMeeting.id = UUID()
@@ -966,6 +968,43 @@ private final class LayoutSuite {
                 }
             }
         }
+    }
+
+    func checkSettingsWindowLifecycle(state: AppState) {
+        scenario = "settings window lifecycle"
+        let previousOpen = state.onOpenSettings
+        let previousClose = state.onCloseSettings
+        let previousSection = state.settingsSection
+        let delegate = PisaDelegate()
+        delegate.connectSettings(state)
+        defer {
+            state.closeSettings()
+            state.onOpenSettings = previousOpen
+            state.onCloseSettings = previousClose
+            state.settingsSection = previousSection
+        }
+
+        // Regression test: opening Settings through AppState + PisaDelegate must not recurse via showingSettings.
+        state.openSettings()
+        let openedWindows = NSApp.windows.filter { $0.identifier == SettingsWindowController.windowIdentifier && $0.isVisible }
+        check(state.showingSettings && openedWindows.count == 1,
+              "openSettings opens a single visible Settings window and sets showingSettings")
+
+        state.openSettings(.dictionary)
+        let afterSectionSwitch = NSApp.windows.filter { $0.identifier == SettingsWindowController.windowIdentifier && $0.isVisible }
+        check(state.settingsSection == .dictionary && afterSectionSwitch.count == 1,
+              "opening a specific section reuses the existing Settings window")
+
+        state.closeSettings()
+        check(!state.showingSettings && !NSApp.windows.contains { $0.identifier == SettingsWindowController.windowIdentifier && $0.isVisible },
+              "closeSettings hides the Settings window and resets showingSettings")
+
+        state.openSettings(.people)
+        let reopened = NSApp.windows.first { $0.identifier == SettingsWindowController.windowIdentifier && $0.isVisible }
+        check(reopened != nil && state.settingsSection == .people && state.showingSettings,
+              "reopening Settings after close creates a fresh visible window")
+        reopened?.close()
+        check(!state.showingSettings, "closing the Settings window directly resets showingSettings without recursing")
     }
 
     func checkTextScaleLiveUpdate(state: AppState) throws {

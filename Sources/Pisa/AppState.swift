@@ -212,12 +212,12 @@ final class AppState: ObservableObject {
     }
     func openSettings(_ section: SettingsSection? = nil) {
         if let section { settingsSection = section }
-        showingSettings = true
+        if !showingSettings { showingSettings = true }
         onOpenSettings?(section)
     }
 
     func closeSettings() {
-        showingSettings = false
+        if showingSettings { showingSettings = false }
         onCloseSettings?()
     }
 
