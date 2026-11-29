@@ -11,9 +11,54 @@ document.querySelectorAll('.code').forEach(block => {
       window.setTimeout(() => { copy.textContent = 'Копировать'; }, 2200);
     } catch {
       copy.textContent = 'Выделите команду';
-      if (status) status.textContent = 'Не удалось скопировать. Выделите команду вручную';
+      if (status) status.textContent = 'Не удалось скопировать. Выделите команду вручную.';
     }
   });
+});
+
+// Accessible tablists (MCP assistant scenarios and screenshot gallery).
+document.querySelectorAll('[role="tablist"]').forEach(tablist => {
+  const tabs = [...tablist.querySelectorAll('[role="tab"]')];
+  if (!tabs.length) return;
+  const selectTab = next => {
+    tabs.forEach(tab => {
+      const active = tab === next;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      const panel = document.getElementById(tab.getAttribute('aria-controls'));
+      if (panel) panel.hidden = !active;
+    });
+  };
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectTab(tab));
+    tab.addEventListener('keydown', event => {
+      let target = null;
+      if (event.key === 'ArrowRight') target = tabs[(index + 1) % tabs.length];
+      else if (event.key === 'ArrowLeft') target = tabs[(index - 1 + tabs.length) % tabs.length];
+      else if (event.key === 'Home') target = tabs[0];
+      else if (event.key === 'End') target = tabs[tabs.length - 1];
+      if (!target) return;
+      event.preventDefault();
+      selectTab(target);
+      target.focus();
+    });
+  });
+});
+
+// Quick link handoff when visitors open the Mac app page on a phone.
+const shareButton = document.querySelector('.mobile-share');
+shareButton?.addEventListener('click', async () => {
+  const url = shareButton.dataset.shareUrl || window.location.origin;
+  const reset = label => {
+    shareButton.textContent = label;
+    window.setTimeout(() => { shareButton.textContent = 'Скопировать ссылку для Mac'; }, 2200);
+  };
+  try {
+    await navigator.clipboard.writeText(url);
+    reset('Ссылка скопирована');
+  } catch {
+    reset('Скопируйте адрес в браузере');
+  }
 });
 
 // Screenshots open in place over a lightened page. Without <dialog> support the
@@ -28,7 +73,7 @@ if (lightbox && typeof lightbox.showModal === 'function') {
       event.preventDefault();
       opener = link;
       image.src = link.href;
-      image.alt = link.querySelector('img')?.alt ?? '';
+      image.alt = link.querySelector('img')?.alt ?? link.getAttribute('aria-label') ?? '';
       document.documentElement.classList.add('lightbox-open');
       lightbox.showModal();
     });

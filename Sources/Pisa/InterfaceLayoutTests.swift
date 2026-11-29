@@ -125,6 +125,18 @@ enum InterfaceLayoutTests {
         let state = AppState(rootURL: root)
         state.modelSetup.phase = .ready
         state.preferences.summaryOnboardingAcknowledged = true
+        state.mcpPathOverride = "/Applications/Pisa.app/Contents/Helpers/pisa-mcp"
+
+        func writeSilentAudio(to url: URL, seconds: Int = 12) throws {
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(16_000 * seconds)) else {
+                throw PisaError.message("Не удалось подготовить демонстрационное аудио")
+            }
+            buffer.frameLength = buffer.frameCapacity
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            try file.write(from: buffer)
+        }
+
         let dateParser = ISO8601DateFormatter()
         func recording(title: String, date: String, duration: TimeInterval) throws -> Meeting {
             guard let date = dateParser.date(from: date), duration > 0 else {
@@ -139,32 +151,205 @@ enum InterfaceLayoutTests {
         let participantOrder = fixture.dialogue.reduce(into: [String]()) { names, line in
             if !names.contains(line.speaker) { names.append(line.speaker) }
         }
-        let host = LayoutHost(MainView().environmentObject(state)
-            .environment(\.websiteScreenshotParticipantOrder, participantOrder)
-            .environment(\.showsControlKeyboardFocus, false),
-            size: CGSize(width: 1480, height: 900), scale: 1)
-        defer { host.close() }
-        guard host.wait(for: { host.frames[.welcomeTitle]?.isEmpty == false }) else {
-            throw PisaError.message("Главный экран не отобразился")
-        }
-        try host.savePNG(to: output.appendingPathComponent("welcome.png"))
-
-        var meeting = try recording(title: fixture.title, date: fixture.date, duration: fixture.duration)
-        meeting.segments = try fixture.dialogue.map { line in
-            guard line.start >= 0, line.end > line.start, line.end <= meeting.duration else {
-                throw PisaError.message("Некорректное время демонстрационной реплики")
+        do {
+            let host = LayoutHost(MainView().environmentObject(state)
+                .environment(\.websiteScreenshotParticipantOrder, participantOrder)
+                .environment(\.showsControlKeyboardFocus, false),
+                size: CGSize(width: 1480, height: 900), scale: 1)
+            defer { host.close() }
+            guard host.wait(for: { host.frames[.welcomeTitle]?.isEmpty == false }) else {
+                throw PisaError.message("Главный экран не отобразился")
             }
-            return TranscriptSegment(start: line.start, end: line.end, speaker: line.speaker, text: line.text)
+            try host.savePNG(to: output.appendingPathComponent("welcome.png"))
+
+            let audioName = "demo-meeting.caf"
+            try writeSilentAudio(to: state.library.audioURL(audioName), seconds: 45)
+            var meeting = try recording(title: fixture.title, date: fixture.date, duration: fixture.duration)
+            meeting.audioFiles = [audioName]
+            meeting.segments = try fixture.dialogue.map { line in
+                guard line.start >= 0, line.end > line.start, line.end <= meeting.duration else {
+                    throw PisaError.message("Некорректное время демонстрационной реплики")
+                }
+                var segment = TranscriptSegment(start: line.start, end: line.end, speaker: line.speaker, text: line.text)
+                segment.audioFile = audioName
+                return segment
+            }
+            var earlierMeetings: [Meeting] = []
+            for other in fixture.otherMeetings.reversed() {
+                var item = try recording(title: other.title, date: other.date, duration: other.duration)
+                if other.title == "Подгоняем оценку под обещания" {
+                    item.segments = [
+                        TranscriptSegment(start: 9, end: 15, speaker: "Аня", text: "По KPI всё зелёное, мы их вовремя поменяли."),
+                        TranscriptSegment(start: 17, end: 23, speaker: "Илья", text: "B2B подождёт, сначала решим, кто согласует."),
+                    ]
+                }
+                state.update(item)
+                earlierMeetings.append(item)
+            }
+            state.update(meeting)
+            state.select(meeting.id)
+            guard host.wait(for: { host.frames[.transcriptSearch]?.isEmpty == false && host.frames[.meetingTitle]?.isEmpty == false }) else {
+                throw PisaError.message("Расшифровка не отобразилась")
+            }
+            try host.savePNG(to: output.appendingPathComponent("transcript.png"))
+
+            // Seed realistic voice profiles and vocabulary for the Settings screenshots.
+            let samplesDir = state.library.root.appendingPathComponent("VoiceSamples", isDirectory: true)
+            try FileManager.default.createDirectory(at: samplesDir, withIntermediateDirectories: true)
+            let sampleA = "sample-anya-1.caf", sampleB = "sample-anya-2.caf", sampleOther = "sample-colleague.caf"
+            try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleA), seconds: 6)
+            try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleB), seconds: 6)
+            try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleOther), seconds: 5)
+            let anyaMainSeg = meeting.segments.last { $0.speaker == "Аня" } ?? meeting.segments[0]
+            let secondMeeting = earlierMeetings.first { $0.title == "Подгоняем оценку под обещания" } ?? meeting
+            let anyaSecondSeg = secondMeeting.segments.first ?? anyaMainSeg
+
+            var profiles: [VoiceProfile] = []
+            for (idx, person) in ["Аня", "Дима", "Зоя", "Илья", "Паша"].enumerated() {
+                let emb: [Float] = [Float(idx + 1), 1]
+                var profile = VoiceProfile(name: person, samples: [emb])
+                if person == "Аня" {
+                    profile.examples = [
+                        VoiceExample(file: sampleA, meetingID: meeting.id, segmentID: anyaMainSeg.id, embedding: emb),
+                        VoiceExample(file: sampleB, meetingID: secondMeeting.id, segmentID: anyaSecondSeg.id, embedding: emb),
+                    ]
+                    profile.samples = [emb, emb]
+                } else {
+                    let seg = meeting.segments.first { $0.speaker == person } ?? anyaMainSeg
+                    profile.examples = [VoiceExample(file: sampleOther, meetingID: meeting.id, segmentID: seg.id, embedding: emb)]
+                }
+                profiles.append(profile)
+            }
+            try state.library.saveVoices(profiles)
+            state.voiceProfiles = profiles
+            try state.saveVocabulary(["2ГИС", "Claude Code", "Codex", "JTBD", "KPI", "north star", "Obsidian", "roadmap"].joined(separator: "\n"))
+
+            let referenceDate = dateParser.date(from: "2026-11-14T12:00:00+03:00") ?? meeting.date
+            let settingsSize = SettingsWindowController.defaultSize
+            do {
+                let voicesHost = LayoutHost(SettingsView(initialSection: .voices, dateReference: referenceDate)
+                    .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
+                    size: settingsSize, scale: 1)
+                defer { voicesHost.close() }
+                _ = voicesHost.wait(for: { voicesHost.frames[.savedVoiceSearch] != nil })
+                voicesHost.blur()
+                try voicesHost.savePNG(to: output.appendingPathComponent("settings-voices.png"))
+            }
+            do {
+                let dictHost = LayoutHost(SettingsView(initialSection: .dictionary, dateReference: referenceDate)
+                    .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
+                    size: settingsSize, scale: 1)
+                defer { dictHost.close() }
+                _ = dictHost.wait(for: { dictHost.frames[.settingsContent(SettingsSection.dictionary.rawValue)] != nil })
+                dictHost.blur()
+                try dictHost.savePNG(to: output.appendingPathComponent("settings-dictionary.png"))
+            }
+            do {
+                let obsidianFolder = root.appendingPathComponent("Obsidian/Встречи", isDirectory: true)
+                try FileManager.default.createDirectory(at: obsidianFolder, withIntermediateDirectories: true)
+                try state.setExportFolder(obsidianFolder)
+                state.preferences.exportDisplayPath = "~/Documents/Obsidian/Встречи"
+                state.preferences.mcpEnabled = true
+                let mcpHost = LayoutHost(SettingsView(initialSection: .exportAndMCP, dateReference: referenceDate)
+                    .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
+                    size: settingsSize, scale: 1)
+                defer { mcpHost.close() }
+                _ = mcpHost.wait(for: { mcpHost.frames[.exportPath] != nil })
+                state.preferences.exportDisplayPath = "~/Documents/Obsidian/Встречи"
+                mcpHost.blur()
+                try mcpHost.savePNG(to: output.appendingPathComponent("settings-mcp.png"))
+            }
         }
-        for other in fixture.otherMeetings.reversed() {
-            state.update(try recording(title: other.title, date: other.date, duration: other.duration))
+
+        // Render the in-meeting speaker and term labeling dialogs on a compact meeting.
+        let labelingRoot = root.appendingPathComponent("Labeling", isDirectory: true)
+        try FileManager.default.createDirectory(at: labelingRoot, withIntermediateDirectories: true)
+        let labelingState = AppState(rootURL: labelingRoot)
+        labelingState.modelSetup.phase = .ready
+        let labelingAudio = "labeling.caf"
+        try writeSilentAudio(to: labelingState.library.audioURL(labelingAudio), seconds: 45)
+        var labelingMeeting = Meeting(title: "Сверка роадмэпа", source: "Zoom")
+        labelingMeeting.status = .ready
+        labelingMeeting.duration = 45
+        labelingMeeting.audioFiles = [labelingAudio]
+        let lines: [(TimeInterval, TimeInterval, String, String)] = [
+            (1, 7, "Спикер 1", "Сверим роадмэп: он всё ещё про прошлый квартал."),
+            (9, 15, "Аня", "По KPI всё зелёное, мы их вовремя поменяли."),
+            (17, 23, "Илья", "B2B подождёт, сначала решим, кто согласует."),
+            (25, 30, "Спикер 1", "Обновим роадмэп, но смысл оставим прежним."),
+            (32, 38, "Аня", "Созвонимся ещё раз и зафиксируем, что созвонились."),
+        ]
+        labelingMeeting.segments = lines.map { start, end, speaker, text in
+            var seg = TranscriptSegment(start: start, end: end, speaker: speaker, text: text)
+            seg.audioFile = labelingAudio
+            seg.embedding = speaker == "Спикер 1" ? [1, 0] : [0, 1]
+            return seg
         }
-        state.update(meeting)
-        state.select(meeting.id)
-        guard host.wait(for: { host.frames[.transcriptSearch]?.isEmpty == false && host.frames[.meetingTitle]?.isEmpty == false }) else {
-            throw PisaError.message("Расшифровка не отобразилась")
+        labelingState.update(labelingMeeting)
+        let dialogSize = CGSize(width: 940, height: 660)
+        do {
+            let voiceHost = LayoutHost(VoiceManager(meetingID: labelingMeeting.id)
+                .environmentObject(labelingState).environment(\.showsControlKeyboardFocus, false),
+                size: dialogSize, scale: 1)
+            defer { voiceHost.close() }
+            let firstID = labelingMeeting.segments[0].id
+            guard voiceHost.wait(for: { voiceHost.frames[.voiceSample(firstID)] != nil }),
+                  let sampleFrame = voiceHost.frames[.voiceSample(firstID)] else {
+                throw PisaError.message("Не отобразился список реплик в разметке голосов")
+            }
+            voiceHost.click(sampleFrame.center)
+            labelingState.stopPlayback()
+            guard voiceHost.wait(for: { voiceHost.frames[.voiceName] != nil }),
+                  let nameField = voiceHost.field(in: .zero, placeholder: "Имя участника"),
+                  voiceHost.type("Паша", into: nameField) else {
+                throw PisaError.message("Не удалось заполнить имя спикера")
+            }
+            voiceHost.blur()
+            try voiceHost.savePNG(to: output.appendingPathComponent("speaker-labeling.png"))
         }
-        try host.savePNG(to: output.appendingPathComponent("transcript.png"))
+
+        var termError: Error?
+        Task { @MainActor in
+            defer { CFRunLoopStop(CFRunLoopGetMain()) }
+            do {
+                let candidates = TermReview.CandidateList()
+                let termHost = LayoutHost(TermReview(meeting: labelingMeeting, candidateList: candidates)
+                    .environmentObject(labelingState).environment(\.showsControlKeyboardFocus, false),
+                    size: dialogSize, scale: 1)
+                defer { termHost.close() }
+                let deadline = ContinuousClock.now + .seconds(10)
+                while ContinuousClock.now < deadline {
+                    termHost.settle()
+                    if termHost.frames[.termCandidate("B2B")] != nil { break }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                guard let searchField = termHost.field(in: .zero, placeholder: "Слово или фраза"),
+                      termHost.type("роадмэп", into: searchField) else {
+                    throw PisaError.message("Не найдено поле поиска термина")
+                }
+                termHost.pressReturn()
+                let matchDeadline = ContinuousClock.now + .seconds(10)
+                while ContinuousClock.now < matchDeadline {
+                    termHost.settle()
+                    if termHost.field(in: .zero, placeholder: "Слово") != nil { break }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                guard let replaceField = termHost.field(in: .zero, placeholder: "Слово"),
+                      termHost.type("roadmap", into: replaceField) else {
+                    throw PisaError.message("Не найдено поле замены термина")
+                }
+                for _ in 0..<10 {
+                    termHost.settle()
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                termHost.blur()
+                try termHost.savePNG(to: output.appendingPathComponent("term-labeling.png"))
+            } catch {
+                termError = error
+            }
+        }
+        CFRunLoopRun()
+        if let termError { throw termError }
     }
 
     static func run() -> Int32 {

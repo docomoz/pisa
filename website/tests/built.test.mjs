@@ -39,7 +39,7 @@ test('the release badge falls back to a static label when the feed is unavailabl
 test('the built Worker serves the page and its assets', async () => {
   const page = await worker.fetch(request('/'), {}, {});
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /<h1 id="hero-title">Вы разговариваете\.<br>Pisa записывает\.<\/h1>/);
+  assert.match(await page.text(), /<h1 id="hero-title">Запись встреч на&nbsp;Mac<br>для вас и&nbsp;вашего ИИ<\/h1>/);
   const css = await worker.fetch(request('/style.css'), {}, {});
   assert.match(css.headers.get('content-type'), /text\/css/);
   assert.match(await css.text(), /\.hero-product/);
@@ -57,9 +57,9 @@ test('the built Worker serves the page and its assets', async () => {
   assert.equal((await head.arrayBuffer()).byteLength, 0);
 });
 
-test('feature screenshots load from the same assets as their full-size links', async () => {
+test('feature and settings screenshots load from the same assets as their full-size links', async () => {
   const page = await (await worker.fetch(request('/'))).text();
-  for (const filename of ['speaker-labeling.png', 'term-labeling.png']) {
+  for (const filename of ['speaker-labeling.png', 'term-labeling.png', 'settings-voices.png', 'settings-dictionary.png']) {
     const path = `assets/${filename}`;
     assert.ok(page.includes(`href="${path}"`));
     assert.ok(page.includes(`src="${path}"`));
@@ -69,6 +69,10 @@ test('feature screenshots load from the same assets as their full-size links', a
     assert.equal(image.headers.get('content-type'), 'image/png');
     assert.deepEqual([...new Uint8Array(await image.arrayBuffer()).slice(0, 8)], [137,80,78,71,13,10,26,10]);
   }
+  assert.ok(page.includes('href="assets/settings-mcp.png"'));
+  const mcpImage = await worker.fetch(request('/assets/settings-mcp.png'));
+  assert.equal(mcpImage.status, 200);
+  assert.equal(mcpImage.headers.get('content-type'), 'image/png');
 });
 
 test('the built Worker redirects to the latest feed DMG', async () => {
@@ -81,13 +85,23 @@ test('the built Worker redirects to the latest feed DMG', async () => {
     assert.equal(response.headers.get('location'), url);
   } finally { globalThis.fetch = original; }
 });
-test('download buttons lead to the installation steps, where the DMG is available', async () => {
+test('download buttons lead to the installation steps, where Homebrew and DMG are available', async () => {
   const page = await (await worker.fetch(request('/'), {}, {})).text();
-  assert.equal((page.match(/href="#install-guide"/g) || []).length, 3);
+  assert.equal((page.match(/href="#install-guide"/g) || []).length, 2);
   assert.match(page, /id="install-guide"/);
   assert.match(page, /href="\/download">Скачать DMG\b/u);
   assert.match(page, /xattr -dr com\.apple\.quarantine/);
   assert.match(page, /brew install --cask docomoz\/tap\/pisa\nxattr -dr com\.apple\.quarantine/);
+});
+
+test('the MCP showcase and gallery expose wired tablists and the CLI connection command', async () => {
+  const page = await (await worker.fetch(request('/'), {}, {})).text();
+  const controls = [...page.matchAll(/role="tab"[^>]*aria-controls="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(controls, ['panel-day', 'panel-promises', 'panel-spec', 'panel-in-meeting', 'panel-in-settings']);
+  for (const id of controls) assert.ok(page.includes(`id="${id}"`));
+  assert.equal((page.match(/role="tab"[^>]*aria-selected="true"/g) || []).length, 2);
+  assert.equal((page.match(/role="tabpanel"[^>]*\bhidden\b/g) || []).length, 3);
+  assert.match(page, /claude mcp add pisa -- \/Applications\/Pisa\.app\/Contents\/Helpers\/pisa-mcp/);
 });
 test('the built page uses the configured measurement ID', async () => {
   const config = JSON.parse(await readFile(new URL('../analytics.json', import.meta.url), 'utf8'));
