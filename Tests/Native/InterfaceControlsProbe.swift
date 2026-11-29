@@ -59,8 +59,8 @@ private struct ControlsView: View {
                     .actionButton(size: .small).measured("compact")
             }
             HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
-                SettingsSectionPicker(selection: $fixture.section, counts: [.people: 5, .dictionary: 12])
-                    .frame(width: 224)
+                SettingsSectionPicker(selection: $fixture.section, counts: [.voices: 5, .dictionary: 12])
+                    .frame(width: 216)
                     .fixedSize(horizontal: false, vertical: true)
                     .measured("tabs")
                 FormTextEditor(text: $fixture.notes).measured("editor")

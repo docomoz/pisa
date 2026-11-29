@@ -27,90 +27,135 @@ struct VocabularyDictionaryView: View {
     @State private var highlighted: Int?
     @State private var scrollTarget: Int?
     @State private var editingEntry: VocabularyDictionary.Entry?
-    @State private var editText = ""
-    @State private var editError: String?
-    @State private var editFocused = false
     @State private var confirmingSpelling = false
     @State private var pendingSingleTerm = ""
     @State private var removal: (change: VocabularyDictionary.Removal, text: String)?
     @State private var removalID = UUID()
     @State private var keyboardResult: Int?
     @State private var resultsFocused = false
-    @FocusState private var focusedRowControl: RowControl?
+
+    @State private var catalogCache: VocabularyCatalogCache?
+    @State private var queryCache: VocabularyQueryCache?
 
     init(escapeCoordinator: SettingsEscapeCoordinator? = nil) {
         self.escapeCoordinator = escapeCoordinator
     }
 
-    fileprivate enum RowControl: Hashable {
-        case edit(Int), remove(Int)
+    fileprivate struct DisplayEntry: Identifiable, Equatable {
+        let entry: VocabularyDictionary.Entry
+        let displayText: String
+        let deleteLabel: String
 
-        var entryID: Int {
-            switch self {
-            case .edit(let id), .remove(let id): id
+        var id: Int { entry.id }
+    }
+
+    private struct VocabularyCatalogCache {
+        let vocabulary: String
+        let sortedEntries: [DisplayEntry]
+
+        init(vocabulary: String) {
+            self.vocabulary = vocabulary
+            self.sortedEntries = VocabularyDictionary.entries(in: vocabulary)
+                .sorted { $0.text.localizedStandardCompare($1.text) == .orderedAscending }
+                .map { entry in
+                    DisplayEntry(
+                        entry: entry,
+                        displayText: typographicText(entry.text),
+                        deleteLabel: typographicText("Удалить «\(entry.text)»")
+                    )
+                }
+        }
+    }
+
+    private struct VocabularyQueryCache {
+        let vocabulary: String
+        let query: String
+        let trimmedQuery: String
+        let hasBatchSeparator: Bool
+        let queryParts: [String]
+        let preview: VocabularyDictionary.Batch
+        let filtered: [DisplayEntry]
+
+        init(catalog: VocabularyCatalogCache, query: String) {
+            self.vocabulary = catalog.vocabulary
+            self.query = query
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasSeparator = query.rangeOfCharacter(from: VocabularyDictionaryView.batchSeparators) != nil
+            self.trimmedQuery = trimmed
+            self.hasBatchSeparator = hasSeparator
+            self.queryParts = query
+                .components(separatedBy: VocabularyDictionaryView.batchSeparators)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if trimmed.isEmpty {
+                self.preview = VocabularyDictionary.Batch(
+                    additions: [],
+                    duplicates: [],
+                    invalid: [],
+                    emptyCount: 0,
+                    vocabulary: catalog.vocabulary
+                )
+            } else {
+                self.preview = VocabularyDictionary.preview(query, vocabulary: catalog.vocabulary)
+            }
+            if trimmed.isEmpty || hasSeparator {
+                self.filtered = catalog.sortedEntries
+            } else {
+                self.filtered = catalog.sortedEntries.filter {
+                    $0.entry.text.localizedCaseInsensitiveContains(trimmed)
+                }
             }
         }
     }
 
     private static let batchSeparators = CharacterSet(charactersIn: ",;\r\n")
 
-    private var entries: [VocabularyDictionary.Entry] {
-        VocabularyDictionary.entries(in: state.preferences.vocabulary)
+    private var currentCatalog: VocabularyCatalogCache {
+        if let catalogCache, catalogCache.vocabulary == state.preferences.vocabulary {
+            return catalogCache
+        }
+        return VocabularyCatalogCache(vocabulary: state.preferences.vocabulary)
     }
 
-    private var trimmedQuery: String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var currentDerived: VocabularyQueryCache {
+        let catalog = currentCatalog
+        if let queryCache, queryCache.vocabulary == catalog.vocabulary, queryCache.query == query {
+            return queryCache
+        }
+        return VocabularyQueryCache(catalog: catalog, query: query)
     }
 
-    private var hasBatchSeparator: Bool {
-        query.rangeOfCharacter(from: Self.batchSeparators) != nil
+    private func refreshCaches() {
+        let catalog: VocabularyCatalogCache
+        if let existing = catalogCache, existing.vocabulary == state.preferences.vocabulary {
+            catalog = existing
+        } else {
+            catalog = VocabularyCatalogCache(vocabulary: state.preferences.vocabulary)
+            catalogCache = catalog
+        }
+        if queryCache?.vocabulary != catalog.vocabulary || queryCache?.query != query {
+            queryCache = VocabularyQueryCache(catalog: catalog, query: query)
+        }
     }
 
-    private var queryParts: [String] {
-        query
-            .components(separatedBy: Self.batchSeparators)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-    }
-
-    private var queryPreview: VocabularyDictionary.Batch {
-        VocabularyDictionary.preview(query, vocabulary: state.preferences.vocabulary)
-    }
-
-    private var filtered: [VocabularyDictionary.Entry] {
-        let sorted = entries.sorted { $0.text.localizedStandardCompare($1.text) == .orderedAscending }
-        guard !trimmedQuery.isEmpty, !hasBatchSeparator else { return sorted }
-        return sorted.filter { $0.text.localizedCaseInsensitiveContains(trimmedQuery) }
-    }
-
-    private var canAddQuery: Bool {
-        guard !queryParts.isEmpty else { return false }
-        return !queryPreview.additions.isEmpty
-    }
-
-    private var addButtonTitle: String {
-        let count = queryPreview.additions.count
-        return count > 1 ? "Добавить (\(count))" : "Добавить"
-    }
-
-    private var canSaveInlineEdit: Bool {
-        guard let editingEntry,
-              let validated = try? VocabularyDictionary.validatedText(editText) else { return false }
-        return validated != editingEntry.text
+    private var hasFloatingBanner: Bool {
+        removal != nil || notice != nil
     }
 
     private var listDraftSummary: ListDraftDiff {
-        ListDraftDiff(current: entries.map(\.text), draft: listDraft)
+        ListDraftDiff(current: currentCatalog.sortedEntries.map(\.entry.text), draft: listDraft)
     }
 
     var body: some View {
+        let catalog = currentCatalog
+        let derived = currentDerived
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             headerRow
 
             if listMode {
                 listEditorView
             } else {
-                tableModeView
+                tableModeView(catalog: catalog, derived: derived)
             }
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -137,14 +182,18 @@ struct VocabularyDictionaryView: View {
             try? await Task.sleep(for: .seconds(8))
             if !Task.isCancelled { removal = nil }
         }
-        .onAppear { registerEscapeHandler() }
+        .onAppear {
+            refreshCaches()
+            registerEscapeHandler()
+        }
+        .onChange(of: state.preferences.vocabulary) { _, _ in refreshCaches() }
+        .onChange(of: query) { _, _ in refreshCaches() }
         .onChange(of: editingEntry?.id) { _, _ in registerEscapeHandler() }
         .onChange(of: listMode) { _, _ in registerEscapeHandler() }
         .onChange(of: listDraft) { _, _ in
             confirmingDiscardList = false
             error = nil
         }
-        .onChange(of: editText) { _, _ in editError = nil }
         .onDisappear { escapeCoordinator?.cancelInlineEdit = nil }
     }
 
@@ -153,15 +202,15 @@ struct VocabularyDictionaryView: View {
     private var headerRow: some View {
         HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
             SectionHeading(
-                "Словарь распознавания",
-                subtitle: "Нужное написание имён, названий и терминов",
+                "Словарь",
+                subtitle: "Нужное написание имён, названий и терминов в расшифровках",
                 style: .settingsPanel
             )
             .frame(maxWidth: .infinity, alignment: .leading)
             .measuredForInterfaceTest(.dictionaryHeading)
 
             if listMode {
-                screenButton("Таблицей") { requestExitListMode() }
+                screenButton("Списком") { requestExitListMode() }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .measuredForInterfaceTest(.dictionaryListToggle)
@@ -175,11 +224,16 @@ struct VocabularyDictionaryView: View {
         }
     }
 
-    // MARK: - Table Mode
+    // MARK: - List Mode (Default)
 
     @ViewBuilder
-    private var tableModeView: some View {
-        let results = filtered
+    private func tableModeView(catalog: VocabularyCatalogCache, derived: VocabularyQueryCache) -> some View {
+        let canAdd = !derived.queryParts.isEmpty && !derived.preview.additions.isEmpty
+        let addCount = derived.preview.additions.count
+        let addButtonTitle = addCount > 1 ? "Добавить (\(addCount))" : "Добавить"
+        let results = derived.filtered
+        let highlightQuery = derived.hasBatchSeparator ? "" : derived.trimmedQuery
+
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
             HStack(spacing: PisaDesign.Spacing.related) {
                 SearchField(
@@ -193,120 +247,111 @@ struct VocabularyDictionaryView: View {
 
                 screenButton(addButtonTitle) { addQuery() }
                     .actionButton(.primary)
-                    .disabled(!canAddQuery)
+                    .disabled(!canAdd)
                     .fixedSize(horizontal: true, vertical: false)
                     .measuredForInterfaceTest(.dictionaryAdd)
             }
 
-            queryContextHint
+            queryContextHint(derived: derived)
         }
 
-        statusBar
-
-        if entries.isEmpty {
-            emptyDictionaryCard
-            Spacer(minLength: PisaDesign.Spacing.none)
-        } else if results.isEmpty {
-            emptySearchCard
-            Spacer(minLength: PisaDesign.Spacing.none)
-        } else {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: PisaDesign.Spacing.none) {
-                        ForEach(Array(results.enumerated()), id: \.element.id) { index, entry in
-                            Group {
-                                if editingEntry?.id == entry.id {
-                                    inlineEditRow(for: entry)
-                                } else {
-                                    termTableRow(for: entry)
-                                }
-                            }
-                            .measuredForInterfaceTest(.dictionaryRow(entry.id))
-                            .id(entry.id)
-
-                            if index < results.count - 1 {
-                                Divider()
-                                    .padding(.leading, PisaDesign.Spacing.related)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .scrollEdgeFade(.paper)
-                .background(ListKeyboardFocus(isFocused: $resultsFocused, onCommand: handleResultCommand))
-                .onChange(of: resultsFocused) { _, focused in
-                    if focused, let id = keyboardResult ?? results.first?.id {
-                        keyboardResult = id
-                        proxy.scrollTo(id)
-                    }
-                }
-                .onChange(of: keyboardResult) { _, id in
-                    if resultsFocused, let id { proxy.scrollTo(id) }
-                }
-                .onChange(of: focusedRowControl) { _, control in
-                    if let control { proxy.scrollTo(control.entryID) }
-                }
-                .onChange(of: scrollTarget) { _, target in
-                    if let target { withAnimation { proxy.scrollTo(target, anchor: .center) } }
-                }
-            }
-            .background(Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-            .clipShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                    .strokeBorder(Color.black.opacity(0.09), lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var queryContextHint: some View {
-        if queryParts.isEmpty {
-            SupportingText(
-                "В начальной форме, можно списком через запятую — падежи учтутся автоматически",
-                style: PisaDesign.Typography.caption
-            )
-        } else if hasBatchSeparator {
-            let preview = queryPreview
-            let summary: String = {
-                if preview.additions.isEmpty {
-                    return "Все указанные термины уже есть в словаре"
-                }
-                var parts = ["Будет добавлено: \(preview.additions.count)"]
-                if !preview.duplicates.isEmpty { parts.append("дублей: \(preview.duplicates.count)") }
-                if !preview.invalid.isEmpty { parts.append("некорректных: \(preview.invalid.count)") }
-                return parts.joined(separator: "\u{00a0}· ")
-            }()
-            SupportingText(summary, style: PisaDesign.Typography.caption)
-        } else {
-            let preview = queryPreview
-            let candidate = queryParts[0]
-            if preview.additions.isEmpty {
-                if !preview.invalid.isEmpty {
-                    SupportingText(VocabularyDictionary.Failure.invalid.localizedDescription, style: PisaDesign.Typography.caption)
-                        .foregroundStyle(Color.recordingRed)
-                } else {
-                    SupportingText("Уже есть в словаре — нажмите на строку, чтобы изменить", style: PisaDesign.Typography.caption)
-                }
-            } else {
-                SupportingText("Нажмите Enter или «Добавить», чтобы сохранить «\(candidate)»", style: PisaDesign.Typography.caption)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var statusBar: some View {
         if let error {
             SupportingText(error, style: PisaDesign.Typography.caption)
                 .foregroundStyle(Color.recordingRed)
         }
 
-        if let editError, editingEntry != nil {
-            SupportingText(editError, style: PisaDesign.Typography.caption)
-                .foregroundStyle(Color.recordingRed)
+        Group {
+            if catalog.sortedEntries.isEmpty {
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
+                    emptyDictionaryCard
+                    Spacer(minLength: PisaDesign.Spacing.none)
+                }
+            } else if results.isEmpty {
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
+                    emptySearchCard(derived: derived, canAdd: canAdd)
+                    Spacer(minLength: PisaDesign.Spacing.none)
+                }
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
+                            ForEach(results) { item in
+                                Group {
+                                    if editingEntry?.id == item.id {
+                                        InlineDictionaryEditRow(
+                                            entry: item.entry,
+                                            onSave: { draft in saveInlineEdit(entry: item.entry, draft: draft) },
+                                            onCancel: cancelInlineEdit
+                                        )
+                                    } else {
+                                        let isHighlighted = highlighted == item.id
+                                            || (resultsFocused && keyboardResult == item.id)
+                                        VocabularyTableRow(
+                                            item: item,
+                                            highlightQuery: highlightQuery,
+                                            highlighted: isHighlighted,
+                                            onEdit: { beginEditing(item.entry) },
+                                            onDelete: { delete(item.entry) }
+                                        )
+                                    }
+                                }
+                                .measuredForInterfaceTest(.dictionaryRow(item.id))
+                                .id(item.id)
+                            }
+                        }
+                        .padding(.bottom, hasFloatingBanner ? (PisaDesign.Metrics.regularHeight + PisaDesign.Spacing.content) : PisaDesign.Spacing.compact)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollEdgeFade(.paper)
+                    .background(ListKeyboardFocus(isFocused: $resultsFocused, onCommand: handleResultCommand))
+                    .onChange(of: resultsFocused) { _, focused in
+                        if focused, let id = keyboardResult ?? results.first?.id {
+                            keyboardResult = id
+                            proxy.scrollTo(id)
+                        }
+                    }
+                    .onChange(of: keyboardResult) { _, id in
+                        if resultsFocused, let id { proxy.scrollTo(id) }
+                    }
+                    .onChange(of: scrollTarget) { _, target in
+                        if let target { withAnimation { proxy.scrollTo(target, anchor: .center) } }
+                    }
+                }
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .overlay(alignment: .bottom) {
+            floatingStatusOverlay
+        }
+    }
 
+    @ViewBuilder
+    private func queryContextHint(derived: VocabularyQueryCache) -> some View {
+        if derived.hasBatchSeparator {
+            let preview = derived.preview
+            let summary: String = {
+                if preview.additions.isEmpty {
+                    return "Все указанные термины уже есть в словаре"
+                }
+                var parts = ["Будет добавлено: \(preview.additions.count)"]
+                if !preview.duplicates.isEmpty { parts.append("уже есть: \(preview.duplicates.count)") }
+                if !preview.invalid.isEmpty { parts.append("некорректных: \(preview.invalid.count)") }
+                return parts.joined(separator: "\u{00a0}· ")
+            }()
+            SupportingText(summary, style: PisaDesign.Typography.caption)
+        } else if !derived.queryParts.isEmpty && derived.preview.additions.isEmpty && !derived.preview.invalid.isEmpty {
+            SupportingText(VocabularyDictionary.Failure.invalid.localizedDescription, style: PisaDesign.Typography.caption)
+                .foregroundStyle(Color.recordingRed)
+        } else {
+            SupportingText(
+                "В начальной форме, можно несколько через запятую — падежи учтутся автоматически",
+                style: PisaDesign.Typography.caption
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var floatingStatusOverlay: some View {
         if let removal {
             HStack(spacing: PisaDesign.Spacing.related) {
                 screenText("Удалено «\(removal.text)»")
@@ -322,42 +367,58 @@ struct VocabularyDictionaryView: View {
             }
             .padding(.horizontal, PisaDesign.Spacing.related)
             .padding(.vertical, PisaDesign.Spacing.inline)
-            .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
-        }
-
-        if let notice {
+            .background(Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                    .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: Color.ink.opacity(0.08), radius: PisaDesign.Spacing.inline, y: PisaDesign.Spacing.hairline)
+            .padding(.bottom, PisaDesign.Spacing.related)
+        } else if let notice {
             HStack(spacing: PisaDesign.Spacing.related) {
-                SupportingText(notice, style: PisaDesign.Typography.caption)
+                screenText(notice)
+                    .textStyle(PisaDesign.Typography.caption)
                     .foregroundStyle(Color.moss)
+                    .lineLimit(1)
                 if let revealText {
+                    Spacer(minLength: PisaDesign.Spacing.inline)
                     screenButton("Показать") { reveal(revealText) }
                         .actionButton(size: .small)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
+            .padding(.horizontal, PisaDesign.Spacing.related)
+            .padding(.vertical, PisaDesign.Spacing.inline)
+            .background(Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                    .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: Color.ink.opacity(0.08), radius: PisaDesign.Spacing.inline, y: PisaDesign.Spacing.hairline)
+            .padding(.bottom, PisaDesign.Spacing.related)
         }
     }
 
     private var emptyDictionaryCard: some View {
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-            SectionHeading(
-                "Словарь пока пуст",
-                subtitle: "Добавьте имена, названия проектов и термины, которые Pisa записывает неточно",
-                style: .settingsSection
-            )
-            SupportingText("Например: 2ГИС, Parakeet, идея-фикс", style: PisaDesign.Typography.caption)
-        }
+        SectionHeading(
+            "Словарь пока пуст",
+            subtitle: "Добавьте имена, названия проектов и термины, например 2ГИС, Parakeet или идея-фикс",
+            style: .settingsSection
+        )
         .padding(PisaDesign.Spacing.content)
         .frame(maxWidth: .infinity, alignment: .leading)
         .plainSurface()
     }
 
-    private var emptySearchCard: some View {
-        let candidate = queryParts.first ?? trimmedQuery
+    private func emptySearchCard(derived: VocabularyQueryCache, canAdd: Bool) -> some View {
+        let candidate = derived.queryParts.first ?? derived.trimmedQuery
         return HStack(spacing: PisaDesign.Spacing.related) {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
-                screenText(canAddQuery ? "«\(candidate)» нет в словаре" : "Совпадений не найдено")
+                screenText(canAdd ? "«\(candidate)» нет в словаре" : "Совпадений не найдено")
                     .textStyle(PisaDesign.Typography.detailStrong)
-                if canAddQuery {
+                if canAdd {
                     SupportingText("Нажмите «Добавить», чтобы сохранить термин", style: PisaDesign.Typography.caption)
                 }
             }
@@ -371,70 +432,7 @@ struct VocabularyDictionaryView: View {
         .plainSurface()
     }
 
-    private func termTableRow(for entry: VocabularyDictionary.Entry) -> some View {
-        let isKeyboardResult = resultsFocused && keyboardResult == entry.id
-        let isHighlighted = highlighted == entry.id || isKeyboardResult
-        let highlightQuery = hasBatchSeparator ? "" : trimmedQuery
-        return VocabularyTableRow(
-            entry: entry,
-            highlightQuery: highlightQuery,
-            highlighted: isHighlighted,
-            focusedControl: $focusedRowControl,
-            onEdit: { beginEditing(entry) },
-            onDelete: { delete(entry) }
-        )
-    }
-
-    private func inlineEditRow(for entry: VocabularyDictionary.Entry) -> some View {
-        HStack(spacing: PisaDesign.Spacing.inline) {
-            SingleLineTextField(
-                title: "Слово или название",
-                text: $editText,
-                fontStyle: PisaDesign.Typography.detail,
-                isFocused: $editFocused,
-                accessibilityTitle: "Изменить запись словаря",
-                onSubmit: saveInlineEdit,
-                onCommand: { command in
-                    if command == #selector(NSResponder.cancelOperation(_:)) {
-                        cancelInlineEdit()
-                        return true
-                    }
-                    return false
-                }
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .measuredForInterfaceTest(.dictionaryEdit)
-
-            Button(action: saveInlineEdit) {
-                Image(systemName: "checkmark")
-                    .font(PisaDesign.Typography.Icon.small)
-                    .foregroundStyle(canSaveInlineEdit ? Color.moss : Color.disabledInk)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .shapeAwarePlainButton()
-            .disabled(!canSaveInlineEdit)
-            .screenHelp("Сохранить изменение")
-            .accessibilityLabel("Сохранить изменение")
-
-            Button(action: cancelInlineEdit) {
-                Image(systemName: "xmark")
-                    .font(PisaDesign.Typography.Icon.small)
-                    .foregroundStyle(Color.mutedInk)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .shapeAwarePlainButton()
-            .screenHelp("Отменить")
-            .accessibilityLabel("Отменить редактирование")
-        }
-        .padding(.horizontal, PisaDesign.Spacing.related)
-        .padding(.vertical, PisaDesign.Spacing.compact)
-        .frame(minHeight: 30)
-        .background(Color.moss.opacity(0.08))
-    }
-
-    // MARK: - List Mode (Bulk Text Editor)
+    // MARK: - Text Mode (Bulk Text Editor)
 
     private var listEditorView: some View {
         let diff = listDraftSummary
@@ -505,9 +503,8 @@ struct VocabularyDictionaryView: View {
         cancelInlineEdit()
         error = nil
         confirmingDiscardList = false
-        listDraft = entries
-            .sorted { $0.text.localizedStandardCompare($1.text) == .orderedAscending }
-            .map(\.text)
+        listDraft = currentCatalog.sortedEntries
+            .map(\.entry.text)
             .joined(separator: "\n")
         listMode = true
     }
@@ -535,7 +532,7 @@ struct VocabularyDictionaryView: View {
             return
         }
         perform {
-            let previousCount = entries.count
+            let previousCount = currentCatalog.sortedEntries.count
             let nextVocabulary = diff.resolvedTerms.joined(separator: "\n")
             try state.saveVocabulary(nextVocabulary)
             listMode = false
@@ -585,45 +582,38 @@ struct VocabularyDictionaryView: View {
 
     private func beginEditing(_ entry: VocabularyDictionary.Entry) {
         editingEntry = entry
-        editText = entry.text
-        editError = nil
         resultsFocused = false
-        editFocused = true
     }
 
     private func cancelInlineEdit() {
         editingEntry = nil
-        editText = ""
-        editError = nil
-        editFocused = false
     }
 
-    private func saveInlineEdit() {
-        guard let entry = editingEntry else { return }
+    private func saveInlineEdit(entry: VocabularyDictionary.Entry, draft: String) -> String? {
         do {
-            let validated = try VocabularyDictionary.validatedText(editText)
+            let validated = try VocabularyDictionary.validatedText(draft)
             if validated == entry.text {
                 cancelInlineEdit()
-                return
+                return nil
             }
-            let updated = try VocabularyDictionary.replacing(entry, with: editText, in: state.preferences.vocabulary)
+            let updated = try VocabularyDictionary.replacing(entry, with: draft, in: state.preferences.vocabulary)
             try state.saveVocabulary(updated)
             editingEntry = nil
-            editError = nil
-            editFocused = false
             removal = nil
             notice = nil
             revealText = nil
             reveal(validated, clearSearch: false)
+            return nil
         } catch {
-            editError = error.localizedDescription
+            return error.localizedDescription
         }
     }
 
     private func handleQueryCommand(_ command: Selector) -> Bool {
+        let derived = currentDerived
         switch command {
         case #selector(NSResponder.insertNewline(_:)):
-            guard canAddQuery else { return false }
+            guard !derived.queryParts.isEmpty && !derived.preview.additions.isEmpty else { return false }
             addQuery()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
@@ -631,7 +621,7 @@ struct VocabularyDictionaryView: View {
             query = ""
             return true
         case #selector(NSResponder.moveDown(_:)):
-            guard let first = filtered.first else { return false }
+            guard let first = derived.filtered.first else { return false }
             keyboardResult = first.id
             resultsFocused = true
             return true
@@ -641,7 +631,7 @@ struct VocabularyDictionaryView: View {
     }
 
     private func handleResultCommand(_ command: Selector) -> Bool {
-        let results = filtered
+        let results = currentDerived.filtered
         guard !results.isEmpty else { return false }
         let index = results.firstIndex { $0.id == keyboardResult } ?? 0
         switch command {
@@ -650,9 +640,9 @@ struct VocabularyDictionaryView: View {
             let next = min(results.count - 1, max(0, index + step))
             keyboardResult = results[next].id
         case #selector(NSResponder.insertNewline(_:)):
-            beginEditing(results[index])
+            beginEditing(results[index].entry)
         case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteForward(_:)):
-            delete(results[index])
+            delete(results[index].entry)
         case #selector(NSResponder.cancelOperation(_:)), #selector(NSResponder.insertBacktab(_:)):
             resultsFocused = false
             queryFocused = true
@@ -678,11 +668,11 @@ struct VocabularyDictionaryView: View {
 
     private func addQuery(confirmSpelling: Bool = false) {
         perform {
-            let parts = queryParts
+            let derived = currentDerived
+            let parts = derived.queryParts
             guard !parts.isEmpty else { throw VocabularyDictionary.Failure.empty }
 
-            let current = state.preferences.vocabulary
-            let preview = VocabularyDictionary.preview(query, vocabulary: current)
+            let preview = derived.preview
 
             if parts.count == 1 {
                 let literal = try VocabularyDictionary.validatedText(parts[0])
@@ -736,12 +726,15 @@ struct VocabularyDictionaryView: View {
     }
 
     private func existingEntry(matching term: String) -> String? {
-        entries.first { VocabularyDictionary.preview(term, vocabulary: $0.text).additions.isEmpty }?.text
+        currentCatalog.sortedEntries.first {
+            VocabularyDictionary.preview(term, vocabulary: $0.entry.text).additions.isEmpty
+        }?.entry.text
     }
 
     private func reveal(_ text: String, clearSearch: Bool = true) {
         if clearSearch { query = "" }
-        guard let entry = entries.last(where: { $0.text == text }) else { return }
+        let freshEntries = VocabularyDictionary.entries(in: state.preferences.vocabulary)
+        guard let entry = freshEntries.last(where: { $0.text == text }) else { return }
         highlighted = entry.id
         scrollTarget = nil
         DispatchQueue.main.async { scrollTarget = entry.id }
@@ -769,19 +762,111 @@ struct VocabularyDictionaryView: View {
     }
 }
 
-private struct VocabularyTableRow: View {
+private struct InlineDictionaryEditRow: View {
     let entry: VocabularyDictionary.Entry
+    let onSave: (String) -> String?
+    let onCancel: () -> Void
+
+    @State private var draft: String
+    @State private var fieldFocused = true
+    @State private var error: String?
+
+    init(
+        entry: VocabularyDictionary.Entry,
+        onSave: @escaping (String) -> String?,
+        onCancel: @escaping () -> Void
+    ) {
+        self.entry = entry
+        self.onSave = onSave
+        self.onCancel = onCancel
+        _draft = State(initialValue: entry.text)
+    }
+
+    private var canSave: Bool {
+        guard let validated = try? VocabularyDictionary.validatedText(draft) else { return false }
+        return validated != entry.text
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
+            HStack(spacing: PisaDesign.Spacing.inline) {
+                SingleLineTextField(
+                    title: "Слово или название",
+                    text: $draft,
+                    fontStyle: PisaDesign.Typography.detail,
+                    isFocused: $fieldFocused,
+                    accessibilityTitle: "Изменить запись словаря",
+                    onSubmit: submit,
+                    onCommand: { command in
+                        if command == #selector(NSResponder.cancelOperation(_:)) {
+                            onCancel()
+                            return true
+                        }
+                        return false
+                    }
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .measuredForInterfaceTest(.dictionaryEdit)
+
+                Button(action: submit) {
+                    Image(systemName: "checkmark")
+                        .font(PisaDesign.Typography.Icon.small)
+                        .foregroundStyle(canSave ? Color.moss : Color.disabledInk)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .shapeAwarePlainButton()
+                .disabled(!canSave)
+                .screenHelp("Сохранить изменение")
+                .accessibilityLabel("Сохранить изменение")
+
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .font(PisaDesign.Typography.Icon.small)
+                        .foregroundStyle(Color.mutedInk)
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .shapeAwarePlainButton()
+                .screenHelp("Отменить")
+                .accessibilityLabel("Отменить редактирование")
+            }
+            .padding(.horizontal, PisaDesign.Spacing.related)
+            .padding(.vertical, PisaDesign.Spacing.compact)
+            .frame(minHeight: PisaDesign.Metrics.regularHeight)
+            .background(PisaDesign.Colors.secondary, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                    .strokeBorder(Color.brandAccent.opacity(0.45), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+
+            if let error {
+                SupportingText(error, style: PisaDesign.Typography.caption)
+                    .foregroundStyle(Color.recordingRed)
+                    .padding(.horizontal, PisaDesign.Spacing.related)
+            }
+        }
+        .onChange(of: draft) { _, _ in error = nil }
+    }
+
+    private func submit() {
+        error = onSave(draft)
+    }
+}
+
+private struct VocabularyTableRow: View {
+    private static let deleteHelp = typographicText("Удалить")
+
+    let item: VocabularyDictionaryView.DisplayEntry
     let highlightQuery: String
     let highlighted: Bool
-    var focusedControl: FocusState<VocabularyDictionaryView.RowControl?>.Binding
     let onEdit: () -> Void
     let onDelete: () -> Void
     @State private var hovered = false
 
-    private var showsActionsClearly: Bool {
+    private var showsDelete: Bool {
         hovered || highlighted
-            || focusedControl.wrappedValue == .edit(entry.id)
-            || focusedControl.wrappedValue == .remove(entry.id)
     }
 
     private var rowBackground: Color {
@@ -789,55 +874,64 @@ private struct VocabularyTableRow: View {
         return hovered ? PisaDesign.Colors.secondary : .clear
     }
 
+    @ViewBuilder
+    private var termLabel: some View {
+        if highlightQuery.isEmpty {
+            Text(verbatim: item.displayText)
+        } else {
+            screenText(verbatim: item.displayText, highlighting: highlightQuery)
+        }
+    }
+
     var body: some View {
         HStack(spacing: PisaDesign.Spacing.inline) {
             Button(action: onEdit) {
-                screenText(entry.text, highlighting: highlightQuery)
+                termLabel
                     .textStyle(PisaDesign.Typography.detail)
                     .foregroundStyle(Color.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
+                    .padding(.vertical, PisaDesign.Spacing.inline)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, PisaDesign.Spacing.compact)
                     .contentShape(Rectangle())
             }
-            .shapeAwarePlainButton()
-            .focused(focusedControl, equals: .edit(entry.id))
-            .accessibilityLabel(typographicText("Изменить «\(entry.text)»"))
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .accessibilityLabel(item.displayText)
             .accessibilityAddTraits(highlighted ? .isSelected : [])
             .measuredForInterfaceTest(.dictionaryResult)
 
-            HStack(spacing: PisaDesign.Spacing.hairline) {
-                Image(systemName: "pencil")
+            Button(action: onDelete) {
+                Image(systemName: "xmark")
                     .font(PisaDesign.Typography.Icon.small)
-                    .foregroundStyle(Color.mutedInk)
-                    .opacity(showsActionsClearly ? 1 : 0)
+                    .foregroundStyle(hovered ? Color.ink : Color.mutedInk)
+                    .opacity(showsDelete ? 1 : 0)
                     .frame(width: 24, height: 24)
                     .contentShape(Rectangle())
-                    .onTapGesture(perform: onEdit)
-                    .pointingHandCursor()
-                    .screenHelp("Изменить «\(entry.text)»")
-                    .accessibilityHidden(true)
-
-                Button(action: onDelete) {
-                    Image(systemName: "trash")
-                        .font(PisaDesign.Typography.Icon.small)
-                        .foregroundStyle(hovered ? Color.ink : Color.mutedInk)
-                        .opacity(showsActionsClearly ? 1 : 0)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .shapeAwarePlainButton()
-                .focused(focusedControl, equals: .remove(entry.id))
-                .screenHelp("Удалить «\(entry.text)»")
-                .accessibilityLabel(typographicText("Удалить «\(entry.text)»"))
-                .measuredForInterfaceTest(.dictionaryDelete(entry.id))
             }
+            .buttonStyle(.plain)
+            .focusEffectDisabled()
+            .help(Self.deleteHelp)
+            .accessibilityLabel(item.deleteLabel)
+            .measuredForInterfaceTest(.dictionaryDelete(item.id))
         }
         .padding(.horizontal, PisaDesign.Spacing.related)
-        .frame(minHeight: 30)
-        .background(rowBackground)
-        .onHover { hovered = $0 }
+        .frame(minHeight: PisaDesign.Metrics.regularHeight)
+        .background(rowBackground, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+        .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+        .onHover { inside in
+            hovered = inside
+            if inside {
+                NSCursor.pointingHand.set()
+            } else if NSCursor.current == NSCursor.pointingHand {
+                NSCursor.arrow.set()
+            }
+        }
+        .onDisappear {
+            if hovered && NSCursor.current == NSCursor.pointingHand {
+                NSCursor.arrow.set()
+            }
+        }
     }
 }
 

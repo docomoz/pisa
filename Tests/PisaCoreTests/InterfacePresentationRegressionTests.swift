@@ -95,6 +95,63 @@ final class InterfaceDateRegressionTests: XCTestCase {
             XCTAssertEqual(recordingTimecode(seconds), "00:00")
         }
     }
+
+    func testVoiceStatsUseFullRussianDeclensionsWithoutAbbreviations() {
+        let meetingCases: [(Int, String)] = [
+            (0, "0\u{00a0}встреч"),
+            (1, "1\u{00a0}встреча"),
+            (2, "2\u{00a0}встречи"),
+            (4, "4\u{00a0}встречи"),
+            (5, "5\u{00a0}встреч"),
+            (11, "11\u{00a0}встреч"),
+            (14, "14\u{00a0}встреч"),
+            (21, "21\u{00a0}встреча"),
+            (22, "22\u{00a0}встречи"),
+            (25, "25\u{00a0}встреч"),
+        ]
+        for (count, expected) in meetingCases {
+            let actual = voiceMeetingCount(count)
+            XCTAssertEqual(actual, expected)
+            XCTAssertFalse(actual.contains("встр."))
+        }
+
+        let sampleCases: [(Int, String)] = [
+            (0, "без образцов голоса"),
+            (1, "1\u{00a0}образец голоса"),
+            (2, "2\u{00a0}образца голоса"),
+            (4, "4\u{00a0}образца голоса"),
+            (5, "5\u{00a0}образцов голоса"),
+            (11, "11\u{00a0}образцов голоса"),
+            (14, "14\u{00a0}образцов голоса"),
+            (21, "21\u{00a0}образец голоса"),
+            (22, "22\u{00a0}образца голоса"),
+            (25, "25\u{00a0}образцов голоса"),
+        ]
+        for (count, expected) in sampleCases {
+            let actual = voiceSampleCount(count)
+            XCTAssertEqual(actual, expected)
+            XCTAssertFalse(actual.contains("обр."))
+        }
+        XCTAssertEqual(voiceSampleCount(0, capitalizedWhenEmpty: true), "Без образцов голоса")
+        XCTAssertEqual(voiceProfileStatsSubtitle(meetings: 5, sampleCount: 4), "5\u{00a0}встреч\u{00a0}· 4\u{00a0}образца голоса")
+        XCTAssertEqual(voiceProfileStatsSubtitle(meetings: 2, sampleCount: 0), "2\u{00a0}встречи\u{00a0}· без образцов голоса")
+        XCTAssertEqual(voiceProfileStatsSubtitle(meetings: 0, sampleCount: 4), "4\u{00a0}образца голоса")
+        XCTAssertEqual(voiceProfileStatsSubtitle(meetings: 0, sampleCount: 0), "Без образцов голоса")
+    }
+
+    func testVoiceSampleDateFormatMatchesSidebarRelativeAndLongMonthLabels() throws {
+        let calendar = try makeCalendar()
+        let now = try date(2026, 11, 12, 18, 0, in: calendar)
+        let today = try date(2026, 11, 12, 14, 30, in: calendar)
+        let yesterday = try date(2026, 11, 11, 14, 30, in: calendar)
+        let earlierThisYear = try date(2026, 11, 5, 14, 30, in: calendar)
+        let lastYear = try date(2025, 11, 5, 14, 30, in: calendar)
+
+        XCTAssertEqual(meetingDateLabel(today, now: now, calendar: calendar), "Сегодня в\u{00a0}14:30")
+        XCTAssertEqual(meetingDateLabel(yesterday, now: now, calendar: calendar), "Вчера в\u{00a0}14:30")
+        XCTAssertEqual(meetingDateLabel(earlierThisYear, now: now, calendar: calendar), "5\u{00a0}ноября в\u{00a0}14:30")
+        XCTAssertEqual(meetingDateLabel(lastYear, now: now, calendar: calendar), "5\u{00a0}ноября 2025\u{202f}г. в\u{00a0}14:30")
+    }
 }
 
 final class InterfaceSearchRegressionTests: XCTestCase {

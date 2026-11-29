@@ -1607,6 +1607,10 @@ final class AppState: ObservableObject {
         updated.removeAll { removedIDs.contains($0.id) }
         try saveVoiceNameChanges(from: sources, to: merged.name, profiles: updated)
     }
+    func willRemoveProfileAfterMovingExample(_ exampleID: UUID, from profile: VoiceProfile) -> Bool {
+        let remaining = (profile.examples ?? []).filter { $0.id != exampleID }
+        return remaining.isEmpty && unpairedVoiceSamples(in: profile).isEmpty
+    }
     func moveVoiceExample(_ exampleID: UUID, from sourceID: UUID, to targetID: UUID) throws {
         guard sourceID != targetID else { throw PisaError.message("Выберите другого человека") }
         guard let sourceIndex = voiceProfiles.firstIndex(where: { $0.id == sourceID }),

@@ -3,6 +3,7 @@ import Foundation
 /// Range-based changes keep the user's original separators and surrounding text intact.
 public enum VocabularyDictionary {
     private static let separators = CharacterSet(charactersIn: ",;\r\n")
+    private static let entryExpression = try! NSRegularExpression(pattern: "[^,;\\r\\n]+")
 
     public struct Entry: Identifiable, Equatable, Sendable {
         public let text: String
@@ -68,8 +69,7 @@ public enum VocabularyDictionary {
     }
 
     public static func entries(in vocabulary: String) -> [Entry] {
-        let expression = try! NSRegularExpression(pattern: "[^,;\\r\\n]+")
-        return expression.matches(in: vocabulary, range: NSRange(vocabulary.startIndex..., in: vocabulary)).compactMap { match in
+        return entryExpression.matches(in: vocabulary, range: NSRange(vocabulary.startIndex..., in: vocabulary)).compactMap { match in
             guard let rawRange = Range(match.range, in: vocabulary) else { return nil }
             let raw = vocabulary[rawRange]
             guard let first = raw.firstIndex(where: { !$0.isWhitespace }),

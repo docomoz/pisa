@@ -14,8 +14,8 @@ final class SettingsEscapeCoordinator {
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let windowIdentifier = NSUserInterfaceItemIdentifier("pisa-settings")
-    static let defaultSize = NSSize(width: 840, height: 620)
-    static let minSize = NSSize(width: 760, height: 540)
+    static let defaultSize = NSSize(width: 960, height: 660)
+    static let minSize = NSSize(width: 860, height: 560)
 
     private var window: SettingsWindow?
     private weak var state: AppState?
@@ -132,9 +132,9 @@ struct SettingsWindowRoot: View {
 }
 
 struct SettingsView: View {
-    static let sidebarWidth: CGFloat = 224
+    static let sidebarWidth: CGFloat = 216
     static let systemContentMaxWidth: CGFloat = 540
-    static let listContentMaxWidth: CGFloat = 720
+    static let dictionaryContentMaxWidth: CGFloat = 680
 
     @EnvironmentObject var state: AppState
     @ObservedObject private var updates = AppUpdates.shared
@@ -146,6 +146,7 @@ struct SettingsView: View {
     @State private var showMCPDetails = false
     @State private var showModelFolder = false
     @State private var microphoneStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+    @State private var dateReference = Date()
     @State private var mcpCopyFeedback: String?
     @State private var mcpCopyFeedbackID = UUID()
 
@@ -216,7 +217,7 @@ struct SettingsView: View {
             if updated == .general { updates.checkAutomatically() }
             if updated == .recording { refreshMicrophoneStatus() }
             if updated == .storage { syncModelFolderDisclosure() }
-            if updated != .dictionary && updated != .people { escapeCoordinator?.cancelInlineEdit = nil }
+            if updated != .dictionary && updated != .voices { escapeCoordinator?.cancelInlineEdit = nil }
         }
         .onChange(of: state.modelSetup.phase) { _, phase in
             if phase == .failed { showModelFolder = true }
@@ -224,8 +225,15 @@ struct SettingsView: View {
         .onChange(of: state.preferences.parakeetModelDisplayPath) { _, path in
             if path != nil { showModelFolder = true }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            dateReference = Date()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+            dateReference = Date()
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshMicrophoneStatus()
+            dateReference = Date()
         }
     }
 
@@ -239,7 +247,7 @@ struct SettingsView: View {
             SettingsSectionPicker(
                 selection: sectionBinding,
                 counts: [
-                    .people: state.voiceProfiles.count,
+                    .voices: state.voiceProfiles.count,
                     .dictionary: dictionaryCount,
                 ]
             )
@@ -280,8 +288,8 @@ struct SettingsView: View {
     @ViewBuilder
     private var detailPane: some View {
         Group {
-            if section == .people {
-                SavedVoicesSettings(escapeCoordinator: escapeCoordinator)
+            if section == .voices {
+                SavedVoicesSettings(dateReference: dateReference, escapeCoordinator: escapeCoordinator)
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .measuredForInterfaceTest(.settingsContent(section.rawValue))
                     .padding(.horizontal, PisaDesign.Spacing.section)
@@ -290,7 +298,7 @@ struct SettingsView: View {
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if section == .dictionary {
                 VocabularyDictionaryView(escapeCoordinator: escapeCoordinator)
-                    .frame(minWidth: 0, maxWidth: Self.listContentMaxWidth, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(minWidth: 0, maxWidth: Self.dictionaryContentMaxWidth, maxHeight: .infinity, alignment: .topLeading)
                     .measuredForInterfaceTest(.settingsContent(section.rawValue))
                     .padding(.horizontal, PisaDesign.Spacing.section)
                     .padding(.top, PisaDesign.Spacing.section)
@@ -310,7 +318,7 @@ struct SettingsView: View {
                             exportAndMCPSettings
                         case .storage:
                             storageAndModelSettings
-                        case .people, .dictionary:
+                        case .voices, .dictionary:
                             EmptyView()
                         }
                     }

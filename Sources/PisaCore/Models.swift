@@ -199,6 +199,38 @@ public func sidebarDuration(_ seconds: Double) -> String {
     return "\(hours)\u{00A0}ч\u{00A0}\(remainder)\u{00A0}мин"
 }
 
+public func voiceMeetingCount(_ count: Int) -> String {
+    let ending: String
+    switch (abs(count) % 100, abs(count) % 10) {
+    case (11...14, _): ending = "встреч"
+    case (_, 1): ending = "встреча"
+    case (_, 2...4): ending = "встречи"
+    default: ending = "встреч"
+    }
+    return "\(count)\u{00a0}\(ending)"
+}
+
+public func voiceSampleCount(_ count: Int, capitalizedWhenEmpty: Bool = false) -> String {
+    guard count > 0 else {
+        return capitalizedWhenEmpty ? "Без образцов голоса" : "без образцов голоса"
+    }
+    let ending: String
+    switch (count % 100, count % 10) {
+    case (11...14, _): ending = "образцов голоса"
+    case (_, 1): ending = "образец голоса"
+    case (_, 2...4): ending = "образца голоса"
+    default: ending = "образцов голоса"
+    }
+    return "\(count)\u{00a0}\(ending)"
+}
+
+public func voiceProfileStatsSubtitle(meetings: Int, sampleCount: Int) -> String {
+    if meetings > 0 {
+        return "\(voiceMeetingCount(meetings))\u{00a0}· \(voiceSampleCount(sampleCount))"
+    }
+    return voiceSampleCount(sampleCount, capitalizedWhenEmpty: true)
+}
+
 /// Signal debouncing is independent of the UI, so muted/reconnect cases can be tested.
 public struct CallDetector: Sendable {
     public enum Action: Equatable, Sendable { case start, stop, none }
