@@ -80,11 +80,34 @@ final class BatchTranscriptionCheckpointTests: XCTestCase {
         checkpoint.recognition.segments = [kept, dropped]
         checkpoint.recognition.lexicalBackchannels = [kept.id: "угу", dropped.id: "да"]
         checkpoint.recognition.uncertainShortLanguage = [kept.id, dropped.id]
+        checkpoint.recognition.pendingFirstPassVerification = [kept.id, dropped.id]
 
         checkpoint.trimUncommittedSegments(after: 1)
 
         XCTAssertEqual(checkpoint.recognition.segments, [kept])
         XCTAssertEqual(checkpoint.recognition.lexicalBackchannels, [kept.id: "угу"])
         XCTAssertEqual(checkpoint.recognition.uncertainShortLanguage, [kept.id])
+        XCTAssertEqual(checkpoint.recognition.pendingFirstPassVerification, [kept.id])
+    }
+
+    func testPendingFirstPassVerificationAndDeferredRevisionUpdatePersistAcrossRestart() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let inputs = try BatchTranscriptionCheckpoint.Inputs(files: [], model: url, vocabulary: "", variants: [:])
+        let s0 = TranscriptSegment(start: 0, end: 4, speaker: "Анна", text: "Черновой текст")
+        let s1 = TranscriptSegment(start: 5, end: 9, speaker: "Борис", text: "Второй сегмент")
+
+        let original = BatchTranscriptionCheckpoint(inputs: inputs)
+        original.recognition.segments = [s0, s1]
+        original.recognition.pendingFirstPassVerification = [s0.id]
+        original.recordRevision(index: 1, segment: s1, text: s1.text, progress: 0.99)
+        original.recordRevisionUpdate(segment: s0, text: "Проверенный текст")
+        try original.save(to: url)
+
+        let restored = try XCTUnwrap(BatchTranscriptionCheckpoint.load(from: url))
+        XCTAssertEqual(restored.recognition.pendingFirstPassVerification, [s0.id])
+        XCTAssertEqual(restored.revisionCount, 2)
+        XCTAssertEqual(restored.revisions[s0.id], "Проверенный текст")
+        XCTAssertNil(restored.revisions[s1.id])
     }
 }

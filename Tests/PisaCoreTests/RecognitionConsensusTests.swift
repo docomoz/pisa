@@ -343,4 +343,92 @@ final class RecognitionConsensusTests: XCTestCase {
         }
     }
 
+    func testResolveLocalDisagreementsHandlesTsaTsyaWithoutQwen() {
+        let inf = RecognitionConsensus.resolveLocalDisagreements(
+            original: "У нас должен получится хороший результат.",
+            corroboration: "У нас должен получиться хороший результат.",
+            vocabulary: "")
+        XCTAssertEqual(inf.text, "У нас должен получиться хороший результат.")
+        XCTAssertTrue(inf.fullyResolved)
+
+        let infBe = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Сервис будет находится на новом узле.",
+            corroboration: "Сервис будет находиться на новом узле.",
+            vocabulary: "")
+        XCTAssertEqual(infBe.text, "Сервис будет находиться на новом узле.")
+        XCTAssertTrue(infBe.fullyResolved)
+
+        let thirdPerson = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Сервис который находиться на новом сервере.",
+            corroboration: "Сервис который находится на новом сервере.",
+            vocabulary: "")
+        XCTAssertEqual(thirdPerson.text, "Сервис который находится на новом сервере.")
+        XCTAssertTrue(thirdPerson.fullyResolved)
+
+        // Already-correct -тся after 3rd-person subject keeps original without Qwen.
+        let alreadyCorrect = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Он находится на новом сервере.",
+            corroboration: "Он находиться на новом сервере.",
+            vocabulary: "")
+        XCTAssertEqual(alreadyCorrect.text, "Он находится на новом сервере.")
+        XCTAssertTrue(alreadyCorrect.fullyResolved)
+        XCTAssertEqual(alreadyCorrect.localEdits, 0)
+
+        // Comma between marker and verb blocks blind rule.
+        let blockedByComma = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Нужно, кстати, находится рядом.",
+            corroboration: "Нужно, кстати, находиться рядом.",
+            vocabulary: "")
+        XCTAssertEqual(blockedByComma.text, "Нужно, кстати, находится рядом.")
+        XCTAssertFalse(blockedByComma.fullyResolved)
+    }
+
+    func testCrossScriptLatinSpanRepairsUnlistedITTermsAndProtectsCommonRussianWords() {
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(
+                original: "Мы вчера добавили фалбык на случай сбоя.",
+                candidate: "Мы вчера добавили fallback на случай сбоя.",
+                corroboration: "мы вчера добавили фолбэк на случай сбоя",
+                vocabulary: ""),
+            "Мы вчера добавили fallback на случай сбоя."
+        )
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(
+                original: "Вчера вечером словили дэдлак в базе данных.",
+                candidate: "Вчера вечером словили deadlock в базе данных.",
+                corroboration: "вчера вечером словили дедлок в базе данных",
+                vocabulary: ""),
+            "Вчера вечером словили deadlock в базе данных."
+        )
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(
+                original: "После релиза проверили хелф чек для сервиса.",
+                candidate: "После релиза проверили health check для сервиса.",
+                corroboration: "после релиза проверили хелс чек для сервиса",
+                vocabulary: ""),
+            "После релиза проверили health check для сервиса."
+        )
+
+        // Common Russian words must never be overwritten with English terms.
+        for (rus, eng) in [("панель", "panel"), ("пенал", "penal"), ("редис", "redis"), ("докер", "docker")] {
+            XCTAssertNil(
+                RecognitionConsensus.revisedText(
+                    original: "Мы вчера открыли \(rus) на новом экране.",
+                    candidate: "Мы вчера открыли \(eng) на новом экране.",
+                    corroboration: "мы вчера открыли \(rus) на новом экране",
+                    vocabulary: ""),
+                "Common Russian word '\(rus)' must stay protected"
+            )
+        }
+
+        // Phonetically unrelated English hallucination from Qwen must be rejected.
+        XCTAssertNil(
+            RecognitionConsensus.revisedText(
+                original: "Мы вчера добавили фалбык на случай сбоя.",
+                candidate: "Мы вчера добавили database на случай сбоя.",
+                corroboration: "мы вчера добавили фолбэк на случай сбоя",
+                vocabulary: "")
+        )
+    }
+
 }

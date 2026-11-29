@@ -1,0 +1,102 @@
+diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift
+index 0e28280..337155e 100644
+--- a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift
++++ b/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift
+@@ -1318,15 +1318,54 @@ public class Qwen3ASRModel: Module {
+         if temperature > 0 {
+             firstLast = firstLast / temperature
+         }
+-        var prevTokenArr = firstLast.argMax(axis: -1)
++        var prevTokenArr = firstLast.argMax(axis: -1).asType(.int32)
+         asyncEval(prevTokenArr)
+ 
+         var generatedTokens: [Int] = []
+-
+-        // AR loop with asyncEval pipelining: while CPU is consuming token N
+-        // (item() blocks briefly), GPU computes token N+1 in the background.
++        let usePenalty = repetitionPenalty != 1.0
++        let penaltyContextSize = max(1, repetitionContextSize)
++        let penaltyArr: MLXArray? = usePenalty ? MLXArray(repetitionPenalty) : nil
++        var recentArr: MLXArray? = nil
++
++        // True two-step asyncEval pipelining: enqueue GPU step N+1 using the
++        // on-device token tensor before blocking on token N's .item(), avoiding
++        // CPU<->GPU stalls and per-token host-to-device transfers.
+         for tokenIndex in 0..<maxTokens {
+-            let prevTokenInt = prevTokenArr.item(Int.self)
++            let currentTokenArr = prevTokenArr
++            var queuedNext: MLXArray? = nil
++            if tokenIndex < maxTokens - 1 {
++                let nextInArr = currentTokenArr.reshaped([1, 1])
++                let nextLogits = callAsFunction(inputIds: nextInArr, cache: cache)
++                var nextLast = nextLogits[0..., -1, 0...]
++                if temperature > 0 {
++                    nextLast = nextLast / temperature
++                }
++                if usePenalty, let penalty = penaltyArr {
++                    let currentFlat = currentTokenArr.reshaped([1])
++                    let updatedRecent: MLXArray
++                    if let existing = recentArr {
++                        let combined = concatenated([existing, currentFlat], axis: 0)
++                        updatedRecent = combined.dim(0) > penaltyContextSize
++                            ? combined[(combined.dim(0) - penaltyContextSize)...]
++                            : combined
++                    } else {
++                        updatedRecent = currentFlat
++                    }
++                    recentArr = updatedRecent
++                    let logitsForRecent = nextLast[0..., updatedRecent]
++                    let penalized = MLX.where(
++                        logitsForRecent .> 0,
++                        logitsForRecent / penalty,
++                        logitsForRecent * penalty
++                    )
++                    nextLast[0..., updatedRecent] = penalized
++                }
++                let nextTokenArr = nextLast.argMax(axis: -1).asType(.int32)
++                asyncEval(nextTokenArr)
++                queuedNext = nextTokenArr
++            }
++
++            let prevTokenInt = currentTokenArr.item(Int.self)
+ 
+             if eosTokenIds.contains(prevTokenInt) {
+                 break
+@@ -1344,35 +1383,9 @@ public class Qwen3ASRModel: Module {
+                 }
+             }
+ 
+-            if tokenIndex == maxTokens - 1 {
+-                break
+-            }
+-
+-            let nextInArr = MLXArray([Int32(prevTokenInt)]).expandedDimensions(axis: 0)
+-            let nextLogits = callAsFunction(inputIds: nextInArr, cache: cache)
+-            var nextLast = nextLogits[0..., -1, 0...]
+-            if temperature > 0 {
+-                nextLast = nextLast / temperature
+-            }
+-            // Sign-aware repetition penalty (mlx-lm style): downweight recently-seen
+-            // tokens so the model can escape greedy local minima.
+-            if repetitionPenalty != 1.0 && !generatedTokens.isEmpty {
+-                let contextSize = max(1, repetitionContextSize)
+-                let recent = Array(generatedTokens.suffix(contextSize)).map { Int32($0) }
+-                let recentArr = MLXArray(recent)
+-                let logitsForRecent = nextLast[0..., recentArr]
+-                let penalty = MLXArray(repetitionPenalty)
+-                let penalized = MLX.where(
+-                    logitsForRecent .> 0,
+-                    logitsForRecent / penalty,
+-                    logitsForRecent * penalty
+-                )
+-                nextLast[0..., recentArr] = penalized
++            if let queuedNext {
++                prevTokenArr = queuedNext
+             }
+-            let nextTokenArr = nextLast.argMax(axis: -1)
+-            asyncEval(nextTokenArr)
+-
+-            prevTokenArr = nextTokenArr
+ 
+             if tokenIndex > 0 && tokenIndex % 256 == 0 {
+                 Memory.clearCache()

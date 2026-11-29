@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// GigaAM-v3 e2e RNNT supplies an independent acoustic hypothesis on CPU.
 /// Owned by Transcriber, including during live windows; no network or text LLM.
@@ -16,13 +17,24 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
         2
     }
 
+    static func batchWorkerCount(for mode: TranscriptionPerformance.Mode) -> Int {
+        switch mode {
+        case .turbo, .normal:
+            return ProcessInfo.processInfo.activeProcessorCount >= 8 ? 2 : 1
+        case .quiet:
+            return 1
+        }
+    }
+
     private var recognizer: OpaquePointer?
+    private var auxiliaryRecognizers: [OpaquePointer] = []
     private let files: [String]
     private let numThreads: Int32
+    private let workerCount: Int
     private let hotwordsScore: Float
     private let hotwordsCString: UnsafeMutablePointer<CChar>?
 
-    init(directory: URL, numThreads: Int32 = 2, hotwords: [String] = [], hotwordsScore: Float = 1.25) throws {
+    init(directory: URL, numThreads: Int32 = 2, workerCount: Int = 1, hotwords: [String] = [], hotwordsScore: Float = 1.25) throws {
         let files = ["encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"]
             .map { directory.appendingPathComponent($0).path }
         guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0) }) else {
@@ -31,6 +43,7 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
         let encodedHotwords = hotwords.isEmpty ? "" : Self.encodeHotwords(hotwords, tokensPath: files[3])
         self.files = files
         self.numThreads = max(1, numThreads)
+        self.workerCount = max(1, workerCount)
         self.hotwordsScore = hotwordsScore
         self.hotwordsCString = encodedHotwords.isEmpty ? nil : strdup(encodedHotwords)
         guard let created = Self.createRecognizer(files: files, numThreads: self.numThreads,
@@ -40,6 +53,15 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
             throw PisaError.message("Не удалось загрузить модель русской речи")
         }
         self.recognizer = created
+        if self.workerCount > 1 {
+            for _ in 1..<self.workerCount {
+                if let extra = Self.createRecognizer(files: files, numThreads: self.numThreads,
+                                                     useHotwords: !encodedHotwords.isEmpty,
+                                                     hotwordsScore: hotwordsScore) {
+                    self.auxiliaryRecognizers.append(extra)
+                }
+            }
+        }
     }
 
     private static func createRecognizer(files: [String], numThreads: Int32, useHotwords: Bool,
@@ -65,13 +87,17 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
         return SherpaOnnxCreateOfflineRecognizer(&config)
     }
 
-    /// Free the ONNX session (~350 MB) before Phase C loads Qwen3-ASR. If a rare
-    /// contextual retry later needs a fresh acoustic read, it reloads on demand.
+    /// Free all ONNX sessions before Phase C loads Qwen3-ASR. If a rare
+    /// contextual retry later needs a fresh acoustic read, the primary reloads on demand.
     func releaseModel() {
         if let recognizer {
             SherpaOnnxDestroyOfflineRecognizer(recognizer)
             self.recognizer = nil
         }
+        for extra in auxiliaryRecognizers {
+            SherpaOnnxDestroyOfflineRecognizer(extra)
+        }
+        auxiliaryRecognizers.removeAll()
     }
 
     private func ensureRecognizer() -> OpaquePointer? {
@@ -140,8 +166,12 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
     }
 
     func recognizeDetailed(_ samples: [Float]) -> RecognitionAcousticResult? {
-        guard !samples.isEmpty, samples.count <= 16000 * 30,
-              let recognizer = ensureRecognizer() else { return nil }
+        guard let recognizer = ensureRecognizer() else { return nil }
+        return recognizeDetailed(samples, using: recognizer)
+    }
+
+    private func recognizeDetailed(_ samples: [Float], using recognizer: OpaquePointer) -> RecognitionAcousticResult? {
+        guard !samples.isEmpty, samples.count <= 16000 * 30 else { return nil }
         let stream: OpaquePointer?
         if let hotwordsCString {
             stream = SherpaOnnxCreateOfflineStreamWithHotwords(recognizer, hotwordsCString)
@@ -155,10 +185,45 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
         return extractResult(from: stream, sampleCount: samples.count)
     }
 
-    /// Decode multiple clips sequentially without multi-stream padding overhead so
-    /// batch mode overlaps CPU GigaAM decoding with GPU Parakeet inference.
+    /// Decode multiple clips across independent ONNX sessions (each with its own
+    /// 2-thread pool, zero spin-contention) using Longest-Processing-Time-first
+    /// dynamic work-stealing so long clips start immediately and eliminate tail idle.
     func recognizeBatch(_ clips: [[Float]], chunkSize: Int = 4) -> [RecognitionAcousticResult?] {
-        clips.map { recognizeDetailed($0) }
+        guard !clips.isEmpty else { return [] }
+        guard let primary = ensureRecognizer() else {
+            return [RecognitionAcousticResult?](repeating: nil, count: clips.count)
+        }
+        let sessions = [primary] + auxiliaryRecognizers
+        if sessions.count <= 1 || clips.count <= 1 {
+            return clips.map { recognizeDetailed($0, using: primary) }
+        }
+        // Sort clip indices longest-first (LPT) so 18-22s clips begin at t=0.
+        let order = clips.indices.sorted { clips[$0].count > clips[$1].count }
+        let cursor = Mutex(0)
+        let results = Mutex([RecognitionAcousticResult?](repeating: nil, count: clips.count))
+        let group = DispatchGroup()
+        let activeWorkers = min(sessions.count, clips.count)
+        for w in 0..<activeWorkers {
+            let session = sessions[w]
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                defer { group.leave() }
+                while true {
+                    let pos: Int? = cursor.withLock { c in
+                        guard c < order.count else { return nil }
+                        let current = c
+                        c += 1
+                        return current
+                    }
+                    guard let pos else { break }
+                    let idx = order[pos]
+                    let decoded = self.recognizeDetailed(clips[idx], using: session)
+                    results.withLock { $0[idx] = decoded }
+                }
+            }
+        }
+        group.wait()
+        return results.withLock { $0 }
     }
 
     private func extractResult(from stream: OpaquePointer, sampleCount: Int) -> RecognitionAcousticResult? {

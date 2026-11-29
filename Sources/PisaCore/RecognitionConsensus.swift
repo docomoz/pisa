@@ -490,6 +490,16 @@ enum RecognitionConsensus {
             return islandRevised
         }
 
+        // Cross-script English IT term repair: when Parakeet produces a
+        // non-dictionary Cyrillic garble between unique 2-word Russian anchors,
+        // Qwen hears a clean Latin IT term/phrase, and GigaAM independently
+        // hears its Cyrillic phonetic match.
+        if let crossScript = revisedCrossScriptLatinSpan(original: original, candidate: candidate,
+                corroboration: corroboration, source: source, retry: retry, evidence: evidence,
+                first: first, checked: checked, heard: heard, protected: protected) {
+            return crossScript
+        }
+
         // Without both anchors, only a complete, independently agreed short
         // Russian turn can replace the original. The caller owns audio bounds.
         let (old, new) = differingWords(first, heard)
@@ -931,6 +941,28 @@ enum RecognitionConsensus {
                     }
                     continue
                 }
+                // -тся vs -ться homophones disambiguated by an immediately preceding
+                // infinitive marker or 3rd-person subject without intervening punctuation.
+                let oldIsTsa = oldWord.hasSuffix("тся") && !oldWord.hasSuffix("ться") && newWord == String(oldWord.dropLast(3)) + "ться"
+                let newIsTsa = newWord.hasSuffix("тся") && !newWord.hasSuffix("ться") && oldWord == String(newWord.dropLast(3)) + "ться"
+                if (oldIsTsa || newIsTsa), oldValid, newValid, old.lowerBound > 0 {
+                    let gap = original[source[old.lowerBound - 1].range.upperBound..<source[old.lowerBound].range.lowerBound]
+                    if gap.allSatisfy(\.isWhitespace) {
+                        let prevWord = first[old.lowerBound - 1]
+                        if Self.infinitiveMarkers.contains(prevWord) {
+                            if oldIsTsa {
+                                edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                            }
+                            continue
+                        }
+                        if Self.thirdPersonSubjects.contains(prevWord) {
+                            if newIsTsa {
+                                edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                            }
+                            continue
+                        }
+                    }
+                }
             }
             allResolved = false
         }
@@ -943,6 +975,86 @@ enum RecognitionConsensus {
             revised.replaceSubrange(range, with: replacement)
         }
         return LocalDisagreementResolution(text: revised, fullyResolved: allResolved, localEdits: edits.count)
+    }
+
+    private static let infinitiveMarkers: Set<String> = [
+        "нужно", "надо", "можно", "нельзя", "пора", "давайте",
+        "буду", "будем", "будет", "будут", "хочу", "хотим",
+        "должен", "должна", "должно", "должны"
+    ]
+    private static let thirdPersonSubjects: Set<String> = [
+        "он", "она", "оно", "они", "который", "которая", "которое", "которые"
+    ]
+
+    private static func revisedCrossScriptLatinSpan(
+        original: String, candidate: String, corroboration: String,
+        source: [Token], retry: [Token], evidence: [Token],
+        first: [String], checked: [String], heard: [String],
+        protected: [Range<Int>]
+    ) -> String? {
+        guard first.count >= 5, checked.count >= 5, heard.count >= 5 else { return nil }
+        func pairAnchorSpans(in keys: [String], left: [String], right: [String], maxSpan: Int = 2) -> [Range<Int>] {
+            guard keys.count >= 5 else { return [] }
+            var found: [Range<Int>] = []
+            for i in 0...(keys.count - 4) where keys[i] == left[0] && keys[i + 1] == left[1] {
+                let start = i + 2
+                for width in 1...maxSpan {
+                    let end = start + width
+                    guard end + 1 < keys.count else { break }
+                    if keys[end] == right[0] && keys[end + 1] == right[1] {
+                        found.append(start..<end)
+                    }
+                }
+            }
+            return found
+        }
+        func isCleanLatinToken(_ raw: String) -> Bool {
+            guard !raw.isEmpty, !raw.contains("'"), !raw.contains("’") else { return false }
+            let letters = raw.filter(\.isLetter)
+            guard !letters.isEmpty else { return false }
+            return raw.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" }
+        }
+        for start in 2..<(first.count - 2) {
+            for width in 1...min(2, first.count - 2 - start) {
+                let old = start..<(start + width)
+                guard canChange(first, range: old, protected: protected),
+                      first[old].allSatisfy({ isRussian($0) }),
+                      first[old].contains(where: {
+                          !TranscriptTerms.isCommonRussianWord($0)
+                              && !AbbreviationFamilies.isRussianFunctionWord($0)
+                              && !TranscriptTerms.isKnownEntityForm($0)
+                      }) else { continue }
+                let left = [first[start - 2], first[start - 1]]
+                let right = [first[old.upperBound], first[old.upperBound + 1]]
+                guard left.allSatisfy(isRussian), right.allSatisfy(isRussian),
+                      pairAnchorSpans(in: first, left: left, right: right) == [old] else { continue }
+                let candSpans = pairAnchorSpans(in: checked, left: left, right: right)
+                let heardSpans = pairAnchorSpans(in: heard, left: left, right: right)
+                guard candSpans.count == 1, let cSpan = candSpans.first,
+                      heardSpans.count == 1, let hSpan = heardSpans.first,
+                      heard[hSpan].allSatisfy(isRussian) else { continue }
+                let candTextRange = retry[cSpan.lowerBound].range.lowerBound..<retry[cSpan.upperBound - 1].range.upperBound
+                let candRaw = String(candidate[candTextRange])
+                guard !candRaw.contains(where: { ",.;:!?\"'’«»()[]{}".contains($0) }) else { continue }
+                let candWords = candRaw.split(whereSeparator: \.isWhitespace).map(String.init)
+                guard (1...2).contains(candWords.count),
+                      candWords.allSatisfy(isCleanLatinToken),
+                      candRaw.filter({ $0.isASCII && $0.isLetter }).count >= 4 else { continue }
+                let heardTextRange = evidence[hSpan.lowerBound].range.lowerBound..<evidence[hSpan.upperBound - 1].range.upperBound
+                let heardRaw = String(corroboration[heardTextRange])
+                guard SpokenVocabulary.crossScriptPhoneticMatch(latin: candRaw, cyrillic: heardRaw) else { continue }
+                let sourceRange = source[old.lowerBound - 1].range.upperBound..<source[old.upperBound].range.lowerBound
+                let candFullRange = retry[cSpan.lowerBound - 1].range.upperBound..<retry[cSpan.upperBound].range.lowerBound
+                let heardFullRange = evidence[hSpan.lowerBound - 1].range.upperBound..<evidence[hSpan.upperBound].range.lowerBound
+                guard !intersectsLiteral(sourceRange, in: original),
+                      !intersectsLiteral(candFullRange, in: candidate),
+                      !intersectsLiteral(heardFullRange, in: corroboration),
+                      boundaryMarks(original[sourceRange]) == boundaryMarks(candidate[candFullRange]) else { continue }
+                let replaceRange = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
+                return String(original[..<replaceRange.lowerBound]) + candRaw + original[replaceRange.upperBound...]
+            }
+        }
+        return nil
     }
 
     private static func agreesWithShortTurn(_ retry: [Token], keys: [String], candidate: String, heard: [String]) -> Bool {

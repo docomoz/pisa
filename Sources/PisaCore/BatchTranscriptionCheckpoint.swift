@@ -58,9 +58,11 @@ final class BatchTranscriptionCheckpoint: Codable {
         var hypotheses: [UUID: RecognitionAcousticResult] = [:]
         var bounds: [UUID: Range<Double>] = [:]
         var recoveredAudio: [UUID: RecoveredAudio] = [:]
+        var pendingFirstPassVerification: Set<UUID> = []
 
         private enum CodingKeys: String, CodingKey {
             case segments, backchannels, lexicalBackchannels, uncertainShortLanguage, hypotheses, bounds, recoveredAudio
+            case pendingFirstPassVerification
         }
 
         init() {}
@@ -74,6 +76,7 @@ final class BatchTranscriptionCheckpoint: Codable {
             hypotheses = try container.decode([UUID: RecognitionAcousticResult].self, forKey: .hypotheses)
             bounds = try container.decode([UUID: Range<Double>].self, forKey: .bounds)
             recoveredAudio = try container.decode([UUID: RecoveredAudio].self, forKey: .recoveredAudio)
+            pendingFirstPassVerification = try container.decodeIfPresent(Set<UUID>.self, forKey: .pendingFirstPassVerification) ?? []
         }
     }
 
@@ -103,14 +106,23 @@ final class BatchTranscriptionCheckpoint: Codable {
             recognition.hypotheses[segment.id] = nil
             recognition.bounds[segment.id] = nil
             recognition.recoveredAudio[segment.id] = nil
+            recognition.pendingFirstPassVerification.remove(segment.id)
         }
         recognition.segments.removeLast(recognition.segments.count - count)
     }
 
     func recordRevision(index: Int, segment: TranscriptSegment, text: String, progress: Double) {
         if text != segment.text { revisions[segment.id] = text }
-        revisionCount = index + 1
-        self.progress = progress
+        revisionCount = max(revisionCount, index + 1)
+        self.progress = max(self.progress, progress)
+    }
+
+    func recordRevisionUpdate(segment: TranscriptSegment, text: String) {
+        if text != segment.text {
+            revisions[segment.id] = text
+        } else {
+            revisions[segment.id] = nil
+        }
     }
 
     static func load(from url: URL) throws -> BatchTranscriptionCheckpoint? {

@@ -32,7 +32,7 @@ final class ParakeetRecognitionSession {
         keepPrimaryResident
             ? RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>()
             : RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>(
-                clipLimit: 2, sampleBudget: 30 * 16_000, retainEvictedResults: true
+                clipLimit: 8, sampleBudget: 90 * 16_000, retainEvictedResults: true
             )
     }
 
@@ -47,10 +47,10 @@ final class ParakeetRecognitionSession {
         let granted = verifierDirectory.startAccessingSecurityScopedResource()
         verifierScopeGranted = granted
         verifierConfigured = SpeechModelFiles.isUsable(at: verifierDirectory, kind: .qwen)
+        if !keepPrimaryResident {
+            Memory.cacheLimit = 64 * 1024 * 1024
+        }
         if preloadPrimary {
-            if !keepPrimaryResident {
-                Memory.cacheLimit = 64 * 1024 * 1024
-            }
             let began = ProcessInfo.processInfo.systemUptime
             do {
                 loadedPrimary = try ParakeetModel.fromDirectory(primaryDirectory, computeDType: computeDType)
@@ -73,8 +73,9 @@ final class ParakeetRecognitionSession {
 
     func primaryModel() throws -> ParakeetModel {
         if let loadedPrimary { return loadedPrimary }
-        if !keepPrimaryResident, loadedVerifier != nil {
-            releaseVerifier()
+        if !keepPrimaryResident {
+            if loadedVerifier != nil { releaseVerifier() }
+            Memory.cacheLimit = 64 * 1024 * 1024
         }
         let began = ProcessInfo.processInfo.systemUptime
         let model = try ParakeetModel.fromDirectory(primaryDirectory, computeDType: computeDType)
@@ -122,8 +123,8 @@ final class ParakeetRecognitionSession {
             verifierLoadFailures += 1
             throw VerifierUnavailable()
         }
-        loadedVerifier = model
         try Task.checkCancellation()
+        loadedVerifier = model
         return model
     }
 

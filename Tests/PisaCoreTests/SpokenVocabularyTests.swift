@@ -614,9 +614,12 @@ final class SpokenVocabularyTests: XCTestCase {
             // Genuine technical / lowercase / explicit Latin usages still normalize.
             XCTAssertEqual(vocab.apply(to: "Обновили Team и Max."), "Обновили Team и Max.")
             XCTAssertEqual(vocab.apply(to: "Зашли в Team."), "Зашли в Team.")
+            XCTAssertEqual(vocab.apply(to: "Интеграция для Макс готова."), "Интеграция для Max готова.")
+            XCTAssertEqual(vocab.apply(to: "Собрали дашборд под Даш."), "Собрали дашборд под Dash.")
         }
         let teamWithCmu = SpokenVocabulary("Team", pronunciations: "team T IY1 M")
         XCTAssertEqual(teamWithCmu.apply(to: "Собрали тим для релиза."), "Собрали Team для релиза.")
+        XCTAssertEqual(teamWithCmu.apply(to: "Настроили вебхук к Тим вчера."), "Настроили вебхук к Team вчера.")
         XCTAssertEqual(teamWithCmu.apply(to: "Да, Тем, всё верно."), "Да, Тем, всё верно.")
         XCTAssertEqual(teamWithCmu.apply(to: "Да, Тим, всё верно."), "Да, Тим, всё верно.")
 

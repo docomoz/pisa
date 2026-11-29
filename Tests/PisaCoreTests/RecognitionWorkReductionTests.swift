@@ -289,4 +289,110 @@ final class RecognitionWorkReductionTests: XCTestCase {
             XCTAssertLessThanOrEqual(a.count, 60 * rate)
         }
     }
+
+    func testFirstPassCropPlansSplicesAndPassesRevisedText() throws {
+        // 15-second turn with 1 internal disagreement island ("старые" vs "новые").
+        let original = "Сегодня утром на встрече мы спокойно обсудили старые планы по проекту и решили зафиксировать итоги до конца недели."
+        let wordsText = ["Сегодня", "утром", "на", "встрече", "мы", "спокойно", "обсудили", "новые", "планы", "по", "проекту", "и", "решили", "зафиксировать", "итоги", "до", "конца", "недели"]
+        let timed = wordsText.enumerated().map { idx, w in
+            RecognitionTimedWord(text: w, start: Double(idx) * 0.75 + 0.5, end: Double(idx) * 0.75 + 1.1)
+        }
+        let acoustic = RecognitionAcousticResult(text: wordsText.joined(separator: " "), words: timed)
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, rawAcoustic: acoustic, duration: 15.0))
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertLessThanOrEqual(windows[0].audioRange.upperBound - windows[0].audioRange.lowerBound, 7.5)
+        XCTAssertGreaterThanOrEqual(windows[0].audioRange.upperBound - windows[0].audioRange.lowerBound, 1.8)
+
+        let cropOutput = "мы спокойно обсудили новые планы по проекту"
+        let spliced = try XCTUnwrap(FirstPassCrop.splice(original: original, windows: windows, cropOutputs: [cropOutput]))
+        XCTAssertEqual(spliced, "Сегодня утром на встрече мы спокойно обсудили новые планы по проекту и решили зафиксировать итоги до конца недели.")
+
+        // Passes through unchanged RussianRecognition.revisedText (including length & anchor checks).
+        let revised = RussianRecognition.revisedText(
+            original: original, candidate: spliced,
+            corroboration: acoustic.text, hypothesis: acoustic.text,
+            vocabulary: "", usesCyrillicHints: false, rawCandidate: spliced
+        )
+        XCTAssertEqual(revised, spliced)
+
+        // Lost anchor in Qwen crop output rejects splice so caller can fall back to full clip.
+        XCTAssertNil(FirstPassCrop.splice(original: original, windows: windows, cropOutputs: ["мы обсудили новые планы"]))
+
+        // Leading-edge disagreement anchors on [0.0 ..< rightAnchor] and splices cleanly.
+        let edgeOriginal = "Вчера утром на встрече мы спокойно обсудили новые планы по проекту и решили зафиксировать итоги до конца недели."
+        let edgeWindows = try XCTUnwrap(FirstPassCrop.plan(original: edgeOriginal, rawAcoustic: acoustic, duration: 15.0))
+        XCTAssertEqual(edgeWindows.count, 1)
+        XCTAssertEqual(edgeWindows[0].audioRange.lowerBound, 0.0, accuracy: 1e-6)
+        let edgeSpliced = try XCTUnwrap(FirstPassCrop.splice(original: edgeOriginal, windows: edgeWindows, cropOutputs: ["Сегодня утром на встрече"]))
+        XCTAssertEqual(edgeSpliced, "Сегодня утром на встрече мы спокойно обсудили новые планы по проекту и решили зафиксировать итоги до конца недели.")
+
+        // Trailing-edge disagreement anchors on [leftAnchor ..< duration] and splices cleanly.
+        let tailOriginal = "Сегодня утром на встрече мы спокойно обсудили новые планы по проекту и решили зафиксировать итоги до конца месяца."
+        let tailWindows = try XCTUnwrap(FirstPassCrop.plan(original: tailOriginal, rawAcoustic: acoustic, duration: 15.0))
+        XCTAssertEqual(tailWindows.count, 1)
+        XCTAssertEqual(tailWindows[0].audioRange.upperBound, 15.0, accuracy: 1e-6)
+        let tailSpliced = try XCTUnwrap(FirstPassCrop.splice(original: tailOriginal, windows: tailWindows, cropOutputs: ["итоги до конца недели."]))
+        XCTAssertEqual(tailSpliced, "Сегодня утром на встрече мы спокойно обсудили новые планы по проекту и решили зафиксировать итоги до конца недели.")
+
+        // Literal (quoted) span around disagreement refuses crop -> nil.
+        let literalOriginal = "Сегодня утром на встрече мы спокойно обсудили «старые» планы по проекту и решили зафиксировать итоги до конца недели."
+        XCTAssertNil(FirstPassCrop.plan(original: literalOriginal, rawAcoustic: acoustic, duration: 15.0))
+    }
+
+    func testFirstPassCropHandlesTwoSeparatedIslands() throws {
+        let original = "В понедельник утром команда разработки подробно проверила старый модуль оплаты перед выкладкой после чего аналитики спокойно сверили метрики затем инженеры быстро запустили тестовый контур на основном сервере без единой ошибки в логах."
+        let heardWords = ["В", "понедельник", "утром", "команда", "разработки", "подробно", "проверила", "новый", "модуль", "оплаты", "перед", "выкладкой", "после", "чего", "аналитики", "спокойно", "сверили", "метрики", "затем", "инженеры", "быстро", "запустили", "рабочий", "контур", "на", "основном", "сервере", "без", "единой", "ошибки", "в", "логах"]
+        let timed = heardWords.enumerated().map { idx, w in
+            RecognitionTimedWord(text: w, start: Double(idx) * 0.45 + 0.3, end: Double(idx) * 0.45 + 0.65)
+        }
+        let acoustic = RecognitionAcousticResult(text: heardWords.joined(separator: " "), words: timed)
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, rawAcoustic: acoustic, duration: 16.0))
+        XCTAssertEqual(windows.count, 2)
+
+        let spliced = try XCTUnwrap(FirstPassCrop.splice(original: original, windows: windows, cropOutputs: [
+            "разработки подробно проверила новый модуль оплаты перед",
+            "инженеры быстро запустили рабочий контур на основном"
+        ]))
+        XCTAssertTrue(spliced.contains("проверила новый модуль"))
+        XCTAssertTrue(spliced.contains("запустили рабочий контур"))
+    }
+
+    func testAudioFocusAnchorsMatchedChecksUniqueTwoWordBounds() throws {
+        let original = "На этой неделе мы обсуждали кластер кликхауса для отчетов по продажам."
+        let target = try XCTUnwrap(original.range(of: "кликхауса"))
+        XCTAssertTrue(RecognitionAudioFocus.anchorsMatched(
+            original: original, target: target,
+            in: "мы обсуждали кластер аналитики для отчетов по продажам"
+        ))
+        // Missing right anchor fails match -> triggers full fallback.
+        XCTAssertFalse(RecognitionAudioFocus.anchorsMatched(
+            original: original, target: target,
+            in: "мы обсуждали кластер аналитики по продажам"
+        ))
+        // Edge target with < 2 words before it cannot match internal 2-word anchors.
+        let edgeTarget = try XCTUnwrap(original.range(of: "На"))
+        XCTAssertFalse(RecognitionAudioFocus.anchorsMatched(
+            original: original, target: edgeTarget, in: original
+        ))
+    }
+
+    func testPreparedLexiconSplitBaseAndExtraMatchesCombinedVocabulary() {
+        let filler = (0..<260).map { "Сервис\($0)" }
+        let baseVocab = (filler + ["ClickHouse", "Яндекс Метрика"]).joined(separator: ", ")
+        let extraTerms = ["Kafka", "Grafana"]
+        let combinedVocab = baseVocab + ", " + extraTerms.joined(separator: ", ")
+
+        let s1 = TranscriptSegment(start: 0, end: 5, speaker: "Анна", text: "Мы вчера настроили дашборды в Grafana и очереди в Kafka.")
+        let s2 = TranscriptSegment(start: 6, end: 12, speaker: "Борис", text: "Сегодня проверили события в графане и нагрузку на кафку.")
+        let snapshot = RecognitionContext(segments: [s1, s2])
+        let spoken = SpokenVocabulary(baseVocab)
+
+        let splitRetry = snapshot.plan(for: s2, independent: "Сегодня проверили события в Grafana и нагрузку на Kafka.",
+                                       vocabulary: baseVocab, spokenVocabulary: spoken, extraTerms: extraTerms)
+        let combinedRetry = snapshot.plan(for: s2, independent: "Сегодня проверили события в Grafana и нагрузку на Kafka.",
+                                          vocabulary: combinedVocab, spokenVocabulary: SpokenVocabulary(combinedVocab))
+        XCTAssertNotNil(splitRetry)
+        XCTAssertEqual(splitRetry?.hints, combinedRetry?.hints)
+        XCTAssertEqual(splitRetry?.plannedTerms, combinedRetry?.plannedTerms)
+    }
 }

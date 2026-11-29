@@ -281,7 +281,8 @@ struct SpokenVocabulary {
                                 let gap = ns.substring(with: NSRange(location: gapStart, length: max(0, range.location - gapStart)))
                                 let atSentenceStart = gap.contains(where: { ".!?…\n\r".contains($0) })
                                 let prevFolded = prev.text.lowercased().replacingOccurrences(of: "ё", with: "е")
-                                if !atSentenceStart, !["в", "во", "на", "из", "через"].contains(prevFolded) {
+                                if !atSentenceStart,
+                                   !["в", "во", "на", "из", "через", "для", "от", "без", "у", "к", "по", "под", "про"].contains(prevFolded) {
                                     return nil
                                 }
                             }
@@ -500,6 +501,11 @@ struct SpokenVocabulary {
             }
         }
         return selected.joined(separator: ", ")
+    }
+
+    func observedTechnologyTerms(in text: String, limit: Int = 8) -> [String] {
+        guard !text.isEmpty, limit > 0 else { return [] }
+        return technologyVocabulary.observedTerms(in: [text], limit: limit)
     }
 
     func contextualVocabulary(in texts: [String]) -> String {
@@ -1022,5 +1028,34 @@ struct SpokenVocabulary {
             row = next
         }
         return row.last!
+    }
+
+    /// Cross-script phonetic check between an English IT term/phrase (from Qwen)
+    /// and a Cyrillic phonetic transcription (from GigaAM) when repairing a
+    /// non-dictionary Cyrillic gibberish span in Russian speech.
+    static func crossScriptPhoneticMatch(latin: String, cyrillic: String) -> Bool {
+        let cyrKey = key(cyrillic)
+        guard cyrKey.count >= 4 else { return false }
+        let latinParts = latin.split { $0.isWhitespace || $0 == "-" }
+        guard !latinParts.isEmpty else { return false }
+        var combos = [""]
+        for part in latinParts {
+            let variants = soundVariants(String(part), phones: [:])
+            var next: [String] = []
+            for prefix in combos {
+                for v in variants {
+                    next.append(prefix + v)
+                    if next.count >= 16 { break }
+                }
+                if next.count >= 16 { break }
+            }
+            combos = next
+        }
+        return combos.contains { variant in
+            let latKey = key(variant)
+            guard latKey.count >= 4, abs(latKey.count - cyrKey.count) <= 1 else { return false }
+            let maxDist = min(latKey.count, cyrKey.count) >= 6 ? 2 : 1
+            return latKey.first == cyrKey.first && distance(latKey, cyrKey) <= maxDist
+        }
     }
 }

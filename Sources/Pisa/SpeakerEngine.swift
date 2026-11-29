@@ -45,12 +45,13 @@ final class SpeakerEngine {
     }
 
     private var diarizer: OpaquePointer?
+    private var fastSegmenter: PyannoteSegmenter?
     private let segmentationPath: String
     private let embeddingModelURL: URL
     private let embeddingThreadCount: Int32
     private var loadedExtractor: SpeakerEmbeddingExtractor?
 
-    init(directory: URL, numThreads: Int32 = 2, embeddingThreads: Int32? = nil, provider: String = "cpu", preloadExtractor: Bool = false) throws {
+    init(directory: URL, numThreads: Int32 = 2, embeddingThreads: Int32? = nil, provider: String = "cpu", preloadExtractor: Bool = false, preferDirectSegmentation: Bool = false) throws {
         let segmentation = directory.appendingPathComponent("segmentation.onnx").path
         let embedding = directory.appendingPathComponent("titanet.onnx")
         guard FileManager.default.fileExists(atPath: segmentation),
@@ -64,11 +65,17 @@ final class SpeakerEngine {
         if preloadExtractor {
             loadedExtractor = try SpeakerEmbeddingExtractor(model: embedding, numThreads: self.embeddingThreadCount)
         }
-        // CoreML EP accelerates pyannote + internal TitaNet diarization on Apple Silicon (~32% faster on M3).
-        // Fall back seamlessly to CPU if CoreML cannot initialize, while standalone FP32 embeddings stay on CPU.
-        diarizer = Self.createDiarizer(segmentation: segmentation, embedding: embedding.path, provider: provider, threads: diarizerThreads)
-            ?? (provider == "cpu" ? nil : Self.createDiarizer(segmentation: segmentation, embedding: embedding.path, provider: "cpu", threads: diarizerThreads))
-        guard diarizer != nil else { throw PisaError.message("Не удалось загрузить модели голосов") }
+        if preferDirectSegmentation,
+           let direct = PyannoteSegmenter(modelURL: URL(fileURLWithPath: segmentation), numThreads: diarizerThreads) {
+            fastSegmenter = direct
+            diarizer = nil
+        } else {
+            // Fall back seamlessly to Sherpa's diarizer (CPU or CoreML) when direct ORT
+            // segmentation is not requested (e.g. saved-voice conflict checks) or unavailable.
+            diarizer = Self.createDiarizer(segmentation: segmentation, embedding: embedding.path, provider: provider, threads: diarizerThreads)
+                ?? (provider == "cpu" ? nil : Self.createDiarizer(segmentation: segmentation, embedding: embedding.path, provider: "cpu", threads: diarizerThreads))
+            guard diarizer != nil else { throw PisaError.message("Не удалось загрузить модели голосов") }
+        }
     }
 
     private static func createDiarizer(segmentation: String, embedding: String, provider: String, threads: Int32) -> OpaquePointer? {
@@ -77,6 +84,7 @@ final class SpeakerEngine {
                 provider.withCString { provider in
                     var config = SherpaOnnxOfflineSpeakerDiarizationConfig()
                     config.segmentation.pyannote.model = segmentation
+                    config.segmentation.pyannote.window_shift_ratio = 0.25
                     config.segmentation.num_threads = threads
                     config.segmentation.provider = provider
                     config.embedding.model = embedding
@@ -101,6 +109,7 @@ final class SpeakerEngine {
             SherpaOnnxDestroyOfflineSpeakerDiarization(diarizer)
             self.diarizer = nil
         }
+        fastSegmenter = nil
     }
 
     private func extractor() -> SpeakerEmbeddingExtractor? {
@@ -111,6 +120,21 @@ final class SpeakerEngine {
     }
 
     func regions(_ samples: [Float], extractEmbeddings: Bool = true) -> [VoiceRegion] {
+        if let fastSegmenter, let raw = fastSegmenter.regions(in: samples) {
+            guard extractEmbeddings else { return raw }
+            let sampleRate = SpeakerEmbeddingExtractor.sampleRate
+            return raw.map { region in
+                var updated = region
+                if let embRange = region.embeddingRange {
+                    let evidence = self.embedding(samples, in: embRange, excluding: region.embeddingExclusions)
+                    updated.embedding = evidence?.vector
+                    updated.embeddingDuration = evidence?.duration
+                    updated.speakerEvidenceIsMixed = SpeakerEmbeddingInput(range: embRange, exclusions: region.embeddingExclusions)
+                        .hasSustainedOverlap(sampleCount: samples.count, sampleRate: sampleRate)
+                }
+                return updated
+            }
+        }
         guard let diarizer else { return [] }
         return Self.diarizeWindow(samples, using: diarizer, extractor: extractEmbeddings ? { self.embedding($0, in: $1, excluding: $2) } : nil)
     }
@@ -189,7 +213,7 @@ final class SpeakerEngine {
         let sampleRate = SpeakerEmbeddingExtractor.sampleRate
         let input = SpeakerEmbeddingInput(range: range, exclusions: overlaps)
         guard let excerpt = input.cleanRange(sampleCount: samples.count,
-            minimumSamples: SpeakerEmbeddingExtractor.minimumSamples, maximumSamples: sampleRate * 12),
+            minimumSamples: SpeakerEmbeddingExtractor.minimumSamples, maximumSamples: sampleRate * 8),
             let vector = vector(Array(samples[excerpt])) else { return nil }
         return (vector, Double(excerpt.count) / Double(sampleRate))
     }

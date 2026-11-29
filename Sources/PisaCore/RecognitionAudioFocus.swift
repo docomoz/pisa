@@ -95,4 +95,304 @@ enum RecognitionAudioFocus {
         }
         return result
     }
+
+    /// Checks whether a focused Qwen decode cleanly reproduced the unique 2-word
+    /// left and right anchors surrounding an internal target span, so callers can
+    /// safely skip a redundant full-segment reread when the focused check found no term.
+    static func anchorsMatched(original: String, target: Range<String.Index>, in candidate: String) -> Bool {
+        let origMatches = pattern.matches(in: original, range: NSRange(original.startIndex..., in: original))
+        let targetNS = NSRange(target, in: original)
+        let selected = origMatches.indices.filter { NSIntersectionRange(origMatches[$0].range, targetNS).length > 0 }
+        guard let first = selected.first, let last = selected.last,
+              first >= 2, last + 2 < origMatches.count else { return false }
+        let origKeys = origMatches.compactMap { Range($0.range, in: original) }.map { key(String(original[$0])) }
+        let candMatches = pattern.matches(in: candidate, range: NSRange(candidate.startIndex..., in: candidate))
+        let candKeys = candMatches.compactMap { Range($0.range, in: candidate) }.map { key(String(candidate[$0])) }
+        guard candKeys.count >= 4 else { return false }
+        let leftAnchor = [origKeys[first - 2], origKeys[first - 1]]
+        let rightAnchor = [origKeys[last + 1], origKeys[last + 2]]
+        func pairIndices(_ pair: [String], in keys: [String]) -> [Int] {
+            guard keys.count >= 2 else { return [] }
+            return (0...(keys.count - 2)).filter { keys[$0] == pair[0] && keys[$0 + 1] == pair[1] }
+        }
+        let lHits = pairIndices(leftAnchor, in: candKeys)
+        let rHits = pairIndices(rightAnchor, in: candKeys)
+        guard lHits.count == 1, rHits.count == 1, let l = lHits.first, let r = rHits.first else { return false }
+        let spanWords = r - (l + 2)
+        return spanWords >= 0 && spanWords <= selected.count + 4
+    }
+}
+
+/// Anchored local crop planner and splicer for long (>= 8s) first-pass Russian turns.
+/// When Parakeet and GigaAM agree across most of a long utterance and disagree only
+/// on 1-2 strictly internal islands, Qwen decodes short 2-7.5s crops around those
+/// islands instead of regenerating the full 15-22s transcript, then splices the
+/// confirmed span back into `original` for unchanged `RussianRecognition.revisedText`.
+enum FirstPassCrop {
+    enum AnchorKind: Equatable {
+        case internalAnchors(left: [String], right: [String])
+        case leadingEdge(right: [String])
+        case trailingEdge(left: [String])
+    }
+
+    struct Window: Equatable {
+        let audioRange: Range<Double>
+        let anchors: AnchorKind
+        /// Substring range in `original` to replace with the anchored slice from Qwen's crop output.
+        let sourceGapRange: Range<String.Index>
+        let cropSourceText: String
+        let cropHeardText: String
+        let maxSpanWords: Int
+        let requiresNonEmptyReplacement: Bool
+    }
+
+    private struct Token {
+        let key: String
+        let range: Range<String.Index>
+    }
+
+    private static let tokenPattern = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)?"#)
+
+    private static func normalize(_ value: String) -> String {
+        value.lowercased().replacingOccurrences(of: "ё", with: "е").replacingOccurrences(of: "’", with: "'")
+    }
+
+    private static func tokenize(_ text: String) -> [Token] {
+        tokenPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            guard let range = Range(match.range, in: text) else { return nil }
+            return Token(key: normalize(String(text[range])), range: range)
+        }
+    }
+
+    private static func pairPositions(_ pair: [String], in keys: [String]) -> [Int] {
+        guard pair.count == 2, keys.count >= 2 else { return [] }
+        return (0...(keys.count - 2)).filter { keys[$0] == pair[0] && keys[$0 + 1] == pair[1] }
+    }
+
+    private static let hesitationTokens: Set<String> = ["а", "аа", "э", "ээ", "эм", "м", "мм"]
+
+    static func plan(original: String, rawAcoustic: RecognitionAcousticResult, duration: Double) -> [Window]? {
+        guard duration.isFinite, duration >= 6.5, !rawAcoustic.words.isEmpty else { return nil }
+        let timed = rawAcoustic.words
+        guard timed.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end >= $0.start && $0.end <= duration + 0.05 }),
+              zip(timed, timed.dropFirst()).allSatisfy({ $0.end <= $1.start + 0.01 }) else { return nil }
+
+        let sourceTokens = tokenize(original)
+        let sourceKeys = sourceTokens.map(\.key)
+        let audioKeys = timed.map { normalize($0.text) }
+        guard sourceKeys.count >= 6, audioKeys.count >= 6, sourceKeys != audioKeys else { return nil }
+
+        // Align source tokens to timed GigaAM words to locate disagreement islands.
+        let diff = audioKeys.difference(from: sourceKeys)
+        let removed = Set(diff.removals.compactMap { if case .remove(let i, _, _) = $0 { return i }; return nil })
+        let inserted = Set(diff.insertions.compactMap { if case .insert(let i, _, _) = $0 { return i }; return nil })
+        let paired = Array(zip(sourceKeys.indices.filter { !removed.contains($0) },
+                               audioKeys.indices.filter { !inserted.contains($0) }))
+        guard let firstPair = paired.first, let lastPair = paired.last, paired.count >= 4 else { return nil }
+
+        struct RawIsland {
+            var srcStart: Int
+            var srcEnd: Int
+            var audStart: Int
+            var audEnd: Int
+        }
+        var islands: [RawIsland] = []
+        // Leading edge disagreement (skip pure GigaAM hesitation-only prefixes).
+        if firstPair.0 > 0 || firstPair.1 > 0 {
+            if !(firstPair.0 == 0 && audioKeys[0..<firstPair.1].allSatisfy(hesitationTokens.contains)) {
+                islands.append(RawIsland(srcStart: 0, srcEnd: firstPair.0, audStart: 0, audEnd: firstPair.1))
+            }
+        }
+        for (left, right) in zip(paired, paired.dropFirst()) {
+            let sRange = (left.0 + 1)..<right.0
+            let aRange = (left.1 + 1)..<right.1
+            if sRange.isEmpty && aRange.isEmpty { continue }
+            // Skip pure vocalized-hesitation insertions in GigaAM (never inserted into transcript).
+            if sRange.isEmpty && audioKeys[aRange].allSatisfy(hesitationTokens.contains) { continue }
+            islands.append(RawIsland(srcStart: sRange.lowerBound, srcEnd: sRange.upperBound,
+                                     audStart: aRange.lowerBound, audEnd: aRange.upperBound))
+        }
+        // Trailing edge disagreement (skip pure GigaAM hesitation-only suffixes).
+        if lastPair.0 + 1 < sourceKeys.count || lastPair.1 + 1 < audioKeys.count {
+            let sTail = (lastPair.0 + 1)..<sourceKeys.count
+            let aTail = (lastPair.1 + 1)..<audioKeys.count
+            if !(sTail.isEmpty && audioKeys[aTail].allSatisfy(hesitationTokens.contains)) {
+                islands.append(RawIsland(srcStart: sTail.lowerBound, srcEnd: sTail.upperBound,
+                                         audStart: aTail.lowerBound, audEnd: aTail.upperBound))
+            }
+        }
+        guard !islands.isEmpty else { return nil }
+
+        // Merge nearby islands separated by <= 2.0s in audio.
+        var merged: [RawIsland] = [islands[0]]
+        for island in islands.dropFirst() {
+            let prev = merged[merged.count - 1]
+            let prevEndTime = timed[min(timed.count - 1, max(0, prev.audEnd - 1))].end
+            let nextStartTime = timed[min(timed.count - 1, max(0, island.audStart))].start
+            if nextStartTime - prevEndTime <= 2.0 {
+                merged[merged.count - 1].srcEnd = island.srcEnd
+                merged[merged.count - 1].audEnd = island.audEnd
+            } else {
+                merged.append(island)
+            }
+        }
+        guard (1...3).contains(merged.count) else { return nil }
+
+        let literals = TranscriptOrthography.literalRanges(in: original)
+        var windows: [Window] = []
+        var totalCropDuration = 0.0
+
+        for island in merged {
+            let hasLeftAnchor = island.srcStart >= 2 && island.audStart >= 2
+            let hasRightAnchor = island.srcEnd + 2 <= sourceKeys.count && island.audEnd + 2 <= audioKeys.count
+            // A single merged island touching both ends covers the whole clip -> fall back to full decode.
+            guard hasLeftAnchor || hasRightAnchor else { return nil }
+
+            let anchorKind: AnchorKind
+            let gapStart: String.Index
+            let gapEnd: String.Index
+            let protectedSpan: NSRange
+            let cropStart: Double
+            let cropEnd: Double
+            let srcOuterStart: Int
+            let srcOuterEnd: Int
+            let audOuterStart: Int
+            let audOuterEnd: Int
+            let requiresNonEmpty: Bool
+
+            if hasLeftAnchor && hasRightAnchor {
+                let leftAnchor = [sourceKeys[island.srcStart - 2], sourceKeys[island.srcStart - 1]]
+                let rightAnchor = [sourceKeys[island.srcEnd], sourceKeys[island.srcEnd + 1]]
+                guard audioKeys[island.audStart - 2] == leftAnchor[0],
+                      audioKeys[island.audStart - 1] == leftAnchor[1],
+                      audioKeys[island.audEnd] == rightAnchor[0],
+                      audioKeys[island.audEnd + 1] == rightAnchor[1],
+                      pairPositions(leftAnchor, in: sourceKeys).count == 1,
+                      pairPositions(rightAnchor, in: sourceKeys).count == 1,
+                      pairPositions(leftAnchor, in: audioKeys).count == 1,
+                      pairPositions(rightAnchor, in: audioKeys).count == 1 else { return nil }
+                anchorKind = .internalAnchors(left: leftAnchor, right: rightAnchor)
+                gapStart = sourceTokens[island.srcStart - 1].range.upperBound
+                gapEnd = sourceTokens[island.srcEnd].range.lowerBound
+                protectedSpan = NSRange(sourceTokens[island.srcStart - 2].range.lowerBound..<sourceTokens[island.srcEnd + 1].range.upperBound, in: original)
+                audOuterStart = max(0, island.audStart - 3)
+                audOuterEnd = min(timed.count - 1, island.audEnd + 2)
+                cropStart = max(0.0, timed[audOuterStart].start - 0.45)
+                cropEnd = min(duration, timed[audOuterEnd].end + 0.45)
+                srcOuterStart = max(0, island.srcStart - 3)
+                srcOuterEnd = min(sourceTokens.count - 1, island.srcEnd + 2)
+                requiresNonEmpty = false
+            } else if hasRightAnchor {
+                // Leading-edge crop anchored at audio start (0.0) and a unique 2-word right anchor.
+                let rightAnchor = [sourceKeys[island.srcEnd], sourceKeys[island.srcEnd + 1]]
+                guard audioKeys[island.audEnd] == rightAnchor[0],
+                      audioKeys[island.audEnd + 1] == rightAnchor[1],
+                      pairPositions(rightAnchor, in: sourceKeys).count == 1,
+                      pairPositions(rightAnchor, in: audioKeys).count == 1 else { return nil }
+                anchorKind = .leadingEdge(right: rightAnchor)
+                gapStart = original.startIndex
+                gapEnd = sourceTokens[island.srcEnd].range.lowerBound
+                protectedSpan = NSRange(original.startIndex..<sourceTokens[island.srcEnd + 1].range.upperBound, in: original)
+                audOuterStart = 0
+                audOuterEnd = min(timed.count - 1, island.audEnd + 2)
+                cropStart = 0.0
+                cropEnd = min(duration, timed[audOuterEnd].end + 0.45)
+                srcOuterStart = 0
+                srcOuterEnd = min(sourceTokens.count - 1, island.srcEnd + 2)
+                requiresNonEmpty = island.srcEnd > 0
+            } else {
+                // Trailing-edge crop anchored at a unique 2-word left anchor and audio end (duration).
+                let leftAnchor = [sourceKeys[island.srcStart - 2], sourceKeys[island.srcStart - 1]]
+                guard audioKeys[island.audStart - 2] == leftAnchor[0],
+                      audioKeys[island.audStart - 1] == leftAnchor[1],
+                      pairPositions(leftAnchor, in: sourceKeys).count == 1,
+                      pairPositions(leftAnchor, in: audioKeys).count == 1 else { return nil }
+                anchorKind = .trailingEdge(left: leftAnchor)
+                gapStart = sourceTokens[island.srcStart - 1].range.upperBound
+                gapEnd = original.endIndex
+                protectedSpan = NSRange(sourceTokens[island.srcStart - 2].range.lowerBound..<original.endIndex, in: original)
+                audOuterStart = max(0, island.audStart - 3)
+                audOuterEnd = timed.count - 1
+                cropStart = max(0.0, timed[audOuterStart].start - 0.45)
+                cropEnd = duration
+                srcOuterStart = max(0, island.srcStart - 3)
+                srcOuterEnd = sourceTokens.count - 1
+                requiresNonEmpty = island.srcStart < sourceKeys.count
+            }
+
+            guard gapStart <= gapEnd,
+                  !literals.contains(where: { NSIntersectionRange($0, protectedSpan).length > 0 }) else { return nil }
+            let cropLen = cropEnd - cropStart
+            guard cropLen >= 1.4, cropLen <= 8.0 else { return nil }
+            totalCropDuration += cropLen
+
+            let cropSourceText = String(original[sourceTokens[srcOuterStart].range.lowerBound..<sourceTokens[srcOuterEnd].range.upperBound])
+            let cropHeardText = timed[audOuterStart...audOuterEnd].map(\.text).joined(separator: " ")
+            let maxSpan = max(island.srcEnd - island.srcStart, island.audEnd - island.audStart)
+            windows.append(Window(
+                audioRange: cropStart..<cropEnd,
+                anchors: anchorKind,
+                sourceGapRange: gapStart..<gapEnd,
+                cropSourceText: cropSourceText,
+                cropHeardText: cropHeardText,
+                maxSpanWords: maxSpan,
+                requiresNonEmptyReplacement: requiresNonEmpty
+            ))
+        }
+
+        guard totalCropDuration <= duration * 0.65 else { return nil }
+        // Guard against overlapping source replacement ranges.
+        for (a, b) in zip(windows, windows.dropFirst()) {
+            guard a.sourceGapRange.upperBound <= b.sourceGapRange.lowerBound else { return nil }
+        }
+        return windows
+    }
+
+    static func splice(original: String, windows: [Window], cropOutputs: [String]) -> String? {
+        guard !windows.isEmpty, windows.count == cropOutputs.count else { return nil }
+        var edits: [(Range<String.Index>, String)] = []
+        edits.reserveCapacity(windows.count)
+        for (window, output) in zip(windows, cropOutputs) {
+            let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.contains(where: \.isNewline) else { return nil }
+            let candTokens = tokenize(trimmed)
+            let candKeys = candTokens.map(\.key)
+            let replacement: String
+            switch window.anchors {
+            case .internalAnchors(let leftAnchor, let rightAnchor):
+                let leftHits = pairPositions(leftAnchor, in: candKeys)
+                let rightHits = pairPositions(rightAnchor, in: candKeys)
+                guard leftHits.count == 1, rightHits.count == 1,
+                      let l = leftHits.first, let r = rightHits.first,
+                      l + 2 <= r else { return nil }
+                let insertedWords = r - (l + 2)
+                guard insertedWords <= window.maxSpanWords + 3 else { return nil }
+                let replacementStart = candTokens[l + 1].range.upperBound
+                let replacementEnd = candTokens[r].range.lowerBound
+                guard replacementStart <= replacementEnd else { return nil }
+                replacement = String(trimmed[replacementStart..<replacementEnd])
+            case .leadingEdge(let rightAnchor):
+                let rightHits = pairPositions(rightAnchor, in: candKeys)
+                guard rightHits.count == 1, let r = rightHits.first,
+                      r <= window.maxSpanWords + 3 else { return nil }
+                if window.requiresNonEmptyReplacement && r == 0 { return nil }
+                replacement = String(trimmed[..<candTokens[r].range.lowerBound])
+            case .trailingEdge(let leftAnchor):
+                let leftHits = pairPositions(leftAnchor, in: candKeys)
+                guard leftHits.count == 1, let l = leftHits.first else { return nil }
+                let trailingWords = candKeys.count - (l + 2)
+                guard trailingWords >= 0, trailingWords <= window.maxSpanWords + 3 else { return nil }
+                if window.requiresNonEmptyReplacement && trailingWords == 0 { return nil }
+                replacement = String(trimmed[candTokens[l + 1].range.upperBound...])
+            }
+            // Do not inject unbalanced quote/literal marks across anchors.
+            guard !replacement.contains(where: { "«»\"`".contains($0) }) else { return nil }
+            edits.append((window.sourceGapRange, replacement))
+        }
+        var result = original
+        for (range, replacement) in edits.reversed() {
+            result.replaceSubrange(range, with: replacement)
+        }
+        return result
+    }
 }

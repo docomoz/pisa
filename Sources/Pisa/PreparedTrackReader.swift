@@ -184,6 +184,7 @@ final class PreparedTrackReader: @unchecked Sendable {
     }
 
     func samples(from start: Double, to end: Double, roundEndUp: Bool = false) -> [Float] {
+        guard start.isFinite, end.isFinite, end > start else { return [] }
         let lower = max(0, min(sampleCount, Int(start * Self.sampleRate)))
         let upper = max(lower, min(sampleCount, roundEndUp ? Int(ceil(end * Self.sampleRate)) : Int(end * Self.sampleRate)))
         guard upper > lower else { return [] }
