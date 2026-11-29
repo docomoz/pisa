@@ -3,26 +3,31 @@ import AppKit
 
 enum PisaDesign {
     enum Colors {
-        // Bronegis light-theme OKLCH tokens converted to sRGB.
+        // Unified cool-slate neutral scale (OKLCH H ≈ 248–252°) anchored on sidebar (#EEF0F2) and secondaryAction (#E6EBF0).
+        private static let slateTintBase = Color(red: 0.14, green: 0.20, blue: 0.27)
         static let ink = Color(red: 0.08727, green: 0.09624, blue: 0.10585)
         static let actionInk = Color(red: 0.13376, green: 0.45195, blue: 0.13214)
         static let brandAccent = Color(red: 0.26624, green: 0.72562, blue: 0.26006)
         static let brandAccentInk = Color.white
         static let primaryHover = Color(red: 0.21844, green: 0.65153, blue: 0.21485)
         static let primaryPressed = Color(red: 0.18, green: 0.59, blue: 0.18)
-        static let secondary = Color(red: 0.95243, green: 0.95896, blue: 0.96604)
+        static let secondary = Color(red: 0.95294, green: 0.96078, blue: 0.96863)
         static let secondaryAction = Color(red: 0.90, green: 0.92, blue: 0.94)
-        static let secondaryHover = Color(red: 0.86, green: 0.89, blue: 0.92)
-        static let secondaryPressed = Color(red: 0.80, green: 0.84, blue: 0.88)
+        static let secondaryHover = Color(red: 0.86275, green: 0.89020, blue: 0.92157)
+        static let secondaryPressed = Color(red: 0.81176, green: 0.84706, blue: 0.88627)
         static let recording = Color(red: 0.74508, green: 0.13808, blue: 0.13777)
         static let recordingHover = Color(red: 0.68, green: 0.11, blue: 0.11)
         static let recordingPressed = Color(red: 0.60, green: 0.09, blue: 0.09)
-        static let disabledInk = Color(white: 0.42)
-        static let disabledSurface = Color(white: 0.97)
+        static let disabledInk = Color(red: 0.41569, green: 0.43922, blue: 0.47059)
+        static let disabledSurface = Color(red: 0.96471, green: 0.97255, blue: 0.98039)
         static let paper = Color.white
-        static let mutedInk = Color(red: 0.25091, green: 0.26128, blue: 0.27245)
+        static let mutedInk = Color(red: 0.29412, green: 0.31765, blue: 0.34510)
         static let sidebar = Color(red: 0.93417, green: 0.94068, blue: 0.94773)
-        static let selection = Color(white: 0.84)
+        static let selection = Color(red: 0.85882, green: 0.88235, blue: 0.90980)
+        static let sidebarHover = slateTintBase.opacity(0.06)
+        static let neutralBadge = slateTintBase.opacity(0.075)
+        static let separator = slateTintBase.opacity(0.10)
+        static let border = slateTintBase.opacity(0.12)
         static let searchMatch = Color(red: 1, green: 0.90, blue: 0.50)
     }
     enum Metrics {

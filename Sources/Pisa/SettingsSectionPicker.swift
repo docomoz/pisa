@@ -74,7 +74,7 @@ struct SettingsSectionPicker: View {
                 row(for: item)
             }
             Rectangle()
-                .fill(Color.black.opacity(0.08))
+                .fill(PisaDesign.Colors.separator)
                 .frame(height: 1)
                 .padding(.vertical, PisaDesign.Spacing.inline)
                 .padding(.horizontal, PisaDesign.Spacing.inline)
@@ -161,7 +161,7 @@ private struct SettingsSidebarRow: View {
             .background {
                 if !isSelected && hovered {
                     RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius)
-                        .fill(Color.black.opacity(0.045))
+                        .fill(PisaDesign.Colors.sidebarHover)
                         .allowsHitTesting(false)
                 }
             }

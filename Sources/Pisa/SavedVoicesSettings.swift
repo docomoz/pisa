@@ -168,7 +168,7 @@ struct SavedVoicesSettings: View {
                 .frame(maxHeight: .infinity, alignment: .topLeading)
 
             Rectangle()
-                .fill(Color.black.opacity(0.07))
+                .fill(PisaDesign.Colors.separator)
                 .frame(width: 1)
                 .padding(.horizontal, PisaDesign.Spacing.content)
 

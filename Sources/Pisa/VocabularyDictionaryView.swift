@@ -370,7 +370,7 @@ struct VocabularyDictionaryView: View {
             .background(Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
             .overlay {
                 RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                    .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
+                    .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
                     .allowsHitTesting(false)
             }
             .shadow(color: Color.ink.opacity(0.08), radius: PisaDesign.Spacing.inline, y: PisaDesign.Spacing.hairline)
@@ -393,7 +393,7 @@ struct VocabularyDictionaryView: View {
             .background(Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
             .overlay {
                 RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                    .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
+                    .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
                     .allowsHitTesting(false)
             }
             .shadow(color: Color.ink.opacity(0.08), radius: PisaDesign.Spacing.inline, y: PisaDesign.Spacing.hairline)

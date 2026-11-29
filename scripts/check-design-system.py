@@ -55,6 +55,8 @@ for path in paths:
     ]
     if path.name != 'Appearance.swift':
         rules.append((r'\bPisaDesign\.Typography\.smallButton\b', 'Let the action button choose its label size'))
+        rules.append((r'\bColor\s*\(\s*white:', 'Use PisaDesign.Colors instead of raw achromatic gray'))
+        rules.append((r'\bColor\.black\.opacity\(', 'Use PisaDesign.Colors neutral tokens instead of raw black alpha'))
     for match in compact_actions_in_form_rows(source):
         line = source.count('\n', 0, match.start()) + 1
         failures.append(f'{path}:{line}: error: Use a regular action button next to a form field')

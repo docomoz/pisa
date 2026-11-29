@@ -196,7 +196,7 @@ struct SettingsView: View {
         HStack(spacing: PisaDesign.Spacing.none) {
             sidebar
             Rectangle()
-                .fill(Color.black.opacity(0.07))
+                .fill(PisaDesign.Colors.separator)
                 .frame(width: 1)
                 .ignoresSafeArea()
             detailPane
@@ -888,7 +888,7 @@ enum SettingsStatusTone {
         case .positive: return Color.brandAccent.opacity(0.14)
         case .warning: return Color(red: 0.96, green: 0.72, blue: 0.18).opacity(0.20)
         case .error: return Color.recordingRed.opacity(0.12)
-        case .neutral: return Color.black.opacity(0.06)
+        case .neutral: return PisaDesign.Colors.neutralBadge
         }
     }
 }
@@ -944,11 +944,11 @@ private struct TextScalePicker: View {
                     .overlay {
                         if isSelected {
                             RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                                .strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
+                                .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
                                 .allowsHitTesting(false)
                         }
                     }
-                    .shadow(color: isSelected ? Color.black.opacity(0.06) : .clear, radius: 1, y: 1)
+                    .shadow(color: isSelected ? PisaDesign.Colors.ink.opacity(0.06) : .clear, radius: 1, y: 1)
                     .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                 }
                 .measuredForInterfaceTest(.settingsTextScaleOption(value))
