@@ -188,6 +188,37 @@ enum InterfaceLayoutTests {
                 print("INTERFACE_LAYOUT_TEST_RESULT checks=\(suite.checks) failures=\(suite.failures)")
                 return suite.failures == 0 && suite.checks > 0 ? 0 : 1
             }
+            if scenario == "settings" {
+                try suite.checkDictionarySearchNavigation(state: AppState(rootURL: root.appendingPathComponent("dictionary-search")))
+                var meeting = Meeting(title: "Проверка планов и результатов", source: "Тестовое аудио")
+                meeting.status = .ready
+                meeting.duration = 1
+                meeting.segments = [.init(start: 0, end: 1, speaker: "Анна", text: "Обсудили сроки и проверили написание названия Писая.")]
+                state.update(meeting)
+                state.preferences.vocabulary = "Писая\nЯндекс"
+                try suite.checkTextScaleLiveUpdate(state: state)
+                for scale in [1.0, 1.1, 1.2] {
+                    try suite.checkForms(state: state, meeting: meeting, scale: scale)
+                    try suite.checkSettingsUpdateFooter(state: state, scale: scale)
+                    try suite.checkIntegrationSettings(state: state, scale: scale)
+                    try suite.checkSavedVoicesSettings(state: state, meeting: meeting, scale: scale)
+                }
+                var result: Int32 = 1
+                Task { @MainActor in
+                    defer { CFRunLoopStop(CFRunLoopGetMain()) }
+                    do {
+                        for scale: CGFloat in [1, 1.2] {
+                            try await suite.checkModelSettings(state: state, scale: scale)
+                        }
+                        print("INTERFACE_LAYOUT_TEST_RESULT checks=\(suite.checks) failures=\(suite.failures)")
+                        result = suite.failures == 0 && suite.checks > 0 ? 0 : 1
+                    } catch {
+                        fputs("INTERFACE_LAYOUT_TEST_FAILED: \(error)\n", stderr)
+                    }
+                }
+                CFRunLoopRun()
+                return result
+            }
             if scenario == nil || scenario == "dictionary-search" {
                 try suite.checkDictionarySearchNavigation(state: AppState(rootURL: root.appendingPathComponent("dictionary-search")))
                 if scenario == "dictionary-search" {
@@ -937,7 +968,7 @@ private final class LayoutSuite {
         }
     }
 
-    private func checkTextScaleLiveUpdate(state: AppState) throws {
+    func checkTextScaleLiveUpdate(state: AppState) throws {
         scenario = "settings live text scale"
         let defaults = UserDefaults.standard
         let previous = defaults.object(forKey: "appTextSize")
@@ -971,7 +1002,7 @@ private final class LayoutSuite {
         }
     }
 
-    private func checkIntegrationSettings(state: AppState, scale: CGFloat) throws {
+    func checkIntegrationSettings(state: AppState, scale: CGFloat) throws {
         let size = SettingsWindowController.defaultSize
         let exportFolder = state.library.root.appendingPathComponent("Расшифровки тестовых встреч", isDirectory: true)
         try FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
@@ -1189,7 +1220,7 @@ private final class LayoutSuite {
         check(host.bounds.contains(checkbox), "checkbox fits in the window")
     }
 
-    private func checkForms(state: AppState, meeting: Meeting, scale: CGFloat) throws {
+    func checkForms(state: AppState, meeting: Meeting, scale: CGFloat) throws {
         let percent = Int((scale * 100).rounded())
         scenario = "settings sidebar and sections, \(percent)%"
         do {
@@ -1208,7 +1239,7 @@ private final class LayoutSuite {
                 for (index, section) in sections.enumerated() {
                     let rowFrame = tabFrames[index]
                     let labelFrame = labelFrames[index]
-                    check(labelFrame.minX >= rowFrame.minX && labelFrame.maxX <= rowFrame.maxX - PisaDesign.Spacing.related + 0.5,
+                    check(labelFrame.minX >= rowFrame.minX && labelFrame.maxX <= rowFrame.maxX - PisaDesign.Spacing.inline + 0.5,
                           "sidebar item «\(section.rawValue)» label fits without clipping or truncation at \(percent)%")
                     if section.isListSection, let countFrame = host.frames[.settingsTabCount(section.rawValue)] {
                         check(labelFrame.maxX < countFrame.minX && countFrame.maxX <= rowFrame.maxX,
@@ -1519,14 +1550,17 @@ private final class LayoutSuite {
                 continue
             }
             try saveScreenshot("dictionary-search-field-\(percent)", in: host)
-            host.pressKey("\t", keyCode: 48)
-            check(!host.isEditing(search), "Tab leaves the search field")
+            host.pressKey("\u{f701}", keyCode: 125)
+            check(!host.isEditing(search), "Down arrow moves from the search field into results")
             try saveScreenshot("dictionary-search-results-\(percent)", in: host)
             host.pressKey("\u{19}", keyCode: 48, modifiers: .shift)
             check(host.wait { host.isEditing(search) && search.currentEditor()?.string == "Термин" },
                   "Shift-Tab from results returns to the current query")
 
             host.pressKey("\t", keyCode: 48)
+            check(!host.isEditing(search), "Tab advances past the search field without trapping focus")
+            check(host.focus(search), "search field can be refocused before arrow navigation")
+            host.pressKey("\u{f701}", keyCode: 125)
             for _ in names { host.pressKey("\u{f701}", keyCode: 125) }
             check(host.wait { host.frames[.dictionaryRow(last.id)] != nil }, "Down scrolls to the last search result")
             try saveScreenshot("dictionary-search-scrolled-\(percent)", in: host)
@@ -1535,7 +1569,9 @@ private final class LayoutSuite {
             if let editFrame = frames([.dictionaryEdit], in: host)?.first,
                let editField = host.field(in: editFrame) {
                 check(!host.hasSheet && editField.stringValue == "Термин 29",
-                      "Return opens inline editing for the result selected with Tab and the arrow keys")
+                      "Return opens inline editing for the result selected with the arrow keys")
+                equal(editField.font?.pointSize ?? 0, 14 * scale,
+                      "dictionary inline edit preserves the table detail font size without jumping")
             } else {
                 check(false, "Return opens inline editing for the selected result")
             }
@@ -1646,7 +1682,7 @@ private final class LayoutSuite {
         }
     }
 
-    private func checkSettingsUpdateFooter(state: AppState, scale: CGFloat) throws {
+    func checkSettingsUpdateFooter(state: AppState, scale: CGFloat) throws {
         scenario = "update settings, \(Int(scale * 100))%"
         let host = LayoutHost(SettingsView(initialSection: .general).environmentObject(state),
                               size: SettingsWindowController.defaultSize, scale: scale)
@@ -1749,7 +1785,11 @@ private final class LayoutSuite {
         }
 
         try checkVoiceLabeling(state: state, meeting: voiceMeeting, savedVoice: savedVoice, scale: scale)
+        try checkSavedVoicesSettings(state: state, meeting: meeting, scale: scale)
+    }
 
+    func checkSavedVoicesSettings(state: AppState, meeting: Meeting, scale: CGFloat) throws {
+        let percent = Int((scale * 100).rounded())
         scenario = "saved voices master-detail, \(percent)%"
         do {
             var voiceWithSample = VoiceProfile(name: "Анна", samples: [[1, 0], [0.9, 0.1]])
@@ -1800,6 +1840,7 @@ private final class LayoutSuite {
                 check(!host.hasSheet, "quick merge opens inline without a modal sheet")
                 check(host.wait { host.frames[.voiceMergeCandidate(secondVoice.id)] != nil },
                       "quick merge lists other people as merge targets")
+                try saveScreenshot("saved-people-quick-merge-\(percent)", in: host)
                 host.click(measured[9].center)
 
                 // Batch merge mode toggle.

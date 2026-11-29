@@ -248,6 +248,7 @@ final class AppState: ObservableObject {
             }.value
             guard let self else { return }
             self.checkingSystemAudioPermission = false
+            guard !self.recording, !self.starting else { return }
             self.systemAudioPermission = status
         }
     }
@@ -1535,7 +1536,7 @@ final class AppState: ObservableObject {
     }
     private func transcriptChangesMovingExample(_ example: VoiceExample, from oldName: String, to newName: String) throws -> [(before: Meeting, after: Meeting)] {
         guard oldName != newName else { return [] }
-        guard let original = try library.all(includeDeleted: true).first(where: { $0.id == example.meetingID }) else {
+        guard let original = try? library.read(example.meetingID) else {
             return []
         }
         var meeting = original
@@ -1688,6 +1689,13 @@ final class AppState: ObservableObject {
             }
             do { preferences.parakeetModelBookmark = try url.bookmarkData(options: .withSecurityScope); preferences.parakeetModelDisplayPath = url.path; savePreferences(); modelSetup.check(presentWhenNeeded: false); objectWillChange.send() } catch { message = error.localizedDescription }
         }
+    }
+    func resetModelFolder() {
+        preferences.parakeetModelBookmark = nil
+        preferences.parakeetModelDisplayPath = nil
+        savePreferences()
+        modelSetup.check(presentWhenNeeded: false)
+        objectWillChange.send()
     }
     func chooseExportFolder() {
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true

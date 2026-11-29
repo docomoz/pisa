@@ -158,7 +158,9 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         settingsObservation = state.$showingSettings.dropFirst().sink { [weak self, weak state] showing in
             guard let self, let state else { return }
             if showing {
-                self.settingsWindow.show(state: state, section: nil)
+                if !self.settingsWindow.isOpen {
+                    self.settingsWindow.show(state: state, section: nil)
+                }
             } else {
                 self.settingsWindow.close()
             }
@@ -167,9 +169,17 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         if statusController == nil { statusController = StatusBarController(state: state, openMain: openMain) }
     }
     func focusMainWindow() {
+        let hadWindow = mainWindow != nil
         openMain?()
         NSApp.activate(ignoringOtherApps: true)
-        mainWindow?.makeKeyAndOrderFront(nil)
+        if let window = mainWindow {
+            window.makeKeyAndOrderFront(nil)
+        } else if !hadWindow {
+            DispatchQueue.main.async { [weak self] in
+                NSApp.activate(ignoringOtherApps: true)
+                self?.mainWindow?.makeKeyAndOrderFront(nil)
+            }
+        }
     }
     func showStatusMenu() { statusController?.showMenu() }
     func showAboutWindow(textScale: CGFloat) { aboutWindow.show(textScale: textScale) }

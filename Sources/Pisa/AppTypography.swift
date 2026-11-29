@@ -89,9 +89,18 @@ extension View {
 }
 
 enum AppTypography {
-    static func singleLineField(scale: CGFloat, compact: Bool) -> NSFont {
-        let style = compact ? PisaDesign.Typography.footnote : PisaDesign.Typography.body
-        return .systemFont(ofSize: style.size * scale)
+    static func singleLineField(scale: CGFloat, compact: Bool, style: PisaDesign.Typography.Style? = nil) -> NSFont {
+        let resolved = style ?? (compact ? PisaDesign.Typography.footnote : PisaDesign.Typography.body)
+        return .systemFont(ofSize: resolved.size * scale, weight: nsFontWeight(resolved.weight))
+    }
+
+    private static func nsFontWeight(_ weight: Font.Weight) -> NSFont.Weight {
+        switch weight {
+        case .medium: return .medium
+        case .semibold: return .semibold
+        case .bold: return .bold
+        default: return .regular
+        }
     }
 
     // AppKit owns the menu's size, matching the other system menus.

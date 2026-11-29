@@ -101,7 +101,7 @@ extension View {
     }
     func speakerChip() -> some View { actionButton(.secondary, size: .small) }
     func shapeAwarePlainButton<Outline: Shape>(_ shape: Outline = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)) -> some View {
-        buttonStyle(PlainControlStyle()).controlKeyboardFocus()
+        buttonStyle(PlainControlStyle(shape: AnyShape(shape))).controlKeyboardFocus()
     }
     func controlKeyboardFocus() -> some View { modifier(ControlKeyboardFocus()) }
     func pointingHandCursor() -> some View { modifier(PointingHandCursor()) }
@@ -219,6 +219,7 @@ struct FormTextField: View {
     @Environment(\.isEnabled) private var enabled
     let title: String
     @Binding var text: String
+    var compact = false
     var isFocused: Binding<Bool>?
     var accessibilityTitle: String?
     var onSubmit: (() -> Void)?
@@ -226,12 +227,21 @@ struct FormTextField: View {
     var caretEndRequest: UUID?
 
     var body: some View {
-        SingleLineTextField(title: title, text: $text, isFocused: isFocused, accessibilityTitle: accessibilityTitle,
-                            onSubmit: onSubmit, onCommand: onCommand, caretEndRequest: caretEndRequest)
-            .padding(.horizontal, PisaDesign.Spacing.related)
-            .frame(minHeight: PisaDesign.Metrics.regularHeight)
-            .background(enabled ? PisaDesign.Colors.secondary : PisaDesign.Colors.disabledSurface,
-                        in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+        SingleLineTextField(
+            title: title,
+            text: $text,
+            compact: compact,
+            fontStyle: compact ? PisaDesign.Typography.caption : nil,
+            isFocused: isFocused,
+            accessibilityTitle: accessibilityTitle,
+            onSubmit: onSubmit,
+            onCommand: onCommand,
+            caretEndRequest: caretEndRequest
+        )
+        .padding(.horizontal, PisaDesign.Spacing.related)
+        .frame(minHeight: compact ? PisaDesign.Metrics.smallHeight : PisaDesign.Metrics.regularHeight)
+        .background(enabled ? PisaDesign.Colors.secondary : PisaDesign.Colors.disabledSurface,
+                    in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
     }
 }
 
@@ -243,6 +253,7 @@ struct SingleLineTextField: NSViewRepresentable {
     let title: String
     @Binding var text: String
     var compact = false
+    var fontStyle: PisaDesign.Typography.Style? = nil
     var isFocused: Binding<Bool>?
     var accessibilityTitle: String?
     var onSubmit: (() -> Void)?
@@ -266,13 +277,13 @@ struct SingleLineTextField: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.field = self
         field.isEnabled = enabled
-        field.font = AppTypography.singleLineField(scale: scale, compact: compact)
+        field.font = AppTypography.singleLineField(scale: scale, compact: compact, style: fontStyle)
         field.textColor = NSColor(enabled ? Color.ink : Color.disabledInk)
         let placeholder = typographicText(title)
         // Draw the same placeholder under the transparent field editor, since
         // macOS 15 hides the standard placeholder as soon as editing starts.
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
-            .font: field.font ?? AppTypography.singleLineField(scale: scale, compact: compact),
+            .font: field.font ?? AppTypography.singleLineField(scale: scale, compact: compact, style: fontStyle),
             .foregroundColor: NSColor.clear,
         ])
         field.needsDisplay = true
@@ -400,8 +411,9 @@ struct AccentIconStyle: ButtonStyle {
 }
 
 private struct PlainControlStyle: ButtonStyle {
+    var shape: AnyShape = AnyShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.modifier(ControlFocusFill())
+        configuration.label.modifier(ControlFocusFill(shape: shape))
             .brightness(configuration.isPressed ? -0.05 : 0)
             .focusEffectDisabled()
             .pointingHandCursor()
@@ -409,12 +421,13 @@ private struct PlainControlStyle: ButtonStyle {
 }
 
 private struct ControlFocusFill: ViewModifier {
+    var shape: AnyShape = AnyShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
     @Environment(\.controlFocused) private var focused
     @Environment(\.isEnabled) private var enabled
     func body(content: Content) -> some View {
         content.overlay {
             if focused && enabled {
-                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                shape
                     .fill(Color.moss.opacity(0.12))
                     .allowsHitTesting(false)
             }

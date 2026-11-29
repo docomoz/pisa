@@ -88,8 +88,33 @@ struct SettingsSectionPicker: View {
     }
 
     private func row(for item: SettingsSection) -> some View {
-        let isSelected = selection == item
-        let count = counts[item]
+        SettingsSidebarRow(
+            item: item,
+            isSelected: selection == item,
+            count: counts[item].flatMap { $0 > 0 ? $0 : nil },
+            onSelect: { selection = item },
+            onMove: { direction in
+                guard direction == .up || direction == .down,
+                      let index = sections.firstIndex(of: item) else { return }
+                let next = min(sections.count - 1, max(0, index + (direction == .down ? 1 : -1)))
+                selection = sections[next]
+                focused = sections[next]
+            },
+            focused: $focused
+        )
+    }
+}
+
+private struct SettingsSidebarRow: View {
+    let item: SettingsSection
+    let isSelected: Bool
+    let count: Int?
+    let onSelect: () -> Void
+    let onMove: (MoveCommandDirection) -> Void
+    var focused: FocusState<SettingsSection?>.Binding
+    @State private var hovered = false
+
+    var body: some View {
         let labelView = ZStack(alignment: .leading) {
             screenText(item.sidebarTitle)
                 .textStyle(PisaDesign.Typography.captionMedium)
@@ -103,7 +128,7 @@ struct SettingsSectionPicker: View {
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
 
-        return Button { selection = item } label: {
+        return Button(action: onSelect) {
             HStack(spacing: PisaDesign.Spacing.inline) {
                 Image(systemName: item.iconName)
                     .font(PisaDesign.Typography.Icon.regular)
@@ -130,9 +155,16 @@ struct SettingsSectionPicker: View {
                 }
             }
             .foregroundStyle(Color.ink)
-            .padding(.horizontal, PisaDesign.Spacing.related)
-            .padding(.vertical, PisaDesign.Spacing.compact + PisaDesign.Spacing.hairline)
+            .padding(.horizontal, PisaDesign.Spacing.inline)
+            .padding(.vertical, PisaDesign.Spacing.compact)
             .frame(maxWidth: .infinity, minHeight: PisaDesign.Metrics.smallHeight, alignment: .leading)
+            .background {
+                if !isSelected && hovered {
+                    RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius)
+                        .fill(Color.black.opacity(0.045))
+                        .allowsHitTesting(false)
+                }
+            }
             .plainSelection(isSelected, radius: PisaDesign.Metrics.navigationRadius)
             .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius))
         }
@@ -140,14 +172,9 @@ struct SettingsSectionPicker: View {
         .measuredForInterfaceTest(.settingsTab(item.rawValue))
 #endif
         .shapeAwarePlainButton(RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius))
-        .focused($focused, equals: item)
+        .focused(focused, equals: item)
+        .onHover { hovered = $0 }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .onMoveCommand { direction in
-            guard direction == .up || direction == .down,
-                  let index = sections.firstIndex(of: item) else { return }
-            let next = min(sections.count - 1, max(0, index + (direction == .down ? 1 : -1)))
-            selection = sections[next]
-            focused = sections[next]
-        }
+        .onMoveCommand(perform: onMove)
     }
 }

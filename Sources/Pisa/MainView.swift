@@ -187,7 +187,7 @@ private struct UpdateInstallLink: View {
     }
 }
 
-private struct TitleBarZoom: NSViewRepresentable {
+struct TitleBarZoom: NSViewRepresentable {
     func makeNSView(context: Context) -> Observer { Observer() }
     func updateNSView(_ nsView: Observer, context: Context) {}
 

@@ -105,23 +105,36 @@ struct SearchField: View {
     let title: String
     @Binding var text: String
     var compact = false
+    var surface: Color? = nil
+    var fontStyle: PisaDesign.Typography.Style? = nil
     var isFocused: Binding<Bool>?
     var onCommand: ((Selector) -> Bool)?
+
+    private var resolvedStyle: PisaDesign.Typography.Style {
+        fontStyle ?? (compact ? PisaDesign.Typography.footnote : PisaDesign.Typography.body)
+    }
 
     var body: some View {
         HStack(spacing: PisaDesign.Spacing.inline) {
             Image(systemName: "magnifyingglass").foregroundStyle(Color.mutedInk)
-            SingleLineTextField(title: title, text: $text, compact: compact, isFocused: isFocused, onCommand: onCommand)
+            SingleLineTextField(
+                title: title,
+                text: $text,
+                compact: compact,
+                fontStyle: fontStyle,
+                isFocused: isFocused,
+                onCommand: onCommand
+            )
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
                     .shapeAwarePlainButton(Circle()).screenHelp("Очистить поиск")
             }
-        }.textStyle(compact ? PisaDesign.Typography.footnote : PisaDesign.Typography.body)
+        }.textStyle(resolvedStyle)
             .padding(.horizontal, PisaDesign.Spacing.related)
-            .padding(.vertical, compact ? PisaDesign.Spacing.related : PisaDesign.Spacing.none)
-            .frame(minHeight: compact ? nil : PisaDesign.Metrics.regularHeight)
-            .background(compact ? PisaDesign.Colors.paper : PisaDesign.Colors.secondary,
-                        in: RoundedRectangle(cornerRadius: compact ? PisaDesign.Metrics.surfaceRadius : PisaDesign.Metrics.cornerRadius))
+            .padding(.vertical, compact ? (surface == nil ? PisaDesign.Spacing.related : PisaDesign.Spacing.none) : PisaDesign.Spacing.none)
+            .frame(minHeight: compact ? (surface == nil ? nil : PisaDesign.Metrics.smallHeight) : PisaDesign.Metrics.regularHeight)
+            .background(surface ?? (compact ? PisaDesign.Colors.paper : PisaDesign.Colors.secondary),
+                        in: RoundedRectangle(cornerRadius: compact && surface == nil ? PisaDesign.Metrics.surfaceRadius : PisaDesign.Metrics.cornerRadius))
     }
 }
 
