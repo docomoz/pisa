@@ -156,9 +156,20 @@ actor Transcriber {
         }
     }
 
-    private func primaryGenerate(_ samples: [Float], model: ParakeetRecognitionSession) -> String {
+    private func cachedPrimary(_ samples: [Float]) -> String? {
+        guard !samples.isEmpty else { return nil }
+        return precomputedPrimary[AudioFingerprint(samples)]
+    }
+
+    private func primaryGenerate(_ samples: [Float], model: ParakeetRecognitionSession, caller: String = "") -> String {
         let key = AudioFingerprint(samples)
         if let cached = precomputedPrimary[key] { return cached }
+        if !model.keepPrimaryResident && model.isVerifierLoaded {
+            performanceDiagnostics?["primaryCacheMissWhileVerifierLoaded", default: 0] += 1
+            if !caller.isEmpty {
+                performanceDiagnostics?["primaryCacheMiss_" + caller, default: 0] += 1
+            }
+        }
         let text = measureRecognition("parakeet") { model.generate(samples).text }
         return text
     }
@@ -1280,8 +1291,10 @@ actor Transcriber {
                             enqueueAcoustic(core)
                         }
                     }
+                    let rawWords = RussianRecognition.words(raw)
                     let words = RussianRecognition.words(formatted)
-                    let shortLatinWord = words.count == 1 && words[0].count <= 3 && words[0].utf8.allSatisfy { (97...122).contains($0) }
+                    let shortLatinWord = (words.count == 1 && words[0].count <= 3 && words[0].utf8.allSatisfy { (97...122).contains($0) })
+                        || (rawWords.count == 1 && rawWords[0].count <= 3 && rawWords[0].utf8.allSatisfy { (97...122).contains($0) })
                     if shortLatinWord, job.duration <= 6 {
                         if let range = SpeechCoverage.unpaddedTurn(start: job.speechStart, duration: job.duration, sampleCount: fullLen, minimumPadding: 0) {
                             let core = reader.samples(at: Int64(job.sampleLower + range.lowerBound), count: range.count)
@@ -1306,6 +1319,7 @@ actor Transcriber {
                         enqueueAcoustic(reader.samples(at: Int64(expandedRange.lowerBound), count: expandedRange.count))
                     }
                 }
+                let preSnapshot = RecognitionContext(segments: firstPass.segments.sorted { $0.start < $1.start }, preceding: preceding)
                 for segment in firstPass.segments {
                     try Task.checkCancellation()
                     let duration = segment.end - segment.start
@@ -1313,6 +1327,9 @@ actor Transcriber {
                           let (url, offset) = preparedFiles.first(where: { $0.0.lastPathComponent == segment.audioFile }) else { continue }
                     let localStart = segment.start - offset
                     let localEnd = segment.end - offset
+                    let segNeighbors = preSnapshot.neighbors(around: segment)
+                    let segVocab = spokenVocabulary.contextualVocabulary(in:
+                        [segment.text, firstPass.hypotheses[segment.id]?.text ?? ""] + segNeighbors.preceding + segNeighbors.following)
                     if RecognitionSubtitleCredit.needsVerification(segment.text) || MeetingRecognitionLanguage.unmaskedParts(of: segment.text, vocabulary: context) != nil {
                         if let clip = try? self.contextSamples(url, start: localStart, end: localEnd), !clip.isEmpty {
                             enqueuePrimary(clip)
@@ -1326,7 +1343,8 @@ actor Transcriber {
                         }
                     }
                     if ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(segment.text)
-                        || RussianRecognition.needsScriptSpellingCheck(segment.text) {
+                        || RussianRecognition.needsScriptSpellingCheck(segment.text)
+                        || preSnapshot.scriptRepair(for: segment, vocabulary: segVocab, neighbors: segNeighbors) != nil {
                         if let wide = try? self.contextSamples(url, start: max(0, localStart - 4), end: localEnd + 2), !wide.isEmpty {
                             enqueuePrimary(wide)
                             enqueueAcoustic(wide)
@@ -1340,9 +1358,9 @@ actor Transcriber {
                             enqueueAcoustic(exactClip)
                         }
                     }
-                    if BackchannelLanguage.isLatinSpeech(segment.text), duration <= 2.0,
-                       BackchannelLanguage.russianSpelling(ofFiller: segment.text) == nil,
-                       !TechnologyVocabulary.isCanonical(String(segment.text.prefix(while: \.isLetter))) {
+                    let isMicSegment = segment.audioFile?.contains("-mic.") == true
+                    if preSnapshot.timedReply(for: segment, vocabulary: context) != nil
+                        || (!isMicSegment && BackchannelLanguage.shouldVerifyTimedClause(segment.text, duration: duration, vocabulary: context)) {
                         if let wide = try? self.contextSamples(url, start: max(0, localStart - 3.5), end: localEnd + 3.5), !wide.isEmpty {
                             enqueuePrimary(wide)
                             enqueueAcoustic(wide)
@@ -1352,7 +1370,7 @@ actor Transcriber {
                             enqueueAcoustic(core)
                         }
                     }
-                    if BackchannelLanguage.unprotectedClauseWords(segment.text, duration: duration, vocabulary: context) != nil {
+                    if preSnapshot.glossaryClause(for: segment, vocabulary: segVocab) != nil {
                         if let glossWide = try? self.contextSamples(url, start: max(0, localStart - 2), end: localEnd + 2), !glossWide.isEmpty {
                             enqueuePrimary(glossWide)
                             enqueueAcoustic(glossWide)
@@ -1485,8 +1503,10 @@ actor Transcriber {
                 revised.text = TranscriptOrthography.normalize(segment.text, vocabulary: context)
                 return revised
             }
+        var deferredSubtitles: [DeferredSubtitleFallback] = []
         localized = try await verifySubtitleCredits(localized, files: preparedFiles, model: model,
-            russian: russian, vocabulary: context, performance: performance, diagnostics: collectDiagnostics)
+            russian: russian, vocabulary: context, performance: performance, diagnostics: collectDiagnostics,
+            deferredFallbacks: &deferredSubtitles)
         // Shared context can decode one physical word twice, or damage both
         // pieces of a cut word. Cached acoustic anchors gate any extra replay;
         // differing forms additionally require an unprompted full Qwen decode.
@@ -1559,8 +1579,14 @@ actor Transcriber {
                 }
             }
         }
+        let deferredSubtitleIDs = Set(deferredSubtitles.map(\.segmentID))
         localized = try await verifyMeetingLanguage(localized, firstPass: firstPass.segments, files: preparedFiles, model: model, russian: russian,
-            vocabulary: context, performance: performance, diagnostics: collectDiagnostics, preceding: live ? recentLanguageSegments : [])
+            vocabulary: context, performance: performance, diagnostics: collectDiagnostics,
+            skipping: deferredSubtitleIDs, preceding: live ? recentLanguageSegments : [])
+        if !deferredSubtitles.isEmpty {
+            localized = try await applyDeferredSubtitleCredits(deferredSubtitles, to: localized, model: model,
+                vocabulary: context, performance: performance, diagnostics: collectDiagnostics)
+        }
         if !retainProcessedMicrophone, let generated {
             for i in localized.indices where localized[i].audioFile == generated.lastPathComponent {
                 localized[i].audioFile = sourceMicrophone?.lastPathComponent
@@ -1652,8 +1678,9 @@ actor Transcriber {
             turn.text = TranscriptOrthography.normalize(segment.text, vocabulary: vocabulary)
             return turn
         }
+        var ignoredSubtitles: [DeferredSubtitleFallback] = []
         let credited = try await verifySubtitleCredits(resolved, files: files, model: model, russian: russian, vocabulary: vocabulary,
-            performance: TranscriptionPerformance(), diagnostics: true, selected: selected)
+            performance: TranscriptionPerformance(), diagnostics: true, selected: selected, deferredFallbacks: &ignoredSubtitles)
         return try await verifyMeetingLanguage(credited, firstPass: firstPass.segments, files: files, model: model, russian: russian, vocabulary: vocabulary,
             performance: TranscriptionPerformance(), diagnostics: true, selected: selected)
     }
@@ -1662,7 +1689,7 @@ actor Transcriber {
     /// The first turn in a live window gets the same language policy as a turn in a completed meeting.
     private func verifyMeetingLanguage(_ segments: [TranscriptSegment], firstPass: [TranscriptSegment], files: [(URL, Double)], model: ParakeetRecognitionSession,
         russian: RussianSpeechRecognizer?, vocabulary: String, performance: TranscriptionPerformance,
-        diagnostics: Bool, selected: Set<UUID>? = nil, preceding: [TranscriptSegment] = []) async throws -> [TranscriptSegment] {
+        diagnostics: Bool, selected: Set<UUID>? = nil, skipping: Set<UUID> = [], preceding: [TranscriptSegment] = []) async throws -> [TranscriptSegment] {
         var verified = segments
         var maskedParts: [Int: [String]] = [:]
         lazy var originals = Dictionary(firstPass.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
@@ -1676,7 +1703,7 @@ actor Transcriber {
         }
         var primaryFallbacks: [DeferredPrimaryFallback] = []
         for (index, segment) in segments.enumerated() {
-            guard selected?.contains(segment.id) != false else { continue }
+            guard selected?.contains(segment.id) != false, !skipping.contains(segment.id) else { continue }
             // An earlier context check may have marked a foreign reading unclear.
             // Keep its own audio eligible for the same isolated recovery.
             let source = segment.text == "Неразборчиво" ? originals[segment.id] ?? segment.text : segment.text
@@ -1698,7 +1725,7 @@ actor Transcriber {
             // cache-missed Parakeet decode; finish all Qwen reads first, then batch
             // any rare Parakeet fallbacks once after releasing Qwen.
             let deferPrimary = !model.keepPrimaryResident && cachedPrimary == nil && model.isVerifierLoaded
-            let primary = deferPrimary ? nil : (cachedPrimary ?? primaryGenerate(clip, model: model))
+            let primary = deferPrimary ? nil : (cachedPrimary ?? primaryGenerate(clip, model: model, caller: "meeting-language"))
             let acoustic = acousticRecognition(clip, using: russian)?.text
             func confirmed(_ candidate: String, by other: String?) -> String? {
                 MeetingRecognitionLanguage.confirmedText(candidate, corroboration: other, original: source, vocabulary: vocabulary)
@@ -1741,7 +1768,7 @@ actor Transcriber {
             for item in primaryFallbacks {
                 try Task.checkCancellation()
                 let began = ContinuousClock.now
-                let primary = primaryGenerate(item.clip, model: model)
+                let primary = primaryGenerate(item.clip, model: model, caller: "meeting-language-deferred")
                 func confirmed(_ candidate: String, by other: String?) -> String? {
                     MeetingRecognitionLanguage.confirmedText(candidate, corroboration: other, original: item.source, vocabulary: vocabulary)
                 }
@@ -1766,11 +1793,22 @@ actor Transcriber {
             originals: originals, preceding: preceding, vocabulary: vocabulary)
     }
 
+    private struct DeferredSubtitleFallback {
+        let segmentID: UUID
+        let start: Double
+        let source: String
+        let clip: [Float]
+        let expandedClip: [Float]?
+        let acoustic: String?
+        let reread: STTOutput?
+    }
+
     /// A credit can come from the primary decoder or a later revision. Verify
     /// the final wording on the actual turn without either prompt or neighbors.
     private func verifySubtitleCredits(_ segments: [TranscriptSegment], files: [(URL, Double)], model: ParakeetRecognitionSession,
         russian: RussianSpeechRecognizer?, vocabulary: String, performance: TranscriptionPerformance,
-        diagnostics: Bool, selected: Set<UUID>? = nil) async throws -> [TranscriptSegment] {
+        diagnostics: Bool, selected: Set<UUID>? = nil,
+        deferredFallbacks: inout [DeferredSubtitleFallback]) async throws -> [TranscriptSegment] {
         guard model.canVerify || russian != nil else { return segments }
         var verified = segments
         for index in segments.indices.reversed() {
@@ -1783,7 +1821,6 @@ actor Transcriber {
                   !clip.isEmpty, abs(Double(clip.count) / 16_000 - duration) <= 0.03 else { continue }
             try Task.checkCancellation()
             let began = ContinuousClock.now
-            let primary = primaryGenerate(clip, model: model)
             let acoustic = acousticRecognition(clip, using: russian)
             var reread: STTOutput?
             if model.canVerify {
@@ -1794,14 +1831,28 @@ actor Transcriber {
                 } catch is ParakeetRecognitionSession.VerifierUnavailable { }
             }
             try Task.checkCancellation()
+            let padding = min(3.5, (30 - duration) / 2)
+            let wideClip: [Float]? = padding > 0
+                ? (try? self.contextSamples(url, start: segment.start - offset - padding, end: segment.end - offset + padding))
+                    .flatMap { $0.count > clip.count + 1_600 ? $0 : nil }
+                : nil
+            let cached = cachedPrimary(clip)
+            let deferPrimary = !model.keepPrimaryResident && model.isVerifierLoaded
+                && (cached == nil || (wideClip != nil && cachedPrimary(wideClip!) == nil))
+            if deferPrimary {
+                deferredFallbacks.append(DeferredSubtitleFallback(
+                    segmentID: segment.id, start: segment.start, source: segment.text,
+                    clip: clip, expandedClip: wideClip, acoustic: acoustic?.text, reread: reread
+                ))
+                try await performance.pace(after: began)
+                continue
+            }
+            let primary = cached ?? primaryGenerate(clip, model: model, caller: "subtitle-credit")
             var expandedPrimary: String?
             let decision = RecognitionSubtitleCredit.decision(for: segment.text, primary: primary, verifier: reread?.text,
                 language: reread?.language, acoustic: acoustic?.text) {
-                    let padding = min(3.5, (30 - duration) / 2)
-                    guard padding > 0, let wide = try? self.contextSamples(url,
-                        start: segment.start - offset - padding, end: segment.end - offset + padding),
-                        wide.count > clip.count + 1_600 else { return nil }
-                    expandedPrimary = self.primaryGenerate(wide, model: model)
+                    guard let wideClip else { return nil }
+                    expandedPrimary = self.primaryGenerate(wideClip, model: model, caller: "subtitle-credit-wide")
                     return expandedPrimary
                 }
             try await performance.pace(after: began)
@@ -1809,6 +1860,44 @@ actor Transcriber {
             if diagnostics {
                 contextDiagnostics.append(["kind": "subtitle-credit", "start": String(segment.start), "source": segment.text,
                     "primary": primary, "independent": acoustic?.text ?? "", "reread": reread?.text ?? "",
+                    "expandedPrimary": expandedPrimary ?? "", "decision": String(describing: decision)])
+            }
+            switch decision {
+            case .keep: break
+            case .silence: verified.remove(at: index)
+            case .unclear:
+                verified[index].text = "Неразборчиво"
+                verified[index].independentRecognitionLanguage = false
+            case .speech(let heard):
+                verified[index].text = TranscriptOrthography.normalize(spokenVocabulary.apply(to: heard), vocabulary: vocabulary)
+                verified[index].independentRecognitionLanguage = true
+            }
+        }
+        return verified
+    }
+
+    private func applyDeferredSubtitleCredits(_ fallbacks: [DeferredSubtitleFallback], to segments: [TranscriptSegment],
+        model: ParakeetRecognitionSession, vocabulary: String, performance: TranscriptionPerformance,
+        diagnostics: Bool) async throws -> [TranscriptSegment] {
+        guard !fallbacks.isEmpty else { return segments }
+        if !model.keepPrimaryResident { model.releaseVerifier() }
+        var verified = segments
+        for item in fallbacks {
+            try Task.checkCancellation()
+            guard let index = verified.firstIndex(where: { $0.id == item.segmentID }) else { continue }
+            let began = ContinuousClock.now
+            let primary = primaryGenerate(item.clip, model: model, caller: "subtitle-credit-deferred")
+            var expandedPrimary: String?
+            let decision = RecognitionSubtitleCredit.decision(for: item.source, primary: primary, verifier: item.reread?.text,
+                language: item.reread?.language, acoustic: item.acoustic) {
+                    guard let wide = item.expandedClip else { return nil }
+                    expandedPrimary = self.primaryGenerate(wide, model: model, caller: "subtitle-credit-wide-deferred")
+                    return expandedPrimary
+                }
+            try await performance.pace(after: began)
+            if diagnostics {
+                contextDiagnostics.append(["kind": "subtitle-credit", "start": String(item.start), "source": item.source,
+                    "primary": primary, "independent": item.acoustic ?? "", "reread": item.reread?.text ?? "",
                     "expandedPrimary": expandedPrimary ?? "", "decision": String(describing: decision)])
             }
             switch decision {
@@ -1879,6 +1968,7 @@ actor Transcriber {
         }
         let snapshot = RecognitionContext(segments: segments, preceding: preceding)
         var revised = segments
+        var deferredPrimaryRevisions: [(index: Int, apply: () -> (text: String, independentLanguage: Bool?)?)] = []
         do {
         let start = min(max(0, checkpoint?.revisionCount ?? 0), segments.count)
         for index in 0..<start {
@@ -1915,8 +2005,23 @@ actor Transcriber {
                         let verifier = try await verificationModel(model)
                         check = verify(wide, with: verifier, session: model, maxTokens: 128, context: "", language: nil)
                     }
+                    if !model.keepPrimaryResident && model.isVerifierLoaded && self.cachedPrimary(wide) == nil {
+                        deferredPrimaryRevisions.append((index: index, apply: {
+                            let accepted = reply.confirmedText(word, verifier: check.text, language: check.language) {
+                                self.primaryGenerate(wide, model: model, caller: "timed-reply")
+                            }
+                            if collectDiagnostics {
+                                self.contextDiagnostics.append(["kind": "timed-reply", "start": String(segment.start),
+                                    "source": segment.text, "core": isolated.text, "independent": acoustic.text,
+                                    "reread": check.text, "language": check.language ?? "", "candidate": accepted ?? ""])
+                            }
+                            return accepted.map { ($0, nil) }
+                        }))
+                        try await performance.pace(after: began)
+                        continue
+                    }
                     let accepted = reply.confirmedText(word, verifier: check.text, language: check.language) {
-                        self.primaryGenerate(wide, model: model)
+                        self.primaryGenerate(wide, model: model, caller: "timed-reply")
                     }
                     if collectDiagnostics {
                         contextDiagnostics.append(["kind": "timed-reply", "start": String(segment.start),
@@ -1945,22 +2050,54 @@ actor Transcriber {
                    let phrase = BackchannelLanguage.timedClause(source: segment.text, isolated: isolated,
                        wide: evidence, interval: (start - lower)..<(end - lower)) {
                     let began = ContinuousClock.now
-                    let checked: STTOutput
-                    do {
-                        let verifier = try await verificationModel(model)
-                        checked = verify(wide, with: verifier, session: model, maxTokens: 128, context: "", language: nil)
+                    let verifier = try await verificationModel(model)
+                    let checked = verify(wide, with: verifier, session: model, maxTokens: 128, context: "", language: nil)
+                    let phraseConfirmed = checked.language?.lowercased() == "russian" && phrase.confirmed(in: checked.text)
+                    let accentedWord = RussianRecognition.words(segment.text).count == 1
+                    let needsCorePrimary = segment.independentRecognitionLanguage == true || accentedWord
+                    let missInBatch = phraseConfirmed && !model.keepPrimaryResident && model.isVerifierLoaded
+                        && (self.cachedPrimary(wide) == nil || (needsCorePrimary && self.cachedPrimary(core) == nil))
+                    if missInBatch {
+                        let preExact: STTOutput? = (accentedWord && segment.independentRecognitionLanguage != true)
+                            ? verify(core, with: verifier, session: model, maxTokens: 96, context: "", language: nil) : nil
+                        deferredPrimaryRevisions.append((index: index, apply: {
+                            let widePrimary = self.primaryGenerate(wide, model: model, caller: "timed-clause-wide")
+                            var corePrimary = ""
+                            var accepted = false
+                            if phrase.confirmed(in: widePrimary) {
+                                if needsCorePrimary {
+                                    corePrimary = self.primaryGenerate(core, model: model, caller: "timed-clause-core")
+                                    if segment.independentRecognitionLanguage == true {
+                                        accepted = BackchannelLanguage.agreedRussianText(isolated.text, corroboration: corePrimary) != nil
+                                            || phrase.confirmsRepeatedInstrumental(verifier: checked.text, primary: widePrimary)
+                                    } else if !BackchannelLanguage.confirmsLatinSource(original: segment.text, reread: corePrimary),
+                                              let exact = preExact {
+                                        accepted = !BackchannelLanguage.confirmsLatinSource(original: segment.text, reread: exact.text)
+                                    }
+                                } else {
+                                    accepted = true
+                                }
+                            }
+                            if collectDiagnostics {
+                                self.contextDiagnostics.append(["kind": "timed-latin-clause", "start": String(segment.start),
+                                    "source": segment.text, "core": isolated.text, "independent": evidence.text,
+                                    "reread": checked.text, "widePrimary": widePrimary, "corePrimary": corePrimary,
+                                    "candidate": accepted ? phrase.text : ""])
+                            }
+                            return accepted ? (phrase.text, false) : nil
+                        }))
+                        try await performance.pace(after: began)
+                        continue
                     }
                     var accepted = false
-                    let widePrimary = checked.language?.lowercased() == "russian" && phrase.confirmed(in: checked.text)
-                        ? self.primaryGenerate(wide, model: model) : ""
+                    let widePrimary = phraseConfirmed ? self.primaryGenerate(wide, model: model, caller: "timed-clause-wide") : ""
                     var corePrimary = ""
                     if phrase.confirmed(in: widePrimary) {
                         // Preserve a previously confirmed source unless the
                         // primary also hears the Russian core or all models
                         // resolve the inflection in its surrounding sentence.
-                        let accentedWord = RussianRecognition.words(segment.text).count == 1
-                        if segment.independentRecognitionLanguage == true || accentedWord {
-                            corePrimary = self.primaryGenerate(core, model: model)
+                        if needsCorePrimary {
+                            corePrimary = self.primaryGenerate(core, model: model, caller: "timed-clause-core")
                             if segment.independentRecognitionLanguage == true {
                                 accepted = BackchannelLanguage.agreedRussianText(isolated.text, corroboration: corePrimary) != nil
                                     || phrase.confirmsRepeatedInstrumental(verifier: checked.text, primary: widePrimary)
@@ -2000,7 +2137,24 @@ actor Transcriber {
                         checked = verify(core, with: verifier, session: model, maxTokens: 96, context: "", language: nil)
                     }
                     if checked.language?.lowercased() == "russian" {
-                        let widePrimary = self.primaryGenerate(wide, model: model)
+                        if !model.keepPrimaryResident && model.isVerifierLoaded && self.cachedPrimary(wide) == nil {
+                            deferredPrimaryRevisions.append((index: index, apply: {
+                                let widePrimary = self.primaryGenerate(wide, model: model, caller: "glossary-clause")
+                                let accepted = clause.revisedText(isolated: checked.text, language: checked.language, acoustic: heard,
+                                    interval: (start - lower)..<(end - lower), widePrimary: widePrimary)
+                                if collectDiagnostics {
+                                    self.contextDiagnostics.append(["kind": "glossary-clause", "start": String(segment.start), "source": segment.text,
+                                        "isolated": checked.text, "independent": heard.text, "widePrimary": widePrimary,
+                                        "candidate": accepted ?? ""])
+                                }
+                                guard let accepted else { return nil }
+                                let final = accepted == "Неразборчиво" ? accepted : self.spokenVocabulary.apply(to: accepted)
+                                return (final, false)
+                            }))
+                            try await performance.pace(after: began)
+                            continue
+                        }
+                        let widePrimary = self.primaryGenerate(wide, model: model, caller: "glossary-clause")
                         let accepted = clause.revisedText(isolated: checked.text, language: checked.language, acoustic: heard,
                             interval: (start - lower)..<(end - lower), widePrimary: widePrimary)
                         if collectDiagnostics {
@@ -2106,7 +2260,6 @@ actor Transcriber {
                    let evidence = acousticRecognition(wide, using: russian), !evidence.words.isEmpty,
                    let core = readRegion(), !core.isEmpty {
                     let began = ContinuousClock.now
-                    let primary = self.primaryGenerate(wide, model: model)
                     let verifier = try await verificationModel(model)
                     func autoRead(_ samples: [Float]) -> STTOutput {
                         let maxTokens = max(96, Int(Double(samples.count) / 16000 * 24))
@@ -2131,6 +2284,27 @@ actor Transcriber {
                             isolated = range.count == core.count ? coreRead : autoRead(Array(core[range]))
                         }
                         let interval = (start - lower)..<(end - lower)
+                        if !model.keepPrimaryResident && model.isVerifierLoaded && self.cachedPrimary(wide) == nil
+                            && (!repair.scriptMismatch || !repair.terms.isEmpty) {
+                            let isolatedSnapshot = isolated
+                            deferredPrimaryRevisions.append((index: index, apply: {
+                                let primary = self.primaryGenerate(wide, model: model, caller: "wide-script-split")
+                                let candidate = repair.revised(acoustic: evidence, target: interval,
+                                    primary: primary, verifier: check.text, language: check.language,
+                                    isolated: isolatedSnapshot.map { ($0.text, $0.language) })
+                                if collectDiagnostics {
+                                    self.contextDiagnostics.append(["kind": "wide-script", "start": String(segment.start),
+                                        "source": segment.text, "independent": evidence.text, "primary": primary,
+                                        "reread": check.text, "language": check.language ?? "",
+                                        "isolated": isolatedSnapshot?.text ?? "",
+                                        "isolatedLanguage": isolatedSnapshot?.language ?? "", "candidate": candidate ?? ""])
+                                }
+                                return candidate.map { ($0, nil) }
+                            }))
+                            try await performance.pace(after: began)
+                            continue
+                        }
+                        let primary = self.primaryGenerate(wide, model: model, caller: "wide-script")
                         var candidate = repair.revised(acoustic: evidence, target: interval,
                             primary: primary, verifier: check.text, language: check.language,
                             isolated: isolated.map { ($0.text, $0.language) }, confirmWord: { range in
@@ -2154,7 +2328,7 @@ actor Transcriber {
                                 exactReading = IsolatedScriptReading(acoustic: heard, verifier: decoded.text, language: decoded.language)
                                 return exactReading
                             }
-                            lazy var exactPrimary = self.primaryGenerate(clip, model: model)
+                            lazy var exactPrimary = self.primaryGenerate(clip, model: model, caller: "wide-script-exact")
                             let previous = candidate
                             candidate = repair.timedFragments(acoustic: evidence, target: interval,
                                 primary: primary, verifier: check.text, language: check.language,
@@ -2168,7 +2342,7 @@ actor Transcriber {
                                         let samples = Array(wide[clip])
                                         guard let heard = acousticRecognition(samples, using: russian) else { return nil }
                                         let local = autoRead(samples)
-                                        let other = self.primaryGenerate(samples, model: model)
+                                        let other = self.primaryGenerate(samples, model: model, caller: "bounded-compound")
                                         if collectDiagnostics {
                                             contextDiagnostics.append(["kind": "bounded-compound", "start": String(segment.start),
                                                 "from": String(range.lowerBound + lower), "to": String(range.upperBound + lower),
@@ -2184,7 +2358,7 @@ actor Transcriber {
                                     exactPrimary: { exactPrimary }, trimmedPrimary: { boundary in
                                         let end = min(clip.count, Int((boundary * 16_000).rounded()))
                                         guard end > 0, end < clip.count else { return nil }
-                                        return self.primaryGenerate(Array(clip[..<end]), model: model)
+                                        return self.primaryGenerate(Array(clip[..<end]), model: model, caller: "trimmed-primary")
                                     }, boundedVerifier: (coreRead.text, coreRead.language))
                             }
                         }
@@ -2567,6 +2741,18 @@ actor Transcriber {
             }
             try await performance.pace(after: began)
         }
+        if !deferredPrimaryRevisions.isEmpty {
+            if !model.keepPrimaryResident { model.releaseVerifier() }
+            for pending in deferredPrimaryRevisions {
+                try Task.checkCancellation()
+                if let update = pending.apply() {
+                    revised[pending.index].text = update.text
+                    if let independent = update.independentLanguage {
+                        revised[pending.index].independentRecognitionLanguage = independent
+                    }
+                }
+            }
+        }
         if start < segments.count { try await saveRevision(through: segments.count - 1, force: true) }
         if !model.keepPrimaryResident { russian.releaseModel() }
         try Task.checkCancellation()
@@ -2650,7 +2836,7 @@ actor Transcriber {
                     if let evidence { saveScriptReading(.init(acoustic: evidence, verifier: reread.text, language: reread.language)) }
                     let reading = RussianRecognition.cyrillicAudioReading(original: primaryText, reread: reread.text,
                         language: reread.language, heard: evidence?.text, vocabulary: vocabulary) {
-                            sameAudio ? primaryText : self.primaryGenerate(core, model: model)
+                            sameAudio ? primaryText : self.primaryGenerate(core, model: model, caller: "isolated-cyrillic")
                         }
                     if let diagnostic {
                         contextDiagnostics.append(["kind": "isolated-cyrillic", "start": String(diagnostic.start),
@@ -2918,9 +3104,9 @@ actor Transcriber {
                 if let isolated, let start = BackchannelLanguage.foreignEndingStart(original: text, reread: reread.text,
                     padded: decoded.text, language: reread.language, acoustic: isolated, sampleCount: core.count, vocabulary: vocabulary) {
                     let tail = Array(core[start...])
-                    let focused = primaryGenerate(tail, model: model)
+                    let focused = primaryGenerate(tail, model: model, caller: "foreign-ending")
                     let confirmed = BackchannelLanguage.confirmsForeignEnding(reread.text, focused: focused) {
-                        self.primaryGenerate(tail + [Float](repeating: 0, count: 2_000), model: model)
+                        self.primaryGenerate(tail + [Float](repeating: 0, count: 2_000), model: model, caller: "foreign-ending-padded")
                     }
                     if confirmed {
                         return RecognizedSpeech(text: reread.text, independentLanguage: true, acoustic: retainedEvidence)
@@ -2945,7 +3131,7 @@ actor Transcriber {
                     // multilingual primary for the same isolated sound. Silence
                     // supplies a word boundary without introducing another voice.
                     func confirms(_ audio: [Float]) -> Bool {
-                        primary = self.primaryGenerate(audio, model: model)
+                        primary = self.primaryGenerate(audio, model: model, caller: "short-latin-word")
                         return BackchannelLanguage.lexicalAlternative(original: text, russian: evidence.text,
                             corroboration: primary, vocabulary: vocabulary) != nil
                     }

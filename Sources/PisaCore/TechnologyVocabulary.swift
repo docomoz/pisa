@@ -186,6 +186,15 @@ struct TechnologyVocabulary {
                 } else if !Self.writtenMatch(base, spelling: pattern.spelling) { continue }
 
                 let range = NSRange(first..<last, in: text)
+                if pattern.spoken, pattern.words.count == 1, pattern.requiresContext {
+                    let prevToken = index > 0 ? tokens[index - 1] : nil
+                    let nextToken = lastIndex + 1 < tokens.count ? tokens[lastIndex + 1] : nil
+                    if TranscriptTerms.isVocativePersonalAddress(
+                        word: source, range: range, in: ns,
+                        previousWord: prevToken?.1, previousRange: prevToken.map { NSRange($0.0, in: text) },
+                        nextWord: nextToken?.1, nextRange: nextToken.map { NSRange($0.0, in: text) }
+                    ) { continue }
+                }
                 guard !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
                       !personalKeys.contains(Self.key(source)), !personalKeys.contains(Self.key(base)),
                       personalFamilies.known(source) == nil else { continue }

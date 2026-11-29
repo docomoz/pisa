@@ -485,6 +485,99 @@ public enum TranscriptTerms {
         entityForms.contains(entityKey(word))
     }
 
+    private static let russianVowels: Set<Character> = Set("аеёиоуыэюя")
+    private static let vocativeLeadIns: Set<String> = [
+        "да", "нет", "ага", "угу", "окей", "ок", "ладно", "хорошо", "понял", "поняла", "понятно",
+        "привет", "здравствуй", "здравствуйте", "слушай", "слушайте", "смотри", "смотрите",
+        "подожди", "подождите", "погоди", "извини", "извините", "прости", "простите",
+        "спасибо", "благодарю", "пожалуйста", "ну", "а", "ой", "эй", "кстати", "короче",
+        "давай", "давайте", "погнали", "поехали", "подскажи", "подскажите", "скажи", "скажите",
+        "расскажи", "расскажите", "покажи", "покажите", "скинь", "скиньте", "пришли", "пришлите",
+        "верно", "точно", "согласен", "согласна", "конечно", "правда", "отлично", "супер",
+        "ясно", "пока", "удачи", "алло", "ало", "хэй"
+    ]
+    private static let directVocativeLeadIns: Set<String> = [
+        "привет", "здравствуй", "здравствуйте", "слушай", "слушайте",
+        "подожди", "подождите", "погоди", "извини", "извините",
+        "прости", "простите", "спасибо", "благодарю", "пока"
+    ]
+
+    private static func isPureRussianWord(_ word: String) -> Bool {
+        !word.isEmpty && word.unicodeScalars.allSatisfy {
+            (0x410...0x44F).contains($0.value) || $0.value == 0x401 || $0.value == 0x451
+        }
+    }
+
+    /// True for known Russian personal-name forms (including colloquial/short
+    /// names like «Тём», «Тим», «Макс», «Ден», «Ром», «Дим», «Даш», «Саш»,
+    /// «Вики») and productive Russian neo-vocative truncations whose base -а/-я
+    /// diminutive is a known entity form (e.g. «Паш» ← «Паша», «Кост» ← «Костя»,
+    /// «Кир» ← «Кира», «Юр» ← «Юра», «Ир» ← «Ира», «Иль» ← «Илья»).
+    static func isShortPersonalNameForm(_ word: String) -> Bool {
+        guard word.count >= 2, isPureRussianWord(word) else { return false }
+        let folded = entityKey(word)
+        if entityForms.contains(folded) { return true }
+        guard (2...6).contains(folded.count),
+              let last = folded.last, !russianVowels.contains(last) else { return false }
+        if entityForms.contains(folded + "а") || entityForms.contains(folded + "я") { return true }
+        if last == "ь", folded.count >= 3,
+           entityForms.contains(String(folded.dropLast()) + "я") { return true }
+        return false
+    }
+
+    /// Detects a capitalized Russian personal name used in direct address
+    /// (vocative), e.g. «Да, Тём, посмотри», «Тим, ты здесь?», «Привет, Макс!»,
+    /// «Спасибо, Паш», «Да, Вики, скинь ссылку».
+    static func isVocativePersonalAddress(
+        word: String,
+        range: NSRange,
+        in text: NSString,
+        previousWord: String?,
+        previousRange: NSRange?,
+        nextWord: String?,
+        nextRange: NSRange?
+    ) -> Bool {
+        guard word.first?.isUppercase == true, isShortPersonalNameForm(word) else { return false }
+        let beforeStart = previousRange.map { NSMaxRange($0) } ?? 0
+        let beforeLen = max(0, range.location - beforeStart)
+        let before = text.substring(with: NSRange(location: beforeStart, length: beforeLen))
+        let afterStart = NSMaxRange(range)
+        let afterEnd = nextRange?.location ?? text.length
+        let afterLen = max(0, afterEnd - afterStart)
+        let after = text.substring(with: NSRange(location: afterStart, length: afterLen))
+        let afterTrimmed = after.trimmingCharacters(in: .whitespaces)
+        let prevLower = previousWord.map(entityKey)
+        let prevIsRussian = previousWord.map(isPureRussianWord) ?? false
+        let atSentenceStart = previousRange == nil || before.contains(where: { ".!?…\n\r".contains($0) })
+        let hasCommaBefore = before.contains(",")
+        let followedByComma = afterTrimmed.hasPrefix(",")
+        let followedByExclamation = afterTrimmed.hasPrefix("!")
+        let followedBySentenceEnd = afterTrimmed.isEmpty
+            || afterTrimmed.first.map({ ".!?…;—–".contains($0) }) == true
+        let nextStartsLowerRussian: Bool = {
+            guard let nextWord, let first = nextWord.first else { return false }
+            return first.isLowercase && isPureRussianWord(nextWord)
+        }()
+
+        if hasCommaBefore, followedByComma || followedBySentenceEnd {
+            if let prevLower, vocativeLeadIns.contains(prevLower) { return true }
+            let prevStartsLower = previousWord?.first?.isLowercase == true
+            if prevIsRussian, prevStartsLower {
+                if followedBySentenceEnd { return true }
+                if followedByComma, nextWord == nil || nextStartsLowerRussian { return true }
+            }
+        }
+        if atSentenceStart, followedByComma || followedByExclamation {
+            if nextWord == nil || nextStartsLowerRussian || followedByExclamation { return true }
+        }
+        if !atSentenceStart, before.allSatisfy(\.isWhitespace),
+           let prevLower, directVocativeLeadIns.contains(prevLower),
+           followedByComma || followedBySentenceEnd || nextStartsLowerRussian {
+            return true
+        }
+        return false
+    }
+
     static func hasRussianSurnameEnding(_ key: String) -> Bool {
         russianSurname.firstMatch(in: key, range: NSRange(key.startIndex..., in: key)) != nil
     }

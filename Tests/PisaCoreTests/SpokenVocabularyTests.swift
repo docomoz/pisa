@@ -575,4 +575,57 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertLessThan(shortlisted.split(separator: ",").count, 10)
     }
 
+    func testShortAndVocativePersonalNamesStayProtectedAgainstPersonalGlossaryHomophones() {
+        let teamPronunciations = "team T IY1 M\nmax M AE1 K S\ndash D AE1 SH\nden D EH1 N\nrom R AA1 M\ndim D IH1 M\nsam S AE1 M"
+        for vocab in [
+            SpokenVocabulary("Team, Max, Dash, Den, Rom, Dim, Pash, Len, Slav, Kir, Yur, Kost, Sam", pronunciations: teamPronunciations),
+            SpokenVocabulary("Team, Max, Dash, Den, Rom, Dim, Pash, Len, Slav, Kir, Yur, Kost, Sam")
+        ] {
+            let protected = [
+                "Да, Тем, посмотри на график.",
+                "Да, Тём, посмотри на график.",
+                "Тём, ты здесь?",
+                "Да, Тим, посмотри на график.",
+                "Тим, ты здесь?",
+                "Привет, Тим!",
+                "Привет Тим, как дела?",
+                "Мы вчера обсудили это с Тимом и Тёмой.",
+                "Потом ответил Тим.",
+                "Тем более, с тем что мы уже договорились.",
+                "Он сам всё проверил.",
+                "Да, Макс, согласен.",
+                "Макс, расшарь экран.",
+                "Нет, Даш, подожди секунду.",
+                "Даш, скинь ссылку.",
+                "Слушай, Паш, подскажи пожалуйста.",
+                "Спасибо, Паш!",
+                "Окей, Ден, принято.",
+                "Хорошо, Ром.",
+                "Ага, Дим, вижу.",
+                "Ладно, Лен, договорились.",
+                "Да, Слав, поехали.",
+                "Подожди, Кост, проверю.",
+                "Привет, Кир!",
+                "Спасибо, Юр!"
+            ]
+            for sentence in protected {
+                XCTAssertEqual(vocab.apply(to: sentence), sentence, sentence)
+            }
+            // Genuine technical / lowercase / explicit Latin usages still normalize.
+            XCTAssertEqual(vocab.apply(to: "Обновили Team и Max."), "Обновили Team и Max.")
+            XCTAssertEqual(vocab.apply(to: "Зашли в Team."), "Зашли в Team.")
+        }
+        let teamWithCmu = SpokenVocabulary("Team", pronunciations: "team T IY1 M")
+        XCTAssertEqual(teamWithCmu.apply(to: "Собрали тим для релиза."), "Собрали Team для релиза.")
+        XCTAssertEqual(teamWithCmu.apply(to: "Да, Тем, всё верно."), "Да, Тем, всё верно.")
+        XCTAssertEqual(teamWithCmu.apply(to: "Да, Тим, всё верно."), "Да, Тим, всё верно.")
+
+        // Built-in contextual homonym Wiki also respects direct personal address even near IT cues.
+        let wiki = SpokenVocabulary("Wiki", pronunciations: "wiki W IH1 K IY0")
+        XCTAssertEqual(wiki.apply(to: "Да, Вики, скинь ссылку на проект."), "Да, Вики, скинь ссылку на проект.")
+        XCTAssertEqual(wiki.apply(to: "Вики, проверь страницу документации."), "Вики, проверь страницу документации.")
+        XCTAssertEqual(wiki.apply(to: "Открой вики проекта."), "Открой Wiki проекта.")
+        XCTAssertEqual(wiki.apply(to: "Обновили документацию в вики перед релизом."), "Обновили документацию в Wiki перед релизом.")
+    }
+
 }

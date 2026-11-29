@@ -48,6 +48,12 @@ struct SpokenVocabulary {
     private let cyrillicNamesBySound: [String: [String]]
     private let technologyVocabulary: TechnologyVocabulary
     private static let standaloneWords: Set<String> = ["в", "во", "с", "со", "к", "и", "а", "у", "о", "на", "из", "от", "я", "ты", "мы", "он", "она", "они", "вы", "да", "но", "не", "же", "ли", "бы", "для", "по", "за"]
+    private static let protectedShortRussianWords: Set<String> = [
+        "сам", "сама", "само", "сами", "тем", "том", "тот", "тут", "там", "вот",
+        "все", "это", "эта", "эти", "эту", "нет", "нам", "вам", "нас", "вас",
+        "ним", "ней", "них", "его", "ему", "она", "они", "оно", "мой", "наш",
+        "ваш", "уже", "еще"
+    ]
 
     init(_ vocabulary: String, pronunciations: String = "") {
         self.vocabulary = vocabulary
@@ -245,12 +251,42 @@ struct SpokenVocabulary {
                     // Vowel folding makes both «это» and «это её» match ETA.
                     // Check the original words before discarding their endings.
                     if entry.initialism, spelled != entry.term, span.allSatisfy(\.isOrdinaryRussian) { return nil }
-                    // A declined personal name may share a glossary term's
-                    // vowel-folded key. An adjacent surname also disambiguates
-                    // exact homophones in either name order.
-                    if count == 1, !entry.initialism, Self.isRussianWord(source), TranscriptTerms.isKnownEntityForm(source),
-                       (source.first?.isUppercase == true && !entry.pronunciations.contains(source.lowercased()))
-                        || Self.hasAdjacentSurname(at: index, words: words, text: ns) { return nil }
+                    if count == 1, !entry.initialism, Self.isRussianWord(source) {
+                        let foldedSource = source.lowercased().replacingOccurrences(of: "ё", with: "е")
+                        // Russian function words and common short pronouns («тем», «сам»,
+                        // «нет», «про», «под») must never be phonetically replaced by a
+                        // non-initialism glossary term.
+                        if AbbreviationFamilies.isRussianFunctionWord(foldedSource)
+                            || Self.protectedShortRussianWords.contains(foldedSource) { return nil }
+                        // A declined personal name may share a glossary term's
+                        // vowel-folded key. An adjacent surname also disambiguates
+                        // exact homophones in either name order.
+                        if TranscriptTerms.isKnownEntityForm(source),
+                           (source.first?.isUppercase == true && !entry.pronunciations.contains(foldedSource))
+                            || Self.hasAdjacentSurname(at: index, words: words, text: ns) { return nil }
+                        // Protect capitalized short/vocative Russian personal names («Да, Тём,»,
+                        // «Да, Тим,», «Макс, расшарь», «Привет, Паш!», «Мы с Тимом») against
+                        // personal-glossary Latin homophones like Team/Tim/Max/Den/Rom/Dim/Dash.
+                        if !TechnologyVocabulary.isCuratedTerm(entry.term) {
+                            let prev = index > 0 ? words[index - 1] : nil
+                            let next = index + 1 < words.count ? words[index + 1] : nil
+                            if TranscriptTerms.isVocativePersonalAddress(
+                                word: source, range: range, in: ns,
+                                previousWord: prev?.text, previousRange: prev?.range,
+                                nextWord: next?.text, nextRange: next?.range
+                            ) { return nil }
+                            if source.first?.isUppercase == true, let prev,
+                               TranscriptTerms.isKnownEntityForm(foldedSource) {
+                                let gapStart = NSMaxRange(prev.range)
+                                let gap = ns.substring(with: NSRange(location: gapStart, length: max(0, range.location - gapStart)))
+                                let atSentenceStart = gap.contains(where: { ".!?…\n\r".contains($0) })
+                                let prevFolded = prev.text.lowercased().replacingOccurrences(of: "ё", with: "е")
+                                if !atSentenceStart, !["в", "во", "на", "из", "через"].contains(prevFolded) {
+                                    return nil
+                                }
+                            }
+                        }
+                    }
                     return match.prefix + entry.term + match.suffix
                 }
                 // Exact letter names beat an alternative pronunciation with
@@ -871,8 +907,14 @@ struct SpokenVocabulary {
             } else {
                 if let cmu = phones[lower], !cmu.isEmpty {
                     options.append(contentsOf: cmu.prefix(3))
+                    if lower.count <= 4 {
+                        options.append(transliterate(lower))
+                    } else {
+                        options.append(contentsOf: transliterateVariants(lower))
+                    }
+                } else {
+                    options.append(contentsOf: transliterateVariants(lower))
                 }
-                options.append(contentsOf: transliterateVariants(lower))
             }
             var unique: [String] = []
             var seen: Set<String> = []
@@ -900,7 +942,7 @@ struct SpokenVocabulary {
         // Russian IT loanword transliteration doublets.
         var alt = text
         for (from, to) in [("tion", "шн"), ("sh", "ш"), ("ch", "ш"), ("ph", "ф"), ("th", "т"),
-                           ("qu", "кв"), ("ou", "оу"), ("au", "ау"), ("ea", "е"), ("ck", "к"),
+                           ("qu", "кв"), ("ou", "оу"), ("au", "ау"), ("ead", "ед"), ("eath", "ет"), ("ealth", "елт"), ("ck", "к"),
                            ("dge", "дж"), ("ge", "дж"), ("gi", "джи"), ("gy", "джи"), ("j", "дж"),
                            ("ce", "се"), ("ci", "си"), ("cy", "си")] {
             alt = alt.replacingOccurrences(of: from, with: to)
