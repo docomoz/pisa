@@ -16,6 +16,50 @@ document.querySelectorAll('.code').forEach(block => {
   });
 });
 
+// Scenario tabs in the MCP assistant showcase.
+const tabs = [...document.querySelectorAll('.chat-tab[role="tab"]')];
+if (tabs.length) {
+  const selectTab = next => {
+    tabs.forEach(tab => {
+      const active = tab === next;
+      tab.setAttribute('aria-selected', String(active));
+      tab.tabIndex = active ? 0 : -1;
+      const panel = document.getElementById(tab.getAttribute('aria-controls'));
+      if (panel) panel.hidden = !active;
+    });
+  };
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectTab(tab));
+    tab.addEventListener('keydown', event => {
+      let target = null;
+      if (event.key === 'ArrowRight') target = tabs[(index + 1) % tabs.length];
+      else if (event.key === 'ArrowLeft') target = tabs[(index - 1 + tabs.length) % tabs.length];
+      else if (event.key === 'Home') target = tabs[0];
+      else if (event.key === 'End') target = tabs[tabs.length - 1];
+      if (!target) return;
+      event.preventDefault();
+      selectTab(target);
+      target.focus();
+    });
+  });
+}
+
+// Quick link handoff when visitors open the Mac app page on a phone.
+const shareButton = document.querySelector('.mobile-share');
+shareButton?.addEventListener('click', async () => {
+  const url = shareButton.dataset.shareUrl || window.location.origin;
+  const reset = label => {
+    shareButton.textContent = label;
+    window.setTimeout(() => { shareButton.textContent = 'Скопировать ссылку для Mac'; }, 2200);
+  };
+  try {
+    await navigator.clipboard.writeText(url);
+    reset('Ссылка скопирована');
+  } catch {
+    reset('Скопируйте адрес в браузере');
+  }
+});
+
 // Screenshots open in place over a lightened page. Without <dialog> support the
 // links still lead to the image files.
 const lightbox = document.querySelector('.lightbox');
