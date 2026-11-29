@@ -254,7 +254,7 @@ struct VocabularyDictionaryView: View {
             .clipShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
             .overlay {
                 RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                    .strokeBorder(Color.black.opacity(0.09), lineWidth: 1)
+                    .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
                     .allowsHitTesting(false)
             }
         }

@@ -153,7 +153,7 @@ struct SavedVoicesSettings: View {
                 .frame(maxHeight: .infinity, alignment: .topLeading)
 
             Rectangle()
-                .fill(Color.black.opacity(0.07))
+                .fill(PisaDesign.Colors.separator)
                 .frame(width: 1)
                 .padding(.horizontal, PisaDesign.Spacing.related)
 
@@ -266,7 +266,7 @@ struct SavedVoicesSettings: View {
                     .textStyle(PisaDesign.Typography.footnoteMedium)
                     .foregroundStyle(Color.mutedInk)
                     .frame(width: 26, height: 26)
-                    .background(Color.black.opacity(0.06), in: Circle())
+                    .background(PisaDesign.Colors.neutralBadge, in: Circle())
                     .accessibilityHidden(true)
             }
 

@@ -11,7 +11,7 @@ struct MainView: View {
     var body: some View {
         HStack(spacing: PisaDesign.Spacing.none) {
             sidebar.frame(width: 270)
-            Rectangle().fill(Color.black.opacity(0.07)).frame(width: 1)
+            Rectangle().fill(PisaDesign.Colors.separator).frame(width: 1)
             VStack(spacing: PisaDesign.Spacing.none) {
                 topbar
                 if state.demo { screenText("ДЕМОНСТРАЦИЯ · вымышленные реплики, не настоящая запись").textStyle(PisaDesign.Typography.microMedium).foregroundStyle(Color.moss).padding(PisaDesign.Spacing.related).frame(maxWidth: .infinity).background(Color.moss.opacity(0.08)) }
@@ -333,7 +333,7 @@ struct MeetingView: View {
                             }
                             .frame(width: detailsWidth)
                             .background(alignment: .leading) {
-                                Rectangle().fill(Color.black.opacity(0.07)).frame(width: 1)
+                                Rectangle().fill(PisaDesign.Colors.separator).frame(width: 1)
                             }
                         }
                     }
@@ -1047,7 +1047,7 @@ struct RecordingWaveformView: View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
             SectionHeading("Уровни записи")
             lane("Микрофон", icon: "mic", track: monitor.microphone, color: .moss)
-            lane("Системный звук", icon: "speaker.wave.2", track: monitor.system, color: Color(white: 0.48))
+            lane("Системный звук", icon: "speaker.wave.2", track: monitor.system, color: PisaDesign.Colors.mutedInk.opacity(0.85))
         }.padding(PisaDesign.Spacing.section).frame(width: 500).popupCanvas()
     }
     private func lane(_ title: String, icon: String, track: AudioMeterTrack, color: Color) -> some View {
