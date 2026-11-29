@@ -8,6 +8,38 @@ final class RecognitionContextTests: XCTestCase {
         return segment
     }
 
+    func testPreparationDoesNotBuildContextualVocabularyForOrdinaryRussianTurns() {
+        let before = segment(0, 6, "Сегодня мы обсуждаем запуск в Figma.")
+        let target = segment(7, 9, "Давайте обсудим новый план.")
+        let after = segment(9.2, 12, "Потом мы проверим ещё один вариант.")
+        let snapshot = RecognitionContext(segments: [before, target, after])
+        var builds = 0
+        func vocabulary() -> String {
+            builds += 1
+            return "Figma"
+        }
+        XCTAssertNil(snapshot.scriptRepair(for: target, vocabulary: vocabulary()))
+        XCTAssertNil(snapshot.glossaryClause(for: target, vocabulary: vocabulary()))
+        XCTAssertNil(snapshot.glossaryClause(for: segment(7, 8, "Acme Product Studio."), vocabulary: vocabulary()))
+        XCTAssertEqual(builds, 0)
+    }
+
+    func testPreparationBuildsVocabularyForEligibleGlossaryAndScriptCandidates() {
+        let before = segment(0, 6, "Сегодня мы обсуждаем новый проект.")
+        let clause = segment(7, 8, "I use Figma.")
+        let after = segment(8.2, 12, "Дальше мы проверим следующий вариант.")
+        let split = segment(12.2, 14, "Давайте проверим T C P дальше.")
+        let snapshot = RecognitionContext(segments: [before, clause, after, split])
+        var lookups: [String] = []
+        func vocabulary(_ value: String) -> String {
+            lookups.append(value)
+            return value
+        }
+        XCTAssertNotNil(snapshot.glossaryClause(for: clause, vocabulary: vocabulary("Figma")))
+        XCTAssertNotNil(snapshot.scriptRepair(for: split, vocabulary: vocabulary("TCP")))
+        XCTAssertEqual(lookups, ["Figma", "TCP"])
+    }
+
     func testDictionaryWordDoesNotVouchForTheRestOfAShortClause() throws {
         let before = segment(0, 6, "Сегодня мы обсуждаем новый продукт.")
         let target = segment(7, 8, "Product we do.")

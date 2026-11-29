@@ -2,6 +2,20 @@ import XCTest
 @testable import PisaCore
 
 final class RecognitionTrailingFragmentTests: XCTestCase {
+    func testPrecomputedRereadsRetainTheSameRightBoundary() throws {
+        let ranges = try XCTUnwrap(RecognitionTrailingFragment.rereadRanges(
+            source: "Сегодня не", speechStart: 0.125, duration: 0.715, sampleCount: 16_000))
+        XCTAssertEqual(ranges.exact, 2000..<13440)
+        XCTAssertEqual(ranges.retainingLeadingAudio, 0..<13440)
+        let leading = try XCTUnwrap(RecognitionTrailingFragment.rereadRanges(
+            source: "Сегодня не", speechStart: 0, duration: 0.84, sampleCount: 16_000))
+        XCTAssertEqual(leading.exact, leading.retainingLeadingAudio)
+        XCTAssertNil(RecognitionTrailingFragment.rereadRanges(
+            source: "Да", speechStart: 0.125, duration: 0.715, sampleCount: 16_000))
+        XCTAssertNil(RecognitionTrailingFragment.rereadRanges(
+            source: "Сегодня нет", speechStart: 0, duration: 1, sampleCount: 16_000))
+    }
+
     private func proposal(source: String = "Сегодня не", last: String = "носим",
                           start: Double = 0.74, end: Double = 0.96) -> RecognitionTrailingFragment? {
         let evidence = RecognitionAcousticResult(text: "Сегодня " + last + ".", words: [

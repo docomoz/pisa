@@ -3,9 +3,18 @@ import Foundation
 
 struct EchoAlignment {
     struct Point { var time: Double; var delay: Double }
+    // Delay transitions are appended in microphone time order.
     let points: [Point]
     func delay(at time: Double) -> Double {
-        points.last(where: { $0.time <= time })?.delay ?? points.first?.delay ?? 0
+        guard !points.isEmpty else { return 0 }
+        var lower = 0
+        var upper = points.count
+        while lower < upper {
+            let middle = lower + (upper - lower) / 2
+            if points[middle].time <= time { lower = middle + 1 }
+            else { upper = middle }
+        }
+        return points[max(0, lower - 1)].delay
     }
     /// Positive acoustic delay means that earlier playback explains the current mic.
     static func referencePosition(microphonePosition: Int64, offset: Double, referenceOffset: Double, delay: Double, margin: Double = 0.1) -> Int64 {

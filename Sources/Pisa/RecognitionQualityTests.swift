@@ -187,13 +187,11 @@ enum RecognitionQualityTests {
         }
         if request.modes.contains("acoustic") {
             let russian = try RussianSpeechRecognizer(directory: userRoot.appendingPathComponent("Models/" + RussianSpeechRecognizer.directoryName))
-            let pronunciations = Bundle.main.url(forResource: "cmudict", withExtension: "dict")
-                .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
             for fixture in request.fixtures {
                 let began = Date()
                 let result = russian.recognizeDetailed(fixture.samples)
                 let text = result?.text ?? ""
-                let vocabulary = SpokenVocabulary(fixture.context ?? "", pronunciations: pronunciations)
+                let vocabulary = SpokenVocabulary(fixture.context ?? "")
                 var extra: [String: Any] = ["promptHypothesis": vocabulary.promptHypothesis(text)]
                 if request.diagnostics == true {
                     extra["words"] = (result?.words ?? []).map { ["text": $0.text, "start": $0.start, "end": $0.end] }

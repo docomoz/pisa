@@ -3,10 +3,12 @@ import XCTest
 
 final class RecognitionWorkReductionTests: XCTestCase {
     private final class Probe {
-        let cache = RecognitionDecodeCache<Int, Int>()
+        let cache: RecognitionDecodeCache<Int, Int>
         var preparations = 0
         var generations = 0
         var lastInput = 0
+
+        init(cache: RecognitionDecodeCache<Int, Int> = .init()) { self.cache = cache }
 
         func prepare() -> Int {
             preparations += 1
@@ -125,6 +127,29 @@ final class RecognitionWorkReductionTests: XCTestCase {
         _ = probe.decode([5])
         XCTAssertEqual(probe.decode(full), 7)
         XCTAssertEqual(probe.preparations, 7)
+    }
+
+    func testBatchCacheEvictsEncoderInputsAtBothLimitsAndReplaysArchivedText() {
+        let shortClips = Probe(cache: .batchVerification())
+        for index in 0..<4 { XCTAssertEqual(shortClips.decode([Float(index)]), index + 1) }
+        XCTAssertEqual(shortClips.decode([0]), 1)
+        XCTAssertEqual(shortClips.decode([1], context: ""), 5)
+        XCTAssertEqual(shortClips.preparations, 4)
+        XCTAssertEqual(shortClips.decode([0], context: ""), 6)
+        XCTAssertEqual(shortClips.preparations, 5)
+
+        let longClips = Probe(cache: .batchVerification())
+        let first = [Float](repeating: 1, count: 14 * 16_000)
+        let second = [Float](repeating: 2, count: 10 * 16_000)
+        XCTAssertEqual(longClips.decode(first), 1)
+        XCTAssertEqual(longClips.decode(second), 2)
+        XCTAssertEqual(longClips.decode(first, context: "другая подсказка"), 3)
+        XCTAssertEqual(longClips.preparations, 2)
+        XCTAssertEqual(longClips.decode([3]), 4)
+        XCTAssertEqual(longClips.decode(second), 2)
+        XCTAssertEqual(longClips.preparations, 3)
+        XCTAssertEqual(longClips.decode(second, context: "другая подсказка"), 5)
+        XCTAssertEqual(longClips.preparations, 4)
     }
 
     func testMultiChunkOutputServesOnlyItsExactCapAndOversizeAudioBypassesCache() {
@@ -298,7 +323,7 @@ final class RecognitionWorkReductionTests: XCTestCase {
             RecognitionTimedWord(text: w, start: Double(idx) * 0.75 + 0.5, end: Double(idx) * 0.75 + 1.1)
         }
         let acoustic = RecognitionAcousticResult(text: wordsText.joined(separator: " "), words: timed)
-        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, rawAcoustic: acoustic, duration: 15.0))
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, canonicalAcoustic: acoustic, duration: 15.0))
         XCTAssertEqual(windows.count, 1)
         XCTAssertLessThanOrEqual(windows[0].audioRange.upperBound - windows[0].audioRange.lowerBound, 7.5)
         XCTAssertGreaterThanOrEqual(windows[0].audioRange.upperBound - windows[0].audioRange.lowerBound, 1.8)
@@ -320,7 +345,7 @@ final class RecognitionWorkReductionTests: XCTestCase {
 
         // Leading-edge disagreement anchors on [0.0 ..< rightAnchor] and splices cleanly.
         let edgeOriginal = "Вчера утром на встрече мы спокойно обсудили новые планы по проекту и решили зафиксировать итоги до конца недели."
-        let edgeWindows = try XCTUnwrap(FirstPassCrop.plan(original: edgeOriginal, rawAcoustic: acoustic, duration: 15.0))
+        let edgeWindows = try XCTUnwrap(FirstPassCrop.plan(original: edgeOriginal, canonicalAcoustic: acoustic, duration: 15.0))
         XCTAssertEqual(edgeWindows.count, 1)
         XCTAssertEqual(edgeWindows[0].audioRange.lowerBound, 0.0, accuracy: 1e-6)
         let edgeSpliced = try XCTUnwrap(FirstPassCrop.splice(original: edgeOriginal, windows: edgeWindows, cropOutputs: ["Сегодня утром на встрече"]))
@@ -328,7 +353,7 @@ final class RecognitionWorkReductionTests: XCTestCase {
 
         // Trailing-edge disagreement anchors on [leftAnchor ..< duration] and splices cleanly.
         let tailOriginal = "Сегодня утром на встрече мы спокойно обсудили новые планы по проекту и решили зафиксировать итоги до конца месяца."
-        let tailWindows = try XCTUnwrap(FirstPassCrop.plan(original: tailOriginal, rawAcoustic: acoustic, duration: 15.0))
+        let tailWindows = try XCTUnwrap(FirstPassCrop.plan(original: tailOriginal, canonicalAcoustic: acoustic, duration: 15.0))
         XCTAssertEqual(tailWindows.count, 1)
         XCTAssertEqual(tailWindows[0].audioRange.upperBound, 15.0, accuracy: 1e-6)
         let tailSpliced = try XCTUnwrap(FirstPassCrop.splice(original: tailOriginal, windows: tailWindows, cropOutputs: ["итоги до конца недели."]))
@@ -336,7 +361,7 @@ final class RecognitionWorkReductionTests: XCTestCase {
 
         // Literal (quoted) span around disagreement refuses crop -> nil.
         let literalOriginal = "Сегодня утром на встрече мы спокойно обсудили «старые» планы по проекту и решили зафиксировать итоги до конца недели."
-        XCTAssertNil(FirstPassCrop.plan(original: literalOriginal, rawAcoustic: acoustic, duration: 15.0))
+        XCTAssertNil(FirstPassCrop.plan(original: literalOriginal, canonicalAcoustic: acoustic, duration: 15.0))
     }
 
     func testFirstPassCropHandlesTwoSeparatedIslands() throws {
@@ -346,7 +371,7 @@ final class RecognitionWorkReductionTests: XCTestCase {
             RecognitionTimedWord(text: w, start: Double(idx) * 0.45 + 0.3, end: Double(idx) * 0.45 + 0.65)
         }
         let acoustic = RecognitionAcousticResult(text: heardWords.joined(separator: " "), words: timed)
-        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, rawAcoustic: acoustic, duration: 16.0))
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, canonicalAcoustic: acoustic, duration: 16.0))
         XCTAssertEqual(windows.count, 2)
 
         let spliced = try XCTUnwrap(FirstPassCrop.splice(original: original, windows: windows, cropOutputs: [
@@ -369,10 +394,10 @@ final class RecognitionWorkReductionTests: XCTestCase {
             original: original, target: target,
             in: "мы обсуждали кластер аналитики по продажам"
         ))
-        // Edge target with < 2 words before it cannot match internal 2-word anchors.
+        // An edge target uses a three-word opposite anchor.
         let edgeTarget = try XCTUnwrap(original.range(of: "На"))
-        XCTAssertFalse(RecognitionAudioFocus.anchorsMatched(
-            original: original, target: edgeTarget, in: original
+        XCTAssertTrue(RecognitionAudioFocus.anchorsMatched(
+            original: original, target: edgeTarget, in: "В этой неделе мы обсуждали"
         ))
     }
 

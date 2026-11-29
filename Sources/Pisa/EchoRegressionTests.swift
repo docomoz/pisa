@@ -28,6 +28,12 @@ enum EchoRegressionTests {
         let tone = (0..<12000).map { Float(sin(Double($0) * 2 * .pi * 200 / 2000)) }
         try check(!EchoAnalysis.measure(Array(tone[4000..<10000]), tone).reliableAlignment, "Periodic tones must not set the delay")
         try check(EchoAlignment.referencePosition(microphonePosition: 160000, offset: 0.1, referenceOffset: 0.2, delay: 0.05) == 159200, "Reference mapping sign/offset applied incorrectly")
+        let timeline = EchoAlignment(points: [
+            .init(time: 1, delay: 0.06), .init(time: 5, delay: -0.1), .init(time: 12, delay: 0.3)
+        ])
+        try check(EchoAlignment(points: []).delay(at: 1) == 0, "Empty alignment must use zero delay")
+        try check([20, 4.9, 5, 0, 11.9, 12].map(timeline.delay(at:)) == [0.3, 0.06, -0.1, 0.06, -0.1, 0.3],
+                  "Delay lookup changed at a boundary or on an out-of-order time")
         let frames = 16000 * 50
         let playback = noise(frames + 32000)
         // A quiet, room-filtered playback can have a clear delay peak even
@@ -61,12 +67,32 @@ enum EchoRegressionTests {
         // The recognizer must receive only the new suffix, sample-aligned
         // even when its beginning is not a WebRTC frame boundary.
         let discard = Int64(6 * 16_000 + 71)
+        let derivatives = root.appendingPathComponent("derivatives", isDirectory: true)
+        try FileManager.default.createDirectory(at: derivatives, withIntermediateDirectories: false)
         let suffix = try await AcousticEcho.clean(microphone: distantURL, offset: 2,
-            reference: playbackURL, referenceOffset: 2, outputStart: 2 + Double(discard) / 16_000) { _, _ in }
+            reference: playbackURL, referenceOffset: 2, outputStart: 2 + Double(discard) / 16_000,
+            outputDirectory: derivatives) { _, _ in }
+        func derivativeNames() throws -> [String] {
+            try FileManager.default.contentsOfDirectory(atPath: derivatives.path)
+        }
+        try check(try derivativeNames() == [suffix.lastPathComponent], "Successful AEC left a staging file or wrote outside the derivative directory")
         let suffixFile = try AVAudioFile(forReading: suffix)
         try check(suffixFile.length == Int64(windowLength) - discard, "Committed microphone audio reached recognition")
         let suffixSpeech = try AcousticEcho.frame(suffixFile, at: Int64(nearStart) - discard, count: cleanedSpeech.count)
         try check(suffixSpeech == cleanedSpeech, "Preroll shifted or changed the recognized audio")
+        let cancelled = Task {
+            try await AcousticEcho.clean(microphone: distantURL, offset: 0,
+                reference: playbackURL, referenceOffset: 0, outputDirectory: derivatives) { fraction, _ in
+                    if fraction > 0.25 { withUnsafeCurrentTask { $0?.cancel() } }
+                }
+        }
+        do {
+            _ = try await cancelled.value
+            throw PisaError.message("Cancelled AEC published an incomplete derivative")
+        } catch is CancellationError {}
+        try check(try derivativeNames() == [suffix.lastPathComponent], "Cancelled AEC left a staging file or changed a complete derivative")
+        let original = try AcousticEcho.frame(AVAudioFile(forReading: distantURL), at: 0, count: windowLength)
+        try check(original == distantMic, "AEC modified the original microphone audio")
         var briefCopy = independent
         for i in 96_000..<144_000 { briefCopy[i] = distantMic[i] }
         let isolatedURL = try write(briefCopy, "isolated-mic.caf")

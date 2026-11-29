@@ -87,6 +87,8 @@ public enum TranscriptOrthography {
     // figure dash can also be a numeric range separator or a signed number.
     private static let dashes = try! NSRegularExpression(pattern:
         #"(?m)\p{N}\h*[-‐‑–‒]\h*(?=[+−-]?\p{N})|(?<![\p{L}\p{N}])[–‒](?=\p{N})|([–‒―]|(?:^|(?<=\h))[-‐‑]{1,2}(?=\h|$)|(?<=\p{L})--(?=\p{L}))"#)
+    private static let numericSpacing = try! NSRegularExpression(pattern:
+        #"\p{Nd}(\h+)%(?![0-9A-Fa-f]{2})|(?<=[А-Яа-яЁё])(\$\h*)\p{Nd}|(?<![^\s(\[{])\$(\h+)\p{Nd}"#)
 
     // Each protected form starts with a quote/fence or contains one of these
     // link markers. Ordinary turns can skip the more expensive full matcher.
@@ -103,7 +105,27 @@ public enum TranscriptOrthography {
     }
 
     public static func normalize(_ text: String, vocabulary: String = "") -> String {
-        normalizeDashes(in: normalizeSpelling(in: text, vocabulary: vocabulary), vocabulary: vocabulary)
+        let spelling = normalizeSpelling(in: text, vocabulary: vocabulary)
+        let punctuation = normalizeDashes(in: spelling, vocabulary: vocabulary)
+        return normalizeNumericSpacing(in: punctuation, vocabulary: vocabulary)
+    }
+
+    private static func normalizeNumericSpacing(in text: String, vocabulary: String) -> String {
+        guard text.utf8.contains(where: { $0 == 36 || $0 == 37 }) else { return text }
+        let full = NSRange(text.startIndex..., in: text)
+        let matches = numericSpacing.matches(in: text, range: full)
+        guard !matches.isEmpty else { return text }
+        let protected = literalRanges(in: text) + glossaryRanges(in: text, vocabulary: vocabulary, range: full)
+        let result = NSMutableString(string: text)
+        for match in matches.reversed() where !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+            if match.range(at: 2).location != NSNotFound {
+                result.replaceCharacters(in: match.range(at: 2), with: " $")
+            } else {
+                let range = match.range(at: 1).location != NSNotFound ? match.range(at: 1) : match.range(at: 3)
+                result.deleteCharacters(in: range)
+            }
+        }
+        return result as String
     }
 
     private static func normalizeSpelling(in text: String, vocabulary: String) -> String {

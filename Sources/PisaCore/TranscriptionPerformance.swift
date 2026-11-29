@@ -30,6 +30,49 @@ final class TranscriptionPerformance: TaskExecutor {
         var taskPriority: TaskPriority {
             self == .turbo ? .userInitiated : .utility
         }
+
+        func batchAcousticWorkerCount(activeProcessors: Int) -> Int {
+            switch self {
+            case .turbo: return activeProcessors >= 10 ? 3 : (activeProcessors >= 8 ? 2 : 1)
+            case .normal: return activeProcessors >= 8 ? 2 : 1
+            case .quiet: return 1
+            }
+        }
+
+        func batchEmbeddingWorkerCount(activeProcessors: Int) -> Int {
+            self == .quiet ? 1 : min(2, max(1, activeProcessors / 4))
+        }
+    }
+
+    struct RecognitionBatchLimits {
+        let maxRanges: Int
+        let softJobs: Int
+        let hardJobs: Int
+
+        init(checkpointed: Bool, totalRanges: Int) {
+            let shortCheckpointed = checkpointed && totalRanges <= 4
+            maxRanges = shortCheckpointed ? 1 : 12
+            softJobs = shortCheckpointed ? 8 : 32
+            hardJobs = shortCheckpointed ? 16 : 44
+        }
+
+        func endIndex(from start: Int, to end: Int, jobCount: (Int) -> Int) -> Int {
+            var cursor = start
+            var jobs = 0
+            while cursor < end && cursor - start < maxRanges {
+                let next = jobCount(cursor)
+                // A single range is committed as a unit even when it exceeds the limit.
+                if jobs > 0 && jobs + next > hardJobs { break }
+                jobs += next
+                cursor += 1
+                if jobs >= softJobs { break }
+            }
+            return cursor
+        }
+    }
+
+    static func longestFirstIndices<T>(in work: [T], size: (T) -> Int) -> [Int] {
+        work.indices.sorted { size(work[$0]) > size(work[$1]) }
     }
 
     private let currentMode: Mutex<Mode>

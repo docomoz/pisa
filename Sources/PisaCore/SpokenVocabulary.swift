@@ -106,13 +106,11 @@ struct SpokenVocabulary {
         }, uniquingKeysWith: { first, _ in first })
         let needed = Set(english.flatMap { Self.parts($0).map { $0.lowercased() } })
         var phones: [String: [String]] = [:]
-        for line in pronunciations.split(separator: "\n") {
-            let fields = line.split(separator: " ")
-            guard let word = fields.first else { continue }
-            let base = String(word.split(separator: "(")[0])
-            if needed.contains(base) {
-                let spoken = fields.dropFirst().compactMap { Self.arpabet[String($0.filter { !$0.isNumber })] }.joined()
-                if !spoken.isEmpty { phones[base, default: []].append(spoken) }
+        if !needed.isEmpty {
+            if pronunciations.isEmpty {
+                for word in needed { phones[word] = Self.bundledPhones?.pronunciations(for: word) }
+            } else {
+                phones = Self.parsePhones(pronunciations, needed: needed)
             }
         }
         self.phones = phones
@@ -139,7 +137,7 @@ struct SpokenVocabulary {
                     // sound like «себе» after the normal vowel folding.
                     sounds += ["энд", "эн"].map { spoken.joined(separator: $0) }
                 } else {
-                    sounds += Self.soundVariants(parts[0], phones: dictionary)
+                    sounds += Self.soundVariants(parts[0]) { dictionary[$0] }
                 }
             }
             if initialism {
@@ -306,6 +304,41 @@ struct SpokenVocabulary {
         let output = NSMutableString(string: original)
         for (range, replacement) in replacements.reversed() { output.replaceCharacters(in: range, with: replacement) }
         return technologyVocabulary.apply(to: output as String)
+    }
+
+    func projectedAcoustic(_ raw: RecognitionAcousticResult, canonicalText: String? = nil) -> RecognitionAcousticResult {
+        let canonical = canonicalText ?? apply(to: raw.text)
+        guard canonical != raw.text, !raw.words.isEmpty else { return raw }
+        let sourceRanges = RecognitionTimedWords.tokenRanges(in: raw.text)
+        let source = sourceRanges.map { String(raw.text[$0]) }
+        let destination = RecognitionTimedWords.tokenRanges(in: canonical).map { String(canonical[$0]) }
+        guard source != destination else { return raw }
+        let sourceKeys = source.map(RecognitionTimedWords.key)
+        guard sourceKeys == raw.words.map({ RecognitionTimedWords.key($0.text) }),
+              raw.words.allSatisfy({ $0.start.isFinite && $0.end.isFinite })
+        else { return .init(text: canonical, words: []) }
+
+        var words: [RecognitionTimedWord] = []
+        words.reserveCapacity(destination.count)
+        let runs = RecognitionTimedWords.normalizationRuns(in: raw.text, source: sourceRanges,
+            destination: destination.map(RecognitionTimedWords.key), normalize: apply(to:))
+        for (old, new) in runs where !new.isEmpty {
+            let previousEnd = words.last?.end ?? 0
+            let first = raw.words.indices.contains(old.lowerBound) ? raw.words[old.lowerBound].start : previousEnd
+            let start = max(previousEnd, first)
+            let end = old.isEmpty ? start : max(start, raw.words[old.upperBound - 1].end)
+            let length = destination[new].reduce(0) { $0 + $1.count }
+            var consumed = 0
+            var boundary = start
+            for index in new {
+                let token = destination[index]
+                consumed += token.count
+                let next = consumed == length ? end : start + (end - start) * (Double(consumed) / Double(length))
+                words.append(.init(text: token, start: boundary, end: next))
+                boundary = next
+            }
+        }
+        return .init(text: canonical, words: words)
     }
 
     private static func hasAdjacentSurname(at index: Int, words: [Word], text: NSString) -> Bool {
@@ -542,7 +575,11 @@ struct SpokenVocabulary {
     }
 
     func promptResult(_ text: String) -> (text: String, hasCyrillicHints: Bool) {
-        let normalized = apply(to: text)
+        let assessment = promptAssessment(canonical: apply(to: text))
+        return (assessment.text, !assessment.cyrillicSites.isEmpty)
+    }
+
+    func promptAssessment(canonical normalized: String) -> (text: String, cyrillicSites: [NSRange]) {
         let ns = normalized as NSString
         let words = Self.words(normalized)
         let protected = TranscriptOrthography.literalRanges(in: normalized)
@@ -556,7 +593,7 @@ struct SpokenVocabulary {
                 || RecognitionVocabulary.contains(term, in: normalized, foldedText: normalizedFolded)
         }
         var replacements: [(NSRange, String)] = []
-        var hasCyrillicHints = false
+        var cyrillicSites: [NSRange] = []
         var index = 0
         while index < words.count {
             var found: (NSRange, String, Int)?
@@ -566,7 +603,7 @@ struct SpokenVocabulary {
                 guard !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }) else { continue }
                 let source = ns.substring(with: range)
                 if count == 1, let suggestion = cyrillicSuggestion(source, presentTerms: presentTerms) {
-                    hasCyrillicHints = true
+                    cyrillicSites.append(range)
                     found = (range, suggestion, count); break
                 }
                 guard source.filter(\.isLetter).count >= 6 else { continue }
@@ -585,7 +622,7 @@ struct SpokenVocabulary {
         }
         let output = NSMutableString(string: normalized)
         for (range, replacement) in replacements.reversed() { output.replaceCharacters(in: range, with: replacement) }
-        return (output as String, hasCyrillicHints)
+        return (output as String, cyrillicSites)
     }
 
     private func cyrillicSuggestion(_ source: String, presentTerms: [String]? = nil) -> String? {
@@ -876,6 +913,131 @@ struct SpokenVocabulary {
         "DH":"з", "F":"ф", "G":"г", "HH":"х", "JH":"дж", "K":"к", "L":"л", "M":"м", "N":"н", "NG":"нг",
         "P":"п", "R":"р", "S":"с", "SH":"ш", "T":"т", "TH":"т", "V":"в", "W":"в", "Y":"й", "Z":"з", "ZH":"ж"
     ]
+
+    struct PronunciationIndex: Sendable {
+        private let data: Data
+        private let lineOffsets: [UInt32]
+
+        init?(_ data: Data) {
+            guard data.count <= Int(UInt32.max) else { return nil }
+            self.data = data
+            lineOffsets = data.withUnsafeBytes { rawBytes in
+                let bytes = rawBytes.bindMemory(to: UInt8.self)
+                var offsets: [UInt32] = []
+                var start = 0
+                while start < bytes.count {
+                    let first = bytes[start]
+                    if first != 35 && first != 59 && Self.wordByte(in: bytes, at: start) != 0 {
+                        offsets.append(UInt32(start))
+                    }
+                    while start < bytes.count && bytes[start] != 10 { start += 1 }
+                    start += 1
+                }
+                // The bundled file has a few entries out of order. Keep variants
+                // in their original order even after grouping them by base word.
+                offsets.sort { lhs, rhs in
+                    let order = Self.compareWord(in: bytes, at: Int(lhs), to: bytes, at: Int(rhs))
+                    return order == 0 ? lhs < rhs : order < 0
+                }
+                return offsets
+            }
+        }
+
+        func pronunciations(for word: String) -> [String]? {
+            let key = Array(word.utf8)
+            guard !key.isEmpty, key.allSatisfy({ $0 >= 33 && $0 <= 126 && $0 != 40 }) else { return nil }
+            return data.withUnsafeBytes { rawBytes in
+                let bytes = rawBytes.bindMemory(to: UInt8.self)
+                return key.withUnsafeBufferPointer { keyBytes in
+                    var lower = 0
+                    var upper = lineOffsets.count
+                    while lower < upper {
+                        let middle = lower + (upper - lower) / 2
+                        let start = Int(lineOffsets[middle])
+                        if Self.compareWord(in: bytes, at: start, to: keyBytes, at: 0) < 0 {
+                            lower = middle + 1
+                        } else {
+                            upper = middle
+                        }
+                    }
+                    var variants: [String] = []
+                    for offset in lineOffsets[lower...] {
+                        let start = Int(offset)
+                        guard Self.compareWord(in: bytes, at: start, to: keyBytes, at: 0) == 0 else { break }
+                        var end = start
+                        while end < bytes.count && bytes[end] != 10 { end += 1 }
+                        let line = String(decoding: bytes[start..<end], as: UTF8.self)
+                        let spoken = SpokenVocabulary.pronunciation(from: line.split(whereSeparator: \.isWhitespace).dropFirst())
+                        if !spoken.isEmpty { variants.append(spoken) }
+                    }
+                    return variants.isEmpty ? nil : variants
+                }
+            }
+        }
+
+        private static func compareWord(in lhs: UnsafeBufferPointer<UInt8>, at lhsStart: Int,
+                                        to rhs: UnsafeBufferPointer<UInt8>, at rhsStart: Int) -> Int {
+            var offset = 0
+            while true {
+                let left = wordByte(in: lhs, at: lhsStart + offset)
+                let right = wordByte(in: rhs, at: rhsStart + offset)
+                if left != right { return Int(left) - Int(right) }
+                if left == 0 { return 0 }
+                offset += 1
+            }
+        }
+
+        private static func wordByte(in bytes: UnsafeBufferPointer<UInt8>, at index: Int) -> UInt8 {
+            guard index < bytes.count else { return 0 }
+            let byte = bytes[index]
+            // Spaces delimit ARPAbet fields and “(” introduces a variant number.
+            return byte <= 32 || byte == 40 ? 0 : byte
+        }
+    }
+
+    private static let bundledPhones: PronunciationIndex? = {
+        #if SWIFT_PACKAGE
+        let bundled = Bundle.module.url(forResource: "cmudict", withExtension: "dict")
+        #else
+        let bundled = Bundle.main.url(forResource: "cmudict", withExtension: "dict")
+        #endif
+        let executableDirectory = Bundle.main.executableURL?.deletingLastPathComponent()
+        let candidates = [
+            bundled,
+            executableDirectory?.appendingPathComponent("Resources/cmudict.dict"),
+            executableDirectory?.deletingLastPathComponent().appendingPathComponent("Resources/cmudict.dict")
+        ]
+        for case let url? in candidates {
+            if let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+               let index = PronunciationIndex(data) { return index }
+        }
+        return nil
+    }()
+
+    private static func parsePhones(_ text: String, needed: Set<String>) -> [String: [String]] {
+        var phones: [String: [String]] = [:]
+        for line in text.split(whereSeparator: \.isNewline) {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard let word = fields.first, !word.hasPrefix("#"), !word.hasPrefix(";;;"),
+                  let base = word.split(separator: "(").first.map(String.init),
+                  needed.contains(base) else { continue }
+            let spoken = pronunciation(from: fields.dropFirst())
+            if !spoken.isEmpty { phones[base, default: []].append(spoken) }
+        }
+        return phones
+    }
+
+    private static func pronunciation(from fields: ArraySlice<Substring>) -> String {
+        var spoken = ""
+        for field in fields {
+            if field.hasPrefix("#") { break }
+            if let sound = arpabet[String(field.prefix(while: { !$0.isNumber }))] {
+                spoken += sound
+            }
+        }
+        return spoken
+    }
+
     private static func isInitialism(_ text: String) -> Bool {
         (2...6).contains(text.count) && text == text.uppercased() && text != text.lowercased()
             && text.allSatisfy { letterNames[$0.lowercased().first!] != nil }
@@ -899,7 +1061,7 @@ struct SpokenVocabulary {
     /// Generate multiple Russian IT pronunciations for a glossary term using all
     /// CMUdict variants plus common Russian loanword transliteration doublets
     /// (router/роутер, cache/кеш, header/хедер, query/квери, merge/мердж, stage/стейдж, agile/аджайл).
-    private static func soundVariants(_ text: String, phones: [String: [String]]) -> [String] {
+    private static func soundVariants(_ text: String, pronunciations: (String) -> [String]?) -> [String] {
         let tokenParts = parts(text)
         guard !tokenParts.isEmpty else { return [] }
         var combos = [""]
@@ -911,9 +1073,9 @@ struct SpokenVocabulary {
             } else if isInitialism(part) {
                 options = [lower.compactMap { letterNames[$0] }.joined()]
             } else {
-                if let cmu = phones[lower], !cmu.isEmpty {
+                if let cmu = pronunciations(lower), !cmu.isEmpty {
                     options.append(contentsOf: cmu.prefix(3))
-                    if lower.count <= 4 {
+                    if lower.count < 4 {
                         options.append(transliterate(lower))
                     } else {
                         options.append(contentsOf: transliterateVariants(lower))
@@ -947,8 +1109,9 @@ struct SpokenVocabulary {
         var variants = [base]
         // Russian IT loanword transliteration doublets.
         var alt = text
-        for (from, to) in [("tion", "шн"), ("sh", "ш"), ("ch", "ш"), ("ph", "ф"), ("th", "т"),
+        for (from, to) in [("tion", "шн"), ("sh", "ш"), ("ch", "ш"), ("ph", "ф"), ("th", "т"), ("ueue", "ью"),
                            ("qu", "кв"), ("ou", "оу"), ("au", "ау"), ("ead", "ед"), ("eath", "ет"), ("ealth", "елт"), ("ck", "к"),
+                           ("ay", "ей"), ("ey", "ей"), ("ew", "ю"),
                            ("dge", "дж"), ("ge", "дж"), ("gi", "джи"), ("gy", "джи"), ("j", "дж"),
                            ("ce", "се"), ("ci", "си"), ("cy", "си")] {
             alt = alt.replacingOccurrences(of: from, with: to)
@@ -956,8 +1119,17 @@ struct SpokenVocabulary {
         if alt.hasSuffix("e") || alt.hasSuffix("е"), alt.unicodeScalars.contains(where: { (97...122).contains($0.value) }) { alt.removeLast() }
         alt = alt.replacingOccurrences(of: "x", with: "кс")
         let letters = Dictionary(uniqueKeysWithValues: zip(Array("abcdefghijklmnopqrstuvwyz"), Array("абкдефгхийклмнопкрстуввиз")))
-        let russianAlt = alt.map { String(letters[$0] ?? $0) }.joined()
+        let russianAlt = alt.replacingOccurrences(of: "ea", with: "е").map { String(letters[$0] ?? $0) }.joined()
         if russianAlt != base { variants.append(russianAlt) }
+        // The English dental fricative also maps to Russian «с» in some
+        // borrowed words (health check → хелс чек).
+        if text.hasSuffix("th"), russianAlt.hasSuffix("т") {
+            variants.append(String(russianAlt.dropLast()) + "с")
+        }
+        if text.count >= 4, alt.contains("ea") {
+            let longE = alt.replacingOccurrences(of: "ea", with: "и")
+            variants.append(longE.map { String(letters[$0] ?? $0) }.joined())
+        }
         // Handle -age -> -ейдж (stage -> стейдж) and -ile -> -айл (agile -> аджайл) and cache -> кеш/кэш.
         if text.hasSuffix("age"), text.count >= 4 {
             variants.append(transliterate(String(text.dropLast(3))) + "ейдж")
@@ -1033,14 +1205,15 @@ struct SpokenVocabulary {
     /// Cross-script phonetic check between an English IT term/phrase (from Qwen)
     /// and a Cyrillic phonetic transcription (from GigaAM) when repairing a
     /// non-dictionary Cyrillic gibberish span in Russian speech.
-    static func crossScriptPhoneticMatch(latin: String, cyrillic: String) -> Bool {
+    static func crossScriptPhoneticMatch(latin: String, cyrillic: String, allowApproximation: Bool = true) -> Bool {
         let cyrKey = key(cyrillic)
-        guard cyrKey.count >= 4 else { return false }
+        let spelling = cyrillic.lowercased().filter(\.isLetter)
+        guard spelling.count >= 3 else { return false }
         let latinParts = latin.split { $0.isWhitespace || $0 == "-" }
         guard !latinParts.isEmpty else { return false }
         var combos = [""]
         for part in latinParts {
-            let variants = soundVariants(String(part), phones: [:])
+            let variants = soundVariants(String(part)) { Self.bundledPhones?.pronunciations(for: $0) }
             var next: [String] = []
             for prefix in combos {
                 for v in variants {
@@ -1052,8 +1225,12 @@ struct SpokenVocabulary {
             combos = next
         }
         return combos.contains { variant in
+            // Short Russian spellings such as «кью» and «лик» need full
+            // spelling agreement. The folded key is too coarse at this length.
+            if variant == spelling { return true }
             let latKey = key(variant)
-            guard latKey.count >= 4, abs(latKey.count - cyrKey.count) <= 1 else { return false }
+            guard min(latKey.count, cyrKey.count) >= 4, abs(latKey.count - cyrKey.count) <= 1 else { return false }
+            if !allowApproximation { return latKey == cyrKey }
             let maxDist = min(latKey.count, cyrKey.count) >= 6 ? 2 : 1
             return latKey.first == cyrKey.first && distance(latKey, cyrKey) <= maxDist
         }

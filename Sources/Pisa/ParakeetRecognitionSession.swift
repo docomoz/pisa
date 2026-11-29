@@ -31,9 +31,7 @@ final class ParakeetRecognitionSession {
     private static func makeVerificationCache(keepPrimaryResident: Bool) -> RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput> {
         keepPrimaryResident
             ? RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>()
-            : RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>(
-                clipLimit: 8, sampleBudget: 90 * 16_000, retainEvictedResults: true
-            )
+            : .batchVerification()
     }
 
     init(primaryDirectory: URL, verifierDirectory: URL, computeDType: DType = .bfloat16,

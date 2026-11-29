@@ -15,7 +15,12 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
      // MARK: - Single Chunk Generation (internal)
 
      private func generateSingleChunk(
-@@ -1257,14 +1264,10 @@
+@@ -1230,3 +1237,3 @@
+         let eosTokenIds = [151645, 151643]
+-        let prefillStepSize = 2048
++        let prefillStepSize = 512
+
+@@ -1257,17 +1264,16 @@
          while totalTokens - processedTokens > 1 {
              let remaining = (totalTokens - processedTokens) - 1
              let n = min(prefillStepSize, remaining)
@@ -34,6 +39,12 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
 +                Memory.clearCache()
 +            }
          }
++        if totalTokens >= 256 {
++            Memory.clearCache()
++        }
+
+         let lastIds = inputIds[0..., processedTokens..<totalTokens]
+         let lastEmbeds = inputsEmbeds[0..., processedTokens..<totalTokens, 0...]
 diff --git a/Tests/Qwen3ASRPrefillTests.swift b/Tests/Qwen3ASRPrefillTests.swift
 new file mode 100644
 --- /dev/null
@@ -47,7 +58,7 @@ new file mode 100644
 +
 +@Suite(.serialized)
 +struct Qwen3ASRPrefillTests {
-+    @Test(arguments: [true, false], [[7, 13], [257, 19]])
++    @Test(arguments: [true, false], [[7, 13], [256, 19], [257, 19], [512, 101]])
 +    func prefixWithoutVocabularyProjectionPreservesCacheAndNextLogits(tied: Bool, chunks: [Int]) throws {
 +        let model = Qwen3ASRModel(Qwen3ASRConfig(
 +            audioConfig: Qwen3AudioEncoderConfig(numMelBins: 16, encoderLayers: 1,

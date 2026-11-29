@@ -531,9 +531,10 @@ struct RecognitionContext {
         }
     }
 
-    func glossaryClause(for target: TranscriptSegment, vocabulary: String) -> GlossaryClause? {
-        guard let free = BackchannelLanguage.unprotectedClauseWords(target.text, duration: target.end - target.start,
-                  vocabulary: vocabulary), let track = target.audioFile else { return nil }
+    func glossaryClause(for target: TranscriptSegment, vocabulary: @autoclosure () -> String) -> GlossaryClause? {
+        guard let track = target.audioFile,
+              let words = BackchannelLanguage.glossaryClauseWords(target.text, duration: target.end - target.start,
+                  vocabulary: vocabulary()) else { return nil }
         let previous = endingAtOrBefore(target.start).prefix { $0.segment.end >= target.start - 5 }
             .first { $0.segment.audioFile == track }?.segment
         let next = startingAtOrAfter(target.end).prefix { $0.segment.start <= target.end + 5 }
@@ -543,10 +544,7 @@ struct RecognitionContext {
         }), !byEnd[partition(byEnd) { $0.end <= target.start }...].contains(where: {
             $0.segment.id != target.id && $0.segment.audioFile == track && $0.segment.start < target.end
         }) else { return nil }
-        let text = target.text
-        let ranges = TranscriptOrthography.glossaryRanges(in: text, vocabulary: vocabulary, range: NSRange(text.startIndex..., in: text))
-        let glossaryWords = ranges.compactMap { Range($0, in: text) }.flatMap { RussianRecognition.words(String(text[$0])) }
-        return GlossaryClause(unprotectedWords: free, glossaryWords: Set(glossaryWords))
+        return GlossaryClause(unprotectedWords: words.free, glossaryWords: words.glossary)
     }
 
     struct ShortReplyAnchor {
@@ -2847,7 +2845,7 @@ extension RecognitionContext {
         }
     }
 
-    func scriptRepair(for target: TranscriptSegment, vocabulary: String, neighbors knownNeighbors: Neighbors? = nil) -> ContextualScriptRepair? {
+    func scriptRepair(for target: TranscriptSegment, vocabulary: @autoclosure () -> String, neighbors knownNeighbors: Neighbors? = nil) -> ContextualScriptRepair? {
         let text = target.text, duration = target.end - target.start
         guard (0.45...9).contains(duration), !Self.hasLetterDictation(text),
               TranscriptOrthography.literalRanges(in: text).isEmpty, !text.contains(where: \.isNumber) else { return nil }
@@ -2869,7 +2867,7 @@ extension RecognitionContext {
         let excerpts = nearby.preceding + nearby.following
         guard excerpts.contains(where: BackchannelLanguage.isRussianContext),
               !excerpts.contains(where: Self.hasLetterDictation) else { return nil }
-        let dictionary = Self.terms(in: vocabulary)
+        let dictionary = Self.terms(in: vocabulary())
         let possible = Set(dictionary + excerpts.flatMap { Self.tokens($0).map(\.text) })
         let terms = possible.filter { $0.count >= 3 && Self.isLatinInitialism($0)
             && ContextualScriptRepair.runs(in: words, text: text, term: $0).count == 1 }

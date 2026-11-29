@@ -223,13 +223,13 @@ enum TechnologyVocabularyCatalog {
     UAT|+
     KPI tree
     feature flag||фича флаг;фиче флаг;фичер флаг
-    feature toggle
-    change request
-    peer review
+    feature toggle||фича тогл;фича тоггл;фичер тогл;фичер тоггл
+    change request||чейндж реквест;чендж реквест
+    peer review||пир ревью;пиэр ревью
     code review||код ревью
     tech debt||тех долг
-    acceptance criteria
-    backlog refinement
+    acceptance criteria||аксептанс критерии;аксептанс критерья;эксептанс крайтирия
+    backlog refinement||бэклог рефайнмент;беклог рефайнмент;бэклог рифайнмент
     product backlog
     product ownership||продакт оунершип;продакт оунэршип
     experiment design
@@ -242,9 +242,9 @@ enum TechnologyVocabularyCatalog {
     time to value||тайм ту вэлью;тайм ту велью
     cohort retention
     revenue retention
-    sprint planning
-    story points
-    incident review
+    sprint planning||спринт пленнинг;спринт планнинг;спринт плэннинг
+    story points||стори поинты;стори пойнты;стори пойнтс;стори поинтс
+    incident review||инцидент ревью;инсидент ревью
     blameless postmortem
     A/B||эй би;=А/Б
     A/B-тест||эй би тест;а бе тест;=А/Б-тест;=A/B test;=AB-тест
@@ -337,7 +337,7 @@ enum TechnologyVocabularyCatalog {
     CORS||корс
     TLS|+|тэ эль эс
     SSL|+
-    QUIC
+    QUIC|?|квик;кью ю ай си
     CDN cache
     RxJS||ар икс джей эс
     Next.js||некст джей эс;некст джи эс
@@ -366,7 +366,7 @@ enum TechnologyVocabularyCatalog {
     semantic versioning||семантик версионинг
     backward compatibility
     breaking change||брейкинг чейндж;брэйкинг чэйндж
-    idempotency key
+    idempotency key||идемпотенси ки;айдемпотенси ки;айдемпотэнси кий
     event-driven architecture
     event sourcing||ивент сорсинг;ивэнт сорсинг
     transactional outbox
@@ -382,15 +382,15 @@ enum TechnologyVocabularyCatalog {
     CD pipeline
     E2E testing||и ту и тестинг
     smoke test||смоук тест
-    load testing
+    load testing||лоуд тестинг;лод тестинг
     chaos engineering||кейос инжиниринг
     release candidate||релиз кандидат
     canary deployment||канари деплоймент;кэнери деплоймент
     blue-green deployment||блю грин деплоймент;blue green deployment
     progressive delivery
     канареечный релиз
-    staged rollout
-    dead letter queue
+    staged rollout||стейджд роллаут;стейджд ролаут
+    dead letter queue||дэд леттер кью;дед леттер кью;дед летер кью
     DLQ|+
     error budget||эррор баджет;эрор баджет
     on-call rotation
@@ -518,14 +518,14 @@ enum TechnologyVocabularyCatalog {
     GPT-4||джи пи ти четыре;джи пи ти фор
     ChatGPT|i|чат джи пи ти;чат джипити
     RAG||рэг;ар эй джи
-    LoRA
+    LoRA|?|лора;эль о эр эй
     QLoRA||кью лора
     RLHF|+
     DPO|+
     SFT|+
     MCP|+|эм цэ пэ
     ONNX||онникс;оннх
-    CUDA
+    CUDA|?|куда;кьюда;си ю ди эй
     GPU|+|джи пи ю
     CPU|+
     BTB|+
@@ -534,14 +534,14 @@ enum TechnologyVocabularyCatalog {
     Metal Performance Shaders
     fine-tuning||файн тюнинг;файнтьюнинг
     prompt engineering||промпт инжиниринг
-    vector database
-    function calling
-    mixture of experts
+    vector database||вектор дейтабейз;вектор дэйтабэйз;вектор датабейз;вэктор дэйтабэйс
+    function calling||фанкшн коллинг;фанкшн колинг;фанкшен коллинг
+    mixture of experts||микстур оф экспертс;миксчер оф экспертс;миксчер ов экспертс;микстчер оф экспертс
     retrieval-augmented generation
     context window||контекст виндоу
     structured output||стракчурд аутпут
     tool calling||тул коллинг;тул колинг
-    model serving
+    model serving||модел сёрвинг;модел сервинг;модэл сёрвинг
     prompt injection||промпт инджекшен;промпт инджекшн
     # Common tools and platforms
     Figma|i|фигма
@@ -563,6 +563,22 @@ enum TechnologyVocabularyCatalog {
     Keycloak|i|киклоак;ки клоук
     TeamCity|i|тимсити;тим сити
     Mattermost|i|маттермост;мэттермост
+    Jenkins|i|дженкинс
+    Nginx|i|энджинкс;энжинкс
+    Ansible|i|ансибл;энсибл
+    Argo CD||арго си ди;арго цэ дэ
+    Playwright|i|плейрайт;плэйрайт
+    FastAPI|i|фаст апи;фаст эй пи ай
+    Pydantic|i|пайдантик;пидантик
+    Supabase|i|супабейз;супабэйз
+    Vercel|i|версел;вёрсел
+    vLLM||ви эл эл эм;вэ эл эл эм
+    Ollama|i|оллама;олама
+    LangChain|i|лэнгчейн;лангчейн
+    Claude Code||клод код;клауд код
+    Gemini|c|джемини;гемини
+    MLflow||эм эл флоу
+    Metabase|i|метабейз;метабэйз
     Rocket.Chat||рокет чат
     Yandex Cloud||яндекс клауд
     YandexGPT||яндекс джи пи ти

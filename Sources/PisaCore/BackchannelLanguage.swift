@@ -85,13 +85,19 @@ enum BackchannelLanguage {
 
     /// A glossary match accounts for the spelling of its own words. It does
     /// not corroborate an English clause that the decoder attached to them.
-    static func unprotectedClauseWords(_ text: String, duration: Double, vocabulary: String) -> Set<String>? {
-        guard (0.2...4).contains(duration), !vocabulary.isEmpty,
+    static func glossaryClauseWords(_ text: String, duration: Double,
+                                   vocabulary: @autoclosure () -> String) -> (free: Set<String>, glossary: Set<String>)? {
+        guard (0.2...4).contains(duration),
               isLatinSpeech(text), shouldRecheckLexical(text, duration: duration, vocabulary: "") else { return nil }
         let range = NSRange(text.startIndex..., in: text)
         let words = latinLexicalWords.matches(in: text, range: range)
-        guard (3...8).contains(words.count) else { return nil }
-        let glossary = TranscriptOrthography.glossaryRanges(in: text, vocabulary: vocabulary, range: range)
+        guard (3...8).contains(words.count), words.contains(where: {
+            guard let span = Range($0.range, in: text) else { return false }
+            return sentenceMarkers.contains(text[span].lowercased())
+        }) else { return nil }
+        let resolvedVocabulary = vocabulary()
+        guard !resolvedVocabulary.isEmpty else { return nil }
+        let glossary = TranscriptOrthography.glossaryRanges(in: text, vocabulary: resolvedVocabulary, range: range)
         guard !glossary.isEmpty else { return nil }
         let free = words.compactMap { match -> String? in
             guard !glossary.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
@@ -99,7 +105,8 @@ enum BackchannelLanguage {
             return text[span].lowercased()
         }
         guard free.count >= 2, !sentenceMarkers.isDisjoint(with: free) else { return nil }
-        return Set(free)
+        let glossaryWords = glossary.compactMap { Range($0, in: text) }.flatMap { RussianRecognition.words(String(text[$0])) }
+        return (Set(free), Set(glossaryWords))
     }
 
     static func corroboratedRussianTurn(original: String, language: String?, reread: String,

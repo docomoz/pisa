@@ -55,6 +55,9 @@ struct TechnologyVocabulary {
         "JSON": #"формат(?:а|е|ом|у)?|схем(?:а|у|ы|е|ой)|парсим|распарсить"#,
         "Kotlin": #"языке|язык|языком|код\p{Zs}+на|переписать\p{Zs}+на"#,
         "Android": #"под|для\p{Zs}+платформы|платформ[а-яё]*|верси[а-яё]*\p{Zs}+для"#,
+        "LoRA": #"адаптер[а-яё]*|вес[а-яё]*|чекпоинт[а-яё]*|дообучени[а-яё]*"#,
+        "CUDA": #"драйвер[а-яё]*|ядр[а-яё]*|тулкит[а-яё]*|вычислени[а-яё]*\p{Zs}+на"#,
+        "QUIC": #"протокол[а-яё]*|транспорт[а-яё]*"#,
     ].mapValues { try! NSRegularExpression(pattern: #"\b(?:"# + $0 + #")\p{Zs}+\z"#, options: .caseInsensitive) }
     private static let companyCue = try? NSRegularExpression(pattern:
         #"\b(?:компани[яиюей]|компанией|компаний|корпораци[яиюей]|сервис(?:а|ом|у|е)?|платформ[аыуе]|платформой|банк(?:а|ом|у|е)?|вендор(?:а|ом|у|е)?|маркетплейс(?:а|ом|у|е)?|стартап(?:а|ом|у|е)?|company|vendor|platform)[ \u00A0]+\z"#,
@@ -326,8 +329,8 @@ struct TechnologyVocabulary {
         contextualCompanyKeys.contains(key(term))
     }
 
-    /// Curated inflectable homonyms (`Docker`, `Redis`, `Wiki`) always require
-    /// domain context cues even when saved in the user's personal dictionary.
+    /// Curated homonyms always require domain context cues, including terms
+    /// saved in the user's personal dictionary.
     static func requiresNearbyContext(_ term: String) -> Bool {
         contextualNearbyKeys.contains(key(term))
     }
@@ -335,14 +338,14 @@ struct TechnologyVocabulary {
     private static let contextualCompanyKeys: Set<String> = Set(
         TechnologyVocabularyCatalog.entries.split(whereSeparator: \.isNewline).compactMap { (line: Substring) -> String? in
             let fields: [Substring] = line.split(separator: "|", omittingEmptySubsequences: false)
-            guard fields.count > 1, fields[1].contains("i"), fields[1].contains("c") else { return nil }
+            guard fields.count > 1, fields[1].contains("c") else { return nil }
             return key(String(fields[0]))
         })
 
     private static let contextualNearbyKeys: Set<String> = Set(
         TechnologyVocabularyCatalog.entries.split(whereSeparator: \.isNewline).compactMap { (line: Substring) -> String? in
             let fields: [Substring] = line.split(separator: "|", omittingEmptySubsequences: false)
-            guard fields.count > 1, fields[1].contains("i"), fields[1].contains("?") else { return nil }
+            guard fields.count > 1, fields[1].contains("?") else { return nil }
             return key(String(fields[0]))
         })
 

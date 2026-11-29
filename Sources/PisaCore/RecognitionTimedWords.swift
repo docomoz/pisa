@@ -22,6 +22,74 @@ struct RecognitionTimedWord: Equatable, Codable {
 enum RecognitionTimedWords {
     private static let pattern = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)?"#)
 
+    static func tokenRanges(in text: String) -> [Range<String.Index>] {
+        pattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
+            .compactMap { Range($0.range, in: text) }
+    }
+
+    static func key(_ word: String) -> String {
+        word.lowercased().replacingOccurrences(of: "ё", with: "е").replacingOccurrences(of: "’", with: "'")
+    }
+
+    /// Unchanged tokens keep their own intervals. A changed run shares the
+    /// source interval between the immediately surrounding unchanged tokens.
+    static func alignment(from source: [String], to destination: [String]) -> [(Range<Int>, Range<Int>)] {
+        if source == destination { return source.indices.map { ($0..<($0 + 1), $0..<($0 + 1)) } }
+        let difference = destination.difference(from: source)
+        let removed = Set(difference.removals.map { change in
+            switch change { case .remove(let index, _, _), .insert(let index, _, _): return index }
+        })
+        let inserted = Set(difference.insertions.map { change in
+            switch change { case .remove(let index, _, _), .insert(let index, _, _): return index }
+        })
+        let matches = zip(source.indices.filter { !removed.contains($0) },
+                          destination.indices.filter { !inserted.contains($0) })
+        var result: [(Range<Int>, Range<Int>)] = []
+        var old = 0
+        var new = 0
+        for (left, right) in matches {
+            if old != left || new != right { result.append((old..<left, new..<right)) }
+            old = left + 1
+            new = right + 1
+            result.append((left..<old, right..<new))
+        }
+        if old != source.count || new != destination.count {
+            result.append((old..<source.count, new..<destination.count))
+        }
+        return result
+    }
+
+    static func normalizationRuns(in text: String, source: [Range<String.Index>], destination: [String],
+                                  normalize: (String) -> String) -> [(Range<Int>, Range<Int>)] {
+        let sourceKeys = source.map { key(String(text[$0])) }
+        return alignment(from: sourceKeys, to: destination).flatMap { old, new in
+            guard old.count > 1, new.count > 1 else { return [(old, new)] }
+            // A diff groups adjacent replacements without a shared word. Use
+            // the same normalizer to recover the boundaries within that run.
+            var parts: [(Range<Int>, Range<Int>)] = []
+            var left = old.lowerBound
+            var right = new.lowerBound
+            while left < old.upperBound, right < new.upperBound {
+                var match: (Int, Int)?
+                for count in 1...min(6, old.upperBound - left) {
+                    let span = source[left].lowerBound..<source[left + count - 1].upperBound
+                    let normalized = normalize(String(text[span]))
+                    let keys = tokenRanges(in: normalized).map { key(String(normalized[$0])) }
+                    let end = right + keys.count
+                    guard !keys.isEmpty, end <= new.upperBound, destination[right..<end].elementsEqual(keys)
+                    else { continue }
+                    match = (left + count, end)
+                    break
+                }
+                guard let (nextLeft, nextRight) = match else { return [(old, new)] }
+                parts.append((left..<nextLeft, right..<nextRight))
+                left = nextLeft
+                right = nextRight
+            }
+            return left == old.upperBound && right == new.upperBound ? parts : [(old, new)]
+        }
+    }
+
     /// Align only when every reconstructed token word matches the text. A token
     /// may contain several words: those words share its conservative interval.
     static func map(text: String, tokens: [String], timestamps: [Double], duration: Double) -> [RecognitionTimedWord] {
@@ -59,6 +127,14 @@ enum RecognitionTimedWords {
 struct RecognitionTrailingFragment {
     let prefix: String
     let paddedWords: [String]
+
+    static func rereadRanges(source: String, speechStart: Double, duration: Double, sampleCount: Int)
+        -> (exact: Range<Int>, retainingLeadingAudio: Range<Int>)? {
+        guard (0.35..<2).contains(duration), (2...6).contains(RussianRecognition.words(source).count),
+              let core = SpeechCoverage.unpaddedShortTurn(start: speechStart, duration: duration, sampleCount: sampleCount)
+        else { return nil }
+        return (core, 0..<core.upperBound)
+    }
 
     init?(source: String, acoustic: RecognitionAcousticResult, core: Range<Int>, sampleCount: Int) {
         guard let match = Self.sourcePattern.firstMatch(in: source, range: NSRange(source.startIndex..., in: source)),

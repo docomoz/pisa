@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import Darwin
 
 /// WebRTC AEC3 receives synchronized system playback as its explicit reference.
 /// Runs before ASR; originals are never overwritten. Memory is bounded for long calls.
@@ -34,14 +35,23 @@ final class AcousticEcho {
 
     static func clean(microphone: URL, offset: Double, reference: URL, referenceOffset: Double, outputStart: Double? = nil,
                       outputDirectory: URL? = nil, progress: @escaping @Sendable (Double, String) async -> Void) async throws -> URL {
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("pisa-aec-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: temporary) }
+        let files = FileManager.default
+        let result = (outputDirectory?.appendingPathComponent(microphone.lastPathComponent) ?? microphone)
+            .deletingPathExtension().appendingPathExtension("clean." + UUID().uuidString + ".caf")
+        let stagingName = ".pisa-aec-" + UUID().uuidString
+        let stagingDirectory = result.deletingLastPathComponent().appendingPathComponent(stagingName, isDirectory: true)
+        let temporary: URL
+        do {
+            try files.createDirectory(at: stagingDirectory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            temporary = stagingDirectory
+        } catch {
+            temporary = files.temporaryDirectory.appendingPathComponent(stagingName, isDirectory: true)
+            try files.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        }
+        defer { try? files.removeItem(at: temporary) }
         let micReader = try PreparedTrackReader(url: microphone)
         let refReader = try PreparedTrackReader(url: reference)
         let micLength = Int64(micReader.sampleCount)
-        let result = (outputDirectory?.appendingPathComponent(microphone.lastPathComponent) ?? microphone)
-            .deletingPathExtension().appendingPathExtension("clean." + UUID().uuidString + ".caf")
         let staged = temporary.appendingPathComponent("clean.caf")
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         let writer = try AVAudioFile(forWriting: staged, settings: format.settings)
@@ -73,9 +83,10 @@ final class AcousticEcho {
         // preceding reference. Zeroing both histories loses the first echo's
         // reference and creates a false near-end transient at the file boundary.
         let calibration = min(micLength, 16000 * 5)
+        let cancellationInterval = Int64(frameSize * 64)
         var training: Int64 = 0
         while training < calibration {
-            try Task.checkCancellation()
+            if training % cancellationInterval == 0 { try Task.checkCancellation() }
             micReader.copySamples(at: training, count: frameSize, into: &inputFrame)
             refReader.copySamples(at: referencePosition(training, delay: delay), count: frameSize, into: &playbackFrame)
             try processor.process(microphone: inputFrame, reference: playbackFrame, into: &outputFrame)
@@ -98,7 +109,7 @@ final class AcousticEcho {
             bufferedFrames = 0
         }
         while position < micLength + Int64(latency) {
-            try Task.checkCancellation()
+            if position % cancellationInterval == 0 { try Task.checkCancellation() }
             // Playback is submitted 100 ms before its expected microphone echo;
             // change its mapping at that future mic time, not 100 ms too late.
             let nextDelay = alignment.delay(at: Double(position) / 16000 + 0.1)
@@ -129,13 +140,19 @@ final class AcousticEcho {
         }
         try flushWriteBuffer()
         writer.close()
+        try Task.checkCancellation()
         // A successful, complete file replaces the previous derivative in one rename.
-        let dataURL = result.appendingPathExtension(UUID().uuidString + ".tmp")
-        defer { try? FileManager.default.removeItem(at: dataURL) }
-        try FileManager.default.copyItem(at: staged, to: dataURL)
-        if FileManager.default.fileExists(atPath: result.path) {
-            _ = try FileManager.default.replaceItemAt(result, withItemAt: dataURL)
-        } else { try FileManager.default.moveItem(at: dataURL, to: result) }
+        if temporary != stagingDirectory {
+            // FileManager can copy across volumes. Require rename semantics even
+            // from the fallback so an incomplete derivative can never be visible.
+            if rename(staged.path, result.path) != 0 {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } else if files.fileExists(atPath: result.path) {
+            _ = try files.replaceItemAt(result, withItemAt: staged)
+        } else {
+            try files.moveItem(at: staged, to: result)
+        }
         return result
     }
     static func frame(_ file: AVAudioFile, at position: Int64, count: Int) throws -> [Float] {

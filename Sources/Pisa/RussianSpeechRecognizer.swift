@@ -18,15 +18,11 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
     }
 
     static func batchWorkerCount(for mode: TranscriptionPerformance.Mode) -> Int {
-        switch mode {
-        case .turbo, .normal:
-            return ProcessInfo.processInfo.activeProcessorCount >= 8 ? 2 : 1
-        case .quiet:
-            return 1
-        }
+        mode.batchAcousticWorkerCount(activeProcessors: ProcessInfo.processInfo.activeProcessorCount)
     }
 
     private var recognizer: OpaquePointer?
+    var isLoaded: Bool { recognizer != nil }
     private var auxiliaryRecognizers: [OpaquePointer] = []
     private let files: [String]
     private let numThreads: Int32
@@ -205,7 +201,7 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
             return output
         }
         // Sort clip indices longest-first (LPT) so 18-22s clips begin at t=0.
-        let order = clips.indices.sorted { clips[$0].count > clips[$1].count }
+        let order = TranscriptionPerformance.longestFirstIndices(in: clips, size: \.count)
         let cursor = Mutex(0)
         let completed = Mutex(0)
         let results = Mutex([RecognitionAcousticResult?](repeating: nil, count: clips.count))

@@ -37,21 +37,28 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
  }
 
  // MARK: - Helper Functions
-@@ -1050,6 +1079,13 @@
+@@ -1050,6 +1079,20 @@
 
      // MARK: - Audio Preprocessing
 
 +    fileprivate func encodeAudioChunk(_ audio: MLXArray) -> (features: MLXArray, tokenCount: Int) {
 +        let (input, mask, tokenCount) = preprocessAudio(audio)
++        if audio.dim(0) >= 16_000 * 10 {
++            eval(input, mask)
++            Memory.clearCache()
++        }
 +        let features = getAudioFeatures(input, featureAttentionMask: mask)
 +        eval(features)
++        if audio.dim(0) >= 16_000 * 8 {
++            Memory.clearCache()
++        }
 +        return (features, tokenCount)
 +    }
 +
      public func preprocessAudio(_ audio: MLXArray) -> (MLXArray, MLXArray, Int) {
          // Compute mel spectrogram (must match transformers' WhisperFeatureExtractor:
          // slaney mel scale + periodic hann window)
-@@ -1223,6 +1259,7 @@
+@@ -1223,6 +1266,7 @@
 
      private func generateSingleChunk(
          audio: MLXArray,
@@ -59,9 +66,9 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
          maxTokens: Int,
          temperature: Float,
          context: String,
-@@ -1237,21 +1274,18 @@
+@@ -1237,21 +1281,18 @@
          let eosTokenIds = [151645, 151643]
-         let prefillStepSize = 2048
+         let prefillStepSize = 512
 
 -        let (inputFeatures, featureAttentionMask, numAudioTokens) = preprocessAudio(audio)
 +        let encoded = reusableAudio?.encodeSingleChunk(audio, using: self) ?? encodeAudioChunk(audio)
@@ -84,7 +91,7 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
              inputIds: inputIds
          )
 
-@@ -1364,6 +1398,35 @@
+@@ -1369,6 +1410,35 @@
          repetitionPenalty: Float = 1.0,
          repetitionContextSize: Int = 32
      ) -> STTOutput {
@@ -120,7 +127,7 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
          let startTime = Date()
          let forcedLanguage = normalizeLanguageName(language)
 
-@@ -1374,6 +1437,9 @@
+@@ -1379,6 +1449,9 @@
              chunkDuration: chunkDuration,
              minChunkDuration: minChunkDuration
          )
@@ -130,7 +137,7 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
 
          var allTexts: [String] = []
          var segments: [[String: Any]] = []
-@@ -1386,6 +1452,7 @@
+@@ -1391,6 +1464,7 @@
 
              let result = generateSingleChunk(
                  audio: chunkAudio,
@@ -142,7 +149,7 @@ diff --git a/Tests/Qwen3ASRAudioReuseTests.swift b/Tests/Qwen3ASRAudioReuseTests
 new file mode 100644
 --- /dev/null
 +++ b/Tests/Qwen3ASRAudioReuseTests.swift
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,103 @@
 +import Foundation
 +import MLX
 +import Testing
@@ -218,6 +225,19 @@ new file mode 100644
 +        let reread = other.generate(reusing: clip, maxTokens: 2, minChunkDuration: 0.5)
 +        try compare(reread, to: other.generate(audio: MLXArray(samples), maxTokens: 2, minChunkDuration: 0.5))
 +        #expect(clip.reuseCount == 1)
++    }
++
++    @Test func longAudioMaterializationPreservesFeatures() throws {
++        let model = try tinyModel()
++        let waveform = MLXArray((0..<(16_000 * 10)).map { sin(Float($0) * 0.013) })
++        let clip = Qwen3ASRReusableAudio(waveform)
++        _ = model.generate(reusing: clip, maxTokens: 1)
++
++        let encoded = try #require(clip.encoded)
++        let (input, mask, tokenCount) = model.preprocessAudio(waveform)
++        let expected = model.getAudioFeatures(input, featureAttentionMask: mask)
++        #expect(encoded.tokenCount == tokenCount)
++        #expect(encoded.features.asData(access: .copy).data == expected.asData(access: .copy).data)
 +    }
 +
 +    @Test func splitAudioNeverCachesOneChunksFeaturesForAnother() throws {

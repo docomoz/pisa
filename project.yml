@@ -50,9 +50,9 @@ targets:
         buildPhase: resources
       - path: Resources/Silero-LICENSE
         buildPhase: resources
-      - path: Resources/cmudict.dict
+      - path: Sources/PisaCore/Resources/cmudict.dict
         buildPhase: resources
-      - path: Resources/CMUdict-LICENSE
+      - path: Sources/PisaCore/Resources/CMUdict-LICENSE
         buildPhase: resources
       - path: scripts/models.json
         buildPhase: resources

@@ -1,0 +1,207 @@
+import XCTest
+@testable import PisaCore
+
+final class RecognitionCropProjectionTests: XCTestCase {
+    private func acoustic(_ text: String, stride: Double = 0.5) -> RecognitionAcousticResult {
+        .init(text: text, words: RecognitionTimedWords.tokenRanges(in: text).enumerated().map { index, range in
+            let start = 0.2 + Double(index) * stride
+            return .init(text: String(text[range]), start: start, end: start + stride * 0.8)
+        })
+    }
+
+    func testIslandsWithOnlyOneCommonWordMergeAcrossAnAudioPause() throws {
+        let original = "Сегодня утром мы подробно проверили старый модуль тестового сервиса перед большой встречей нашей команды."
+        let heard = "Сегодня утром мы подробно проверили новый модуль рабочего сервиса перед большой встречей нашей команды."
+        let raw = acoustic(heard)
+        let spoken = RecognitionAcousticResult(text: heard, words: raw.words.enumerated().map { index, word in
+            let pause = index >= 7 ? 2.5 : 0
+            return RecognitionTimedWord(text: word.text, start: word.start + pause, end: word.end + pause)
+        })
+        XCTAssertGreaterThan(spoken.words[7].start - spoken.words[5].end, 2)
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, canonicalAcoustic: spoken, duration: 16))
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertEqual(FirstPassCrop.splice(original: original, windows: windows,
+            cropOutputs: ["подробно проверили новый модуль рабочего сервиса перед"]), heard)
+    }
+
+    func testAgreeingCrossScriptEdgesUseDistinctThreeWordAnchors() throws {
+        let original = "Хелс чек сегодня снова проверили перед выкладкой результаты сверили после сборки на удалённом стенде и починили мемори лик."
+        let evidence = acoustic(original, stride: 0.75)
+        XCTAssertNil(FirstPassCrop.plan(original: original, canonicalAcoustic: evidence, duration: 14))
+        let edges = RecognitionConsensus.unlistedCrossScriptEdges(
+            original: original, corroboration: original.lowercased(), vocabulary: "")
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, canonicalAcoustic: evidence,
+            duration: 14, agreeingEdges: edges))
+        XCTAssertEqual(windows.map(\.anchors), [
+            .leadingEdge(right: ["сегодня", "снова", "проверили"]),
+            .trailingEdge(left: ["стенде", "и", "починили"])
+        ])
+        XCTAssertEqual(windows.first?.audioRange.lowerBound, 0)
+        XCTAssertEqual(windows.last?.audioRange.upperBound, 14)
+        XCTAssertEqual(FirstPassCrop.splice(original: original, windows: windows, cropOutputs: [
+            "Health check сегодня снова проверили", "стенде и починили memory leak."
+        ]), "Health check сегодня снова проверили перед выкладкой результаты сверили после сборки на удалённом стенде и починили memory leak.")
+        XCTAssertNil(FirstPassCrop.splice(original: original, windows: windows, cropOutputs: [
+            "Health check сегодня снова", "стенде и починили memory leak."
+        ]))
+
+        let interior = try XCTUnwrap(original.range(of: "после"))
+        XCTAssertNil(FirstPassCrop.plan(original: original, canonicalAcoustic: evidence,
+            duration: 14, agreeingEdges: [interior]))
+    }
+
+    func testAdjacentCanonicalTermsKeepTheirOwnAudioAndRawSpelling() throws {
+        let vocabulary = SpokenVocabulary("Jira, 2ГИС, API, код-ревью")
+        let raw = acoustic("Обсудили в джире два гиса и сверили апишкой результаты код ревью")
+        let result = vocabulary.projectedAcoustic(raw)
+        let jira = try XCTUnwrap(result.words.first { $0.text == "Jira" })
+        XCTAssertEqual(jira.start, raw.words[2].start)
+        XCTAssertEqual(jira.end, raw.words[2].end)
+        let gis = try XCTUnwrap(result.words.first { $0.text == "2ГИС'а" })
+        XCTAssertEqual(gis.start, raw.words[3].start)
+        XCTAssertEqual(gis.end, raw.words[4].end)
+        XCTAssertTrue(result.text.contains("код-ревью"), result.text)
+        XCTAssertEqual(result.words.first { $0.text == "сверили" }, raw.words[6])
+        XCTAssertTrue(zip(result.words, result.words.dropFirst()).allSatisfy { $0.end <= $1.start })
+    }
+
+    func testSplitProjectsByLengthAndKeepsAdjacentWordTimes() throws {
+        let raw = acoustic("Обсудим сАнжелой итоги")
+        let result = SpokenVocabulary("Анжела").projectedAcoustic(raw, canonicalText: "Обсудим с Анжелой итоги")
+        XCTAssertEqual(result.words.map(\.text), ["Обсудим", "с", "Анжелой", "итоги"])
+        let split = raw.words[1]
+        XCTAssertEqual(result.words[1].start, split.start)
+        XCTAssertEqual(result.words[1].end, split.start + (split.end - split.start) / 8, accuracy: 1e-9)
+        XCTAssertEqual(result.words[2].start, result.words[1].end)
+        XCTAssertEqual(result.words[2].end, split.end)
+        XCTAssertEqual(result.words[3], raw.words[2])
+
+        let mismatched = RecognitionAcousticResult(text: raw.text, words: Array(raw.words.dropFirst()))
+        XCTAssertTrue(SpokenVocabulary("").projectedAcoustic(mismatched,
+            canonicalText: "Обсудим с Анжелой итоги").words.isEmpty)
+    }
+
+    func testProjectionRetainsUnchangedWordsAndProtectedLiterals() {
+        let source = acoustic("Обсудили с Тимом «в джире», не платили $37 и добавили 75%.")
+        let projected = SpokenVocabulary("Jira, Tim").projectedAcoustic(source)
+        XCTAssertEqual(projected.text, source.text)
+        XCTAssertEqual(projected.words, source.words)
+    }
+
+    func testCanonicalCropUsesTechnologyAnchorsAndKeepsRawGap() throws {
+        let vocabulary = SpokenVocabulary("Jira, 2ГИС, API, Kafka, код-ревью")
+        let raw = acoustic("Сегодня утром мы подробно обсудили в джире кафку по апи два гиса и сверили итоговый отчёт код ревью перед встречей всей команды разработки на этой неделе")
+        let original = "Сегодня утром мы подробно обсудили в Jira метрики по API 2ГИС'а и сверили итоговый отчёт код-ревью перед встречей всей команды разработки на этой неделе"
+        let canonical = vocabulary.projectedAcoustic(raw)
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, canonicalAcoustic: canonical,
+            duration: 14, rawAcoustic: raw), canonical.text)
+        let window = try XCTUnwrap(windows.first)
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertEqual(window.anchors, .internalAnchors(left: ["в", "jira"], right: ["по", "api"]))
+        XCTAssertTrue(window.cropHeardText.contains("джире"))
+        XCTAssertEqual(window.audioRange.lowerBound, canonical.words[4].start - 0.55, accuracy: 1e-9)
+        let output = "обсудили в джире кафку по апи два гиса"
+        XCTAssertNil(FirstPassCrop.splice(original: original, windows: windows, cropOutputs: [output]))
+        let edit = try XCTUnwrap(FirstPassCrop.spliceWithEvidence(original: original, windows: windows,
+            cropOutputs: [output], normalizeOutput: vocabulary.apply(to:)))
+        XCTAssertEqual(edit.normalized, original.replacingOccurrences(of: "метрики", with: "Kafka"))
+        XCTAssertEqual(edit.raw, original.replacingOccurrences(of: "метрики", with: "кафку"))
+        XCTAssertNil(FirstPassCrop.splice(original: original, windows: windows,
+            cropOutputs: ["обсудили в джире «кафку» по апи"], normalizeOutput: vocabulary.apply(to:)))
+        XCTAssertNil(FirstPassCrop.splice(original: original, windows: windows,
+            cropOutputs: ["обсудили в джире https://example.com по апи"], normalizeOutput: vocabulary.apply(to:)))
+        let wrongTextSite = try XCTUnwrap(original.range(of: "разработки"))
+        XCTAssertFalse(FirstPassCrop.covers([NSRange(wrongTextSite, in: original)],
+            in: original, words: canonical.words, windows: windows))
+        let site = try XCTUnwrap(canonical.text.range(of: "Kafka"))
+        XCTAssertTrue(FirstPassCrop.covers([NSRange(site, in: canonical.text)],
+            in: canonical.text, words: canonical.words, windows: windows))
+        let outside = try XCTUnwrap(canonical.text.range(of: "разработки"))
+        XCTAssertFalse(FirstPassCrop.covers([NSRange(outside, in: canonical.text)],
+            in: canonical.text, words: canonical.words, windows: windows))
+    }
+
+    func testVocalizedHesitationDoesNotCreateAnIslandOrBreakMatching() throws {
+        let original = "Сегодня утром мы подробно обсудили старые планы и сверили итоговый отчёт перед встречей всей команды"
+        let filler = "Сегодня утром э-э мы подробно обсудили старые планы и сверили итоговый отчёт перед встречей всей команды мм"
+        XCTAssertNil(FirstPassCrop.plan(original: original, canonicalAcoustic: acoustic(filler), duration: 12))
+        let raw = acoustic(filler.replacingOccurrences(of: "старые", with: "новые"))
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, canonicalAcoustic: raw, duration: 12))
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertEqual(FirstPassCrop.splice(original: original, windows: windows,
+            cropOutputs: ["подробно э-э обсудили новые планы и сверили"]),
+            original.replacingOccurrences(of: "старые", with: "новые"))
+        XCTAssertNil(FirstPassCrop.splice(original: original, windows: windows,
+            cropOutputs: ["подробно обсудили э-э а-а мм новые планы и сверили"]))
+    }
+
+    func testCropPaddingAndDurationRespectIndividualAndTotalLimits() throws {
+        let original = "Сегодня утром команда подробно обсудила старые планы и сверила итоги к встрече"
+        let heard = original.replacingOccurrences(of: "старые", with: "новые")
+        let nearLimit = try XCTUnwrap(FirstPassCrop.plan(original: original,
+            canonicalAcoustic: acoustic(heard, stride: 1.08), duration: 16))
+        let range = try XCTUnwrap(nearLimit.first?.audioRange)
+        XCTAssertGreaterThan(range.upperBound - range.lowerBound, 8.0)
+        XCTAssertLessThanOrEqual(range.upperBound - range.lowerBound, 8.5)
+        XCTAssertNil(FirstPassCrop.plan(original: original,
+            canonicalAcoustic: acoustic(heard, stride: 1.1), duration: 16))
+        XCTAssertNil(FirstPassCrop.plan(original: original,
+            canonicalAcoustic: acoustic(heard, stride: 0.9), duration: 10.3))
+    }
+
+    func testThreeFocusWindowsKeepTargetIdentityAndMergeIndependentChanges() throws {
+        let original = "Квью проверили утром команда ещё подробно обсудила отчёт затем зафиксировала решение после обеда вернулась к тестам и подняла пэйлоуд"
+        let tasks = try ["Квью", "отчёт", "пэйлоуд"].map { try XCTUnwrap(original.range(of: $0)) }
+        let windows = RecognitionAudioFocus.windows(original: original, targets: tasks,
+            words: acoustic(original, stride: 0.55).words, duration: 11)
+        XCTAssertEqual(windows.map(\.target), tasks)
+        XCTAssertEqual(windows.first?.audioRange.lowerBound, 0)
+        XCTAssertEqual(windows.last?.audioRange.upperBound, 11)
+        let partial = try XCTUnwrap(original.range(of: "отч"))
+        XCTAssertEqual(RecognitionAudioFocus.windows(original: original, targets: [tasks[0], partial, tasks[2]],
+            words: acoustic(original, stride: 0.55).words, duration: 11).map(\.target), [tasks[0], tasks[2]])
+
+        let early = original.replacingOccurrences(of: "Квью", with: "Queue")
+        let middle = original.replacingOccurrences(of: "отчёт", with: "результат")
+        let late = original.replacingOccurrences(of: "пэйлоуд", with: "payload")
+        XCTAssertTrue(RecognitionAudioFocus.revision(early, changes: tasks[0], in: original))
+        XCTAssertFalse(RecognitionAudioFocus.revision(early, changes: tasks[1], in: original))
+        XCTAssertFalse(RecognitionAudioFocus.revision(early, changes: tasks[2], in: original))
+        XCTAssertEqual(RecognitionContext.mergeIndependentRevisions(original: original, revisions: [early, middle, late]),
+            early.replacingOccurrences(of: "отчёт", with: "результат").replacingOccurrences(of: "пэйлоуд", with: "payload"))
+
+        let probes: [RecognitionAudioFocus.Probe] = [
+            .init(target: tasks[0], candidate: nil, revisedTarget: true),
+            .init(target: tasks[1], candidate: "подробно обсудила отчёт затем зафиксировала", revisedTarget: false),
+            .init(target: tasks[2], candidate: "тестам и подняла пэйлоуд", revisedTarget: false)
+        ]
+        XCTAssertTrue(RecognitionAudioFocus.coversAll(tasks, with: probes, original: original))
+        XCTAssertFalse(RecognitionAudioFocus.coversAll(tasks, with: Array(probes.dropLast()), original: original))
+        var incomplete = probes
+        incomplete[1] = .init(target: tasks[1], candidate: nil, revisedTarget: false)
+        XCTAssertFalse(RecognitionAudioFocus.coversAll(tasks, with: incomplete, original: original))
+    }
+
+    func testEdgeFocusRequiresUniqueCanonicalAnchorsAndUntouchedEdgeWords() throws {
+        let vocabulary = SpokenVocabulary("Jira")
+        let leading = "Сегодня термин в Jira подробно сверили утром."
+        let front = try XCTUnwrap(leading.range(of: "термин"))
+        XCTAssertTrue(RecognitionAudioFocus.anchorsMatched(original: leading, target: front,
+            in: "Сегодня другое слово в джире подробно", normalizeOutput: vocabulary.apply(to:)))
+        XCTAssertFalse(RecognitionAudioFocus.anchorsMatched(original: leading, target: front,
+            in: "Вчера другое слово в джире подробно", normalizeOutput: vocabulary.apply(to:)))
+        XCTAssertFalse(RecognitionAudioFocus.anchorsMatched(original: leading, target: front,
+            in: "Сегодня другое слово в джире подробно в джире подробно", normalizeOutput: vocabulary.apply(to:)))
+        XCTAssertFalse(RecognitionAudioFocus.anchorsMatched(original: leading, target: front,
+            in: "Сегодня тут очень много слов перед этим в джире подробно", normalizeOutput: vocabulary.apply(to:)))
+
+        let trailing = "Мы утром снова в Jira проверили термин здесь."
+        let back = try XCTUnwrap(trailing.range(of: "термин"))
+        XCTAssertTrue(RecognitionAudioFocus.anchorsMatched(original: trailing, target: back,
+            in: "в джире проверили другое слово здесь", normalizeOutput: vocabulary.apply(to:)))
+        XCTAssertFalse(RecognitionAudioFocus.anchorsMatched(original: trailing, target: back,
+            in: "в джире проверили другое слово сейчас", normalizeOutput: vocabulary.apply(to:)))
+        XCTAssertFalse(RecognitionAudioFocus.anchorsMatched(original: trailing, target: back,
+            in: "в джире проверили в джире проверили термин здесь", normalizeOutput: vocabulary.apply(to:)))
+    }
+}

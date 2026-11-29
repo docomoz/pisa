@@ -597,6 +597,8 @@
 		8736CFE61EA4B85F1CC8DE14 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
+				3A8ECD1D0AA985C021BB7005 /* CMUdict-LICENSE */,
+				1135B75B7FCF1E01E612D873 /* cmudict.dict */,
 				2DD095A81119988E17719377 /* PisaCommonForms.deflate */,
 				5EB2BC3CE9F8D4B68842F961 /* PisaEntityForms.deflate */,
 				80B54B2DB090C892AD08AE7C /* PisaTechnologyCompanies-LICENSE.txt */,
@@ -621,8 +623,6 @@
 			isa = PBXGroup;
 			children = (
 				CD1B1C12DDA267D1E96F7E86 /* BrandMark.json */,
-				3A8ECD1D0AA985C021BB7005 /* CMUdict-LICENSE */,
-				1135B75B7FCF1E01E612D873 /* cmudict.dict */,
 				4F84B0E9A784477656CB5A6A /* PisaPlain.icns */,
 				40A51943BD52979BEC18AC42 /* silero_vad.onnx */,
 				F5F6C98F227D1F37D18F11DD /* Silero-LICENSE */,

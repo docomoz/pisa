@@ -54,6 +54,10 @@ final class RecognitionDecodeCache<Input, Output> {
         self.archivedClipLimit = max(64, archivedClipLimit)
     }
 
+    static func batchVerification() -> RecognitionDecodeCache<Input, Output> {
+        RecognitionDecodeCache(clipLimit: 3, sampleBudget: 24 * 16_000, retainEvictedResults: true)
+    }
+
     private static func matchIndex(in results: [Result], promptBytes: Data, languageBytes: Data?, maxTokens: Int) -> Int? {
         results.firstIndex { result in
             guard result.context == promptBytes, result.language == languageBytes else { return false }

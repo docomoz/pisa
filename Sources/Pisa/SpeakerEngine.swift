@@ -36,12 +36,7 @@ final class SpeakerEngine {
 
     /// Parallel CPU worker pool for standalone TitaNet embeddings in batch Phase A.
     static func batchEmbeddingWorkerCount(for mode: TranscriptionPerformance.Mode) -> Int {
-        switch mode {
-        case .turbo:
-            return min(2, max(1, ProcessInfo.processInfo.activeProcessorCount / 4))
-        case .normal, .quiet:
-            return 1
-        }
+        mode.batchEmbeddingWorkerCount(activeProcessors: ProcessInfo.processInfo.activeProcessorCount)
     }
 
     private var diarizer: OpaquePointer?
