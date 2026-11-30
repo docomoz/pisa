@@ -90,12 +90,20 @@ struct TechnologyVocabulary {
         personalKeys = Set(personalTerms.flatMap(TranscriptTerms.dictionaryForms).map(Self.key))
         personalSpokenKeys = Set(personalKeys.map(Self.spokenKey))
         personalFamilies = AbbreviationFamilies(personalVocabulary)
-        let phrases = personalTerms.filter { $0.contains(where: \.isWhitespace) }.map { term in
-            term.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
-                .joined(separator: #"\p{Zs}+"#)
-        }
+        let phrases = personalTerms.filter { $0.contains(where: \.isWhitespace) }
+            .sorted { $0.count > $1.count }
+            .map { term in
+                term.split(whereSeparator: \.isWhitespace).map { word in
+                    word.replacingOccurrences(of: "’", with: "'")
+                        .components(separatedBy: "'")
+                        .map(NSRegularExpression.escapedPattern(for:))
+                        .joined(separator: "['’]")
+                }.joined(separator: #"\p{Zs}+"#)
+            }
         personalPhrases = phrases.isEmpty ? nil : try? NSRegularExpression(pattern:
-            #"(?<![\p{L}\p{M}\p{N}_])(?:"# + phrases.joined(separator: "|") + #")(?![\p{L}\p{M}\p{N}_])"#,
+            #"(?<![\p{L}\p{M}\p{N}_/\\@\-‐‑])(?<![\p{L}\p{M}\p{N}]['’])(?:"#
+            + phrases.joined(separator: "|")
+            + #")(?![\p{L}\p{M}\p{N}_/\\@\-‐‑])(?!['’][\p{L}\p{M}\p{N}])"#,
             options: .caseInsensitive)
     }
 

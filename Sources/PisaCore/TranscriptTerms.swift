@@ -61,6 +61,21 @@ public enum TranscriptTerms {
         "these", "they", "think", "this", "very", "was", "well", "were", "what", "when", "which",
         "will", "with", "would", "yeah", "you", "your"
     ]
+    private static let phraseStopwordsLatin: Set<String> = commonLatin.union([
+        "about", "after", "again", "all", "also", "am", "an", "any", "are", "as", "at",
+        "back", "be", "been", "before", "being", "below", "between", "both", "by",
+        "can", "could", "did", "do", "does", "done", "down", "during", "each", "even",
+        "every", "few", "first", "get", "give", "go", "got", "had", "has", "he", "her",
+        "here", "him", "his", "how", "if", "in", "is", "it", "its", "keep", "know",
+        "last", "late", "later", "let", "made", "make", "many", "may", "maybe", "me",
+        "might", "most", "much", "must", "my", "need", "never", "next", "no", "nor",
+        "not", "now", "of", "off", "on", "once", "only", "or", "other", "our", "out",
+        "over", "own", "put", "same", "saw", "say", "see", "set", "shall", "she",
+        "should", "since", "so", "some", "still", "such", "take", "than", "them",
+        "thing", "those", "through", "to", "today", "too", "try", "under", "until",
+        "up", "us", "use", "want", "way", "we", "where", "while", "who", "whom", "why",
+        "work", "yes", "yet"
+    ])
     private static let entityForms: Set<String> = {
         Set(wordFormData(named: "PisaEntityForms").split(separator: 0x0A).map { String(decoding: $0, as: UTF8.self) })
     }()
@@ -93,40 +108,235 @@ public enum TranscriptTerms {
             var score = 0
             var occurrences: [TermOccurrence] = []
         }
+        struct SegmentAnalysis {
+            let segment: TranscriptSegment
+            let protected: [NSRange]
+            let personalPhrases: [NSRange]
+            let builtIn: [(match: TechnologyVocabulary.Match, absorbable: Bool)]
+            let nonAbsorbableRanges: [NSRange]
+            let wordMatches: [NSTextCheckingResult]
+            var taggedNames: [NSRange]?
+        }
+        struct PhraseToken {
+            let token: String
+            let range: NSRange
+            let swiftRange: Range<String.Index>
+        }
+
+        var analyses: [SegmentAnalysis] = []
+        analyses.reserveCapacity(segments.count)
+        var discoveredPhrases: [String: String] = [:]
+        var phraseEligibleTokens: [String: Bool] = [:]
+
+        func isPhraseEligible(_ token: String) -> Bool {
+            if let cached = phraseEligibleTokens[token] { return cached }
+            let eligible: Bool = {
+                guard (2...48).contains(token.count) else { return false }
+                let letters = token.filter(\.isLetter)
+                guard !letters.isEmpty, letters.contains(where: \.isUppercase) else { return false }
+                guard !AbbreviationFamilies.isRussianFunctionWord(token),
+                      !TechnologyVocabulary.isHiddenFromCandidates(token),
+                      !isDescriptiveCompound(token),
+                      !isSpokenFiller(token),
+                      numericExpression.firstMatch(in: token, range: NSRange(location: 0, length: (token as NSString).length)) == nil,
+                      !token.contains("'"), !token.contains("’")
+                else { return false }
+                let family = families.form(token)
+                guard family?.ending.isEmpty != false else { return false }
+                let norm = key(token)
+                guard token == token.uppercased() || !phraseStopwordsLatin.contains(norm) else { return false }
+                let entity = entityKey(token)
+                guard !speakers.contains(entity) else { return false }
+                return family != nil || (
+                    !isCommonRussianWord(entity)
+                        && !isCommonHyphenatedPhrase(entity)
+                        && !entityForms.contains(entity)
+                        && (token.contains(where: \.isNumber) || !hasRussianSurnameEnding(entity))
+                )
+            }()
+            phraseEligibleTokens[token] = eligible
+            return eligible
+        }
+
+        // Pass 1: Analyze each segment once and discover multi-word proper-name phrases.
+        for segment in segments {
+            guard !Task.isCancelled else { return [] }
+            let text = segment.text
+            let fullRange = NSRange(text.startIndex..., in: text)
+            let ns = text as NSString
+            let protected = TranscriptOrthography.literalRanges(in: text)
+            let personalPhrases = technology.personalPhraseRanges(in: text)
+            let builtIn = technology.matches(in: text, literalRanges: protected).filter { !speakers.contains(entityKey($0.term)) }
+            let wordMatches = word.matches(in: text, range: fullRange)
+            let exactWordRanges = Set(wordMatches.map(\.range))
+            var classifiedBuiltIn: [(match: TechnologyVocabulary.Match, absorbable: Bool)] = []
+            classifiedBuiltIn.reserveCapacity(builtIn.count)
+            var nonAbsorbableRanges: [NSRange] = []
+            for match in builtIn {
+                let absorbable = match.ending.isEmpty
+                    && !TechnologyVocabulary.isHiddenFromCandidates(match.term)
+                    && exactWordRanges.contains(match.range)
+                    && ns.substring(with: match.range).contains(where: \.isUppercase)
+                classifiedBuiltIn.append((match, absorbable))
+                if !absorbable {
+                    nonAbsorbableRanges.append(match.range)
+                }
+            }
+
+            var analysis = SegmentAnalysis(
+                segment: segment,
+                protected: protected,
+                personalPhrases: personalPhrases,
+                builtIn: classifiedBuiltIn,
+                nonAbsorbableRanges: nonAbsorbableRanges,
+                wordMatches: wordMatches
+            )
+
+            let hardBlocked = protected + personalPhrases + nonAbsorbableRanges
+            var runs: [[PhraseToken]] = []
+            var currentRun: [PhraseToken] = []
+            func flushRun() {
+                if currentRun.count >= 2 { runs.append(currentRun) }
+                currentRun.removeAll(keepingCapacity: true)
+            }
+            for match in wordMatches {
+                guard let swiftRange = Range(match.range, in: text),
+                      !hardBlocked.contains(where: { NSIntersectionRange($0, match.range).length > 0 })
+                else {
+                    flushRun()
+                    continue
+                }
+                let token = String(text[swiftRange])
+                guard isPhraseEligible(token) else {
+                    flushRun()
+                    continue
+                }
+                if families.form(token) == nil && !token.contains(where: \.isNumber),
+                   hasPersonNameShape(token, key: entityKey(token), in: text, at: swiftRange) {
+                    flushRun()
+                    continue
+                }
+                let item = PhraseToken(token: token, range: match.range, swiftRange: swiftRange)
+                if let prev = currentRun.last {
+                    let gap = text[prev.swiftRange.upperBound..<swiftRange.lowerBound]
+                    if !gap.isEmpty && gap.allSatisfy({ $0.isWhitespace && !$0.isNewline }) {
+                        currentRun.append(item)
+                    } else {
+                        flushRun()
+                        currentRun.append(item)
+                    }
+                } else {
+                    currentRun.append(item)
+                }
+            }
+            flushRun()
+
+            let hasCyrillic = text.unicodeScalars.contains { (0x0400...0x04FF).contains($0.value) }
+            for run in runs {
+                var trimmedRun = run
+                if !hasCyrillic, let first = trimmedRun.first {
+                    let prevChar = text[..<first.swiftRange.lowerBound].last { !$0.isWhitespace && !"«“\"'([—".contains($0) }
+                    let atSentenceStart = prevChar == nil || sentenceBreaks.contains(prevChar!)
+                    let isPlainTitleCase = !AbbreviationFamilies.isBase(first.token)
+                        && !first.token.contains(where: \.isNumber)
+                        && !first.token.dropFirst().contains(where: \.isUppercase)
+                    if atSentenceStart && isPlainTitleCase {
+                        trimmedRun.removeFirst()
+                    }
+                }
+                guard (2...4).contains(trimmedRun.count) else { continue }
+                let phraseRange = NSRange(
+                    location: trimmedRun.first!.range.location,
+                    length: NSMaxRange(trimmedRun.last!.range) - trimmedRun.first!.range.location
+                )
+                if analysis.taggedNames == nil {
+                    analysis.taggedNames = contextualEntityRanges(in: text, using: tagger)
+                }
+                if analysis.taggedNames?.contains(where: { NSIntersectionRange($0, phraseRange).length > 0 }) == true,
+                   !TechnologyVocabulary.hasPrecedingCompanyCue(in: text, before: phraseRange, protecting: hardBlocked) {
+                    continue
+                }
+                let canonical = trimmedRun.map(\.token).joined(separator: " ")
+                let phraseKey = key(canonical)
+                guard !known.contains(phraseKey) else { continue }
+                guard !trimmedRun.allSatisfy({ known.contains(key($0.token)) || families.known($0.token) != nil }) else { continue }
+                if let existing = discoveredPhrases[phraseKey] {
+                    if canonical.filter(\.isUppercase).count > existing.filter(\.isUppercase).count {
+                        discoveredPhrases[phraseKey] = canonical
+                    }
+                } else {
+                    discoveredPhrases[phraseKey] = canonical
+                }
+            }
+
+            analyses.append(analysis)
+        }
+
+        let compiledPhrases: [(phraseKey: String, canonical: String, regex: NSRegularExpression)] = discoveredPhrases
+            .sorted { lhs, rhs in
+                if lhs.key.count != rhs.key.count { return lhs.key.count > rhs.key.count }
+                return lhs.key < rhs.key
+            }
+            .compactMap { phraseKey, canonical in
+                guard let regex = phraseRegex(for: canonical) else { return nil }
+                return (phraseKey, canonical, regex)
+            }
+
         var groups: [String: Group] = [:]
+        var phraseGroups: [String: Group] = [:]
         var technologyGroups: [String: Group] = [:]
         // The same spelling occurs in many turns. Its dictionary and family
         // classification is independent of the surrounding sentence.
         var eligibleForms: [String: (normalized: String, family: AbbreviationFamilies.Form?)?] = [:]
 
-        func rankedCandidates() -> [TermCandidate] {
-            groups.merging(technologyGroups) { _, validated in validated }
-                .filter { $0.value.score >= 3 || ($0.value.score > 0 && $0.value.occurrences.count >= 2) }
-                .sorted { lhs, rhs in
-                    if lhs.value.score != rhs.value.score { return lhs.value.score > rhs.value.score }
-                    if lhs.value.occurrences.count != rhs.value.occurrences.count {
-                        return lhs.value.occurrences.count > rhs.value.occurrences.count
-                    }
-                    return lhs.key < rhs.key
-                }
-                .prefix(16)
-                .map { TermCandidate(id: $0.key, text: $0.value.text, occurrences: $0.value.occurrences) }
-        }
-
-        for segment in segments {
+        // Pass 2: Collect occurrences of discovered phrases, built-in terms, and single-word terms.
+        for index in analyses.indices {
             guard !Task.isCancelled else { return [] }
+            let segment = analyses[index].segment
             let text = segment.text
-            let protected = TranscriptOrthography.literalRanges(in: text)
-            let builtIn = technology.matches(in: text, literalRanges: protected).filter { !speakers.contains(entityKey($0.term)) }
-            for match in builtIn {
-                let normalized = key(match.term)
-                guard !known.contains(normalized), !TechnologyVocabulary.isHiddenFromCandidates(match.term) else { continue }
-                technologyGroups[normalized, default: Group(text: match.term, score: 4)]
-                    .occurrences.append(technologyOccurrence(match, in: segment))
+            let ns = text as NSString
+            let fullRange = NSRange(text.startIndex..., in: text)
+            let protected = analyses[index].protected
+            let personalPhrases = analyses[index].personalPhrases
+            let hardBlocked = protected + personalPhrases + analyses[index].nonAbsorbableRanges
+            var claimedPhraseRanges: [NSRange] = []
+            if !compiledPhrases.isEmpty {
+                for (phraseKey, canonical, regex) in compiledPhrases {
+                    for match in regex.matches(in: text, range: fullRange) {
+                        guard Range(match.range, in: text) != nil,
+                              !hardBlocked.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
+                              !claimedPhraseRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 })
+                        else { continue }
+                        if analyses[index].taggedNames == nil {
+                            analyses[index].taggedNames = contextualEntityRanges(in: text, using: tagger)
+                        }
+                        if analyses[index].taggedNames?.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) == true,
+                           !TechnologyVocabulary.hasPrecedingCompanyCue(in: text, before: match.range, protecting: hardBlocked) {
+                            continue
+                        }
+                        claimedPhraseRanges.append(match.range)
+                        let matchedText = ns.substring(with: match.range)
+                        phraseGroups[phraseKey, default: Group(text: canonical, score: 4)]
+                            .occurrences.append(occurrence(match.range, in: segment, text: matchedText))
+                    }
+                }
             }
-            let literals = protected + builtIn.map(\.range)
-            var taggedNames: [NSRange]?
-            for match in word.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+
+            var keptBuiltInRanges: [NSRange] = []
+            for (match, absorbable) in analyses[index].builtIn {
+                guard !absorbable || !claimedPhraseRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else {
+                    continue
+                }
+                keptBuiltInRanges.append(match.range)
+                let normalized = key(match.term)
+                if !known.contains(normalized), !TechnologyVocabulary.isHiddenFromCandidates(match.term) {
+                    technologyGroups[normalized, default: Group(text: match.term, score: 4)]
+                        .occurrences.append(technologyOccurrence(match, in: segment))
+                }
+            }
+
+            let literals = protected + personalPhrases + claimedPhraseRanges + keptBuiltInRanges
+            for match in analyses[index].wordMatches {
                 guard let range = Range(match.range, in: text),
                       !literals.contains(where: { NSIntersectionRange($0, match.range).length > 0 })
                 else { continue }
@@ -160,8 +370,10 @@ public enum TranscriptTerms {
                         isEntity = stem.first?.isUppercase == true && hasRussianSurnameEnding(entity)
                         isEntity = isEntity || hasPersonNameShape(stem, key: entity, in: text, at: range)
                         if !isEntity {
-                            if taggedNames == nil { taggedNames = contextualEntityRanges(in: text, using: tagger) }
-                            isEntity = taggedNames?.contains { NSIntersectionRange($0, match.range).length > 0 } == true
+                            if analyses[index].taggedNames == nil {
+                                analyses[index].taggedNames = contextualEntityRanges(in: text, using: tagger)
+                            }
+                            isEntity = analyses[index].taggedNames?.contains { NSIntersectionRange($0, match.range).length > 0 } == true
                         }
                     }
                     if isEntity, family != nil || !TechnologyVocabulary.hasPrecedingCompanyCue(
@@ -175,7 +387,18 @@ public enum TranscriptTerms {
             }
         }
 
-        return rankedCandidates()
+        return groups.merging(phraseGroups) { _, phrase in phrase }
+            .merging(technologyGroups) { _, validated in validated }
+            .filter { $0.value.score >= 3 || ($0.value.score > 0 && $0.value.occurrences.count >= 2) }
+            .sorted { lhs, rhs in
+                if lhs.value.score != rhs.value.score { return lhs.value.score > rhs.value.score }
+                if lhs.value.occurrences.count != rhs.value.occurrences.count {
+                    return lhs.value.occurrences.count > rhs.value.occurrences.count
+                }
+                return lhs.key < rhs.key
+            }
+            .prefix(16)
+            .map { TermCandidate(id: $0.key, text: $0.value.text, occurrences: $0.value.occurrences) }
     }
 
     public static func matches(_ term: String, in segments: [TranscriptSegment], vocabulary: String = "") -> [TermOccurrence] {
@@ -243,16 +466,7 @@ public enum TranscriptTerms {
                 }
             }
         }
-        let words = trimmed.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty else { return [] }
-        let body = words.map { word in
-            word.replacingOccurrences(of: "’", with: "'")
-                .components(separatedBy: "'")
-                .map(NSRegularExpression.escapedPattern(for:))
-                .joined(separator: "['’]")
-        }.joined(separator: #"\p{Zs}+"#)
-        let pattern = leadingBoundary + body + trailingBoundary
-        guard let expression = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
+        guard let expression = phraseRegex(for: trimmed) else { return [] }
         return collectMatches(in: segments) { segment in
             let text = segment.text
             let protected = TranscriptOrthography.literalRanges(in: text)
@@ -263,6 +477,18 @@ public enum TranscriptTerms {
                 return occurrence(match.range, in: segment, text: String(text[range]))
             }
         }
+    }
+
+    private static func phraseRegex(for phrase: String) -> NSRegularExpression? {
+        let words = phrase.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return nil }
+        let body = words.map { word in
+            word.replacingOccurrences(of: "’", with: "'")
+                .components(separatedBy: "'")
+                .map(NSRegularExpression.escapedPattern(for:))
+                .joined(separator: "['’]")
+        }.joined(separator: #"\p{Zs}+"#)
+        return try? NSRegularExpression(pattern: leadingBoundary + body + trailingBoundary, options: .caseInsensitive)
     }
 
     private static func collectMatches(in segments: [TranscriptSegment],
@@ -385,7 +611,7 @@ public enum TranscriptTerms {
                         (builtIn && technology.hasPersonalSpokenSpelling(spokenBase))
                 }
                 guard knownSpellings[item.spelling] == false else { return false }
-                guard isPhrase, builtIn else { return true }
+                guard isPhrase else { return true }
                 if phraseRangesBySegment[item.segmentID] == nil {
                     phraseRangesBySegment[item.segmentID] = technology.personalPhraseRanges(in: item.source)
                 }

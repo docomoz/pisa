@@ -514,6 +514,68 @@ final class TranscriptTermsTests: XCTestCase {
         XCTAssertEqual(TranscriptTerms.adding("Одно, другое", to: vocabulary), vocabulary)
     }
 
+    func testMultiWordProperNamesExtractAsWholePhraseCandidates() throws {
+        let segments = [
+            segment("В DM Tower будет. Собственно, у меня на этом всё."),
+            segment("Был AI Journey, как вы помните, мы на нем заявились."),
+            segment("Бот-звонильщик супер залетел, потому что AI Journey — про космос."),
+            segment("Прошла большая выставка российская, агентство, называется Travel Hub. От ней присутствовал."),
+            segment("Вечером ещё раз упомянули travel hub на встрече.")
+        ]
+        for vocabulary in ["", "AI"] {
+            let candidates = TranscriptTerms.candidates(in: segments, vocabulary: vocabulary)
+            XCTAssertEqual(Set(candidates.map(\.text)), ["DM Tower", "AI Journey", "Travel Hub"])
+            XCTAssertTrue(Set(candidates.map(\.text)).isDisjoint(with: ["DM", "Tower", "Journey", "Travel", "Hub"]))
+            XCTAssertEqual(candidates.first { $0.text == "DM Tower" }?.occurrences.count, 1)
+            XCTAssertEqual(candidates.first { $0.text == "AI Journey" }?.occurrences.count, 2)
+            let travelHub = try XCTUnwrap(candidates.first { $0.text == "Travel Hub" })
+            XCTAssertEqual(travelHub.occurrences.count, 2)
+            XCTAssertEqual(travelHub.observedLabel, "Travel Hub")
+            XCTAssertEqual(travelHub.occurrences.map(\.text), ["Travel Hub", "travel hub"])
+        }
+        let candidates = TranscriptTerms.candidates(in: segments, vocabulary: "")
+        let travelHub = try XCTUnwrap(candidates.first { $0.text == "Travel Hub" })
+        let normalized = try XCTUnwrap(TranscriptTerms.replacing(travelHub.occurrences, with: "Travel Hub", in: segments))
+        XCTAssertEqual(normalized[4].text, "Вечером ещё раз упомянули Travel Hub на встрече.")
+        let retained = TranscriptTerms.retainingCandidates(candidates, afterAdding: "AI Journey")
+        XCTAssertEqual(Set(retained.map(\.text)), ["DM Tower", "Travel Hub"])
+        XCTAssertTrue(TranscriptTerms.candidates(in: segments, vocabulary: "AI Journey, Travel Hub, DM Tower").isEmpty)
+    }
+
+    func testStandaloneAndPhraseOccurrencesCoexistIndependently() throws {
+        let segments = [segment("Был AI Journey, а сам AI мы используем каждый день.")]
+        let both = TranscriptTerms.candidates(in: segments, vocabulary: "")
+        XCTAssertEqual(Set(both.map(\.text)), ["AI Journey", "AI"])
+        XCTAssertEqual(both.first { $0.text == "AI Journey" }?.occurrences.count, 1)
+        XCTAssertEqual(both.first { $0.text == "AI" }?.occurrences.count, 1)
+        XCTAssertEqual(TranscriptTerms.candidates(in: segments, vocabulary: "AI").map(\.text), ["AI Journey"])
+        XCTAssertEqual(TranscriptTerms.candidates(in: segments, vocabulary: "AI Journey").map(\.text), ["AI"])
+
+        let mixed = [segment("Был AI Journey."), segment("Отдельный Journey.")]
+        let mixedCandidates = TranscriptTerms.candidates(in: mixed, vocabulary: "")
+        XCTAssertEqual(Set(mixedCandidates.map(\.text)), ["AI Journey", "Journey"])
+        let retained = TranscriptTerms.retainingCandidates(mixedCandidates, afterAdding: "AI Journey")
+        XCTAssertEqual(retained.map(\.text), ["Journey"])
+        XCTAssertEqual(retained.first?.occurrences.map(\.segmentID), [mixed[1].id])
+
+        let unmerged = [segment("Внутренний Journey."), segment("Отдельный Journey.")]
+        let unmergedCandidates = TranscriptTerms.candidates(in: unmerged, vocabulary: "")
+        let kept = TranscriptTerms.retainingCandidates(unmergedCandidates, afterAdding: "Внутренний Journey")
+        XCTAssertEqual(kept.map(\.text), ["Journey"])
+        XCTAssertEqual(kept.first?.occurrences.map(\.segmentID), [unmerged[1].id])
+    }
+
+    func testMultiWordExtractionSkipsSentenceStopwordsAndInflectedNeighbors() {
+        XCTAssertEqual(
+            Set(TranscriptTerms.candidates(in: [segment("In PostgreSQL we trust. Check API.")], vocabulary: "").map(\.text)),
+            ["PostgreSQL", "API"]
+        )
+        XCTAssertEqual(
+            Set(TranscriptTerms.candidates(in: [segment("С 2ГИС'ом MapKit проверили.")], vocabulary: "").map(\.text)),
+            ["2ГИС", "MapKit"]
+        )
+    }
+
     private func segment(_ text: String) -> TranscriptSegment {
         var segment = TranscriptSegment(start: 2, end: 4, speaker: "Участник", text: text)
         segment.audioFile = "recording.wav"

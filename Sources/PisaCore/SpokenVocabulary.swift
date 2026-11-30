@@ -557,7 +557,25 @@ struct SpokenVocabulary {
             if selected.count < maxTerms {
                 let candidateWords = texts.flatMap { Self.words($0).map { $0.text.lowercased().replacingOccurrences(of: "ё", with: "е") } }
                     .filter { $0.count >= 4 }
-                let candidateKeys = candidateWords.map { Self.key(Self.sound($0, phones: phones)) }.filter { $0.count >= 3 }
+                var candidateKeys = candidateWords.map { Self.key(Self.sound($0, phones: phones)) }.filter { $0.count >= 3 }
+                for text in texts {
+                    let words = Self.words(text)
+                    guard words.count >= 2 else { continue }
+                    let ns = text as NSString
+                    for start in words.indices {
+                        for width in 2...3 where start + width <= words.count {
+                            let end = start + width - 1
+                            let spanRange = NSRange(location: words[start].range.location,
+                                                    length: NSMaxRange(words[end].range) - words[start].range.location)
+                            let spanText = ns.substring(with: spanRange)
+                            guard Self.joinable(spanText), spanText.filter(\.isLetter).count >= 5 else { continue }
+                            let spanKey = Self.key(Self.sound(spanText.lowercased().replacingOccurrences(of: "ё", with: "е"), phones: phones))
+                            if spanKey.count >= 4 {
+                                candidateKeys.append(spanKey)
+                            }
+                        }
+                    }
+                }
                 for info in termVerificationInfo where selected.count < maxTerms && info.eligibleForNearMiss {
                     guard !seen.contains(info.lower) else { continue }
                     let maxDist = info.soundKey.count >= 6 ? 2 : 1

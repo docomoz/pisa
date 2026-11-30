@@ -575,6 +575,18 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertLessThan(shortlisted.split(separator: ",").count, 10)
     }
 
+    func testVerificationVocabularyShortlistsMultiWordNearMissesInLargeGlossaries() {
+        let extra = (1...30).map { "Термин\($0)" } + ["AI Journey", "Travel Hub", "DM Tower"]
+        let large = SpokenVocabulary(extra.joined(separator: ", "))
+        let shortlisted = large.verificationVocabulary(in: [
+            "Сходили на эй ай джорни и заглянули в трэвел хаб рядом с ди эм тауэр."
+        ])
+        XCTAssertTrue(shortlisted.contains("AI Journey"), shortlisted)
+        XCTAssertTrue(shortlisted.contains("Travel Hub"), shortlisted)
+        XCTAssertTrue(shortlisted.contains("DM Tower"), shortlisted)
+        XCTAssertLessThan(shortlisted.split(separator: ",").count, 10)
+    }
+
     func testShortAndVocativePersonalNamesStayProtectedAgainstPersonalGlossaryHomophones() {
         let teamPronunciations = "team T IY1 M\nmax M AE1 K S\ndash D AE1 SH\nden D EH1 N\nrom R AA1 M\ndim D IH1 M\nsam S AE1 M"
         for vocab in [

@@ -158,7 +158,35 @@ enum TermReviewTests {
         try check(try state.library.preferences().vocabulary.isEmpty, "Built-in terms changed personal dictionary")
         try state.addRecognitionTerm("B2B")
         try check(try state.library.preferences().vocabulary == "B2B", "Explicit manual addition of a built-in term was not saved")
-        print("TERM_REVIEW_TEST_OK grouped_family persisted_replacement preserved_endings stale_rejection no_op undo dictionary_base restart built_in_terms")
+
+        var multiWord = Meeting(title: "Составные термины", source: "Проверка фраз")
+        multiWord.status = .ready
+        multiWord.segments = [
+            TranscriptSegment(start: 0, end: 5, speaker: "Участник",
+                              text: "Был AI Journey, потом обсудили Travel Hub."),
+            TranscriptSegment(start: 5, end: 10, speaker: "Участник",
+                              text: "Вечером снова упомянули travel hub.")
+        ]
+        state.update(multiWord)
+        let savedMultiWord = try state.library.read(multiWord.id)
+        let phraseCandidates = TranscriptTerms.candidates(in: savedMultiWord.segments, vocabulary: state.preferences.vocabulary)
+        try check(Set(phraseCandidates.map(\.text)) == ["AI Journey", "Travel Hub"],
+                  "Multi-word proper-name candidates were not extracted as whole phrases")
+        let travelHub = try unwrap(phraseCandidates.first { $0.text == "Travel Hub" }, "Missing multi-word candidate Travel Hub")
+        try check(travelHub.occurrences.map(\.text) == ["Travel Hub", "travel hub"],
+                  "Multi-word candidate did not group case variants")
+        try state.replaceTerms(travelHub.occurrences, with: "Travel Hub", meetingID: savedMultiWord.id)
+        try check(try state.library.read(savedMultiWord.id).segments[1].text == "Вечером снова упомянули Travel Hub.",
+                  "Multi-word phrase replacement did not normalize lowercase variant")
+        try state.undoTermReplacement(meetingID: savedMultiWord.id)
+        try check(try state.library.read(savedMultiWord.id).segments == savedMultiWord.segments,
+                  "Multi-word phrase replacement could not be undone")
+        try state.addRecognitionTerm("AI Journey")
+        try check(try state.library.preferences().vocabulary == "B2B\nAI Journey",
+                  "Multi-word term was not persisted to dictionary")
+        try check(TranscriptTerms.candidates(in: savedMultiWord.segments, vocabulary: state.preferences.vocabulary).map(\.text) == ["Travel Hub"],
+                  "Persisted multi-word dictionary term still appeared as a candidate")
+        print("TERM_REVIEW_TEST_OK grouped_family persisted_replacement preserved_endings stale_rejection no_op undo dictionary_base restart built_in_terms multi_word_terms")
     }
 
     private static func unwrap<T>(_ value: T?, _ message: String) throws -> T {
