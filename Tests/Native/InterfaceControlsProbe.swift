@@ -59,8 +59,8 @@ private struct ControlsView: View {
                     .actionButton(size: .small).measured("compact")
             }
             HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
-                SettingsSectionPicker(selection: $fixture.section, counts: [.people: 5, .dictionary: 12])
-                    .frame(width: 224)
+                SettingsSectionPicker(selection: $fixture.section, counts: [.voices: 5, .dictionary: 12])
+                    .frame(width: 216)
                     .fixedSize(horizontal: false, vertical: true)
                     .measured("tabs")
                 FormTextEditor(text: $fixture.notes).measured("editor")
@@ -367,6 +367,31 @@ private final class Probe {
             check(fixture.frames["tabs"]?.size == tabSize,
                   "\(prefix): selecting \(section.rawValue) does not resize the settings sidebar")
         }
+        fixture.section = .general
+        pump(host)
+        if abs(scale - 1.0) < 0.01 && controlSize == .regular,
+           let paletteImage = capture(host, evidence: "neutral-palette"),
+           let tabsFrame = fixture.frames["tabs"],
+           let secondaryFrame = fixture.frames["secondary"],
+           let disabledFrame = fixture.frames["disabled"] {
+            let sx = CGFloat(paletteImage.pixelsWide) / host.bounds.width
+            let sy = CGFloat(paletteImage.pixelsHigh) / host.bounds.height
+            let samples: [(String, CGPoint)] = [
+                ("selected tab", CGPoint(x: tabsFrame.maxX - 18, y: tabsFrame.minY + 16)),
+                ("secondary button", CGPoint(x: secondaryFrame.minX + 6, y: secondaryFrame.midY)),
+                ("disabled button", CGPoint(x: disabledFrame.minX + 6, y: disabledFrame.midY)),
+            ]
+            for (label, pt) in samples {
+                let px = min(paletteImage.pixelsWide - 1, max(0, Int((pt.x * sx).rounded())))
+                let py = min(paletteImage.pixelsHigh - 1, max(0, Int((pt.y * sy).rounded())))
+                if let c = paletteImage.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) {
+                    check(c.blueComponent > c.redComponent + 0.008,
+                          "\(prefix): rendered \(label) keeps a cool-slate tint (r=\(c.redComponent), g=\(c.greenComponent), b=\(c.blueComponent))")
+                } else {
+                    check(false, "\(prefix): rendered \(label) pixel was readable in sRGB")
+                }
+            }
+        }
 
         guard let editor = allViews(host).compactMap({ $0 as? NSTextView }).first(where: { $0.isEditable && !$0.isFieldEditor }) else {
             check(false, "\(prefix): native multiline editor exists")
@@ -401,6 +426,84 @@ private final class Probe {
         check(fixture.notes == longText, "\(prefix): multiline blur does not discard the draft")
         print("CONTROLS_CASE_DONE scale=\(Int((scale * 100).rounded())) control=\(controlSize == .large ? "large" : "regular")")
     }
+
+    func checkNeutralPalette() {
+        func srgb(_ color: Color) -> (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat)? {
+            guard let resolved = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+            return (resolved.redComponent, resolved.greenComponent, resolved.blueComponent, resolved.alphaComponent)
+        }
+        func linear(_ c: CGFloat) -> Double {
+            let v = Double(c)
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ c: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat)) -> Double {
+            0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+        }
+        func contrast(_ first: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat),
+                      _ second: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat)) -> Double {
+            let l1 = luminance(first), l2 = luminance(second)
+            return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+        }
+
+        let opaqueNeutrals: [(String, Color)] = [
+            ("ink", PisaDesign.Colors.ink),
+            ("mutedInk", PisaDesign.Colors.mutedInk),
+            ("disabledInk", PisaDesign.Colors.disabledInk),
+            ("disabledSurface", PisaDesign.Colors.disabledSurface),
+            ("secondary", PisaDesign.Colors.secondary),
+            ("sidebar", PisaDesign.Colors.sidebar),
+            ("secondaryAction", PisaDesign.Colors.secondaryAction),
+            ("secondaryHover", PisaDesign.Colors.secondaryHover),
+            ("selection", PisaDesign.Colors.selection),
+            ("secondaryPressed", PisaDesign.Colors.secondaryPressed),
+        ]
+        var resolved: [String: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat)] = [:]
+        for (name, color) in opaqueNeutrals {
+            guard let c = srgb(color) else {
+                check(false, "palette/\(name): converts to sRGB")
+                continue
+            }
+            resolved[name] = c
+            check(c.b > c.g && c.g > c.r && (c.b - c.r) >= 0.01,
+                  "palette/\(name): keeps unified cool-slate tint without achromatic gray (r=\(c.r), g=\(c.g), b=\(c.b))")
+        }
+
+        let translucentNeutrals: [(String, Color)] = [
+            ("sidebarHover", PisaDesign.Colors.sidebarHover),
+            ("neutralBadge", PisaDesign.Colors.neutralBadge),
+            ("separator", PisaDesign.Colors.separator),
+            ("border", PisaDesign.Colors.border),
+        ]
+        for (name, color) in translucentNeutrals {
+            guard let c = srgb(color) else {
+                check(false, "palette/\(name): converts to sRGB")
+                continue
+            }
+            check(c.b > c.g && c.g > c.r && c.a > 0.04 && c.a < 0.20,
+                  "palette/\(name): uses translucent cool-slate tint instead of raw black alpha")
+        }
+
+        if let disSrf = resolved["disabledSurface"], let secondary = resolved["secondary"],
+           let sidebar = resolved["sidebar"], let secAct = resolved["secondaryAction"],
+           let secHov = resolved["secondaryHover"], let selection = resolved["selection"],
+           let secPrs = resolved["secondaryPressed"], let ink = resolved["ink"],
+           let mutedInk = resolved["mutedInk"], let disInk = resolved["disabledInk"] {
+            let steps = [disSrf, secondary, sidebar, secAct, secHov, selection, secPrs].map(luminance)
+            for index in 0..<(steps.count - 1) {
+                check(steps[index] >= steps[index + 1],
+                      "palette: neutral surface staircase stays monotonic at step \(index) (\(steps[index]) >= \(steps[index + 1]))")
+            }
+            let selVsSidebar = contrast(selection, sidebar)
+            check(selVsSidebar >= 1.12 && selVsSidebar <= 1.22,
+                  "palette: selection separates cleanly from sidebar without looking heavy (\(selVsSidebar))")
+            check(contrast(mutedInk, selection) >= 4.5,
+                  "palette: mutedInk remains AA-legible on selection (\(contrast(mutedInk, selection)))")
+            check(contrast(ink, selection) >= 10.0,
+                  "palette: ink remains high-contrast on selection (\(contrast(ink, selection)))")
+            check(contrast(disInk, disSrf) >= 4.5,
+                  "palette: disabledInk remains AA-legible on disabledSurface (\(contrast(disInk, disSrf)))")
+        }
+    }
 }
 
 @main
@@ -426,6 +529,7 @@ enum InterfaceControlsProbe {
             output = directory
         }
         let probe = Probe(output: output)
+        probe.checkNeutralPalette()
         for percent in [100, 110, 120] {
             for size in [ControlSize.regular, .large] {
                 probe.test(scale: AppTextSize.factor(for: percent), controlSize: size)

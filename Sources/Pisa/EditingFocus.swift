@@ -150,6 +150,8 @@ struct ListKeyboardFocus: NSViewRepresentable {
             case 125: command = #selector(NSResponder.moveDown(_:))
             case 126: command = #selector(NSResponder.moveUp(_:))
             case 36, 76: command = #selector(NSResponder.insertNewline(_:))
+            case 51 where !resumesEditing: command = #selector(NSResponder.deleteBackward(_:))
+            case 117 where !resumesEditing: command = #selector(NSResponder.deleteForward(_:))
             case 53: command = #selector(NSResponder.cancelOperation(_:))
             case 48:
                 command = event.modifierFlags.contains(.shift)

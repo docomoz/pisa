@@ -15,6 +15,9 @@ const publicFiles = {
   '/assets/meeting.png': 'image/png',
   '/assets/speaker-labeling.png': 'image/png',
   '/assets/term-labeling.png': 'image/png',
+  '/assets/settings-voices.png': 'image/png',
+  '/assets/settings-dictionary.png': 'image/png',
+  '/assets/settings-mcp.png': 'image/png',
   '/assets/welcome.png': 'image/png',
 };
 const assets = {};

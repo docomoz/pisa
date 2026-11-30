@@ -37,9 +37,10 @@ enum InterfaceLayoutElement: Hashable {
     case termCandidate(String), termSuggestion(String)
     case renameField, folderName, voiceName, voiceSample(UUID), savedVoiceSearch, savedVoiceName, voiceMergeSearch
     case folderIcon(String), folderSave
-    case savedVoiceHeading, savedVoiceRow(UUID), savedVoiceRowPlay(UUID), savedVoiceDetail
+    case savedVoiceHeading, savedVoiceRow(UUID), savedVoiceSamplePlay(UUID), savedVoiceDetail
     case savedVoiceBatchMergeToggle, savedVoiceRenameButton, savedVoiceQuickMergeButton
     case savedVoiceQualityBadge(UUID), savedVoiceTransferSample(UUID)
+    case savedVoiceTransferSearch, savedVoiceTransferTarget(UUID), savedVoiceTransferCreateNew
     case voiceMergeList, voiceMergeCandidate(UUID)
     case voiceAllMatching, voiceRememberSample, voicePreviewSample, voiceSuggestion(String)
 }
@@ -124,6 +125,18 @@ enum InterfaceLayoutTests {
         let state = AppState(rootURL: root)
         state.modelSetup.phase = .ready
         state.preferences.summaryOnboardingAcknowledged = true
+        state.mcpPathOverride = "/Applications/Pisa.app/Contents/Helpers/pisa-mcp"
+
+        func writeSilentAudio(to url: URL, seconds: Int = 12) throws {
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(16_000 * seconds)) else {
+                throw PisaError.message("Не удалось подготовить демонстрационное аудио")
+            }
+            buffer.frameLength = buffer.frameCapacity
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            try file.write(from: buffer)
+        }
+
         let dateParser = ISO8601DateFormatter()
         func recording(title: String, date: String, duration: TimeInterval) throws -> Meeting {
             guard let date = dateParser.date(from: date), duration > 0 else {
@@ -138,32 +151,205 @@ enum InterfaceLayoutTests {
         let participantOrder = fixture.dialogue.reduce(into: [String]()) { names, line in
             if !names.contains(line.speaker) { names.append(line.speaker) }
         }
-        let host = LayoutHost(MainView().environmentObject(state)
-            .environment(\.websiteScreenshotParticipantOrder, participantOrder)
-            .environment(\.showsControlKeyboardFocus, false),
-            size: CGSize(width: 1480, height: 900), scale: 1)
-        defer { host.close() }
-        guard host.wait(for: { host.frames[.welcomeTitle]?.isEmpty == false }) else {
-            throw PisaError.message("Главный экран не отобразился")
-        }
-        try host.savePNG(to: output.appendingPathComponent("welcome.png"))
-
-        var meeting = try recording(title: fixture.title, date: fixture.date, duration: fixture.duration)
-        meeting.segments = try fixture.dialogue.map { line in
-            guard line.start >= 0, line.end > line.start, line.end <= meeting.duration else {
-                throw PisaError.message("Некорректное время демонстрационной реплики")
+        do {
+            let host = LayoutHost(MainView().environmentObject(state)
+                .environment(\.websiteScreenshotParticipantOrder, participantOrder)
+                .environment(\.showsControlKeyboardFocus, false),
+                size: CGSize(width: 1480, height: 900), scale: 1)
+            defer { host.close() }
+            guard host.wait(for: { host.frames[.welcomeTitle]?.isEmpty == false }) else {
+                throw PisaError.message("Главный экран не отобразился")
             }
-            return TranscriptSegment(start: line.start, end: line.end, speaker: line.speaker, text: line.text)
+            try host.savePNG(to: output.appendingPathComponent("welcome.png"))
+
+            let audioName = "demo-meeting.caf"
+            try writeSilentAudio(to: state.library.audioURL(audioName), seconds: 45)
+            var meeting = try recording(title: fixture.title, date: fixture.date, duration: fixture.duration)
+            meeting.audioFiles = [audioName]
+            meeting.segments = try fixture.dialogue.map { line in
+                guard line.start >= 0, line.end > line.start, line.end <= meeting.duration else {
+                    throw PisaError.message("Некорректное время демонстрационной реплики")
+                }
+                var segment = TranscriptSegment(start: line.start, end: line.end, speaker: line.speaker, text: line.text)
+                segment.audioFile = audioName
+                return segment
+            }
+            var earlierMeetings: [Meeting] = []
+            for other in fixture.otherMeetings.reversed() {
+                var item = try recording(title: other.title, date: other.date, duration: other.duration)
+                if other.title == "Подгоняем оценку под обещания" {
+                    item.segments = [
+                        TranscriptSegment(start: 9, end: 15, speaker: "Аня", text: "По KPI всё зелёное, мы их вовремя поменяли."),
+                        TranscriptSegment(start: 17, end: 23, speaker: "Илья", text: "B2B подождёт, сначала решим, кто согласует."),
+                    ]
+                }
+                state.update(item)
+                earlierMeetings.append(item)
+            }
+            state.update(meeting)
+            state.select(meeting.id)
+            guard host.wait(for: { host.frames[.transcriptSearch]?.isEmpty == false && host.frames[.meetingTitle]?.isEmpty == false }) else {
+                throw PisaError.message("Расшифровка не отобразилась")
+            }
+            try host.savePNG(to: output.appendingPathComponent("transcript.png"))
+
+            // Seed realistic voice profiles and vocabulary for the Settings screenshots.
+            let samplesDir = state.library.root.appendingPathComponent("VoiceSamples", isDirectory: true)
+            try FileManager.default.createDirectory(at: samplesDir, withIntermediateDirectories: true)
+            let sampleA = "sample-anya-1.caf", sampleB = "sample-anya-2.caf", sampleOther = "sample-colleague.caf"
+            try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleA), seconds: 6)
+            try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleB), seconds: 6)
+            try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleOther), seconds: 5)
+            let anyaMainSeg = meeting.segments.last { $0.speaker == "Аня" } ?? meeting.segments[0]
+            let secondMeeting = earlierMeetings.first { $0.title == "Подгоняем оценку под обещания" } ?? meeting
+            let anyaSecondSeg = secondMeeting.segments.first ?? anyaMainSeg
+
+            var profiles: [VoiceProfile] = []
+            for (idx, person) in ["Аня", "Дима", "Зоя", "Илья", "Паша"].enumerated() {
+                let emb: [Float] = [Float(idx + 1), 1]
+                var profile = VoiceProfile(name: person, samples: [emb])
+                if person == "Аня" {
+                    profile.examples = [
+                        VoiceExample(file: sampleA, meetingID: meeting.id, segmentID: anyaMainSeg.id, embedding: emb),
+                        VoiceExample(file: sampleB, meetingID: secondMeeting.id, segmentID: anyaSecondSeg.id, embedding: emb),
+                    ]
+                    profile.samples = [emb, emb]
+                } else {
+                    let seg = meeting.segments.first { $0.speaker == person } ?? anyaMainSeg
+                    profile.examples = [VoiceExample(file: sampleOther, meetingID: meeting.id, segmentID: seg.id, embedding: emb)]
+                }
+                profiles.append(profile)
+            }
+            try state.library.saveVoices(profiles)
+            state.voiceProfiles = profiles
+            try state.saveVocabulary(["2ГИС", "Claude Code", "Codex", "JTBD", "KPI", "north star", "Obsidian", "roadmap"].joined(separator: "\n"))
+
+            let referenceDate = dateParser.date(from: "2026-11-14T12:00:00+03:00") ?? meeting.date
+            let settingsSize = SettingsWindowController.defaultSize
+            do {
+                let voicesHost = LayoutHost(SettingsView(initialSection: .voices, dateReference: referenceDate)
+                    .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
+                    size: settingsSize, scale: 1)
+                defer { voicesHost.close() }
+                _ = voicesHost.wait(for: { voicesHost.frames[.savedVoiceSearch] != nil })
+                voicesHost.blur()
+                try voicesHost.savePNG(to: output.appendingPathComponent("settings-voices.png"))
+            }
+            do {
+                let dictHost = LayoutHost(SettingsView(initialSection: .dictionary, dateReference: referenceDate)
+                    .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
+                    size: settingsSize, scale: 1)
+                defer { dictHost.close() }
+                _ = dictHost.wait(for: { dictHost.frames[.settingsContent(SettingsSection.dictionary.rawValue)] != nil })
+                dictHost.blur()
+                try dictHost.savePNG(to: output.appendingPathComponent("settings-dictionary.png"))
+            }
+            do {
+                let obsidianFolder = root.appendingPathComponent("Obsidian/Встречи", isDirectory: true)
+                try FileManager.default.createDirectory(at: obsidianFolder, withIntermediateDirectories: true)
+                try state.setExportFolder(obsidianFolder)
+                state.preferences.exportDisplayPath = "~/Documents/Obsidian/Встречи"
+                state.preferences.mcpEnabled = true
+                let mcpHost = LayoutHost(SettingsView(initialSection: .exportAndMCP, dateReference: referenceDate)
+                    .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
+                    size: settingsSize, scale: 1)
+                defer { mcpHost.close() }
+                _ = mcpHost.wait(for: { mcpHost.frames[.exportPath] != nil })
+                state.preferences.exportDisplayPath = "~/Documents/Obsidian/Встречи"
+                mcpHost.blur()
+                try mcpHost.savePNG(to: output.appendingPathComponent("settings-mcp.png"))
+            }
         }
-        for other in fixture.otherMeetings.reversed() {
-            state.update(try recording(title: other.title, date: other.date, duration: other.duration))
+
+        // Render the in-meeting speaker and term labeling dialogs on a compact meeting.
+        let labelingRoot = root.appendingPathComponent("Labeling", isDirectory: true)
+        try FileManager.default.createDirectory(at: labelingRoot, withIntermediateDirectories: true)
+        let labelingState = AppState(rootURL: labelingRoot)
+        labelingState.modelSetup.phase = .ready
+        let labelingAudio = "labeling.caf"
+        try writeSilentAudio(to: labelingState.library.audioURL(labelingAudio), seconds: 45)
+        var labelingMeeting = Meeting(title: "Сверка роадмэпа", source: "Zoom")
+        labelingMeeting.status = .ready
+        labelingMeeting.duration = 45
+        labelingMeeting.audioFiles = [labelingAudio]
+        let lines: [(TimeInterval, TimeInterval, String, String)] = [
+            (1, 7, "Спикер 1", "Сверим роадмэп: он всё ещё про прошлый квартал."),
+            (9, 15, "Аня", "По KPI всё зелёное, мы их вовремя поменяли."),
+            (17, 23, "Илья", "B2B подождёт, сначала решим, кто согласует."),
+            (25, 30, "Спикер 1", "Обновим роадмэп, но смысл оставим прежним."),
+            (32, 38, "Аня", "Созвонимся ещё раз и зафиксируем, что созвонились."),
+        ]
+        labelingMeeting.segments = lines.map { start, end, speaker, text in
+            var seg = TranscriptSegment(start: start, end: end, speaker: speaker, text: text)
+            seg.audioFile = labelingAudio
+            seg.embedding = speaker == "Спикер 1" ? [1, 0] : [0, 1]
+            return seg
         }
-        state.update(meeting)
-        state.select(meeting.id)
-        guard host.wait(for: { host.frames[.transcriptSearch]?.isEmpty == false && host.frames[.meetingTitle]?.isEmpty == false }) else {
-            throw PisaError.message("Расшифровка не отобразилась")
+        labelingState.update(labelingMeeting)
+        let dialogSize = CGSize(width: 940, height: 660)
+        do {
+            let voiceHost = LayoutHost(VoiceManager(meetingID: labelingMeeting.id)
+                .environmentObject(labelingState).environment(\.showsControlKeyboardFocus, false),
+                size: dialogSize, scale: 1)
+            defer { voiceHost.close() }
+            let firstID = labelingMeeting.segments[0].id
+            guard voiceHost.wait(for: { voiceHost.frames[.voiceSample(firstID)] != nil }),
+                  let sampleFrame = voiceHost.frames[.voiceSample(firstID)] else {
+                throw PisaError.message("Не отобразился список реплик в разметке голосов")
+            }
+            voiceHost.click(sampleFrame.center)
+            labelingState.stopPlayback()
+            guard voiceHost.wait(for: { voiceHost.frames[.voiceName] != nil }),
+                  let nameField = voiceHost.field(in: .zero, placeholder: "Имя участника"),
+                  voiceHost.type("Паша", into: nameField) else {
+                throw PisaError.message("Не удалось заполнить имя спикера")
+            }
+            voiceHost.blur()
+            try voiceHost.savePNG(to: output.appendingPathComponent("speaker-labeling.png"))
         }
-        try host.savePNG(to: output.appendingPathComponent("transcript.png"))
+
+        var termError: Error?
+        Task { @MainActor in
+            defer { CFRunLoopStop(CFRunLoopGetMain()) }
+            do {
+                let candidates = TermReview.CandidateList()
+                let termHost = LayoutHost(TermReview(meeting: labelingMeeting, candidateList: candidates)
+                    .environmentObject(labelingState).environment(\.showsControlKeyboardFocus, false),
+                    size: dialogSize, scale: 1)
+                defer { termHost.close() }
+                let deadline = ContinuousClock.now + .seconds(10)
+                while ContinuousClock.now < deadline {
+                    termHost.settle()
+                    if termHost.frames[.termCandidate("B2B")] != nil { break }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                guard let searchField = termHost.field(in: .zero, placeholder: "Слово или фраза"),
+                      termHost.type("роадмэп", into: searchField) else {
+                    throw PisaError.message("Не найдено поле поиска термина")
+                }
+                termHost.pressReturn()
+                let matchDeadline = ContinuousClock.now + .seconds(10)
+                while ContinuousClock.now < matchDeadline {
+                    termHost.settle()
+                    if termHost.field(in: .zero, placeholder: "Слово") != nil { break }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                guard let replaceField = termHost.field(in: .zero, placeholder: "Слово"),
+                      termHost.type("roadmap", into: replaceField) else {
+                    throw PisaError.message("Не найдено поле замены термина")
+                }
+                for _ in 0..<10 {
+                    termHost.settle()
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                termHost.blur()
+                try termHost.savePNG(to: output.appendingPathComponent("term-labeling.png"))
+            } catch {
+                termError = error
+            }
+        }
+        CFRunLoopRun()
+        if let termError { throw termError }
     }
 
     static func run() -> Int32 {
@@ -999,9 +1185,9 @@ private final class LayoutSuite {
         check(!state.showingSettings && !NSApp.windows.contains { $0.identifier == SettingsWindowController.windowIdentifier && $0.isVisible },
               "closeSettings hides the Settings window and resets showingSettings")
 
-        state.openSettings(.people)
+        state.openSettings(.voices)
         let reopened = NSApp.windows.first { $0.identifier == SettingsWindowController.windowIdentifier && $0.isVisible }
-        check(reopened != nil && state.settingsSection == .people && state.showingSettings,
+        check(reopened != nil && state.settingsSection == .voices && state.showingSettings,
               "reopening Settings after close creates a fresh visible window")
         reopened?.close()
         check(!state.showingSettings, "closing the Settings window directly resets showingSettings without recursing")
@@ -1291,9 +1477,16 @@ private final class LayoutSuite {
                     host.click(tabFrames[index].center)
                     guard let content = frames([.settingsContent(tab)], in: host)?.first else { continue }
                     check(content.minX >= sidebar.maxX, "settings content sits to the right of the sidebar")
-                    let maxAllowedWidth = section.isListSection ? SettingsView.listContentMaxWidth : SettingsView.systemContentMaxWidth
-                    check(content.width <= maxAllowedWidth + 0.5,
-                          "settings section «\(tab)» keeps its single-column max width (\(content.width) <= \(maxAllowedWidth))")
+                    if section == .dictionary {
+                        check(content.width <= SettingsView.dictionaryContentMaxWidth + 0.5,
+                              "settings section «\(tab)» keeps its dictionary max width (\(content.width) <= \(SettingsView.dictionaryContentMaxWidth))")
+                    } else if section == .voices {
+                        check(content.width > SettingsView.systemContentMaxWidth,
+                              "settings section «\(tab)» uses the full master-detail width (\(content.width))")
+                    } else {
+                        check(content.width <= SettingsView.systemContentMaxWidth + 0.5,
+                              "settings section «\(tab)» keeps its single-column max width (\(content.width) <= \(SettingsView.systemContentMaxWidth))")
+                    }
                     check(content.maxX <= host.bounds.maxX, "settings section «\(tab)» fits horizontally in the window")
 
                     switch section {
@@ -1389,15 +1582,43 @@ private final class LayoutSuite {
                         check(false, "clicking dictionary chip opens the inline editor")
                     }
 
-                    // One-click chip deletion and Undo.
+                    // One-click row deletion and Undo without vertical jump of remaining rows.
+                    let firstRowMinY = rowFrames[0].minY
                     if let deleteFrame = frames([.dictionaryDelete(entries[0].id)], in: host)?.first {
                         host.click(deleteFrame.center)
                         check(host.wait { host.frames[.dictionaryRow(entries[0].id)] == nil && host.frames[.dictionaryUndo] != nil },
-                              "clicking x on a chip removes it immediately and offers Undo")
+                              "clicking x on a row removes it immediately and offers Undo")
+                        if let remainingEntry = VocabularyDictionary.entries(in: state.preferences.vocabulary).first,
+                           let shiftedRow = frames([.dictionaryRow(remainingEntry.id)], in: host)?.first {
+                            equal(shiftedRow.minY, firstRowMinY,
+                                  "floating Undo overlay keeps the top of the dictionary list stationary without shifting rows down")
+                        } else {
+                            check(false, "remaining dictionary entry stays visible while Undo is shown")
+                        }
                         if let undoFrame = host.frames[.dictionaryUndo] {
                             host.click(undoFrame.center)
                             check(host.wait { host.frames[.dictionaryRow(entries[0].id)] != nil },
                                   "clicking Undo restores the removed dictionary term")
+                        }
+                        if percent == 100,
+                           let restoredDelete = frames([.dictionaryDelete(entries[0].id)], in: host)?.first {
+                            let savedVocabulary = state.preferences.vocabulary
+                            host.click(restoredDelete.center)
+                            check(host.wait { host.frames[.dictionaryUndo] != nil },
+                                  "deleting a dictionary term shows the floating Undo banner")
+                            host.pressKey("\u{1b}", keyCode: 53)
+                            check(host.wait { host.frames[.dictionaryUndo] == nil },
+                                  "pressing Escape dismisses the dictionary Undo banner immediately")
+                            try? state.saveVocabulary(savedVocabulary)
+                            if let secondDelete = frames([.dictionaryDelete(entries[0].id)], in: host)?.first {
+                                host.click(secondDelete.center)
+                                check(host.wait { host.frames[.dictionaryUndo] != nil },
+                                      "deleting a dictionary term again shows the floating Undo banner before auto-dismiss")
+                                check(host.wait(seconds: 4.5) { host.frames[.dictionaryUndo] == nil },
+                                      "dictionary Undo banner auto-dismisses promptly instead of lingering for 8 seconds")
+                                try? state.saveVocabulary(savedVocabulary)
+                                _ = host.wait { host.frames[.dictionaryRow(entries[0].id)] != nil }
+                            }
                         }
                     }
                 }
@@ -1836,14 +2057,13 @@ private final class LayoutSuite {
                                               segmentID: meeting.segments.last?.id ?? UUID(), embedding: [0.9, 0.1])
             excludedSample.excludedFromRecognition = true
             excludedSample.exclusionReason = .overlappingSpeech
-            if let segment = meeting.segments.first {
-                let goodSample = VoiceExample(file: "sample.caf", meetingID: meeting.id, segmentID: segment.id, embedding: [1, 0])
-                voiceWithSample.examples = [goodSample, excludedSample]
-            }
+            let goodSample = VoiceExample(file: "sample.caf", meetingID: meeting.id,
+                                          segmentID: meeting.segments.first?.id ?? UUID(), embedding: [1, 0])
+            voiceWithSample.examples = [goodSample, excludedSample]
             let secondVoice = VoiceProfile(name: "Ярослав", samples: [])
             let previousProfiles = state.voiceProfiles
             state.voiceProfiles = [voiceWithSample, secondVoice]
-            let host = LayoutHost(SettingsView(initialSection: .people).environmentObject(state),
+            let host = LayoutHost(SettingsView(initialSection: .voices).environmentObject(state),
                                   size: SettingsWindowController.defaultSize, scale: scale)
             defer {
                 host.close()
@@ -1851,21 +2071,21 @@ private final class LayoutSuite {
             }
             if let measured = frames([.savedVoiceHeading, .savedVoiceSearch, .savedVoiceDetail,
                                       .savedVoiceRow(voiceWithSample.id), .savedVoiceRow(secondVoice.id),
-                                      .savedVoiceRowPlay(voiceWithSample.id), .savedVoiceQualityBadge(excludedSample.id),
+                                      .savedVoiceSamplePlay(goodSample.id), .savedVoiceQualityBadge(excludedSample.id),
                                       .savedVoiceTransferSample(excludedSample.id), .savedVoiceRenameButton,
                                       .savedVoiceQuickMergeButton, .savedVoiceBatchMergeToggle], in: host) {
                 let (heading, searchRect, detailRect, firstRow, secondRow) = (measured[0], measured[1], measured[2], measured[3], measured[4])
-                check(detailRect.minX > firstRow.maxX, "people detail panel sits to the right of the people list")
-                check(secondRow.minY >= firstRow.maxY, "people rows stack vertically without overlapping")
-                check(searchRect.minY > heading.maxY, "people search starts below the heading")
-                try saveScreenshot("saved-people-master-detail-\(percent)", in: host)
+                check(detailRect.minX > firstRow.maxX, "voices detail panel sits to the right of the voices list")
+                check(secondRow.minY >= firstRow.maxY, "voice rows stack vertically without overlapping")
+                check(searchRect.minY > heading.maxY, "voice search starts below the heading")
+                try saveScreenshot("saved-voices-master-detail-\(percent)", in: host)
 
                 // Inline rename without modal sheet.
                 host.click(measured[8].center)
-                check(!host.hasSheet, "renaming a person happens inline without a modal sheet")
+                check(!host.hasSheet, "renaming a voice happens inline without a modal sheet")
                 if let nameFrame = frames([.savedVoiceName], in: host)?.first,
                    let nameField = host.field(in: nameFrame) {
-                    check(nameField.stringValue == voiceWithSample.name, "inline rename loads the selected person's name")
+                    check(nameField.stringValue == voiceWithSample.name, "inline rename loads the selected voice's name")
                     checkField(.savedVoiceName, placeholder: false, in: host)
                     check(host.focus(nameField), "inline rename field refocuses before Escape")
                     host.pressKey("\u{1b}", keyCode: 53)
@@ -1878,35 +2098,117 @@ private final class LayoutSuite {
                 host.click(measured[9].center)
                 check(!host.hasSheet, "quick merge opens inline without a modal sheet")
                 check(host.wait { host.frames[.voiceMergeCandidate(secondVoice.id)] != nil },
-                      "quick merge lists other people as merge targets")
-                try saveScreenshot("saved-people-quick-merge-\(percent)", in: host)
+                      "quick merge lists other voices as merge targets")
+                try saveScreenshot("saved-voices-quick-merge-\(percent)", in: host)
                 host.click(measured[9].center)
 
                 // Batch merge mode toggle.
                 host.click(measured[10].center)
-                try saveScreenshot("saved-people-batch-merge-\(percent)", in: host)
+                try saveScreenshot("saved-voices-batch-merge-\(percent)", in: host)
                 host.click(measured[10].center)
+
+                // Clicking "Перенести" triggers the transfer popover without opening a modal sheet.
+                if let transferFrame = frames([.savedVoiceTransferSample(excludedSample.id)], in: host)?.first {
+                    var openedTransferFor: UUID?
+                    SavedVoicesSettings.interfaceTestTransferObserver = { openedTransferFor = $0 }
+                    defer { SavedVoicesSettings.interfaceTestTransferObserver = nil }
+                    host.click(transferFrame.center)
+                    check(!host.hasSheet, "sample transfer opens a popover without a modal sheet")
+                    check(host.wait { openedTransferFor == excludedSample.id },
+                          "clicking Transfer opens the compact transfer popover for the clicked sample")
+                    host.pressKey("\u{1b}", keyCode: 53)
+                }
             }
             let fullHeading = host.frames[.savedVoiceHeading]
-            try saveScreenshot("saved-people-full-\(percent)", in: host)
+            try saveScreenshot("saved-voices-full-\(percent)", in: host)
             checkField(.savedVoiceSearch, placeholder: true, value: "ПППППП", in: host)
             if let heading = fullHeading, let searchFrame = host.frames[.savedVoiceSearch],
-               let search = host.field(in: searchFrame, placeholder: "Найти человека") {
-                check(host.frames[.savedVoiceHeading] == heading, "the first search preserves the saved people count")
+               let search = host.field(in: searchFrame, placeholder: "Поиск по имени") {
+                check(host.frames[.savedVoiceHeading] == heading, "the first search preserves the saved voices heading")
                 check(host.type(secondVoice.name, into: search), "search accepts a saved voice name")
                 check(host.wait { host.frames[.savedVoiceRow(voiceWithSample.id)] == nil && host.frames[.savedVoiceRow(secondVoice.id)] != nil },
                       "search leaves only the matching voice visible")
-                check(host.frames[.savedVoiceHeading] == heading, "search preserves the saved people count")
-                try saveScreenshot("saved-people-filtered-\(percent)", in: host)
+                check(host.frames[.savedVoiceHeading] == heading, "search preserves the saved voices heading")
+                try saveScreenshot("saved-voices-filtered-\(percent)", in: host)
                 state.voiceProfiles = [secondVoice]
                 check(host.wait { host.frames[.savedVoiceRow(secondVoice.id)] != nil },
-                      "removing one profile keeps the remaining person visible")
-                try saveScreenshot("saved-people-one-\(percent)", in: host)
+                      "removing one profile keeps the remaining voice visible")
+                try saveScreenshot("saved-voices-one-\(percent)", in: host)
                 state.voiceProfiles = []
                 check(host.wait { host.frames[.savedVoiceSearch] == nil }, "removing the last profile shows the empty state")
-                try saveScreenshot("saved-people-empty-\(percent)", in: host)
+                try saveScreenshot("saved-voices-empty-\(percent)", in: host)
             } else {
                 check(false, "saved voices show the heading and search field")
+            }
+        }
+
+        // Direct layout & interaction checks for VoiceSampleTransferPopover (3 voices and 40 voices).
+        do {
+            scenario = "voice transfer popover compact and large, \(percent)%"
+            let smallTargets = [
+                VoiceProfile(name: "Борис", samples: []),
+                VoiceProfile(name: "Мария", samples: []),
+                VoiceProfile(name: "Ярослав", samples: []),
+            ]
+            var pickedExisting: VoiceProfile?
+            var createdNew: String?
+            var showsFocus = false
+            let smallHost = LayoutHost(
+                VoiceSampleTransferPopover(
+                    sourceName: "Анна",
+                    otherProfiles: smallTargets,
+                    willRemoveSourceProfile: true,
+                    showsKeyboardFocus: Binding(get: { showsFocus }, set: { showsFocus = $0 }),
+                    onSelectProfile: { pickedExisting = $0 },
+                    onCreateNewProfile: { createdNew = $0 },
+                    onDismiss: {}
+                ),
+                size: CGSize(width: 340, height: 360),
+                scale: scale
+            )
+            defer { smallHost.close() }
+            if let measured = frames([.savedVoiceTransferSearch, .savedVoiceTransferTarget(smallTargets[0].id),
+                                      .savedVoiceTransferTarget(smallTargets[2].id)], in: smallHost) {
+                check(measured[2].minY > measured[1].maxY, "transfer popover rows stack cleanly")
+                try saveScreenshot("saved-voices-transfer-popover-small-\(percent)", in: smallHost)
+                if let searchField = smallHost.field(in: measured[0], placeholder: "Имя участника") {
+                    check(smallHost.type("Ярослав", into: searchField), "transfer popover filters by name")
+                    check(smallHost.wait {
+                        smallHost.frames[.savedVoiceTransferTarget(smallTargets[0].id)] == nil
+                            && smallHost.frames[.savedVoiceTransferTarget(smallTargets[2].id)] != nil
+                    }, "filtering hides non-matching voices and keeps the match")
+                    if let targetFrame = smallHost.frames[.savedVoiceTransferTarget(smallTargets[2].id)] {
+                        smallHost.click(targetFrame.center)
+                        check(pickedExisting?.id == smallTargets[2].id, "clicking a filtered target transfers the sample")
+                    }
+                    check(smallHost.type("Новый Спикер", into: searchField), "transfer popover accepts a brand-new name")
+                    if let createFrame = frames([.savedVoiceTransferCreateNew], in: smallHost)?.first {
+                        smallHost.click(createFrame.center)
+                        check(createdNew == "Новый Спикер", "clicking New Voice creates a new profile and transfers the sample")
+                    } else {
+                        check(false, "typing an unknown name offers creating a new voice")
+                    }
+                }
+            }
+
+            let manyTargets = (1...40).map { VoiceProfile(name: String(format: "Участник %02d", $0), samples: []) }
+            let largeHost = LayoutHost(
+                VoiceSampleTransferPopover(
+                    sourceName: "Анна",
+                    otherProfiles: manyTargets,
+                    willRemoveSourceProfile: false,
+                    showsKeyboardFocus: Binding(get: { showsFocus }, set: { showsFocus = $0 }),
+                    onSelectProfile: { _ in },
+                    onCreateNewProfile: { _ in },
+                    onDismiss: {}
+                ),
+                size: CGSize(width: 340, height: 360),
+                scale: scale
+            )
+            defer { largeHost.close() }
+            if let searchFrame = frames([.savedVoiceTransferSearch], in: largeHost)?.first {
+                check(largeHost.bounds.contains(searchFrame), "large transfer popover keeps its search field visible and bounded")
+                try saveScreenshot("saved-voices-transfer-popover-large-\(percent)", in: largeHost)
             }
         }
     }
@@ -1985,10 +2287,10 @@ private final class LayoutSuite {
             check(host.wait { host.frames[.voicePreviewSample] != nil }, "a new speaker starts with the checkbox checked")
             try saveScreenshot("voice-sample-next-speaker-\(percent)", in: host)
 
-            let settings = LayoutHost(SettingsView(initialSection: .people).environmentObject(state),
-                                      size: CGSize(width: 880, height: 640), scale: scale)
+            let settings = LayoutHost(SettingsView(initialSection: .voices).environmentObject(state),
+                                      size: SettingsWindowController.defaultSize, scale: scale)
             defer { settings.close() }
-            try saveScreenshot("saved-people-empty-\(percent)", in: settings)
+            try saveScreenshot("saved-voices-empty-\(percent)", in: settings)
         }
     }
 
@@ -2280,6 +2582,8 @@ private final class LayoutHost {
         window.makeKeyAndOrderFront(nil)
         settle()
     }
+
+    var childWindowCount: Int { window.childWindows?.count ?? 0 }
 
     func close() { window.close(); settle() }
 

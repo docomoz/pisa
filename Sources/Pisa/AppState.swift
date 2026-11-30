@@ -469,7 +469,8 @@ final class AppState: ObservableObject {
         if !modelSetup.installedUsingCustomVerifier { preferences.modelBookmark = nil; preferences.modelDisplayPath = nil }
         savePreferences()
     }
-    var mcpPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
+    var mcpPathOverride: String?
+    var mcpPath: String { mcpPathOverride ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
     init(rootURL: URL? = nil, launchAtLogin: LaunchAtLogin? = nil) {
         self.launchAtLogin = launchAtLogin ?? LaunchAtLogin()
         let root = rootURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa", isDirectory: true)
@@ -1606,6 +1607,10 @@ final class AppState: ObservableObject {
         let removedIDs = Set(uniqueSourceIDs)
         updated.removeAll { removedIDs.contains($0.id) }
         try saveVoiceNameChanges(from: sources, to: merged.name, profiles: updated)
+    }
+    func willRemoveProfileAfterMovingExample(_ exampleID: UUID, from profile: VoiceProfile) -> Bool {
+        let remaining = (profile.examples ?? []).filter { $0.id != exampleID }
+        return remaining.isEmpty && unpairedVoiceSamples(in: profile).isEmpty
     }
     func moveVoiceExample(_ exampleID: UUID, from sourceID: UUID, to targetID: UUID) throws {
         guard sourceID != targetID else { throw PisaError.message("Выберите другого человека") }

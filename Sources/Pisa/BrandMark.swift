@@ -10,7 +10,7 @@ enum BrandMark {
               let bars = value["bars"], bars.count == 5, bars.allSatisfy({ $0.count == 4 }) else { return [] }
         return bars
     }()
-    static let ink = NSColor(srgbRed: 0.22, green: 0.22, blue: 0.22, alpha: 1)
+    static let ink = NSColor(srgbRed: 0.192, green: 0.212, blue: 0.235, alpha: 1)
     static let menuIcon = image(color: .black, template: true)
     static let headerIcon = image(color: ink, template: false)
     private static func image(color: NSColor, template: Bool) -> NSImage {
@@ -40,8 +40,8 @@ struct AnimatedBrandMark: NSViewRepresentable {
         let tile = CALayer()
         tile.frame = CGRect(x: 94 * scale, y: 94 * scale, width: 836 * scale, height: 836 * scale)
         tile.cornerRadius = 190 * scale
-        tile.backgroundColor = NSColor(white: 0.98, alpha: 1).cgColor
-        tile.borderColor = NSColor(white: 0.85, alpha: 1).cgColor
+        tile.backgroundColor = NSColor(srgbRed: 0.965, green: 0.973, blue: 0.980, alpha: 1).cgColor
+        tile.borderColor = NSColor(srgbRed: 0.859, green: 0.882, blue: 0.910, alpha: 1).cgColor
         tile.borderWidth = 2 * scale
         view.layer?.addSublayer(tile)
 

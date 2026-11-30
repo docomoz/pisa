@@ -250,10 +250,10 @@ final class InterfacePreview: NSObject {
         case 0: state.select(nil)
         case 1: state.select(meeting.id)
         case 2: state.openSettings(.general)
-        case 3: state.voiceProfiles = []; state.openSettings(.people)
+        case 3: state.voiceProfiles = []; state.openSettings(.voices)
         case 4:
             state.voiceProfiles = (try? state.library.voices()) ?? []
-            state.openSettings(.people)
+            state.openSettings(.voices)
         case 10, 11:
             window.setContentSize(sender.tag == 10 ? NSSize(width: 1200, height: 800) : NSSize(width: 980, height: 660))
             window.center()

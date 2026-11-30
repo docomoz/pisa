@@ -5,11 +5,11 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     case recording = "Запись"
     case exportAndMCP = "Экспорт и MCP"
     case storage = "Хранилище"
-    case people = "Люди"
+    case voices = "Голоса"
     case dictionary = "Словарь"
 
     static let systemSections: [SettingsSection] = [.general, .recording, .exportAndMCP, .storage]
-    static let referenceSections: [SettingsSection] = [.people, .dictionary]
+    static let referenceSections: [SettingsSection] = [.voices, .dictionary]
 
     var id: String { rawValue }
 
@@ -21,8 +21,8 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .recording: return "Запись и расшифровка"
         case .exportAndMCP: return "Экспорт и MCP"
         case .storage: return "Модели и хранилище"
-        case .people: return "Люди"
-        case .dictionary: return "Словарь распознавания"
+        case .voices: return "Голоса"
+        case .dictionary: return "Словарь"
         }
     }
 
@@ -32,13 +32,13 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .recording: return "mic"
         case .exportAndMCP: return "link"
         case .storage: return "internaldrive"
-        case .people: return "person.wave.2"
+        case .voices: return "person.wave.2"
         case .dictionary: return "character.book.closed"
         }
     }
 
     var isListSection: Bool {
-        self == .people || self == .dictionary
+        self == .voices || self == .dictionary
     }
 
     init(sectionName: String) {
@@ -51,8 +51,8 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
             self = .exportAndMCP
         case "Хранилище", "Модель":
             self = .storage
-        case "Люди", "Голоса":
-            self = .people
+        case "Голоса", "Люди":
+            self = .voices
         case "Словарь":
             self = .dictionary
         default:
@@ -74,7 +74,7 @@ struct SettingsSectionPicker: View {
                 row(for: item)
             }
             Rectangle()
-                .fill(Color.black.opacity(0.08))
+                .fill(PisaDesign.Colors.separator)
                 .frame(height: 1)
                 .padding(.vertical, PisaDesign.Spacing.inline)
                 .padding(.horizontal, PisaDesign.Spacing.inline)
@@ -161,7 +161,7 @@ private struct SettingsSidebarRow: View {
             .background {
                 if !isSelected && hovered {
                     RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius)
-                        .fill(Color.black.opacity(0.045))
+                        .fill(PisaDesign.Colors.sidebarHover)
                         .allowsHitTesting(false)
                 }
             }

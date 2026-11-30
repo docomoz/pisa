@@ -562,21 +562,40 @@ enum VoiceProfileTests {
         let state = AppState(rootURL: root)
         if !CommandLine.arguments.contains("--empty") {
             try seed(state, count: 12)
-            if let example = state.voiceProfiles.first?.examples?.first {
-                var meeting = Meeting(title: "Обсуждение планов команды на следующую неделю", source: "Проверка")
-                meeting.id = example.meetingID
-                state.update(meeting)
+            let now = Date()
+            let calendar = Calendar.current
+            if let examples = state.voiceProfiles.first?.examples, !examples.isEmpty {
+                let dates = [
+                    now,
+                    calendar.date(byAdding: .day, value: -1, to: now) ?? now,
+                    calendar.date(byAdding: .day, value: -6, to: now) ?? now,
+                ]
+                let titles = [
+                    "Обсуждение планов команды на следующую неделю",
+                    "Синхронизация по релизу",
+                    "Разбор обратной связи",
+                ]
+                for (index, example) in examples.enumerated() {
+                    var meeting = Meeting(title: titles[index % titles.count], source: "Проверка")
+                    meeting.id = example.meetingID
+                    meeting.date = dates[index % dates.count]
+                    var segment = TranscriptSegment(start: 12, end: 19, speaker: state.voiceProfiles[0].name,
+                                                    text: "Давайте зафиксируем ключевые сроки по задачам и вернёмся к деталям на следующем созвоне.")
+                    segment.id = example.segmentID
+                    meeting.segments = [segment]
+                    state.update(meeting)
+                }
             }
         }
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: SettingsWindowController.defaultSize),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
-        window.title = "Pisa · Люди"
+        window.title = "Pisa · Голоса"
         window.appearance = NSAppearance(named: .aqua)
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.minSize = SettingsWindowController.minSize
-        window.contentView = NSHostingView(rootView: SettingsView(initialSection: .people).environmentObject(state).preferredColorScheme(.light).environment(\.locale, Locale(identifier: "ru_RU"))
+        window.contentView = NSHostingView(rootView: SettingsView(initialSection: .voices).environmentObject(state).preferredColorScheme(.light).environment(\.locale, Locale(identifier: "ru_RU"))
             .environment(\.appTextScale, CommandLine.arguments.contains("--large-text-preview") ? 1.2 : 1))
         window.center(); window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
         app.run()
