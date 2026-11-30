@@ -184,6 +184,62 @@ final class RecognitionEdgeQualityTests: XCTestCase {
         }
     }
 
+    func testLocalDativeAndGenitivePrepositionGovernance() {
+        let pairs = [
+            ("Идём к проектом сегодня.", "Идём к проекту сегодня."),
+            ("Подойди ко проектом сегодня.", "Подойди ко проекту сегодня."),
+            ("Идём к нового плану сегодня.", "Идём к новому плану сегодня."),
+            ("Ответили без ответе сегодня.", "Ответили без ответа сегодня."),
+            ("Подготовили для команде отчёт.", "Подготовили для команды отчёт."),
+            ("Вернёмся после релизом завтра.", "Вернёмся после релиза завтра."),
+            ("Ушли из сервисом вчера.", "Ушли из сервиса вчера.")
+        ]
+        for (wrong, correct) in pairs {
+            let revised = RecognitionConsensus.resolveLocalDisagreements(original: wrong, corroboration: correct,
+                vocabulary: "")
+            XCTAssertEqual(revised.text, correct, wrong)
+            XCTAssertEqual(revised.localEdits, 1, wrong)
+            let retained = RecognitionConsensus.resolveLocalDisagreements(original: correct, corroboration: wrong,
+                vocabulary: "")
+            XCTAssertEqual(retained.text, correct, correct)
+            XCTAssertEqual(retained.localEdits, 0, correct)
+        }
+
+        for (source, evidence, vocabulary) in [
+            ("Подойди к задаче сегодня.", "Подойди к задачом сегодня.", ""),
+            ("Подойди к новой версии завтра.", "Подойди к нового версии завтра.", ""),
+            ("Смотрим из виду.", "Смотрим из видо.", ""),
+            ("Это без толку.", "Это без толка.", ""),
+            ("Материалы для новой задачи.", "Материалы для нового задачи.", ""),
+            ("Проверили без лишних полей.", "Проверили без лишных полей.", ""),
+            ("Встречаемся до первого мая.", "Встречаемся до первому мая.", ""),
+            ("Поговорили у Макса.", "Поговорили у Максом.", ""),
+            ("Подойди к Тиму.", "Подойди к Тимом.", ""),
+            ("Тип называется «к проектом».", "Тип называется к проекту.", ""),
+            ("Идём к проектом сегодня.", "Идём к проекту сегодня.", "проект")
+        ] {
+            let result = RecognitionConsensus.resolveLocalDisagreements(original: source, corroboration: evidence,
+                vocabulary: vocabulary)
+            XCTAssertEqual(result.text, source, source)
+            XCTAssertEqual(result.localEdits, 0, source)
+        }
+    }
+
+    func testNewCompoundTechnologyPronunciationsNormalizeFromBundledVocabulary() {
+        let vocabulary = SpokenVocabulary("")
+        for (spoken, expected) in [
+            ("хелс чек", "health check"),
+            ("рейс кондишен", "race condition"),
+            ("дизастер рекавери", "disaster recovery"),
+            ("аут оф мемори", "out of memory"),
+            ("ивент дривен аркитекчер", "event-driven architecture")
+        ] {
+            XCTAssertEqual(vocabulary.apply(to: "Проверили \(spoken) перед релизом."),
+                "Проверили \(expected) перед релизом.")
+        }
+        XCTAssertEqual(vocabulary.apply(to: "У нас ивент дривен архитектура."), "У нас ивент дривен архитектура.")
+    }
+
     func testLocalHyphenationRequiresBothReadingsAndAnUnambiguousParticle() {
         let original = "Почему то дали какой то отчёт, кому либо отправили что нибудь, где либо сохранили чьё то сообщение."
         let expected = "Почему-то дали какой-то отчёт, кому-либо отправили что-нибудь, где-либо сохранили чьё-то сообщение."
@@ -217,5 +273,36 @@ final class RecognitionEdgeQualityTests: XCTestCase {
         XCTAssertEqual(result.text, "Почему-то идём по проекту и не меняем 37 заявок.")
         XCTAssertFalse(result.fullyResolved)
         XCTAssertEqual(result.localEdits, 2)
+    }
+
+    func testPersonalDictionaryOverridesProductCuesWithoutBreakingRussianNamesOrHomonyms() {
+        let personal = SpokenVocabulary("Otello, Android, Kotlin, Timeweb, LoRA, CUDA")
+        XCTAssertEqual(personal.apply(to: "А с Отеллой и отелло, у Отела и в андроиде переписали модуль на котлине."),
+            "А с Otello и Otello, у Otello и в Android переписали модуль на Kotlin.")
+        XCTAssertEqual(personal.apply(to: "Читаем трагедию «Отелло». Лора, подскажи, куда идти."),
+            "Читаем трагедию «Отелло». Лора, подскажи, куда идти.")
+
+        let empty = SpokenVocabulary("")
+        XCTAssertEqual(empty.apply(to: "Прочли Отелло. Андроид посмотрел в телефон. Котлин в заливе."),
+            "Прочли Отелло. Андроид посмотрел в телефон. Котлин в заливе.")
+
+        let names = "Сиди, общайся с ребятами, с Игнатовым, Тимуром и Кириллом."
+        XCTAssertEqual(personal.apply(to: names), names)
+        XCTAssertEqual(personal.promptHypothesis(names), names)
+        XCTAssertNil(RussianRecognition.revisedText(
+            original: names,
+            candidate: "Сиди, общайся с ребятами, с Игнатовым, Timeweb и Кириллом.",
+            corroboration: names,
+            hypothesis: personal.promptHypothesis(names),
+            vocabulary: "Timeweb",
+            usesCyrillicHints: false
+        ))
+    }
+
+    func testInteriorRussianInflectionsDoNotDefeatUnrepairablePreflight() {
+        let original = "Ну сегодня мы подробно обсуждали с ребятами квантозаврами и турбосверкалось утром."
+        let heard = "Вот вчера мы подробно обсуждали с ребятами квантозаврами и турбосверкалось вечером."
+        XCTAssertFalse(RecognitionConsensus.hasRepairableDisagreement(
+            original: original, corroboration: heard, vocabulary: ""))
     }
 }

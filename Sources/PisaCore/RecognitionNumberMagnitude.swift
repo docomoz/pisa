@@ -153,12 +153,76 @@ enum RecognitionNumberMagnitude {
         return groups.joined()
     }
 
-    private static func spokenForms(of digits: String) -> Set<String> {
-        guard let value = Int64(digits) else { return [] }
+    enum SpokenUnit: Hashable {
+        case percent, dollar
+    }
+
+    private static let formatterLock = NSLock()
+    private static let spellOutFormatter: NumberFormatter = {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "ru_RU")
         formatter.numberStyle = .spellOut
-        guard let spelled = formatter.string(from: NSNumber(value: value)) else { return [] }
+        return formatter
+    }()
+
+    private static let obliqueForms: [Int: [String]] = [
+        0: ["нуля", "нулю", "нулем", "нуле"],
+        1: ["одного", "одному", "одним", "одном", "одной", "одну"],
+        2: ["двух", "двум", "двумя"], 3: ["трех", "трем", "тремя"],
+        4: ["четырех", "четырем", "четырьмя"], 5: ["пяти", "пятью"],
+        6: ["шести", "шестью"], 7: ["семи", "семью"],
+        8: ["восьми", "восемью", "восьмью"], 9: ["девяти", "девятью"],
+        10: ["десяти", "десятью"], 11: ["одиннадцати", "одиннадцатью"],
+        12: ["двенадцати", "двенадцатью"], 13: ["тринадцати", "тринадцатью"],
+        14: ["четырнадцати", "четырнадцатью"], 15: ["пятнадцати", "пятнадцатью"],
+        16: ["шестнадцати", "шестнадцатью"], 17: ["семнадцати", "семнадцатью"],
+        18: ["восемнадцати", "восемнадцатью"], 19: ["девятнадцати", "девятнадцатью"],
+        20: ["двадцати", "двадцатью"], 30: ["тридцати", "тридцатью"],
+        40: ["сорока"], 50: ["пятидесяти", "пятьюдесятью"],
+        60: ["шестидесяти", "шестьюдесятью"], 70: ["семидесяти", "семьюдесятью"],
+        80: ["восьмидесяти", "восемьюдесятью"], 90: ["девяноста"], 100: ["ста"]
+    ]
+    private static let numeralWords = cardinals.union(obliqueForms.values.flatMap { $0 })
+
+    /// Matches a complete reading, never a prefix of a different, longer numeral.
+    static func matchingSpokenSpan(forDigits digits: String, trailingUnit: SpokenUnit?,
+                                   in keys: [String], at index: Int) -> Int? {
+        guard !digits.isEmpty, digits.utf8.allSatisfy({ (48...57).contains($0) }),
+              digits == "0" || digits.first != "0", let value = Int(digits),
+              keys.indices.contains(index) else { return nil }
+        var forms = spokenForms(of: digits)
+        forms.formUnion(obliqueForms[value] ?? [])
+        if (21...99).contains(value), value % 10 != 0 {
+            let units = spokenForms(of: String(value % 10)).union(obliqueForms[value % 10] ?? [])
+            for tens in obliqueForms[value / 10 * 10] ?? [] {
+                forms.formUnion(units.map { tens + " " + $0 })
+            }
+        }
+        let normalized = keys.map { $0.replacingOccurrences(of: "ё", with: "е") }
+        guard index == 0 || !numeralWords.contains(normalized[index - 1]) else { return nil }
+        let lengths = forms.compactMap { form -> Int? in
+            let words = form.replacingOccurrences(of: "ё", with: "е").split(separator: " ").map(String.init)
+            let end = index + words.count
+            guard end <= normalized.count, normalized[index..<end].elementsEqual(words),
+                  end == normalized.count || !numeralWords.contains(normalized[end]) else { return nil }
+            return words.count
+        }
+        guard var count = lengths.max() else { return nil }
+        if index + count < normalized.count, let trailingUnit {
+            let units: Set<String> = trailingUnit == .percent
+                ? ["процент", "процента", "процентов", "процентам", "процентами", "процентах"]
+                : ["доллар", "доллара", "долларов", "долларам", "долларами", "долларах"]
+            if units.contains(normalized[index + count]) { count += 1 }
+        }
+        return count
+    }
+
+    private static func spokenForms(of digits: String) -> Set<String> {
+        guard let value = Int64(digits) else { return [] }
+        formatterLock.lock()
+        let reading = spellOutFormatter.string(from: NSNumber(value: value))
+        formatterLock.unlock()
+        guard let spelled = reading else { return [] }
         var forms = [spelled]
         // Russian permits the leading one to be implicit in an exact scale.
         if spelled.hasPrefix("один ") || spelled.hasPrefix("одна ") {

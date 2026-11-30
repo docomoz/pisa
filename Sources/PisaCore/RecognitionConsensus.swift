@@ -774,10 +774,17 @@ enum RecognitionConsensus {
         "этой", "той", "нашей", "вашей", "своей", "новой", "старой", "каждой", "другой", "первой", "последней"
     ]
 
+    private static let partitiveGenitiveForms: Set<String> = [
+        "толку", "виду", "разу", "ходу", "дому", "лесу", "боку", "полу", "роду", "веку",
+        "снегу", "дыму", "шуму", "страху", "голоду", "холоду", "чаю", "сахару", "народу",
+        "спросу", "износу", "отбою"
+    ]
+
     private static func matchesCase(_ word: String, caseName: String) -> Bool {
         switch caseName {
         case "gen":
-            return ["а", "я", "ы", "и", "ов", "ев", "ей", "ого", "его", "ой", "ых", "их"].contains { word.hasSuffix($0) }
+            return partitiveGenitiveForms.contains(word)
+                || ["а", "я", "ы", "и", "ов", "ев", "ей", "ого", "его", "ой", "ых", "их"].contains { word.hasSuffix($0) }
         case "dat":
             return ["у", "ю", "е", "и", "ам", "ям", "ому", "ему", "ой", "ей", "ым", "им"].contains { word.hasSuffix($0) }
         case "ins":
@@ -819,13 +826,32 @@ enum RecognitionConsensus {
     private static let dativeAfterPo = ["ому", "ему", "ам", "ям", "у", "ю"]
     private static let obliqueAfterPo = ["ого", "его", "ом", "ем", "ой", "ей"]
     private static let instrumentalAfterS = ["ами", "ями", "ом", "ем", "ой", "ей"]
+    private static let dativeEndings = ["ому", "ему", "ам", "ям", "у", "ю"]
+    private static let nonDativeEndings = ["ого", "его", "ом", "ем", "ами", "ями"]
+    private static let genitiveEndings = ["ого", "его", "ых", "их", "ов", "ев", "а", "я", "ы", "и"]
+    private static let nonGenitiveEndings = ["ому", "ему", "ым", "им", "ам", "ям", "ами", "ями", "ах", "ях", "ом", "ем", "е"]
     private static let numberStemContinuations: Set<String> = ["", "ь", "н", "ат", "ят", "ов", "ер", "сот"]
 
     /// Both spellings must be attested word forms with the same stem. The
     /// feminine endings -ой and -ей can themselves be dative on adjectives.
     private static func prefersGovernedForm(_ first: String, over second: String, after preposition: String) -> Bool {
-        let preferredEndings = preposition == "по" ? dativeAfterPo : instrumentalAfterS
-        let otherEndings = preposition == "по" ? obliqueAfterPo : ["е"]
+        let preferredEndings: [String]
+        let otherEndings: [String]
+        switch preposition {
+        case "по":
+            preferredEndings = dativeAfterPo
+            otherEndings = obliqueAfterPo
+        case "с":
+            preferredEndings = instrumentalAfterS
+            otherEndings = ["е"]
+        case let preposition where dativePrepositions.contains(preposition):
+            preferredEndings = dativeEndings
+            otherEndings = nonDativeEndings
+        default:
+            guard genitivePrepositions.contains(preposition) else { return false }
+            preferredEndings = genitiveEndings
+            otherEndings = nonGenitiveEndings
+        }
         for ending in preferredEndings where first.hasSuffix(ending) {
             let stem = String(first.dropLast(ending.count))
             guard stem.count >= 3 else { continue }
@@ -1005,7 +1031,8 @@ enum RecognitionConsensus {
                 let oldValid = TranscriptTerms.isCommonRussianWord(oldWord)
                 let newValid = TranscriptTerms.isCommonRussianWord(newWord)
                 if oldValid, newValid, left.0 >= 0, left.1 >= 0,
-                   first[left.0] == "по" || first[left.0] == "с",
+                   ["по", "с"].contains(first[left.0]) || dativePrepositions.contains(first[left.0])
+                    || genitivePrepositions.contains(first[left.0]),
                    original[oldRange].first?.isUppercase == false, cleanedCorroboration[newRange].first?.isUppercase == false,
                    !protectedEvidence.contains(where: { $0.overlaps(new) }) {
                     let oldGap = original[source[left.0].range.upperBound..<oldRange.lowerBound]
@@ -1236,11 +1263,12 @@ enum RecognitionConsensus {
                     continue
                 }
 
-                guard !sameWords || !first[old].contains(where: { word in unambiguousRussianEndings.contains(where: word.hasSuffix) }),
+                guard !first[old].contains(where: { word in unambiguousRussianEndings.contains(where: word.hasSuffix) }),
                       first[old].allSatisfy(isSafeCyrillic), first[old].contains(where: isUnlisted),
                       canChange(first, range: old, protected: protected),
                       anchor.uniqueSpan(in: first) == old,
                       let hSpan = anchor.uniqueSpan(in: heard),
+                      !heard[hSpan].contains(where: { word in unambiguousRussianEndings.contains(where: word.hasSuffix) }),
                       heard[hSpan].allSatisfy(isSafeCyrillic),
                       canChange(heard, range: hSpan, protected: protectedEvidence),
                       !anchor.isEdge || !first[old].elementsEqual(heard[hSpan]) || heard[hSpan].contains(where: isUnlisted),

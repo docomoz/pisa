@@ -9,6 +9,162 @@ final class RecognitionCropProjectionTests: XCTestCase {
         })
     }
 
+    func testSpokenNumbersAndUnitsLeaveOnlyTheLexicalCrop() throws {
+        let original = "Сегодня утром команда проверила 75% результатов затем согласовала бюджет за $37 после этого обсудила 25 предложений и подробно проверила старые планы перед общей встречей всей команды разработки"
+        let heard = original.replacingOccurrences(of: "75%", with: "семьдесят пять процентов")
+            .replacingOccurrences(of: "$37", with: "тридцать семь долларов")
+            .replacingOccurrences(of: "25", with: "двадцать пять")
+            .replacingOccurrences(of: "старые", with: "новые")
+        let evidence = acoustic(heard)
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, canonicalAcoustic: evidence, duration: 20))
+        XCTAssertEqual(windows.count, 1)
+        let window = try XCTUnwrap(windows.first)
+        XCTAssertEqual(String(original[window.sourceGapRange]), " старые ")
+        XCTAssertLessThan(window.audioRange.upperBound - window.audioRange.lowerBound, 5)
+        let changed = try XCTUnwrap(evidence.words.first { $0.text == "новые" })
+        XCTAssertLessThanOrEqual(window.audioRange.lowerBound, changed.start)
+        XCTAssertGreaterThanOrEqual(window.audioRange.upperBound, changed.end)
+        XCTAssertEqual(FirstPassCrop.splice(original: original, windows: windows,
+            cropOutputs: ["и подробно проверила новые планы перед общей"]),
+            original.replacingOccurrences(of: "старые", with: "новые"))
+        XCTAssertNil(FirstPassCrop.plan(original: original,
+            canonicalAcoustic: acoustic(heard.replacingOccurrences(of: "новые", with: "старые")), duration: 20))
+    }
+
+    func testDifferentNumberRemainsAnAcousticDisagreement() throws {
+        let original = "Сегодня утром команда подробно проверила 15 предложений и сверила результаты перед общей встречей всей команды"
+        let evidence = acoustic(original.replacingOccurrences(of: "15", with: "пятьдесят"))
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, canonicalAcoustic: evidence, duration: 14))
+        XCTAssertEqual(windows.count, 1)
+        let window = try XCTUnwrap(windows.first)
+        XCTAssertEqual(String(original[window.sourceGapRange]), " 15 ")
+        let number = try XCTUnwrap(evidence.words.first { $0.text == "пятьдесят" })
+        XCTAssertLessThanOrEqual(window.audioRange.lowerBound, number.start)
+        XCTAssertGreaterThanOrEqual(window.audioRange.upperBound, number.end)
+    }
+
+    func testSpokenSpanMatchesExactValuesCasesGendersAndUnits() {
+        let cases: [(String, String)] = [
+            ("0", "ноль"), ("0", "нулём"), ("1", "одной"), ("2", "две"), ("2", "двумя"),
+            ("3", "трёх"), ("4", "четырьмя"), ("5", "пятью"), ("6", "шестью"),
+            ("7", "семью"), ("8", "восьмью"), ("9", "девяти"), ("10", "десяти"),
+            ("11", "одиннадцати"), ("20", "двадцати"), ("30", "тридцати"), ("40", "сорока"),
+            ("50", "пятидесяти"), ("60", "шестидесяти"), ("70", "семидесяти"),
+            ("80", "восьмидесяти"), ("90", "девяноста"), ("100", "ста"), ("100", "сто"),
+            ("25", "двадцать пять"), ("25", "двадцати пяти"), ("37", "тридцати семи"),
+            ("75", "семидесяти пяти"), ("2026", "две тысячи двадцать шесть")
+        ]
+        for (digits, reading) in cases {
+            let keys = ["до"] + reading.split(separator: " ").map(String.init) + ["встречи"]
+            XCTAssertEqual(RecognitionNumberMagnitude.matchingSpokenSpan(forDigits: digits,
+                trailingUnit: nil, in: keys, at: 1), keys.count - 2, reading)
+        }
+        for (digits, unit, reading) in [
+            ("75", RecognitionNumberMagnitude.SpokenUnit.percent, "семьдесят пять процентов"),
+            ("37", .dollar, "тридцать семь долларов"),
+            ("75", .percent, "семидесяти пяти процентам")
+        ] {
+            let keys = reading.split(separator: " ").map(String.init)
+            XCTAssertEqual(RecognitionNumberMagnitude.matchingSpokenSpan(forDigits: digits,
+                trailingUnit: unit, in: keys, at: 0), 3)
+            XCTAssertEqual(RecognitionNumberMagnitude.matchingSpokenSpan(forDigits: digits,
+                trailingUnit: nil, in: keys, at: 0), 2)
+        }
+        for (digits, keys, index) in [
+            ("15", ["пятьдесят"], 0), ("20", ["двадцать", "пять"], 0),
+            ("5", ["двадцать", "пять"], 1), ("05", ["пять"], 0), ("5", [], 0)
+        ] {
+            XCTAssertNil(RecognitionNumberMagnitude.matchingSpokenSpan(forDigits: digits,
+                trailingUnit: nil, in: keys, at: index))
+        }
+    }
+
+    func testNumericLeftAnchorSplicesBothSpellingsAndPreservesRawEvidence() throws {
+        for (source, output) in [("2", "две"), ("две", "2")] {
+            let original = "Сегодня утром мы через \(source) старые планы подробно обсудили перед общей встречей всей команды"
+            let heard = original.replacingOccurrences(of: "старые", with: "новые")
+            let acousticText = source == "2" ? heard.replacingOccurrences(of: "2", with: "две") : heard
+            let windows = try XCTUnwrap(FirstPassCrop.plan(original: original,
+                canonicalAcoustic: acoustic(acousticText), duration: 14))
+            XCTAssertEqual(windows.count, 1)
+            XCTAssertEqual(windows.first?.anchors, .internalAnchors(left: ["через", source], right: ["планы", "подробно"]))
+            let edit = try XCTUnwrap(FirstPassCrop.spliceWithEvidence(original: original, windows: windows,
+                cropOutputs: ["мы через \(output) новые планы подробно обсудили"],
+                normalizeOutput: { $0.replacingOccurrences(of: "новые", with: "обновлённые") }))
+            XCTAssertEqual(edit.normalized, original.replacingOccurrences(of: "старые", with: "обновлённые"))
+            XCTAssertEqual(edit.raw, heard)
+            XCTAssertNil(FirstPassCrop.splice(original: original, windows: windows,
+                cropOutputs: ["через \(output) новые планы подробно через \(output)"]))
+        }
+    }
+
+    func testNumericRightAnchorAndSymbolUnitsKeepGapBoundaries() throws {
+        for (source, spoken) in [("2", "две"), ("75%", "семьдесят пять процентов"), ("$37", "тридцать семь долларов")] {
+            for left in [true, false] {
+                let original = left
+                    ? "Сегодня утром мы на \(source) старые планы подробно обсудили перед общей встречей всей команды"
+                    : "Сегодня утром мы подробно старые на \(source) планы обсудили перед общей встречей всей команды"
+                let heard = original.replacingOccurrences(of: source, with: spoken)
+                    .replacingOccurrences(of: "старые", with: "новые")
+                let windows = try XCTUnwrap(FirstPassCrop.plan(original: original,
+                    canonicalAcoustic: acoustic(heard), duration: 16), original)
+                XCTAssertEqual(windows.count, 1)
+                XCTAssertEqual(String(original[try XCTUnwrap(windows.first).sourceGapRange]), " старые ")
+                let edit = try XCTUnwrap(FirstPassCrop.spliceWithEvidence(original: original, windows: windows,
+                    cropOutputs: [heard], normalizeOutput: { $0 }))
+                XCTAssertEqual(edit.normalized, original.replacingOccurrences(of: "старые", with: "новые"))
+                XCTAssertEqual(edit.raw, edit.normalized)
+            }
+        }
+    }
+
+    func testNumericAnchorsProjectRawBoundariesAcrossNumberNormalization() throws {
+        let original = "Сегодня утром мы на 75% старые планы подробно обсудили перед общей встречей всей команды"
+        let heard = original.replacingOccurrences(of: "75%", with: "семьдесят пять процентов")
+            .replacingOccurrences(of: "старые", with: "новые")
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original,
+            canonicalAcoustic: acoustic(heard), duration: 16))
+        let edit = try XCTUnwrap(FirstPassCrop.spliceWithEvidence(original: original, windows: windows,
+            cropOutputs: [heard], normalizeOutput: {
+                $0.replacingOccurrences(of: "семьдесят пять процентов", with: "75%")
+                    .replacingOccurrences(of: "новые", with: "обновлённые")
+            }))
+        XCTAssertEqual(edit.normalized, original.replacingOccurrences(of: "старые", with: "обновлённые"))
+        XCTAssertEqual(edit.raw, original.replacingOccurrences(of: "старые", with: "новые"))
+    }
+
+    func testNumericAnchorsAlsoWorkAtCropEdges() throws {
+        for (original, expectedAnchor, output) in [
+            ("Старые через 2 недели команда подробно обсудила перед общей встречей всей команды",
+             FirstPassCrop.AnchorKind.leadingEdge(right: ["через", "2"]),
+             "Новые через две недели"),
+            ("Сегодня утром команда подробно обсудила планы перед общей встречей всей команды через 2 старые",
+             .trailingEdge(left: ["через", "2"]), "через две новые")
+        ] {
+            let heard = original.replacingOccurrences(of: "2", with: "две")
+                .replacingOccurrences(of: "Старые", with: "Новые")
+                .replacingOccurrences(of: "старые", with: "новые")
+            let windows = try XCTUnwrap(FirstPassCrop.plan(original: original,
+                canonicalAcoustic: acoustic(heard, stride: 0.7), duration: 12))
+            XCTAssertEqual(windows.count, 1)
+            XCTAssertEqual(windows.first?.anchors, expectedAnchor)
+            let edit = try XCTUnwrap(FirstPassCrop.spliceWithEvidence(original: original, windows: windows,
+                cropOutputs: [output], normalizeOutput: { $0 }))
+            let expected = original.replacingOccurrences(of: "Старые", with: "Новые")
+                .replacingOccurrences(of: "старые", with: "новые")
+            XCTAssertEqual(edit.normalized, expected)
+            XCTAssertEqual(edit.raw, expected)
+        }
+    }
+
+    func testDecimalTokensAreNotSplitByNumericAnchorAlignment() throws {
+        let original = "Сегодня утром мы э-э подробно проверили на 3,6% планы перед общей встречей всей команды"
+        let heard = "Сегодня утром мы подробно проверили на шесть процентов планы перед общей встречей всей команды"
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original, canonicalAcoustic: acoustic(heard), duration: 14))
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertEqual(String(original[try XCTUnwrap(windows.first).sourceGapRange]), " 3,6% ")
+    }
+
     func testIslandsWithOnlyOneCommonWordMergeAcrossAnAudioPause() throws {
         let original = "Сегодня утром мы подробно проверили старый модуль тестового сервиса перед большой встречей нашей команды."
         let heard = "Сегодня утром мы подробно проверили новый модуль рабочего сервиса перед большой встречей нашей команды."
@@ -147,6 +303,13 @@ final class RecognitionCropProjectionTests: XCTestCase {
             canonicalAcoustic: acoustic(heard, stride: 1.1), duration: 16))
         XCTAssertNil(FirstPassCrop.plan(original: original,
             canonicalAcoustic: acoustic(heard, stride: 0.9), duration: 10.3))
+        XCTAssertNil(FirstPassCrop.plan(original: original,
+            canonicalAcoustic: acoustic(heard, stride: 0.35), duration: 6.0))
+
+        let threeIslandsOrig = "И более того точечной и не вот этой огромной тусовкой которая сейчас уже не под крылом а собирать фичи команды сегодня"
+        let threeIslandsHeard = "И более того точечно и не вот этой огромной да тусовкой которая сейчас у жены под крылом а собирать фичи команды сегодня"
+        XCTAssertNil(FirstPassCrop.plan(original: threeIslandsOrig,
+            canonicalAcoustic: acoustic(threeIslandsHeard, stride: 0.45), duration: 12))
     }
 
     func testThreeFocusWindowsKeepTargetIdentityAndMergeIndependentChanges() throws {

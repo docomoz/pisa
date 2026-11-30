@@ -703,6 +703,15 @@ struct SpokenVocabulary {
     private func suggestion(_ source: String, presentTerms: [String]? = nil) -> String? {
         let activeTerms = presentTerms ?? terms
         guard !activeTerms.contains(where: { RecognitionVocabulary.contains($0, in: source) }) else { return nil }
+        if Self.isRussianWord(source) {
+            let folded = source.lowercased().replacingOccurrences(of: "ё", with: "е")
+            if TranscriptTerms.isCommonRussianWord(folded)
+                || AbbreviationFamilies.isRussianFunctionWord(folded)
+                || TranscriptTerms.isKnownEntityForm(source)
+                || TranscriptTerms.isKnownEntityForm(folded) {
+                return nil
+            }
+        }
         var forms = [(source, "")]
         if source.lowercased().hasPrefix("с") { forms.append((String(source.dropFirst()), "с ")) }
         let completeForms = forms
@@ -1103,15 +1112,19 @@ struct SpokenVocabulary {
         return combos
     }
 
+    private static let syllableFinalEW = try! NSRegularExpression(pattern: #"ew(?![aeiouy])"#)
+
     private static func transliterateVariants(_ text: String) -> [String] {
         let base = transliterate(text)
         guard text.utf8.contains(where: { (97...122).contains($0) }) else { return [base] }
         var variants = [base]
         // Russian IT loanword transliteration doublets.
-        var alt = text
+        var alt = syllableFinalEW.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "ю"
+        )
         for (from, to) in [("tion", "шн"), ("sh", "ш"), ("ch", "ш"), ("ph", "ф"), ("th", "т"), ("ueue", "ью"),
                            ("qu", "кв"), ("ou", "оу"), ("au", "ау"), ("ead", "ед"), ("eath", "ет"), ("ealth", "елт"), ("ck", "к"),
-                           ("ay", "ей"), ("ey", "ей"), ("ew", "ю"),
+                           ("ay", "ей"), ("ey", "ей"),
                            ("dge", "дж"), ("ge", "дж"), ("gi", "джи"), ("gy", "джи"), ("j", "дж"),
                            ("ce", "се"), ("ci", "си"), ("cy", "си")] {
             alt = alt.replacingOccurrences(of: from, with: to)

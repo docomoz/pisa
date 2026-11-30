@@ -222,6 +222,102 @@ enum FirstPassCrop {
         return (0...(keys.count - anchor.count)).filter { keys[$0...].starts(with: anchor) }
     }
 
+    private static let compoundNumericSeparators = ".,:/-‐‑–"
+
+    private static func isDigits(_ key: String) -> Bool {
+        !key.isEmpty && key.utf8.allSatisfy { (48...57).contains($0) }
+            && (key == "0" || key.first != "0")
+    }
+
+    private static func isStandaloneNumber(_ token: Token, in text: String) -> Bool {
+        guard isDigits(token.key) else { return false }
+        let prefix = text[..<token.range.lowerBound]
+        let beforeChar = prefix.last == "$" ? prefix.dropLast().last : prefix.last
+        if let beforeChar, compoundNumericSeparators.contains(beforeChar) { return false }
+        let suffix = text[token.range.upperBound...]
+        let afterChar = suffix.first == "%" ? suffix.dropFirst().first : suffix.first
+        if let afterChar, compoundNumericSeparators.contains(afterChar) { return false }
+        return true
+    }
+
+    private static func unit(of token: Token, in text: String) -> RecognitionNumberMagnitude.SpokenUnit? {
+        guard isStandaloneNumber(token, in: text) else { return nil }
+        if text[token.range.upperBound...].first == "%" { return .percent }
+        if text[..<token.range.lowerBound].last == "$" { return .dollar }
+        return nil
+    }
+
+    private static func after(_ token: Token, in text: String) -> String.Index {
+        let end = token.range.upperBound
+        return isStandaloneNumber(token, in: text) && text[end...].first == "%" ? text.index(after: end) : end
+    }
+
+    private static func before(_ token: Token, in text: String) -> String.Index {
+        let start = token.range.lowerBound
+        return isStandaloneNumber(token, in: text) && text[..<start].last == "$" ? text.index(before: start) : start
+    }
+
+    private static func alignedNumbers(_ timed: [RecognitionTimedWord], source: [Token],
+                                       original: String) -> [RecognitionTimedWord] {
+        let numbers = source.filter { isStandaloneNumber($0, in: original) }
+        guard !numbers.isEmpty else { return timed }
+        let keys = timed.map { normalize($0.text) }
+        var result: [RecognitionTimedWord] = []
+        var index = 0
+        while index < timed.count {
+            // A reading must identify exactly one source value and span. Repeated
+            // occurrences of the same value are harmless; different values are not.
+            var matches: [String: Set<Int>] = [:]
+            for number in numbers {
+                if let span = RecognitionNumberMagnitude.matchingSpokenSpan(
+                    forDigits: number.key, trailingUnit: unit(of: number, in: original), in: keys, at: index) {
+                    matches[number.key, default: []].insert(span)
+                }
+            }
+            if matches.count == 1, let match = matches.first, match.value.count == 1,
+               let span = match.value.first {
+                result.append(.init(text: match.key, start: timed[index].start, end: timed[index + span - 1].end))
+                index += span
+            } else {
+                result.append(timed[index])
+                index += 1
+            }
+        }
+        return result
+    }
+
+    /// Variable-width anchor matches retain candidate token indexes for both
+    /// normalized and raw boundary projection. No transcript text is rewritten.
+    private static func anchorSpans(_ anchor: [String], in keys: [String],
+                                    original: String) -> [Range<Int>] {
+        guard !anchor.isEmpty else { return [] }
+        let origHesitations = hesitationRanges(in: original)
+        let source = tokenize(original).filter { token in
+            !origHesitations.contains { NSIntersectionRange($0, NSRange(token.range, in: original)).length > 0 }
+        }
+        let positions = anchorPositions(anchor, in: source.map(\.key))
+        guard positions.count == 1, let position = positions.first else { return [] }
+        // Units belong to this occurrence, not every occurrence of the same
+        // digits elsewhere in the turn (which may denote a different quantity).
+        let units = anchor.indices.map { unit(of: source[position + $0], in: original) }
+        func ends(_ a: Int, _ k: Int) -> Set<Int> {
+            if a == anchor.count { return [k] }
+            guard k < keys.count else { return [] }
+            var result: Set<Int> = []
+            if anchor[a] == keys[k] { result.formUnion(ends(a + 1, k + 1)) }
+            if isDigits(anchor[a]), let span = RecognitionNumberMagnitude.matchingSpokenSpan(
+                forDigits: anchor[a], trailingUnit: units[a], in: keys, at: k) {
+                result.formUnion(ends(a + 1, k + span))
+            }
+            if isDigits(keys[k]), let span = RecognitionNumberMagnitude.matchingSpokenSpan(
+                forDigits: keys[k], trailingUnit: nil, in: anchor, at: a) {
+                result.formUnion(ends(a + span, k + 1))
+            }
+            return result
+        }
+        return keys.indices.flatMap { start in ends(0, start).sorted().map { start..<$0 } }
+    }
+
     private static let hesitationTokens: Set<String> = ["а", "аа", "э", "ээ", "эм", "м", "мм"]
     private static let vocalizedHesitation = try! NSRegularExpression(pattern:
         #"(?i)(?<![\p{L}\p{N}])(?:[аэ](?:[-‐‑]?[аэ]){1,}|м(?:[-‐‑]?м){1,}|э[-‐‑]?м+)(?![\p{L}\p{N}])"#)
@@ -303,7 +399,7 @@ enum FirstPassCrop {
         }
         let acousticText = canonicalAcoustic.text
         let acousticHesitations = hesitationRanges(in: acousticText)
-        let timed: [RecognitionTimedWord]
+        var timed: [RecognitionTimedWord]
         if acousticHesitations.isEmpty {
             timed = allTimed
         } else {
@@ -317,6 +413,7 @@ enum FirstPassCrop {
                 timed = allTimed.filter { hesitationRanges(in: $0.text).isEmpty }
             }
         }
+        timed = alignedNumbers(timed, source: sourceTokens, original: original)
         let sourceKeys = sourceTokens.map(\.key)
         let audioKeys = timed.map { normalize($0.text) }
         let agrees = sourceKeys == audioKeys
@@ -343,7 +440,7 @@ enum FirstPassCrop {
                 merged.append(island)
             }
         }
-        guard (1...3).contains(merged.count) else { return nil }
+        guard (1...2).contains(merged.count) else { return nil }
 
         let literals = TranscriptOrthography.literalRanges(in: original)
         var windows: [Window] = []
@@ -381,8 +478,8 @@ enum FirstPassCrop {
                       anchorPositions(leftAnchor, in: audioKeys).count == 1,
                       anchorPositions(rightAnchor, in: audioKeys).count == 1 else { return nil }
                 anchorKind = .internalAnchors(left: leftAnchor, right: rightAnchor)
-                gapStart = sourceTokens[island.srcStart - 1].range.upperBound
-                gapEnd = sourceTokens[island.srcEnd].range.lowerBound
+                gapStart = after(sourceTokens[island.srcStart - 1], in: original)
+                gapEnd = before(sourceTokens[island.srcEnd], in: original)
                 protectedSpan = NSRange(sourceTokens[island.srcStart - 2].range.lowerBound..<sourceTokens[island.srcEnd + 1].range.upperBound, in: original)
                 audOuterStart = max(0, island.audStart - 3)
                 audOuterEnd = min(timed.count - 1, island.audEnd + 2)
@@ -397,7 +494,7 @@ enum FirstPassCrop {
                       anchorPositions(rightAnchor, in: audioKeys) == [island.audEnd] else { return nil }
                 anchorKind = .leadingEdge(right: rightAnchor)
                 gapStart = original.startIndex
-                gapEnd = sourceTokens[island.srcEnd].range.lowerBound
+                gapEnd = before(sourceTokens[island.srcEnd], in: original)
                 protectedSpan = NSRange(original.startIndex..<sourceTokens[island.srcEnd + edgeAnchorWidth - 1].range.upperBound, in: original)
                 audOuterStart = 0
                 audOuterEnd = min(timed.count - 1, island.audEnd + 2)
@@ -411,7 +508,7 @@ enum FirstPassCrop {
                 guard anchorPositions(leftAnchor, in: sourceKeys) == [island.srcStart - edgeAnchorWidth],
                       anchorPositions(leftAnchor, in: audioKeys) == [island.audStart - edgeAnchorWidth] else { return nil }
                 anchorKind = .trailingEdge(left: leftAnchor)
-                gapStart = sourceTokens[island.srcStart - 1].range.upperBound
+                gapStart = after(sourceTokens[island.srcStart - 1], in: original)
                 gapEnd = original.endIndex
                 protectedSpan = NSRange(sourceTokens[island.srcStart - edgeAnchorWidth].range.lowerBound..<original.endIndex, in: original)
                 audOuterStart = max(0, island.audStart - 3)
@@ -498,34 +595,34 @@ enum FirstPassCrop {
             let right: Int?
             switch window.anchors {
             case .internalAnchors(let leftAnchor, let rightAnchor):
-                let leftHits = anchorPositions(leftAnchor, in: candKeys)
-                let rightHits = anchorPositions(rightAnchor, in: candKeys)
+                let leftHits = anchorSpans(leftAnchor, in: candKeys, original: original)
+                let rightHits = anchorSpans(rightAnchor, in: candKeys, original: original)
                 guard leftHits.count == 1, rightHits.count == 1,
                       let l = leftHits.first, let r = rightHits.first,
-                      l + 2 <= r else { return nil }
-                let insertedWords = indexes[r] - indexes[l + 1] - 1
+                      l.upperBound <= r.lowerBound else { return nil }
+                let insertedWords = indexes[r.lowerBound] - indexes[l.upperBound - 1] - 1
                 guard insertedWords <= window.maxSpanWords + 3 else { return nil }
-                left = l + 1
-                right = r
+                left = l.upperBound - 1
+                right = r.lowerBound
             case .leadingEdge(let rightAnchor):
-                let rightHits = anchorPositions(rightAnchor, in: candKeys)
+                let rightHits = anchorSpans(rightAnchor, in: candKeys, original: original)
                 guard rightHits.count == 1, let r = rightHits.first,
-                      indexes[r] <= window.maxSpanWords + 3 else { return nil }
-                if window.requiresNonEmptyReplacement && r == 0 { return nil }
+                      indexes[r.lowerBound] <= window.maxSpanWords + 3 else { return nil }
+                if window.requiresNonEmptyReplacement && r.lowerBound == 0 { return nil }
                 left = nil
-                right = r
+                right = r.lowerBound
             case .trailingEdge(let leftAnchor):
-                let leftHits = anchorPositions(leftAnchor, in: candKeys)
+                let leftHits = anchorSpans(leftAnchor, in: candKeys, original: original)
                 guard leftHits.count == 1, let l = leftHits.first else { return nil }
-                let lastAnchor = l + leftAnchor.count - 1
+                let lastAnchor = l.upperBound - 1
                 let trailingWords = allTokens.count - indexes[lastAnchor] - 1
                 guard trailingWords <= window.maxSpanWords + 3 else { return nil }
                 if window.requiresNonEmptyReplacement && lastAnchor + 1 == candKeys.count { return nil }
                 left = lastAnchor
                 right = nil
             }
-            let start = left.map { candTokens[$0].range.upperBound } ?? normalized.startIndex
-            let end = right.map { candTokens[$0].range.lowerBound } ?? normalized.endIndex
+            let start = left.map { after(candTokens[$0], in: normalized) } ?? normalized.startIndex
+            let end = right.map { before(candTokens[$0], in: normalized) } ?? normalized.endIndex
             let rawTokens = tokenize(raw)
             let normalization = RecognitionTimedWords.normalizationRuns(in: raw, source: rawTokens.map(\.range),
                 destination: allTokens.map(\.key), normalize: normalizeOutput)
@@ -535,13 +632,13 @@ enum FirstPassCrop {
                 let boundary = indexes[left] + 1
                 guard let run = normalization.first(where: { !$0.0.isEmpty && !$0.1.isEmpty && $0.1.upperBound == boundary })
                 else { return nil }
-                rawStart = rawTokens[run.0.upperBound - 1].range.upperBound
+                rawStart = after(rawTokens[run.0.upperBound - 1], in: raw)
             }
             if let right {
                 let boundary = indexes[right]
                 guard let run = normalization.first(where: { !$0.0.isEmpty && !$0.1.isEmpty && $0.1.lowerBound == boundary })
                 else { return nil }
-                rawEnd = rawTokens[run.0.lowerBound].range.lowerBound
+                rawEnd = before(rawTokens[run.0.lowerBound], in: raw)
             }
             guard start <= end, rawStart <= rawEnd else { return nil }
             func checkedGap(in text: String, range: Range<String.Index>) -> String? {

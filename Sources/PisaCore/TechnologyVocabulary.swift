@@ -201,7 +201,9 @@ struct TechnologyVocabulary {
                 guard !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
                       !personalKeys.contains(Self.key(source)), !personalKeys.contains(Self.key(base)),
                       personalFamilies.known(source) == nil else { continue }
-                guard !pattern.requiresContext || Self.hasCue(for: pattern.term, in: text, near: range, protecting: protected) else { continue }
+                guard !pattern.requiresContext
+                    || (!Self.requiresNearbyContext(pattern.term) && preferredSpellings[Self.key(pattern.term)] != nil)
+                    || Self.hasCue(for: pattern.term, in: text, near: range, protecting: protected) else { continue }
                 guard !pattern.requiresCompanyCue || Self.hasPrecedingCompanyCue(in: text, before: range, protecting: protected)
                     || (pattern.inflectable && ending == "е" && Self.hasPlatformPreposition(in: text, before: range, protecting: protected)) else { continue }
                 // A personal entry chooses the spelling; it must not disable
@@ -338,14 +340,14 @@ struct TechnologyVocabulary {
     private static let contextualCompanyKeys: Set<String> = Set(
         TechnologyVocabularyCatalog.entries.split(whereSeparator: \.isNewline).compactMap { (line: Substring) -> String? in
             let fields: [Substring] = line.split(separator: "|", omittingEmptySubsequences: false)
-            guard fields.count > 1, fields[1].contains("c") else { return nil }
+            guard fields.count > 1, fields[1].contains("c"), fields[1].contains("!") else { return nil }
             return key(String(fields[0]))
         })
 
     private static let contextualNearbyKeys: Set<String> = Set(
         TechnologyVocabularyCatalog.entries.split(whereSeparator: \.isNewline).compactMap { (line: Substring) -> String? in
             let fields: [Substring] = line.split(separator: "|", omittingEmptySubsequences: false)
-            guard fields.count > 1, fields[1].contains("?") else { return nil }
+            guard fields.count > 1, fields[1].contains("?"), fields[1].contains("!") else { return nil }
             return key(String(fields[0]))
         })
 

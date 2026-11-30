@@ -2,10 +2,12 @@ enum TechnologyVocabularyCatalog {
     // Each row is canonical spelling | mode | aliases (separated by semicolons).
     // + derives spoken letter names. ? requires a technical cue for spoken
     // aliases with a common meaning. c requires an adjacent company/service cue.
+    // ! keeps the ? or c cue requirement even when the term is listed in the
+    // personal dictionary (for everyday Russian words and personal names).
     // ic also permits regular Russian case endings for that company name.
     // w requires a technical cue only for English spoken aliases; i permits
     // observed endings on a company name. h hides an entry from term candidates.
-    // Flags can be combined (e.g. ic).
+    // Flags can be combined (e.g. ic!).
     // = marks a written alias with exact case. ~ requires a personal entry.
     // Plain written terms are useful for extraction even without spoken aliases.
     static let entries = """
@@ -275,7 +277,7 @@ enum TechnologyVocabularyCatalog {
     iPadOS||айпад оу эс;айпад ос
     macOS||мак ос;мак оу эс;макось;=MacOS
     watchOS||вотч ос
-    Android|?|андроид
+    Android|?i|андроид
     WebAssembly||веб ассембли;вебассембли
     WASM||васм;уасм
     JVM|+
@@ -302,7 +304,7 @@ enum TechnologyVocabularyCatalog {
     BFF|+
     OpenAPI||оупен эй пи ай;опен апи
     GraphQL||граф кью эл;граф ку эл;граф кью эль
-    JSON|?|джейсон;джей сан
+    JSON|?!|джейсон;джей сан
     JSON Schema||джейсон схема
     XML|+|икс эм эль
     YAML||ямл;ямэль
@@ -337,7 +339,7 @@ enum TechnologyVocabularyCatalog {
     CORS||корс
     TLS|+|тэ эль эс
     SSL|+
-    QUIC|?|квик;кью ю ай си
+    QUIC|?!|квик;кью ю ай си
     CDN cache
     RxJS||ар икс джей эс
     Next.js||некст джей эс;некст джи эс
@@ -364,12 +366,12 @@ enum TechnologyVocabularyCatalog {
     GitFlow||гит флоу;гитфлоу
     release train||релиз трейн;релиз трэйн
     semantic versioning||семантик версионинг
-    backward compatibility
+    backward compatibility||бэквард компатибилити;беквард компатибилити
     breaking change||брейкинг чейндж;брэйкинг чэйндж
     idempotency key||идемпотенси ки;айдемпотенси ки;айдемпотэнси кий
-    event-driven architecture
+    event-driven architecture||ивент дривен аркитекчер;ивэнт дривен аркитекчер
     event sourcing||ивент сорсинг;ивэнт сорсинг
-    transactional outbox
+    transactional outbox||транзакшнл аутбокс;транзакшенал аутбокс
     circuit breaker||сёркит брейкер;серкит брейкер
     dependency injection||депенденси инджекшен;дипенденси инджекшн
     контрактное тестирование
@@ -379,7 +381,7 @@ enum TechnologyVocabularyCatalog {
     monorepository
     # Infrastructure, quality, security and operations
     CI/CD||си ай си ди;си ай и си ди;це и це де
-    CD pipeline
+    CD pipeline||си ди пайплайн
     E2E testing||и ту и тестинг
     smoke test||смоук тест
     load testing||лоуд тестинг;лод тестинг
@@ -393,10 +395,20 @@ enum TechnologyVocabularyCatalog {
     dead letter queue||дэд леттер кью;дед леттер кью;дед летер кью
     DLQ|+
     error budget||эррор баджет;эрор баджет
-    on-call rotation
-    distributed tracing
-    distributed lock
-    disaster recovery
+    on-call rotation||он колл ротейшен;он кол ротейшн
+    distributed tracing||дистрибьютед трейсинг;дистрибутед трейсинг
+    distributed lock||дистрибьютед лок;дистрибутед лок
+    disaster recovery||дизастер рекавери;дизастер рикавери
+    health check||хелс чек;хэлс чек
+    memory leak||мемори лик;мэмори лик
+    rate limit||рейт лимит;рэйт лимит
+    rate limiting||рейт лимитинг;рэйт лимитинг
+    race condition||рейс кондишен;рэйс кондишн;рэйс кондишн
+    out of memory||аут оф мемори;аут ов мемори
+    garbage collector||гарбидж коллектор;гарбедж коллектор
+    zero downtime||зиро даунтайм;зеро даунтайм
+    service mesh||сервис меш;сёрвис меш
+    system design||систем дизайн
     IaC||ай эй си
     DevOps||девопс;дев опс;=Devops
     DevSecOps||дев сек опс;девсекопс
@@ -412,7 +424,7 @@ enum TechnologyVocabularyCatalog {
     RPO|+
     PoC||пи оу си
     QoS||кью оу эс
-    Docker|?i|докер
+    Docker|?i!|докер
     Dockerfile||докер файл
     Kubernetes|i|кубернетес;кубернетис;кубернетэс
     K8s||кей эйт эс;ка восемь эс;=K8S
@@ -485,8 +497,8 @@ enum TechnologyVocabularyCatalog {
     MySQL|i|май сиквел;май эс кью эл;май эс ку эль
     SQLite|i|эс кью эл лайт;эс ку эль лайт;сиквелайт
     pgvector||пи джи вектор
-    Redis|?i|редис;рэдис
-    Wiki|?i|вики
+    Redis|?i!|редис;рэдис
+    Wiki|?i!|вики
     ClickHouse|i|кликхаус;клик хаус;=Clickhouse
     MongoDB|i|монго ди би;монгодиби
     DuckDB|i|дак ди би;дак диби
@@ -518,14 +530,14 @@ enum TechnologyVocabularyCatalog {
     GPT-4||джи пи ти четыре;джи пи ти фор
     ChatGPT|i|чат джи пи ти;чат джипити
     RAG||рэг;ар эй джи
-    LoRA|?|лора;эль о эр эй
+    LoRA|?!|лора;эль о эр эй
     QLoRA||кью лора
     RLHF|+
     DPO|+
     SFT|+
     MCP|+|эм цэ пэ
     ONNX||онникс;оннх
-    CUDA|?|куда;кьюда;си ю ди эй
+    CUDA|?!|куда;кьюда;си ю ди эй
     GPU|+|джи пи ю
     CPU|+
     BTB|+
@@ -576,7 +588,7 @@ enum TechnologyVocabularyCatalog {
     Ollama|i|оллама;олама
     LangChain|i|лэнгчейн;лангчейн
     Claude Code||клод код;клауд код
-    Gemini|c|джемини;гемини
+    Gemini|c!|джемини;гемини
     MLflow||эм эл флоу
     Metabase|i|метабейз;метабэйз
     Rocket.Chat||рокет чат
@@ -594,7 +606,7 @@ enum TechnologyVocabularyCatalog {
     Apple||эппл;эпл;аппл
     Amazon||амазон;эмазон
     Alphabet|c|алфабет;альфабет
-    Meta|c|мета
+    Meta|c!|мета
     Facebook||фейсбук;фэйсбук;фейс бук
     Instagram||инстаграм;инстаграмм
     WhatsApp|i|вотсап;ватсап;вацап;уотсап;вотс апп
@@ -635,7 +647,7 @@ enum TechnologyVocabularyCatalog {
     Acer||эйсер;асер
     AMD|+
     NVIDIA||энвидиа;энвидия;нвидиа
-    Arm|c|арм;=ARM
+    Arm|c!|арм;=ARM
     Alibaba||алибаба
     AliExpress||алиэкспресс;али экспресс
     Tencent||тенсент;тэнсент
@@ -652,22 +664,22 @@ enum TechnologyVocabularyCatalog {
     Stripe||страйп
     Shopify||шопифай
     Adyen||адьен;адйен
-    Wise|c|вайз
+    Wise|c!|вайз
     Revolut||револют
     Nubank||нюбанк;ну банк
     Klarna||кларна
     Plaid||плэд
-    Block|c|блок
+    Block|c!|блок
     Mastercard||мастеркард;мастер кард
-    Visa|c|виза
-    Zoom|c|зум
+    Visa|c!|виза
+    Zoom|c!|зум
     Slack|i|слэк;слэкк;слак
     Dropbox|i|дропбокс;дроп бокс
     Notion|i|ноушен;ноушн;ноушэн
     Atlassian||атлассиан;атлассиэн
     Asana|c|асана
     Trello|i|трелло
-    Miro|c|миро
+    Miro|c!|миро
     monday.com||мандей ком;мандэй ком
     Airtable||эйртейбл;эйр тейбл
     Canva||канва;кэнва
@@ -692,7 +704,7 @@ enum TechnologyVocabularyCatalog {
     Databricks|i|датабрикс;дата брикс
     Snowflake|i|сноуфлейк;сноуфлэйк;сноу флейк
     Confluent||конфлуэнт;конфлюэнт
-    Elastic|c|эластик
+    Elastic|c!|эластик
     Splunk||спланк;сплунк
     Fortinet||фортинет;форти нет
     Palo Alto Networks||пало альто нетворкс;пало алто нетворкс
@@ -716,14 +728,14 @@ enum TechnologyVocabularyCatalog {
     Т-Банк||тэ банк;те банк;т банк;=Т‑Банк;=Т‐Банк
     Тинькофф||тинькофф;=Tinkoff
     Авито||авито;=Avito
-    HeadHunter|ic|хэд хантер;хед хантер;хит хантер;=Headhunter
+    HeadHunter|ic!|хэд хантер;хед хантер;хит хантер;=Headhunter
     Otello|c|отелло;отэлло;отелла;отэлла;=Otella;=otello
-    Ozon|c|озон
+    Ozon|c!|озон
     Wildberries||вайлдберриз;вайлд берриз;вайлдберрис;валдберис;вайлдберис
     RWB||эр дабл ю би;эр вэ бэ
-    Контур|c|контур
-    Точка|c|точка
-    Мир|c|мир
+    Контур|c!|контур
+    Точка|c!|точка
+    Мир|c!|мир
     Positive Technologies||позитив текнолоджиз;позитив технолоджис;позитив технолоджиз;=Позитив Текнолоджиз
     Лаборатория Касперского||лаборатория касперского
     Kaspersky|c|касперский
@@ -741,14 +753,14 @@ enum TechnologyVocabularyCatalog {
     Naumen||наумен;=NAUMEN
     ЛАНИТ||ланит;=LANIT
     IBS|+|ай би эс;и бэ эс
-    КРОК|c|крок;=CROC
+    КРОК|c!|крок;=CROC
     1С||один эс;один цэ;=1C
     Битрикс24||битрикс двадцать четыре;битрикс 24;=Bitrix24
     СКБ Контур||эс ка бэ контур;скб контур
     ИнфоТеКС||инфотекс;инфо текс
-    Код Безопасности|c|код безопасности
+    Код Безопасности|c!|код безопасности
     UserGate||юзергейт;юзер гейт
-    F.A.C.C.T.|c|факт
+    F.A.C.C.T.|c!|факт
     BI.ZONE||би зона;би зон;би зоун
     Selectel||селектел;селектэл
     Timeweb||таймвеб;тайм веб
@@ -761,8 +773,8 @@ enum TechnologyVocabularyCatalog {
     VK Tech||ви кей тек;вэ ка тек
     Циан||циан;=CIAN
     Домклик||домклик;дом клик
-    Самокат|c|самокат
-    Купер|c|купер
+    Самокат|c!|самокат
+    Купер|c!|купер
     СДЭК||сдэк;сдек
     2ГИС||ту гис;~два гис;~дву гис;~двух гис;~2 ги;~два гес;~два гиз;=2GIS
     """

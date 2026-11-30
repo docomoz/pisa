@@ -132,12 +132,13 @@ actor Transcriber {
                 }
                 return measureRecognition("qwen") {
                     let longBatchClip = !session.keepPrimaryResident && samples.count >= 16_000 * 10
+                    if !session.keepPrimaryResident, samples.count >= 16_000 * 4,
+                       let russian, russian.isLoaded {
+                        russian.releaseModel()
+                        malloc_zone_pressure_relief(nil, 0)
+                        performanceDiagnostics?["acousticModelReleasedWhileVerifierLoaded", default: 0] += 1
+                    }
                     if longBatchClip {
-                        if let russian, russian.isLoaded {
-                            russian.releaseModel()
-                            malloc_zone_pressure_relief(nil, 0)
-                            performanceDiagnostics?["acousticModelReleasedWhileVerifierLoaded", default: 0] += 1
-                        }
                         Memory.clearCache()
                     }
                     let out = verifier.generate(reusing: clip, maxTokens: maxTokens, context: context, language: language,
@@ -1866,7 +1867,12 @@ actor Transcriber {
                     let reader = try trackReader(for: job.url)
                     let fullLen = job.sampleUpper - job.sampleLower
                     let formatted = BackchannelLanguage.sourceForLanguageCheck(primary: raw, formatted: spokenVocabulary.apply(to: raw), duration: job.duration, vocabulary: context)
-                    if (job.isMic && job.duration <= 6) || BackchannelLanguage.shouldRecheck(formatted, duration: job.duration) {
+                    let hasFillerSpelling = formatted.utf8.contains { (65...90).contains($0) || (97...122).contains($0) }
+                        && BackchannelLanguage.russianSpelling(ofFiller: formatted) != nil
+                    let needsLexicalRetry = !hasFillerSpelling
+                        && BackchannelLanguage.shouldRecheckLexical(formatted, duration: job.duration, vocabulary: context)
+                    if (job.isMic && job.duration <= 6 && job.expandedRange == nil && (hasFillerSpelling || needsLexicalRetry))
+                        || BackchannelLanguage.shouldRecheck(formatted, duration: job.duration) {
                         let clip = reader.samples(at: Int64(job.sampleLower), count: fullLen)
                         enqueueAcoustic(BackchannelLanguage.retryAudio(clip))
                     }
@@ -1923,7 +1929,8 @@ actor Transcriber {
                         enqueueAcoustic(reader.samples(at: Int64(expandedRange.lowerBound), count: expandedRange.count))
                     }
                 }
-                let preSnapshot = RecognitionContext(segments: firstPass.segments.sorted { $0.start < $1.start }, preceding: preceding)
+                let orderedPreSegments = firstPass.segments.sorted { $0.start < $1.start }
+                let preSnapshot = RecognitionContext(segments: orderedPreSegments, preceding: preceding)
                 for segment in firstPass.segments {
                     try Task.checkCancellation()
                     let duration = segment.end - segment.start
@@ -1947,13 +1954,74 @@ actor Transcriber {
                         }
                     }
                     var cachedVocabulary: String?
+                    var cachedExtraTerms: [String] = []
                     func segmentVocabulary() -> String {
                         if let cachedVocabulary { return cachedVocabulary }
-                        let vocabulary = preSnapshot.contextualVocabulary(
+                        let expanded = preSnapshot.contextualVocabulary(
                             for: segment, independent: firstPass.hypotheses[segment.id]?.text,
-                            baseVocabulary: context, spokenVocabulary: spokenVocabulary).vocabulary
-                        cachedVocabulary = vocabulary
-                        return vocabulary
+                            baseVocabulary: context, spokenVocabulary: spokenVocabulary)
+                        cachedVocabulary = expanded.vocabulary
+                        cachedExtraTerms = expanded.extraTerms
+                        return expanded.vocabulary
+                    }
+                    // Match contextualRevision's plan and sample boundaries before
+                    // releasing the Phase B acoustic model. Later text edits may
+                    // still need an on-demand reread, but deterministic clips do not.
+                    if contextualVerification, duration >= 2, let audioRange = firstPass.bounds[segment.id] {
+                        let independent = firstPass.hypotheses[segment.id]?.text
+                        if let independent,
+                           RecognitionConsensus.hasBoundaryOnsetShape(original: segment.text, corroboration: independent),
+                           let expanded = try? self.contextSamples(url, start: max(0, audioRange.lowerBound - 1.5),
+                                                                  end: audioRange.upperBound + 1.5), !expanded.isEmpty {
+                            enqueueAcoustic(expanded)
+                        }
+                        let neighbors = preSnapshot.neighbors(around: segment)
+                        let normalizedIndependent = independent.map { spokenVocabulary.apply(to: $0) }
+                        let safeNormalizedForPlan: String? = {
+                            guard let ind = independent, let norm = normalizedIndependent,
+                                  !ind.contains(where: { "«»“”\"'`/\\@".contains($0) }) else { return nil }
+                            return norm
+                        }()
+                        _ = segmentVocabulary()
+                        let retry = preSnapshot.plan(for: segment, independent: independent,
+                            vocabulary: context, spokenVocabulary: spokenVocabulary, neighbors: neighbors,
+                            extraTerms: cachedExtraTerms, normalizedAcoustic: safeNormalizedForPlan)
+                        if let acoustic = firstPass.hypotheses[segment.id], let retry,
+                           retry.hasLatinInitialismTerm || retry.hasEstablishedTerms,
+                           let samples = try? self.contextSamples(url, start: audioRange.lowerBound, end: audioRange.upperBound),
+                           !samples.isEmpty {
+                            let acousticNormalized = normalizedIndependent ?? spokenVocabulary.apply(to: acoustic.text)
+                            let focusTargets = retry.targetSpans(in: segment.text, corroboration: acousticNormalized)
+                            let projected = spokenVocabulary.projectedAcoustic(acoustic, canonicalText: acousticNormalized)
+                            let clipDuration = Double(samples.count) / 16_000
+                            let focusWindows = RecognitionAudioFocus.windows(original: segment.text, targets: focusTargets,
+                                                                             words: projected.words, duration: clipDuration)
+                            var remaining = clipDuration * 0.70
+                            for window in focusWindows {
+                                let range = window.audioRange
+                                let length = range.upperBound - range.lowerBound
+                                guard length <= remaining else { break }
+                                remaining -= length
+                                try Task.checkCancellation()
+                                let lower = max(0, min(samples.count, Int(range.lowerBound * 16_000)))
+                                let upper = max(lower, min(samples.count, Int(range.upperBound * 16_000)))
+                                guard upper > lower else { continue }
+                                enqueueAcoustic(Array(samples[lower..<upper]))
+                            }
+                        }
+                        let tailDiffers = independent.map {
+                            RussianRecognition.words($0).suffix(3) != RussianRecognition.words(segment.text).suffix(3)
+                        } ?? false
+                        let retryTouchesTail = retry?.touchesTrailingWords(in: segment.text, corroboration: independent, trailingCount: 3) ?? false
+                        let continuation = (retryTouchesTail || (duration >= 12 && tailDiffers))
+                            ? preSnapshot.continuation(after: segment) : nil
+                        if let continuation {
+                            let end = min(continuation.segment.end - offset, continuation.segment.start - offset + 3.5)
+                            if end > audioRange.upperBound + 0.2,
+                               let expanded = try? self.contextSamples(url, start: audioRange.lowerBound, end: end) {
+                                enqueueAcoustic(expanded)
+                            }
+                        }
                     }
                     if RecognitionSubtitleCredit.needsVerification(segment.text) || MeetingRecognitionLanguage.unmaskedParts(of: segment.text, vocabulary: context) != nil {
                         if let clip = try? self.contextSamples(url, start: localStart, end: localEnd), !clip.isEmpty {
@@ -2008,6 +2076,28 @@ actor Transcriber {
                             enqueuePrimary(glossWide)
                             enqueueAcoustic(glossWide)
                         }
+                    }
+                }
+                // Recovered neighbors share physical audio even if deferred
+                // verification later changes their spelling or boundary text.
+                for pair in RecognitionBoundaryRepair.adjacentPairs(orderedPreSegments) {
+                    try Task.checkCancellation()
+                    let left = orderedPreSegments[pair.left], right = orderedPreSegments[pair.right]
+                    guard let a = firstPass.recoveredAudio[left.id], let b = firstPass.recoveredAudio[right.id], a.gap == b.gap,
+                          abs(a.evidence.upperBound - b.evidence.lowerBound) < 1.0 / 16000,
+                          left.audioFile == right.audioFile, let fileName = left.audioFile,
+                          let url = preparedFiles.first(where: { $0.0.lastPathComponent == fileName })?.0,
+                          let leftBounds = firstPass.bounds[left.id], let rightBounds = firstPass.bounds[right.id],
+                          let leftHypothesis = firstPass.hypotheses[left.id], let rightHypothesis = firstPass.hypotheses[right.id],
+                          leftHypothesis.words.count >= 2, rightHypothesis.words.count >= 2 else { continue }
+                    let lower = max(leftBounds.lowerBound, rightBounds.lowerBound)
+                    let upper = min(leftBounds.upperBound, rightBounds.upperBound)
+                    guard upper > lower else { continue }
+                    let union = a.gap.upperBound - a.gap.lowerBound <= 30
+                        ? a.gap : leftBounds.lowerBound..<rightBounds.upperBound
+                    guard union.upperBound - union.lowerBound <= 30 else { continue }
+                    if let samples = try? self.contextSamples(url, start: union.lowerBound, end: union.upperBound) {
+                        enqueueAcoustic(samples)
                     }
                 }
                 let preGigaClips = acousticQueue
@@ -4185,7 +4275,16 @@ actor Transcriber {
                     }
                     var handledByCrop = false
                     let cropDuration = Double(samples.count) / 16_000
-                    let projected = allowVerifier && cropDuration >= FirstPassCrop.minimumDuration
+                    let needsFullGlossaryContext = !checkUnlistedEdge && !compactVocabulary.isEmpty && {
+                        let sourceHits = TranscriptOrthography.glossaryRanges(
+                            in: text, vocabulary: compactVocabulary, range: NSRange(text.startIndex..., in: text)
+                        ).count
+                        let acousticHits = TranscriptOrthography.glossaryRanges(
+                            in: canonical, vocabulary: compactVocabulary, range: NSRange(canonical.startIndex..., in: canonical)
+                        ).count
+                        return acousticHits > sourceHits
+                    }()
+                    let projected = allowVerifier && !needsFullGlossaryContext && cropDuration >= FirstPassCrop.minimumDuration
                         ? spokenVocabulary.projectedAcoustic(rawResult, canonicalText: canonical) : nil
                     if let projected,
                        let cropWindows = FirstPassCrop.plan(original: text, canonicalAcoustic: projected,
