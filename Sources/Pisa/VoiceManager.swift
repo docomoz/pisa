@@ -16,6 +16,7 @@ private struct SelectableVoiceName: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         field.stringValue = name
+        field.textColor = NSColor(PisaDesign.Colors.ink)
         field.font = .systemFont(ofSize: PisaDesign.Typography.bodyStrong.size * textScale, weight: .semibold)
     }
 
@@ -41,6 +42,7 @@ struct VoiceManager: View {
     @State private var assignment: Task<Void, Never>?
     @State private var assignmentError: String?
     @State private var expandedGroups: Set<String> = []
+    @State private var samplePreviewID = UUID()
     private var meeting: Meeting? { state.meetings.first { $0.id == meetingID } }
     private var sample: TranscriptSegment? {
         meeting?.segments.first { $0.id == selected && $0.speaker != TranscriptSegment.unidentifiedSpeaker }
@@ -112,90 +114,210 @@ struct VoiceManager: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-            HStack(spacing: PisaDesign.Spacing.inline) {
-                SectionHeading("Голоса встречи", subtitle: "Послушайте реплики и назначьте имена участникам", style: .dialog)
-                Spacer()
+        VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
+            HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
+                SectionHeading("Голоса встречи", subtitle: "Послушайте реплики и назначьте имена участникам", style: .settingsPanel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 screenButton("Готово") { dismiss() }
-                    .actionButton(.primary).keyboardShortcut(.cancelAction).disabled(assignment != nil)
+                    .actionButton(size: .small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(assignment != nil)
             }
-            HSplitView {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-                        if let meeting {
-                            let groups = Dictionary(grouping: meeting.segments, by: \.speaker)
-                            ForEach(voiceGroupAnchors(in: meeting.segments)) { anchor in
-                                voiceGroup(anchor.speaker, replies: groups[anchor.speaker] ?? [], in: meeting)
-                            }
-                        }
-                    }.padding(.trailing, PisaDesign.Spacing.section)
-                }.frame(minWidth: 340)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-                        if let sample {
-                            let automaticSample = automaticSample
-                            VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                                SectionHeading("Кто говорит?", subtitle: "Фрагмент \(timecode(sample.start)) · сейчас «\(sample.speaker)»")
-                                nameEditor
-                            }
-                            VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                                screenToggle("Все реплики «\(sample.speaker)»", isOn: $allMatching, alignment: .top)
-                                    .textStyle(PisaDesign.Typography.controlLabel)
-                                    .measuredForInterfaceTest(.voiceAllMatching)
-                                screenToggle("Сохранить образец голоса",
-                                             isOn: Binding(get: { remember && !automaticName }, set: { remember = $0 }),
-                                             alignment: .top)
-                                    .textStyle(PisaDesign.Typography.controlLabel)
-                                    .disabled(automaticSample == nil || automaticName)
-                                    .measuredForInterfaceTest(.voiceRememberSample)
-                                if automaticName, automaticSample != nil {
-                                    screenText("Введите имя участника, чтобы сохранить образец голоса")
-                                        .textStyle(PisaDesign.Typography.caption)
-                                        .foregroundStyle(Color.mutedInk)
-                                } else if let automaticSample, remember, let meeting {
-                                    screenButton("Послушать образец · \(timecode(automaticSample.start))–\(timecode(automaticSample.end))") {
-                                        state.preview(automaticSample, in: meeting)
-                                    }.actionButton().disabled(state.recording || state.demo)
-                                        .measuredForInterfaceTest(.voicePreviewSample)
-                                    screenText("Образец берётся из выбранного фрагмента, без отмеченных наложений других голосов. Он и голосовой слепок останутся после удаления аудио встречи.").textStyle(PisaDesign.Typography.caption).foregroundStyle(Color.mutedInk)
-                                } else if automaticSample == nil {
-                                    screenText("В выбранном фрагменте нет 2 секунд доступного аудио без отмеченных наложений. Имя можно применить без сохранения образца.").textStyle(PisaDesign.Typography.caption).foregroundStyle(Color.mutedInk)
-                                }
-                                screenButton(assignment == nil ? "Применить имя" : "Сохраняем…") {
-                                    applyName(rememberVoice: remember && automaticSample != nil)
-                                }.actionButton(.primary).disabled(!canApplyName)
-                                if let assignmentError {
-                                    screenText(assignmentError)
-                                        .textStyle(PisaDesign.Typography.caption)
-                                        .foregroundStyle(.red)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    if remember, automaticSample != nil {
-                                        screenButton("Применить только к этой встрече") {
-                                            applyName(rememberVoice: false)
-                                        }.actionButton()
-                                    }
-                                }
-                            }
-                        } else { screenText("Выберите фрагмент слева").foregroundStyle(Color.mutedInk) }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .overlayPreferenceValue(FormSuggestionFieldBounds.self, alignment: .topLeading) { anchor in
-                    FormSuggestionOverlay(anchor: anchor, matches: suggestions, selection: $suggestionSelection,
-                                          element: InterfaceLayoutElement.voiceSuggestion, choose: chooseSuggestion,
-                                          keyboardFocus: $suggestionListFocused, onListCommand: handleSuggestionCommand)
-                }
-                .id(selected)
-                .textStyle(PisaDesign.Typography.secondary)
-                .padding(.leading, PisaDesign.Spacing.section)
-                .frame(width: 350 * max(1, textScale))
+
+            HStack(alignment: .top, spacing: PisaDesign.Spacing.none) {
+                leftColumn
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                Rectangle()
+                    .fill(PisaDesign.Colors.separator)
+                    .frame(width: 1)
+                    .padding(.horizontal, PisaDesign.Spacing.content)
+
+                rightColumn
+                    .frame(width: 340 * max(1, min(textScale, 1.15)), alignment: .topLeading)
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                    .overlayPreferenceValue(FormSuggestionFieldBounds.self, alignment: .topLeading) { anchor in
+                        FormSuggestionOverlay(
+                            anchor: anchor,
+                            matches: suggestions,
+                            selection: $suggestionSelection,
+                            element: InterfaceLayoutElement.voiceSuggestion,
+                            choose: chooseSuggestion,
+                            keyboardFocus: $suggestionListFocused,
+                            onListCommand: handleSuggestionCommand
+                        )
+                    }
             }
+            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .disabled(assignment != nil)
-        }.dialogContent().frame(width: 940, height: 660)
-            .interactiveDismissDisabled(assignment != nil)
-            .onChange(of: allMatching) { assignmentError = nil }
-            .onChange(of: remember) { assignmentError = nil }
-            .background(ClickToUnfocus(onEscape: dismissSuggestions))
-            .onDisappear { assignment?.cancel(); state.stopPlayback() }
+        }
+        .textStyle(PisaDesign.Typography.detail)
+        .controlSize(.large)
+        .actionControls()
+        .padding(.horizontal, PisaDesign.Spacing.section)
+        .padding(.top, PisaDesign.Spacing.section)
+        .padding(.bottom, PisaDesign.Spacing.content)
+        .popupCanvas()
+        .frame(width: 940, height: 660)
+        .interactiveDismissDisabled(assignment != nil)
+        .onChange(of: allMatching) { assignmentError = nil }
+        .onChange(of: remember) { assignmentError = nil }
+        .background(ClickToUnfocus(onEscape: dismissSuggestions))
+        .onDisappear { assignment?.cancel(); state.stopPlayback() }
+    }
+
+    private var leftColumn: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
+                if let meeting {
+                    let groups = Dictionary(grouping: meeting.segments, by: \.speaker)
+                    ForEach(voiceGroupAnchors(in: meeting.segments)) { anchor in
+                        voiceGroup(anchor.speaker, replies: groups[anchor.speaker] ?? [], in: meeting)
+                    }
+                }
+            }
+            .padding(.bottom, PisaDesign.Spacing.compact)
+        }
+        .scrollEdgeFade(.paper)
+    }
+
+    @ViewBuilder
+    private var rightColumn: some View {
+        if let sample {
+            ScrollView {
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
+                    let automaticSample = automaticSample
+
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                        SectionHeading(
+                            "Кто говорит?",
+                            subtitle: "Фрагмент \(timecode(sample.start)) · сейчас «\(sample.speaker)»",
+                            style: .settingsSection
+                        )
+                        nameEditor
+                    }
+
+                    Rectangle()
+                        .fill(PisaDesign.Colors.separator)
+                        .frame(height: 1)
+
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                        screenToggle("Все реплики «\(sample.speaker)»", isOn: $allMatching, alignment: .top)
+                            .textStyle(PisaDesign.Typography.detail)
+                            .measuredForInterfaceTest(.voiceAllMatching)
+
+                        screenToggle(
+                            "Сохранить образец голоса",
+                            isOn: Binding(get: { remember && !automaticName }, set: { remember = $0 }),
+                            alignment: .top
+                        )
+                        .textStyle(PisaDesign.Typography.detail)
+                        .disabled(automaticSample == nil || automaticName)
+                        .measuredForInterfaceTest(.voiceRememberSample)
+
+                        if automaticName, automaticSample != nil {
+                            SupportingText("Введите имя участника, чтобы сохранить образец голоса", style: PisaDesign.Typography.caption)
+                        } else if let automaticSample, remember, let meeting {
+                            let isPlayingSample = state.playingSegmentID == samplePreviewID
+                            VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                                Button {
+                                    var previewClip = automaticSample
+                                    previewClip.id = samplePreviewID
+                                    state.preview(previewClip, in: meeting)
+                                } label: {
+                                    HStack(spacing: PisaDesign.Spacing.inline) {
+                                        AudioPlayIndicator(
+                                            isPlaying: isPlayingSample,
+                                            size: 28,
+                                            isEnabled: !(state.recording || state.demo)
+                                        )
+                                        .accessibilityHidden(true)
+                                        VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
+                                            screenText(isPlayingSample ? "Остановить образец" : "Послушать образец")
+                                                .textStyle(PisaDesign.Typography.detailMedium)
+                                                .foregroundStyle(state.recording || state.demo ? Color.disabledInk : Color.ink)
+                                            screenText("\(timecode(automaticSample.start))–\(timecode(automaticSample.end)) · без наложений")
+                                                .textStyle(PisaDesign.Typography.footnote)
+                                                .monospacedDigit()
+                                                .foregroundStyle(Color.mutedInk)
+                                        }
+                                        Spacer(minLength: PisaDesign.Spacing.none)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .shapeAwarePlainButton()
+                                .disabled(state.recording || state.demo)
+                                .measuredForInterfaceTest(.voicePreviewSample)
+
+                                SupportingText(
+                                    "Образец и голосовой слепок останутся в настройках после удаления аудио встречи",
+                                    style: PisaDesign.Typography.footnote
+                                )
+                            }
+                            .padding(PisaDesign.Spacing.related)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
+                        } else if automaticSample == nil {
+                            SupportingText(
+                                "В выбранном фрагменте нет 2 секунд доступного аудио без отмеченных наложений. Имя можно применить без сохранения образца.",
+                                style: PisaDesign.Typography.caption
+                            )
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                        screenButton(assignment == nil ? "Применить имя" : "Сохраняем…") {
+                            applyName(rememberVoice: remember && automaticSample != nil)
+                        }
+                        .actionButton(.primary)
+                        .disabled(!canApplyName)
+
+                        if let assignmentError {
+                            VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                                screenText(assignmentError)
+                                    .textStyle(PisaDesign.Typography.caption)
+                                    .foregroundStyle(PisaDesign.Colors.recording)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if remember, automaticSample != nil {
+                                    screenButton("Применить только к этой встрече") {
+                                        applyName(rememberVoice: false)
+                                    }
+                                    .actionButton(size: .small)
+                                }
+                            }
+                            .padding(PisaDesign.Spacing.related)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                PisaDesign.Colors.recording.opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                            )
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, PisaDesign.Spacing.compact)
+            }
+            .scrollEdgeFade(.paper)
+            .id(selected)
+        } else {
+            HStack(alignment: .top, spacing: PisaDesign.Spacing.content) {
+                Image(systemName: "person.wave.2")
+                    .font(PisaDesign.Typography.Icon.medium)
+                    .foregroundStyle(Color.moss)
+                    .frame(width: PisaDesign.Metrics.regularHeight, height: PisaDesign.Metrics.regularHeight)
+                    .background(Color.paper, in: Circle())
+                    .accessibilityHidden(true)
+                SectionHeading(
+                    "Выберите фрагмент слева",
+                    subtitle: "Нажмите на реплику, чтобы послушать голос и назначить имя",
+                    style: .settingsSection
+                )
+            }
+            .padding(PisaDesign.Spacing.content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .plainSurface()
+        }
     }
 
     private var nameEditor: some View {
@@ -242,13 +364,31 @@ struct VoiceManager: View {
     private func voiceGroup(_ speaker: String, replies: [TranscriptSegment], in meeting: Meeting) -> some View {
         let previews = voiceSamples(for: speaker, in: replies)
         let expanded = expandedGroups.contains(speaker)
-        return LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-            SelectableVoiceName(name: speaker)
-            if replies.count > previews.count {
-                screenButton(expanded ? "Свернуть реплики" : "Показать все реплики (\(replies.count))") {
-                    if expanded { expandedGroups.remove(speaker) }
-                    else { expandedGroups.insert(speaker) }
-                }.actionButton(size: .small)
+        let isSaved = state.voiceProfiles.contains { $0.name.caseInsensitiveCompare(speaker) == .orderedSame }
+        return LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+            HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
+                SelectableVoiceName(name: speaker)
+                if isSaved {
+                    Image(systemName: "waveform")
+                        .font(PisaDesign.Typography.Icon.small)
+                        .foregroundStyle(Color.moss)
+                        .accessibilityHidden(true)
+                        .screenHelp("Голос сохранён в настройках")
+                }
+                Spacer(minLength: PisaDesign.Spacing.none)
+                if replies.count > previews.count {
+                    screenButton(expanded ? "Свернуть реплики" : "Показать все реплики (\(replies.count))") {
+                        if expanded { expandedGroups.remove(speaker) }
+                        else { expandedGroups.insert(speaker) }
+                    }
+                    .actionButton(size: .small)
+                    .fixedSize(horizontal: true, vertical: false)
+                } else {
+                    screenText(russianRepliesCount(replies.count))
+                        .textStyle(PisaDesign.Typography.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.mutedInk)
+                }
             }
             ForEach(expanded ? replies : previews) { segment in
                 fragmentCard(segment, in: meeting)
@@ -260,31 +400,69 @@ struct VoiceManager: View {
         let canPlay = !meeting.audioFiles.isEmpty && !state.recording && !state.demo
         let isPlaying = state.playingSegmentID == segment.id
         let isSelected = selected == segment.id
-        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
 
-        return Button {
+        return VoiceFragmentCard(
+            segment: segment,
+            canPlay: canPlay,
+            isPlaying: isPlaying,
+            isSelected: isSelected
+        ) {
             select(segment)
             if canPlay { state.preview(segment, in: meeting) }
-        } label: {
+        }
+    }
+}
+
+private struct VoiceFragmentCard: View {
+    let segment: TranscriptSegment
+    let canPlay: Bool
+    let isPlaying: Bool
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+        Button(action: action) {
             HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
-                Image(systemName: isPlaying ? "stop.circle.fill" : "play.circle.fill")
-                    .font(PisaDesign.Typography.Icon.featured)
-                    .foregroundStyle(canPlay ? Color.moss : Color.disabledInk)
+                AudioPlayIndicator(isPlaying: isPlaying, size: 30, isEnabled: canPlay)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                    screenText("\(timecode(segment.start)) · \(timecode(segment.end - segment.start))")
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
+                    screenText(segment.displayText)
+                        .textStyle(PisaDesign.Typography.detail)
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(3)
+                        .truncationMode(.tail)
+                        .multilineTextAlignment(.leading)
+                    screenText("\(timecode(segment.start)) · \(timecode(max(0, segment.end - segment.start)))")
                         .textStyle(PisaDesign.Typography.footnote)
-                    screenText(segment.text).textStyle(PisaDesign.Typography.secondary).lineLimit(2)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.mutedInk)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(PisaDesign.Spacing.related)
-            .background(isSelected ? PisaDesign.Colors.selection : PisaDesign.Colors.secondary, in: shape)
+            .background(
+                isSelected ? PisaDesign.Colors.selection : (hovered ? PisaDesign.Colors.secondaryAction : PisaDesign.Colors.secondary),
+                in: shape
+            )
             .contentShape(shape)
         }
+        .onHover { hovered = $0 }
         .shapeAwarePlainButton()
         .measuredForInterfaceTest(.voiceSample(segment.id))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .screenHelp(canPlay ? (isPlaying ? "Остановить фрагмент" : "Прослушать до 8 секунд") : "Выбрать фрагмент")
     }
+}
+
+private func russianRepliesCount(_ count: Int) -> String {
+    let noun: String
+    switch (count % 100, count % 10) {
+    case (11...14, _): noun = "реплик"
+    case (_, 1): noun = "реплика"
+    case (_, 2...4): noun = "реплики"
+    default: noun = "реплик"
+    }
+    return "\(count)\u{00a0}\(noun)"
 }

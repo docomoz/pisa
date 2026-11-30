@@ -107,8 +107,9 @@ struct SearchField: View {
     var compact = false
     var surface: Color? = nil
     var fontStyle: PisaDesign.Typography.Style? = nil
-    var isFocused: Binding<Bool>?
-    var onCommand: ((Selector) -> Bool)?
+    var isFocused: Binding<Bool>? = nil
+    var onSubmit: (() -> Void)? = nil
+    var onCommand: ((Selector) -> Bool)? = nil
 
     private var resolvedStyle: PisaDesign.Typography.Style {
         fontStyle ?? (compact ? PisaDesign.Typography.footnote : PisaDesign.Typography.body)
@@ -123,6 +124,7 @@ struct SearchField: View {
                 compact: compact,
                 fontStyle: fontStyle,
                 isFocused: isFocused,
+                onSubmit: onSubmit,
                 onCommand: onCommand
             )
             if !text.isEmpty {
@@ -219,6 +221,42 @@ struct Eyebrow: View {
     var body: some View {
         screenText(title).textStyle(PisaDesign.Typography.overline)
             .foregroundStyle(Color.mutedInk)
+    }
+}
+
+struct AudioPlayIndicator: View {
+    let isPlaying: Bool
+    var size: CGFloat = 30
+    var isEnabled = true
+
+    var body: some View {
+        Image(systemName: isPlaying ? "stop.fill" : "play.fill")
+            .font(PisaDesign.Typography.Icon.small)
+            .foregroundStyle(!isEnabled ? Color.disabledInk : (isPlaying ? Color.paper : Color.moss))
+            .frame(width: size, height: size)
+            .background(
+                !isEnabled ? PisaDesign.Colors.disabledSurface : (isPlaying ? Color.moss : Color.moss.opacity(0.12)),
+                in: Circle()
+            )
+    }
+}
+
+struct AudioPlayButton: View {
+    let isPlaying: Bool
+    var size: CGFloat = 30
+    let help: String
+    let accessibility: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            AudioPlayIndicator(isPlaying: isPlaying, size: size, isEnabled: isEnabled)
+                .contentShape(Circle())
+        }
+        .shapeAwarePlainButton(Circle())
+        .screenHelp(help)
+        .accessibilityLabel(typographicText(accessibility))
     }
 }
 

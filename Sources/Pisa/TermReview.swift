@@ -4,6 +4,7 @@ import SwiftUI
 struct TermReview: View {
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appTextScale) private var textScale
     let meeting: Meeting
 
     struct ReviewInput: Equatable, Sendable {
@@ -152,6 +153,7 @@ struct TermReview: View {
     @State private var sourceLabel: String?
     @State private var replacement = ""
     @State private var notice: String?
+    @State private var noticeIsError = false
     @State private var replacementFocused = false
     @State private var suggestionSelection = FormSuggestionSelection()
     @State private var suggestionListFocused = false
@@ -192,6 +194,10 @@ struct TermReview: View {
         return hasChanges
     }
 
+    private var candidateColumnWidth: CGFloat {
+        280 * max(1, min(textScale, 1.15))
+    }
+
     var body: some View {
         let input = self.input
         let request = matchRequest
@@ -201,25 +207,50 @@ struct TermReview: View {
             previous.request.selectionID == request?.selectionID && previous.request.source == request?.source &&
                 previous.request.input.segments == input.segments ? previous : nil
         }
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-            HStack(spacing: PisaDesign.Spacing.related) {
-                SectionHeading("Разметка терминов", subtitle: "Проверьте написание в расшифровке и сохраните нужные слова для будущих встреч", style: .dialog)
-                Spacer()
-                screenButton("Готово") { dismiss() }.actionButton(.primary).keyboardShortcut(.cancelAction)
+        VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
+            HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
+                SectionHeading(
+                    "Разметка терминов",
+                    subtitle: "Проверьте написание в расшифровке и сохраните нужные слова для будущих встреч",
+                    style: .settingsPanel
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                screenButton("Готово") { dismiss() }
+                    .actionButton(size: .small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .keyboardShortcut(.cancelAction)
             }
             if let currentMeeting {
-                HSplitView {
+                HStack(alignment: .top, spacing: PisaDesign.Spacing.none) {
                     candidatePane(candidateSnapshot, input: input)
-                        .frame(minWidth: 275, idealWidth: 300, maxWidth: 360)
-                    reviewPane(in: currentMeeting, matches: matches, displayedMatches: displayedMatches).frame(minWidth: 450)
+                        .frame(width: candidateColumnWidth, alignment: .topLeading)
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
+
+                    Rectangle()
+                        .fill(PisaDesign.Colors.separator)
+                        .frame(width: 1)
+                        .padding(.horizontal, PisaDesign.Spacing.content)
+
+                    reviewPane(in: currentMeeting, matches: matches, displayedMatches: displayedMatches)
+                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                footer
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                SupportingText("Готовая расшифровка недоступна")
-                Spacer()
+                SupportingText("Готовая расшифровка недоступна", style: PisaDesign.Typography.caption)
+                    .padding(PisaDesign.Spacing.content)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .plainSurface()
+                Spacer(minLength: PisaDesign.Spacing.none)
             }
         }
-        .dialogContent()
+        .textStyle(PisaDesign.Typography.detail)
+        .controlSize(.large)
+        .actionControls()
+        .padding(.horizontal, PisaDesign.Spacing.section)
+        .padding(.top, PisaDesign.Spacing.section)
+        .padding(.bottom, PisaDesign.Spacing.content)
+        .popupCanvas()
         .frame(width: 940, height: 660)
         .background(ClickToUnfocus(onEscape: {
             guard replacementFocused else { return false }
@@ -237,110 +268,232 @@ struct TermReview: View {
     }
 
     @ViewBuilder private func candidatePane(_ snapshot: CandidateList.Snapshot?, input: ReviewInput) -> some View {
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-            VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                SectionHeading("Поиск по тексту")
-                HStack(spacing: PisaDesign.Spacing.inline) {
-                    FormTextField(title: "Слово или фраза", text: $query, onSubmit: search)
-                        .measuredForInterfaceTest(.termSearch)
-                    screenButton("Найти", action: search).actionButton().disabled(searchTerm.isEmpty)
-                        .measuredForInterfaceTest(.termFind)
-                }
+        VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
+            HStack(spacing: PisaDesign.Spacing.inline) {
+                SearchField(title: "Слово или фраза", text: $query, onSubmit: search)
+                    .measuredForInterfaceTest(.termSearch)
+                screenButton("Найти", action: search)
+                    .actionButton()
+                    .fixedSize(horizontal: true, vertical: false)
+                    .disabled(searchTerm.isEmpty)
+                    .measuredForInterfaceTest(.termFind)
             }
-            VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                SectionHeading("Кандидаты", subtitle: "Названия и необычные слова из этой расшифровки")
-                if let candidates = snapshot?.candidates, !candidates.isEmpty {
+
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                SectionHeading("Кандидаты", subtitle: "Названия и необычные слова из этой расшифровки", style: .settingsSection)
+                if let snapshot, !snapshot.candidates.isEmpty {
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                            ForEach(candidates) { candidate in
-                                Button {
-                                    select(candidate.text, label: candidate.observedLabel)
-                                    guard let snapshot, input == self.input else { return }
-                                    let request = MatchRequest(input: input, source: candidate.text, selectionID: selectionID)
-                                    matchResult = Matches(request: request, occurrences: candidate.occurrences,
-                                                          segmentsByID: snapshot.segmentsByID)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                                        HStack(spacing: PisaDesign.Spacing.related) {
-                                            screenText(candidate.observedLabel).lineLimit(2)
-                                            Spacer(minLength: 0)
-                                            screenText(verbatim: String(candidate.occurrences.count))
-                                                .foregroundStyle(Color.mutedInk)
-                                        }
-                                        if let alternatives = candidate.alternativeSpellings {
-                                            SupportingText(alternatives, style: PisaDesign.Typography.caption)
-                                                .lineLimit(2)
-                                                .help(alternatives)
-                                        }
-                                    }
-                                    .padding(PisaDesign.Spacing.inline)
-                                    .background(source == candidate.text ? Color.selectionTint : .clear,
-                                                in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-                                    .contentShape(Rectangle())
-                                }
-                                .shapeAwarePlainButton()
-                                .accessibilityAddTraits(source == candidate.text ? .isSelected : [])
-                                .measuredForInterfaceTest(.termCandidate(candidate.observedLabel))
+                        LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
+                            ForEach(snapshot.candidates) { candidate in
+                                candidateRow(candidate, snapshot: snapshot, input: input)
                             }
                         }
+                        .padding(.bottom, PisaDesign.Spacing.compact)
                     }
+                    .scrollEdgeFade(.paper)
                 } else if snapshot == nil {
-                    SupportingText("Ищем кандидатов…")
+                    SupportingText("Ищем кандидатов…", style: PisaDesign.Typography.caption)
+                        .padding(PisaDesign.Spacing.related)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
                 } else {
-                    SupportingText("Кандидаты не найдены. Нужное слово можно найти вручную.")
+                    SupportingText("Кандидаты не найдены. Нужное слово можно найти по тексту выше.", style: PisaDesign.Typography.caption)
+                        .padding(PisaDesign.Spacing.related)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
                 }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(.trailing, PisaDesign.Spacing.content)
+    }
+
+    private func candidateRow(_ candidate: TermCandidate, snapshot: CandidateList.Snapshot, input: ReviewInput) -> some View {
+        let isSelected = source == candidate.text
+        return Button {
+            select(candidate.text, label: candidate.observedLabel)
+            guard input == self.input else { return }
+            let request = MatchRequest(input: input, source: candidate.text, selectionID: selectionID)
+            matchResult = Matches(request: request, occurrences: candidate.occurrences,
+                                  segmentsByID: snapshot.segmentsByID)
+        } label: {
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
+                HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.inline) {
+                    ZStack(alignment: .leading) {
+                        screenText(candidate.observedLabel)
+                            .textStyle(PisaDesign.Typography.detailStrong)
+                            .opacity(isSelected ? 1 : 0)
+                            .accessibilityHidden(!isSelected)
+                        screenText(candidate.observedLabel)
+                            .textStyle(PisaDesign.Typography.detail)
+                            .opacity(isSelected ? 0 : 1)
+                            .accessibilityHidden(isSelected)
+                    }
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                    Spacer(minLength: PisaDesign.Spacing.none)
+
+                    screenText(verbatim: String(candidate.occurrences.count))
+                        .textStyle(PisaDesign.Typography.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(isSelected ? Color.ink : Color.mutedInk)
+                }
+                if let alternatives = candidate.alternativeSpellings {
+                    SupportingText(alternatives, style: PisaDesign.Typography.footnote)
+                        .lineLimit(2)
+                        .help(alternatives)
+                }
+            }
+            .padding(.horizontal, PisaDesign.Spacing.related)
+            .padding(.vertical, PisaDesign.Spacing.inline)
+            .frame(maxWidth: .infinity, minHeight: PisaDesign.Metrics.regularHeight, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+        }
+        .shapeAwarePlainButton()
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .plainSelection(isSelected, radius: PisaDesign.Metrics.cornerRadius)
+        .settingsRowHighlight(false)
+        .measuredForInterfaceTest(.termCandidate(candidate.observedLabel))
     }
 
     private func reviewPane(in meeting: Meeting, matches: Matches?, displayedMatches: Matches?) -> some View {
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
+        let canUndo = state.canUndoTermReplacement(meetingID: meeting.id)
+        let hasStatusBanner = (notice != nil || canUndo)
+
+        return Group {
             if let source {
-                VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                    SectionHeading("Правильное написание", subtitle: "В тексте: «\(sourceLabel ?? source)». При замене основы аббревиатуры окончания сохраняются.")
-                    replacementEditor
-                    HStack(spacing: PisaDesign.Spacing.inline) {
-                        screenButton("Исправить все", action: replace).actionButton(.primary)
-                            .disabled(!canReplace(matches?.spellingSamples ?? [], with: term))
-                            .measuredForInterfaceTest(.termApply)
-                        screenButton("Добавить в словарь", action: addTerm).actionButton()
-                            .disabled(dictionary?.termToAdd(term) == nil)
-                            .measuredForInterfaceTest(.termAdd)
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                        SectionHeading(
+                            "Правильное написание",
+                            subtitle: "В тексте: «\(sourceLabel ?? source)». При замене основы аббревиатуры окончания сохраняются.",
+                            style: .settingsSection
+                        )
+                        replacementEditor
+                        HStack(spacing: PisaDesign.Spacing.inline) {
+                            screenButton("Исправить все", action: replace)
+                                .actionButton(.primary)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .disabled(!canReplace(matches?.spellingSamples ?? [], with: term))
+                                .measuredForInterfaceTest(.termApply)
+                            screenButton("Добавить в словарь", action: addTerm)
+                                .actionButton()
+                                .fixedSize(horizontal: true, vertical: false)
+                                .disabled(dictionary?.termToAdd(term) == nil)
+                                .measuredForInterfaceTest(.termAdd)
+                        }
                     }
-                }
-                VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                    SectionHeading("Вхождения")
-                    if let matches = displayedMatches, !matches.occurrences.isEmpty {
-                        ScrollView {
-                            LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
-                                ForEach(matches.occurrences) { occurrence in
-                                    if let segment = matches.segmentsByID[occurrence.segmentID] {
-                                        occurrenceRow(occurrence, segment: segment, meeting: meeting,
-                                                      showsReplacement: matches.confirmed)
-                                    }
-                                }
+
+                    Rectangle()
+                        .fill(PisaDesign.Colors.separator)
+                        .frame(height: 1)
+
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                        HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.inline) {
+                            SectionHeading("Вхождения", style: .settingsSection)
+                            Spacer(minLength: PisaDesign.Spacing.none)
+                            if let count = displayedMatches?.occurrences.count, count > 0 {
+                                screenText(verbatim: String(count))
+                                    .textStyle(PisaDesign.Typography.footnote)
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.mutedInk)
                             }
                         }
-                        .id(selectionID)
-                    } else if matches == nil {
-                        SupportingText("Ищем вхождения…")
-                    } else {
-                        SupportingText("В расшифровке нет точных совпадений")
+
+                        if let matches = displayedMatches, !matches.occurrences.isEmpty {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                                    ForEach(matches.occurrences) { occurrence in
+                                        if let segment = matches.segmentsByID[occurrence.segmentID] {
+                                            occurrenceCard(occurrence, segment: segment, meeting: meeting,
+                                                           showsReplacement: matches.confirmed)
+                                        }
+                                    }
+                                }
+                                .padding(.bottom, hasStatusBanner ? (PisaDesign.Metrics.regularHeight + PisaDesign.Spacing.content) : PisaDesign.Spacing.compact)
+                            }
+                            .scrollEdgeFade(.paper)
+                            .id(selectionID)
+                        } else if matches == nil {
+                            SupportingText("Ищем вхождения…", style: PisaDesign.Typography.caption)
+                                .padding(PisaDesign.Spacing.related)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
+                        } else {
+                            SupportingText("В расшифровке нет точных совпадений", style: PisaDesign.Typography.caption)
+                                .padding(PisaDesign.Spacing.related)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                SupportingText("Выберите кандидата или найдите слово в расшифровке")
+                HStack(alignment: .top, spacing: PisaDesign.Spacing.content) {
+                    Image(systemName: "character.textbox")
+                        .font(PisaDesign.Typography.Icon.medium)
+                        .foregroundStyle(Color.moss)
+                        .frame(width: PisaDesign.Metrics.regularHeight, height: PisaDesign.Metrics.regularHeight)
+                        .background(Color.paper, in: Circle())
+                        .accessibilityHidden(true)
+                    SectionHeading(
+                        "Выберите слово для проверки",
+                        subtitle: "Откройте кандидата слева или найдите слово в расшифровке",
+                        style: .settingsSection
+                    )
+                }
+                .padding(PisaDesign.Spacing.content)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .plainSurface()
             }
-            Spacer(minLength: 0)
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .overlay(alignment: .bottom) {
+            floatingStatusBanner(canUndo: canUndo)
         }
         .overlayPreferenceValue(FormSuggestionFieldBounds.self, alignment: .topLeading) { anchor in
             FormSuggestionOverlay(anchor: anchor, matches: suggestions, selection: $suggestionSelection,
                                   element: InterfaceLayoutElement.termSuggestion, choose: chooseSuggestion,
                                   keyboardFocus: $suggestionListFocused, onListCommand: handleSuggestionCommand)
         }
-        .padding(.leading, PisaDesign.Spacing.content)
+    }
+
+    @ViewBuilder
+    private func floatingStatusBanner(canUndo: Bool) -> some View {
+        if notice != nil || canUndo {
+            HStack(spacing: PisaDesign.Spacing.related) {
+                if let notice {
+                    screenText(notice)
+                        .textStyle(PisaDesign.Typography.caption)
+                        .foregroundStyle(noticeIsError ? PisaDesign.Colors.recording : Color.moss)
+                        .lineLimit(2)
+                } else {
+                    screenText("Последнюю замену можно отменить")
+                        .textStyle(PisaDesign.Typography.caption)
+                        .foregroundStyle(Color.mutedInk)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: PisaDesign.Spacing.none)
+                if canUndo {
+                    screenButton("Отменить исправление", action: undo)
+                        .actionButton(size: .small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .keyboardShortcut("z", modifiers: .command)
+                        .measuredForInterfaceTest(.termUndo)
+                }
+            }
+            .padding(.horizontal, PisaDesign.Spacing.related)
+            .padding(.vertical, PisaDesign.Spacing.inline)
+            .background(Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                    .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: Color.ink.opacity(0.08), radius: PisaDesign.Spacing.inline, y: PisaDesign.Spacing.hairline)
+            .padding(.bottom, PisaDesign.Spacing.compact)
+        }
     }
 
     private var replacementEditor: some View {
@@ -396,32 +549,55 @@ struct TermReview: View {
         replacementFocused = true
     }
 
-    private func occurrenceRow(_ occurrence: TermOccurrence, segment: TranscriptSegment, meeting: Meeting,
-                               showsReplacement: Bool) -> some View {
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-            HStack(spacing: PisaDesign.Spacing.related) {
-                screenText("\(timecode(segment.start)) · \(segment.speaker)")
-                Spacer(minLength: 0)
-                if !meeting.audioFiles.isEmpty {
-                    screenButton(state.playingSegmentID == segment.id ? "Остановить" : "Послушать") {
-                        state.play(segment, in: meeting)
-                    }.actionButton(size: .small).disabled(state.recording || state.demo)
+    private func occurrenceCard(_ occurrence: TermOccurrence, segment: TranscriptSegment, meeting: Meeting,
+                                showsReplacement: Bool) -> some View {
+        let isPlaying = state.playingSegmentID == segment.id
+        return HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
+            if !meeting.audioFiles.isEmpty {
+                AudioPlayButton(
+                    isPlaying: isPlaying,
+                    size: 30,
+                    help: isPlaying ? "Остановить фрагмент" : "Послушать фрагмент",
+                    accessibility: "\(isPlaying ? "Остановить" : "Послушать") фрагмент \(timecode(segment.start)), \(segment.speaker)"
+                ) {
+                    state.play(segment, in: meeting)
                 }
+                .disabled(state.recording || state.demo)
             }
-            context(occurrence, segment: segment)
-                .textStyle(PisaDesign.Typography.body)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            if showsReplacement, !term.isEmpty {
-                if let preview = TranscriptTerms.replacement(for: occurrence, with: term) {
-                    if occurrence.text != preview {
-                        SupportingText("«\(occurrence.text)» → «\(preview)»", style: PisaDesign.Typography.caption)
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
+                context(occurrence, segment: segment)
+                    .textStyle(PisaDesign.Typography.detail)
+                    .foregroundStyle(Color.ink)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                if showsReplacement, !term.isEmpty {
+                    if let preview = TranscriptTerms.replacement(for: occurrence, with: term) {
+                        if occurrence.text != preview {
+                            screenText("«\(occurrence.text)» → «\(preview)»")
+                                .textStyle(PisaDesign.Typography.footnoteMedium)
+                                .foregroundStyle(Color.moss)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        SupportingText("Для «\(occurrence.text)» нельзя сохранить окончание с этой заменой",
+                                       style: PisaDesign.Typography.footnote)
                     }
-                } else {
-                    SupportingText("Для «\(occurrence.text)» нельзя сохранить окончание с этой заменой", style: PisaDesign.Typography.caption)
                 }
+                HStack(spacing: PisaDesign.Spacing.compact) {
+                    screenText(timecode(segment.start))
+                        .monospacedDigit()
+                    screenText("·")
+                    screenText(segment.speaker)
+                        .lineLimit(1)
+                }
+                .textStyle(PisaDesign.Typography.footnote)
+                .foregroundStyle(Color.mutedInk)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(PisaDesign.Spacing.related)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
     }
 
     private func context(_ occurrence: TermOccurrence, segment: TranscriptSegment) -> Text {
@@ -432,17 +608,6 @@ struct TermReview: View {
         let right = String(after.prefix(100)) + (after.count > 100 ? "…" : "")
         let word = screenText(searchMatch: String(segment.text[range]))
         return Text("\(screenText(left))\(word)\(screenText(right))")
-    }
-
-    private var footer: some View {
-        HStack(spacing: PisaDesign.Spacing.related) {
-            if let notice { SupportingText(notice) }
-            Spacer(minLength: 0)
-            if state.canUndoTermReplacement(meetingID: meeting.id) {
-                screenButton("Отменить исправление", action: undo).actionButton()
-                    .measuredForInterfaceTest(.termUndo)
-            }
-        }
     }
 
     private func search() {
@@ -457,6 +622,7 @@ struct TermReview: View {
         sourceLabel = label
         replacement = text
         notice = nil
+        noticeIsError = false
     }
 
     private func refreshMatches(_ request: MatchRequest?) async {
@@ -506,8 +672,12 @@ struct TermReview: View {
             replacement = corrected
             suggestionSelection.close()
             replacementFocused = false
+            noticeIsError = false
             notice = "Исправлено: \(chosen.count)"
-        } catch { notice = error.localizedDescription }
+        } catch {
+            noticeIsError = true
+            notice = error.localizedDescription
+        }
     }
 
     private func undo() {
@@ -522,8 +692,12 @@ struct TermReview: View {
                 replacement = lastReplacement.source
             }
             lastReplacement = nil
+            noticeIsError = false
             notice = "Исправление отменено"
-        } catch { notice = error.localizedDescription }
+        } catch {
+            noticeIsError = true
+            notice = error.localizedDescription
+        }
     }
 
     private func addTerm() {
@@ -532,7 +706,11 @@ struct TermReview: View {
             let added = TranscriptTerms.dictionaryTerm(term)
             try state.addRecognitionTerm(term)
             candidateList.apply(.dictionaryAddition(added), from: previous, to: input)
+            noticeIsError = false
             notice = "«\(added)» добавлен в словарь"
-        } catch { notice = error.localizedDescription }
+        } catch {
+            noticeIsError = true
+            notice = error.localizedDescription
+        }
     }
 }

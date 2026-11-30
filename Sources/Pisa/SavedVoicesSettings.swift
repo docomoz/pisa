@@ -989,21 +989,14 @@ struct SavedVoicesSettings: View {
         accessibility: String,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            Image(systemName: isPlaying ? "stop.fill" : "play.fill")
-                .font(PisaDesign.Typography.Icon.small)
-                .foregroundStyle(state.recording ? Color.disabledInk : (isPlaying ? Color.paper : Color.moss))
-                .frame(width: size, height: size)
-                .background(
-                    isPlaying ? Color.moss : Color.moss.opacity(0.12),
-                    in: Circle()
-                )
-                .contentShape(Circle())
-        }
-        .shapeAwarePlainButton(Circle())
+        AudioPlayButton(
+            isPlaying: isPlaying,
+            size: size,
+            help: help,
+            accessibility: accessibility,
+            action: action
+        )
         .disabled(state.recording)
-        .screenHelp(help)
-        .accessibilityLabel(typographicText(accessibility))
     }
 
     private func togglePlayback(_ example: VoiceExample, isPlaying: Bool) {
