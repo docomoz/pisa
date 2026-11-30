@@ -1427,4 +1427,114 @@ final class BackchannelLanguageTests: XCTestCase {
         XCTAssertEqual(BackchannelLanguage.resolve([short], alternatives: alternatives, preceding: [])[0].text, original)
     }
 
+    func testCorroboratedShortRussianTurnRetainsConfirmedEdgesAndMarksDisputedMiddle() {
+        let original = "Well should be what are we killed?"
+        let reread = "Привет, коллеги. Привет."
+        let acoustic = "Привет. Галин, привет! Привет."
+        XCTAssertEqual(
+            BackchannelLanguage.corroboratedShortRussianTurn(
+                original: original, language: "Russian", reread: reread, corroboration: acoustic
+            ),
+            "Привет … Привет."
+        )
+        XCTAssertEqual(
+            BackchannelLanguage.isolatedLatinReading(
+                original: original, reread: reread, language: "Russian", corroboration: acoustic, vocabulary: ""
+            ),
+            .russian("Привет … Привет.")
+        )
+        XCTAssertNil(BackchannelLanguage.corroboratedShortRussianTurn(
+            original: original, language: "English", reread: reread, corroboration: acoustic
+        ))
+        XCTAssertNil(BackchannelLanguage.corroboratedShortRussianTurn(
+            original: original, language: nil, reread: reread, corroboration: acoustic
+        ))
+        XCTAssertNil(BackchannelLanguage.corroboratedShortRussianTurn(
+            original: "«Well should be what are we killed?»", language: "Russian", reread: reread, corroboration: acoustic
+        ))
+        XCTAssertNil(BackchannelLanguage.corroboratedShortRussianTurn(
+            original: original, language: "Russian", reread: reread, corroboration: acoustic, vocabulary: "killed"
+        ))
+        XCTAssertNil(BackchannelLanguage.corroboratedShortRussianTurn(
+            original: original, language: "Russian", reread: "Привет, не коллеги. Привет.", corroboration: acoustic
+        ))
+        XCTAssertNil(BackchannelLanguage.corroboratedShortRussianTurn(
+            original: original, language: "Russian", reread: "Привет, два коллеги. Привет.", corroboration: acoustic
+        ))
+        XCTAssertNil(BackchannelLanguage.corroboratedShortRussianTurn(
+            original: original, language: "Russian",
+            reread: "Привет, сегодня утром все коллеги собрались, привет.",
+            corroboration: acoustic
+        ))
+    }
+
+    func testShortRussianClauseEstablishesContextAndLiveReconciliationUpdatesAnchorlessOpening() {
+        var opening = segment(5.13, "Well should be what are we killed?", mic: false)
+        opening.end = 9.63
+        opening.independentRecognitionLanguage = false
+        var greeting = segment(9.83, "Alice с возвращением.", mic: false)
+        greeting.end = 11.23
+        greeting.independentRecognitionLanguage = true
+        var unclear = segment(12.47, "Yes, Miss Aminus.", mic: false)
+        unclear.end = 13.08
+        unclear.independentRecognitionLanguage = false
+
+        let evidence = BatchTranscriptionCheckpoint.FirstPass()
+        evidence.segments = [opening, greeting, unclear]
+        evidence.lexicalBackchannels = [opening.id: "Привет … Привет."]
+        evidence.uncertainShortLanguage = [opening.id, unclear.id]
+
+        let inFirstWindow = BackchannelLanguage.resolve([opening, greeting, unclear], evidence: evidence, preceding: [], vocabulary: "")
+        XCTAssertEqual(inFirstWindow.map(\.text), ["Привет … Привет.", "Alice с возвращением.", "Неразборчиво"])
+
+        // Without any anchor in the first 15s window, live reconciliation resolves
+        // the opening turns once Russian speech arrives within 60 seconds.
+        let anchorless = BackchannelLanguage.resolve([opening, unclear], evidence: evidence, preceding: [], vocabulary: "")
+        XCTAssertEqual(anchorless.map(\.text), [opening.text, unclear.text])
+
+        var laterRussian = segment(37.37, "Ну, можно и так оставить. Привет, а слышала?", mic: false)
+        laterRussian.end = 44.99
+        laterRussian.independentRecognitionLanguage = true
+        let reconciledRussian = BackchannelLanguage.reconcileLiveWindow(
+            anchorless + [laterRussian], evidence: evidence, vocabulary: ""
+        )
+        XCTAssertEqual(reconciledRussian.map(\.text), ["Привет … Привет.", "Неразборчиво", laterRussian.text])
+
+        var laterEnglish = segment(20.0, "Please send the updated report before Friday.", mic: false)
+        laterEnglish.end = 24.0
+        laterEnglish.independentRecognitionLanguage = true
+        let reconciledEnglish = BackchannelLanguage.reconcileLiveWindow(
+            anchorless + [laterEnglish], evidence: evidence, vocabulary: ""
+        )
+        XCTAssertEqual(reconciledEnglish.map(\.text), [opening.text, unclear.text, laterEnglish.text])
+    }
+
+    func testUnconfirmedSingleAsciiWordEligibleForTimedClauseWithoutTouchingConfirmedWords() {
+        XCTAssertFalse(BackchannelLanguage.shouldVerifyTimedClause("Just", duration: 0.76, vocabulary: ""))
+        XCTAssertFalse(BackchannelLanguage.shouldVerifyTimedClause("Just", duration: 0.76, vocabulary: "", independentLanguage: true))
+        XCTAssertTrue(BackchannelLanguage.shouldVerifyTimedClause("Just", duration: 0.76, vocabulary: "", independentLanguage: false))
+        XCTAssertFalse(BackchannelLanguage.shouldVerifyTimedClause("Just", duration: 0.76, vocabulary: "Just", independentLanguage: false))
+        XCTAssertFalse(BackchannelLanguage.shouldVerifyTimedClause("«Just»", duration: 0.76, vocabulary: "", independentLanguage: false))
+        XCTAssertFalse(BackchannelLanguage.shouldVerifyTimedClause("Si", duration: 0.76, vocabulary: "", independentLanguage: false))
+    }
+
+    func testLeadingAndStandaloneVocalizationsInRussianTurnsAndYoVerbProtection() {
+        XCTAssertEqual(
+            TranscriptOrthography.normalize("Uh ну для меня по крайней мере новую"),
+            "А-а-а ну для меня по крайней мере новую"
+        )
+        XCTAssertEqual(
+            TranscriptOrthography.normalize("uh там ещё одна там"),
+            "А-а-а там ещё одна там"
+        )
+        XCTAssertEqual(TranscriptOrthography.normalize("Mm-hmm. Курашов."), "Угу. Курашов.")
+        XCTAssertEqual(TranscriptOrthography.normalize("Mm-hmm."), "Mm-hmm.")
+        XCTAssertEqual(TranscriptOrthography.normalize("Mm-hmm. Please continue."), "Mm-hmm. Please continue.")
+        XCTAssertEqual(TranscriptOrthography.normalize("Uh то ми по"), "Uh то ми по")
+
+        let social = SpokenVocabulary("Social")
+        XCTAssertEqual(social.apply(to: "Сошел с рельсов, да?"), "Сошел с рельсов, да?")
+        XCTAssertEqual(social.apply(to: "Запустили соушал кампанию."), "Запустили Social кампанию.")
+    }
+
 }

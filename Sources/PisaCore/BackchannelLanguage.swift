@@ -156,7 +156,8 @@ enum BackchannelLanguage {
 
     /// On short turns a multilingual primary can change the word boundaries
     /// or the entire script. Check these only against the same speaker's audio.
-    static func shouldVerifyTimedClause(_ text: String, duration: Double, vocabulary: String) -> Bool {
+    static func shouldVerifyTimedClause(_ text: String, duration: Double, vocabulary: String,
+                                        independentLanguage: Bool? = nil) -> Bool {
         guard (0.3...2).contains(duration), !containsLiteralMarks(text),
               text.allSatisfy({ $0.isLetter || $0.isWhitespace || ",.!?…".contains($0) }),
               preservesLexicalVocabulary(candidate: "", original: text, vocabulary: vocabulary),
@@ -166,7 +167,8 @@ enum BackchannelLanguage {
               !tokens.contains(where: { $0.dropFirst().contains(where: \.isUppercase) }),
               tokens.dropFirst().allSatisfy({ $0.first?.isLowercase == true }) else { return false }
         if tokens.count == 1 {
-            return isLatinSpeech(text) && tokens[0].count >= 4 && !tokens[0].allSatisfy(\.isASCII)
+            return isLatinSpeech(text) && tokens[0].count >= 4
+                && (!tokens[0].allSatisfy(\.isASCII) || independentLanguage == false)
         }
         return shouldRecheckLexical(text, duration: duration, vocabulary: vocabulary)
             || (shouldVerifyShortScript(text, duration: duration, vocabulary: vocabulary)
@@ -678,6 +680,61 @@ enum BackchannelLanguage {
         return nil
     }
 
+    /// When an unprompted multilingual reread detects Russian and agrees with
+    /// the Russian acoustic model at both edges of a Latin hallucination,
+    /// retain the corroborated Russian words and mark the disputed middle.
+    static func corroboratedShortRussianTurn(original: String, language: String?, reread: String,
+                                             corroboration: String?, vocabulary: String = "") -> String? {
+        guard language?.lowercased() == "russian", let corroboration,
+              isLexicalSource(original, vocabulary: vocabulary),
+              ![original, reread, corroboration].contains(where: containsLiteralMarks),
+              [reread, corroboration].allSatisfy({ text in
+                  text.unicodeScalars.allSatisfy {
+                      CharacterSet.whitespacesAndNewlines.contains($0)
+                          || ",.!?…-‐‑—–:".unicodeScalars.contains($0)
+                          || (0x0410...0x044F).contains($0.value) || $0.value == 0x0401 || $0.value == 0x0451
+                  }
+              }) else { return nil }
+        let trimmed = reread.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rereadMatches = fillerWords.matches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed))
+        let checked = RussianRecognition.words(trimmed)
+        let hesitations: Set<String> = ["э", "ээ", "эм", "мм"]
+        let heard = RussianRecognition.words(corroboration).filter { !hesitations.contains($0) }
+        guard rereadMatches.count == checked.count,
+              RussianRecognition.words(original).count >= 3,
+              checked.count >= 3, heard.count >= 3 else { return nil }
+        let prefix = zip(checked, heard).prefix(while: { $0 == $1 }).count
+        let suffix = zip(checked.dropFirst(prefix).reversed(), heard.dropFirst(prefix).reversed())
+            .prefix(while: { $0 == $1 }).count
+        guard prefix >= 1, suffix >= 1 else { return nil }
+        let checkedGap = prefix..<(checked.count - suffix)
+        let heardGap = prefix..<(heard.count - suffix)
+        guard !checkedGap.isEmpty || !heardGap.isEmpty,
+              max(checkedGap.count, heardGap.count) <= 3 else { return nil }
+        let agreedWords = Array(checked.prefix(prefix)) + Array(checked.suffix(suffix))
+        let substantiveCount = agreedWords.filter {
+            $0.count >= 4 && TranscriptTerms.isCommonRussianWord($0)
+        }.count
+        guard substantiveCount >= 2,
+              agreedWords.allSatisfy({
+                  TranscriptTerms.isCommonRussianWord($0)
+                      || AbbreviationFamilies.isRussianFunctionWord($0)
+                      || russianFillers.contains($0)
+              }) else { return nil }
+        let forbiddenInGap: Set<String> = [
+            "не", "ни", "нет", "нельзя", "никогда", "никто", "ничего", "нигде", "никак", "без", "или", "либо"
+        ]
+        let disputed = Array(checked[checkedGap]) + Array(heard[heardGap])
+        guard disputed.allSatisfy({
+            !forbiddenInGap.contains($0) && !RecognitionConsensus.isNumberWord($0)
+        }),
+              let leftRange = Range(rereadMatches[prefix - 1].range, in: trimmed),
+              let rightRange = Range(rereadMatches[checked.count - suffix].range, in: trimmed) else { return nil }
+        let candidate = String(trimmed[..<leftRange.upperBound]) + " … " + String(trimmed[rightRange.lowerBound...])
+        guard preservesLexicalVocabulary(candidate: candidate, original: original, vocabulary: vocabulary) else { return nil }
+        return candidate
+    }
+
     /// The Russian-only reread has no text prompt and cannot supply words on
     /// its own. When its ending conflicts with the other acoustic model, keep
     /// only a corroborated opening and mark the missing audio explicitly.
@@ -760,6 +817,7 @@ enum BackchannelLanguage {
               ParakeetRecognitionPolicy.hasRussianTextEvidence(reread),
               ParakeetRecognitionPolicy.hasRussianTextEvidence(corroboration) else { return nil }
         if let candidate = lexicalAlternative(original: original, russian: reread, corroboration: corroboration, vocabulary: vocabulary)
+            ?? corroboratedShortRussianTurn(original: original, language: language, reread: reread, corroboration: corroboration, vocabulary: vocabulary)
             ?? agreedRussianText(reread, corroboration: corroboration),
            preservesLexicalVocabulary(candidate: candidate, original: original, vocabulary: vocabulary) {
             return .russian(candidate)
@@ -916,6 +974,21 @@ enum BackchannelLanguage {
             uncertain: evidence.uncertainShortLanguage.subtracting(stale), preceding: preceding, vocabulary: vocabulary)
     }
 
+    /// Reconcile pending language candidates from earlier anchorless live
+    /// windows once subsequent speech arrives within the 60-second horizon.
+    static func reconcileLiveWindow(_ segments: [TranscriptSegment],
+                                           evidence: BatchTranscriptionCheckpoint.FirstPass,
+                                           vocabulary: String) -> [TranscriptSegment] {
+        let resolved = resolve(segments, evidence: evidence, preceding: [], vocabulary: vocabulary)
+        return zip(segments, resolved).map { original, updated in
+            guard updated.text != original.text else { return original }
+            var normalized = updated
+            normalized.independentRecognitionLanguage = false
+            normalized.text = TranscriptOrthography.normalize(updated.text, vocabulary: vocabulary)
+            return normalized
+        }
+    }
+
     static func resolve(_ segments: [TranscriptSegment], alternatives: [UUID: String], lexicalAlternatives: [UUID: String] = [:],
                         uncertain: Set<UUID> = [], preceding: [TranscriptSegment], vocabulary: String = "") -> [TranscriptSegment] {
         var verifiedLexical: [UUID: String] = [:]
@@ -962,11 +1035,17 @@ enum BackchannelLanguage {
             }
             let text = spoken as String
             let words = RussianRecognition.words(text)
-            let isShortSentence = (2...3).contains(words.count) && words.contains(where: shortSentenceWords.contains)
+            let detectedLanguage = conversationLanguage(text, words: words)
+            let hasLowercaseContinuation = text.split(whereSeparator: { !$0.isLetter }).dropFirst()
+                .contains { $0.first?.isLowercase == true }
+            let isShortRussianClause = (2...3).contains(words.count) && detectedLanguage == .russian
+                && hasLowercaseContinuation && !containsLiteralMarks(text)
+            let isShortSentence = (2...3).contains(words.count)
+                && (words.contains(where: shortSentenceWords.contains) || isShortRussianClause)
                 && !containsLiteralMarks(text)
             guard words.count >= 4 || isShortSentence, fillerSpelling(words) == nil, !isStandaloneLatinTerm(text),
                   !words.allSatisfy({ russianFillers.contains($0) || isOpenVowel($0) }),
-                  let language = conversationLanguage(text, words: words) else { return nil }
+                  let language = detectedLanguage else { return nil }
             // In a run of acknowledgments, one stray syllable does not establish
             // a language switch. Nor does an unfinished subject/auxiliary pair.
             let nonFillers = words.filter { fillerSpellings[$0] == nil && !russianFillers.contains($0) }

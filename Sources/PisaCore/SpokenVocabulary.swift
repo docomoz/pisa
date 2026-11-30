@@ -256,6 +256,16 @@ struct SpokenVocabulary {
                         // non-initialism glossary term.
                         if AbbreviationFamilies.isRussianFunctionWord(foldedSource)
                             || Self.protectedShortRussianWords.contains(foldedSource) { return nil }
+                        let atSentenceStart: Bool = {
+                            guard index > 0 else { return true }
+                            let gapStart = NSMaxRange(words[index - 1].range)
+                            let gap = ns.substring(with: NSRange(location: gapStart, length: max(0, range.location - gapStart)))
+                            return gap.contains(where: { ".!?…\n\r".contains($0) })
+                        }()
+                        if (source.first?.isLowercase == true || atSentenceStart),
+                           TranscriptTerms.isCommonRussianWord(foldedSource),
+                           TranscriptOrthography.yoSpelling(for: Substring(foldedSource)) != nil,
+                           !entry.pronunciations.contains(foldedSource) { return nil }
                         // A declined personal name may share a glossary term's
                         // vowel-folded key. An adjacent surname also disambiguates
                         // exact homophones in either name order.

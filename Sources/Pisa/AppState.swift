@@ -844,10 +844,15 @@ final class AppState: ObservableObject {
                                                               preceding: preceding, progress: liveWindowProgress).segments
                         committedEnd = window.end
                     } else if !usedNominalCut { segments.removeAll { $0.end > committedEnd } }
+                    let pendingLanguageEvidence = await transcriber.commitLiveWindow(through: committedEnd)
                     try Task.checkCancellation()
                     try await saveLiveMeeting(id) { meeting in
                         meeting.segments.append(contentsOf: segments)
                         meeting.segments.sort { $0.start < $1.start }
+                        if let pendingLanguageEvidence {
+                            meeting.segments = BackchannelLanguage.reconcileLiveWindow(
+                                meeting.segments, evidence: pendingLanguageEvidence, vocabulary: self.preferences.vocabulary)
+                        }
                         meeting.liveCommittedUntil = committedEnd
                         for track in tracks { meeting.audioOffsets[track.url.lastPathComponent] = track.offset }
                         meeting.status = .processing; meeting.error = nil

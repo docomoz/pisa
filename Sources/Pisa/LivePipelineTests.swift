@@ -112,8 +112,13 @@ public enum LivePipelineTests {
                 segment.audioFile = originalFile.lastPathComponent
                 return segment
             }
+            let pendingLanguageEvidence = await transcriber.commitLiveWindow(through: commitEnd)
             var latest = try library.read(meeting.id)
             latest.segments.append(contentsOf: result); latest.segments.sort { $0.start < $1.start }
+            if let pendingLanguageEvidence {
+                latest.segments = BackchannelLanguage.reconcileLiveWindow(
+                    latest.segments, evidence: pendingLanguageEvidence, vocabulary: "")
+            }
             latest.liveCommittedUntil = commitEnd
             try library.save(latest)
             scheduler.commit(window, through: commitEnd)

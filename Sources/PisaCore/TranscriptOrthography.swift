@@ -149,6 +149,7 @@ public enum TranscriptOrthography {
         // Use the same language evidence before and after compound spelling
         // changes. Quoted text and the spelling being decided cannot vote.
         var isolatedFillers: Set<Int> = []
+        var standaloneVocalizations: Set<Int> = []
         for match in editable {
             let group = match.range(at: 1)
             let idea = match.range(at: 2)
@@ -158,15 +159,29 @@ public enum TranscriptOrthography {
                 mask(NSRange(location: NSMaxRange(idea), length: NSMaxRange(match.range) - NSMaxRange(idea)), in: evidence)
             } else if match.range(at: 4).location != NSNotFound {
                 let context = sentenceContext(around: match.range, source: source, evidence: evidence)
+                let token = source.substring(with: match.range)
+                let isStandaloneVocalization = !context.before.contains(where: \.isLetter)
+                    && !context.after.contains(where: \.isLetter)
+                    && BackchannelLanguage.isVocalization(token)
                 if isIsolatedFiller(before: context.before, after: context.after)
-                    || isLeadingVocalization(source.substring(with: match.range), before: context.before, after: context.after) {
+                    || isLeadingVocalization(token, before: context.before, after: context.after)
+                    || isStandaloneVocalization {
                     isolatedFillers.insert(match.range.location)
+                    if isStandaloneVocalization { standaloneVocalizations.insert(match.range.location) }
                     mask(match.range, in: evidence)
                 }
             } else if match.range(at: 3).location == NSNotFound {
                 mask(match.range, in: evidence)
             }
         }
+
+        let evidenceText = evidence as String
+        let wholeTurnWords = standaloneVocalizations.isEmpty ? [] : RussianRecognition.words(evidenceText)
+        let wholeTurnCyrillic = wholeTurnWords.filter { $0.unicodeScalars.allSatisfy { (0x0430...0x044F).contains($0.value) } }.count
+        let wholeTurnLatin = wholeTurnWords.filter { $0.unicodeScalars.allSatisfy { (0x61...0x7A).contains($0.value) } }.count
+        let wholeTurnIsRussian = !standaloneVocalizations.isEmpty
+            && !ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(evidenceText)
+            && wholeTurnCyrillic > wholeTurnLatin * 2
 
         let result = NSMutableString(string: text)
         for match in editable.reversed() {
@@ -186,10 +201,14 @@ public enum TranscriptOrthography {
                 continue
             }
             let context = sentenceContext(around: match.range, source: source, evidence: evidence)
-            let words = RussianRecognition.words(evidence.substring(with: context.range))
-            let cyrillic = words.filter { $0.unicodeScalars.allSatisfy { (0x0430...0x044F).contains($0.value) } }.count
-            let latin = words.filter { $0.unicodeScalars.allSatisfy { (0x61...0x7A).contains($0.value) } }.count
-            guard cyrillic > latin else { continue }
+            if standaloneVocalizations.contains(match.range.location) {
+                guard wholeTurnIsRussian else { continue }
+            } else {
+                let words = RussianRecognition.words(evidence.substring(with: context.range))
+                let cyrillic = words.filter { $0.unicodeScalars.allSatisfy { (0x0430...0x044F).contains($0.value) } }.count
+                let latin = words.filter { $0.unicodeScalars.allSatisfy { (0x61...0x7A).contains($0.value) } }.count
+                guard cyrillic > latin else { continue }
+            }
             let capitalize = !context.before.contains(where: \.isLetter)
             let spelling: String
             if let group = Range(match.range(at: 1), in: text) {
@@ -258,10 +277,18 @@ public enum TranscriptOrthography {
 
     private static func isLeadingVocalization(_ word: String, before: String, after: String) -> Bool {
         guard before.allSatisfy(\.isWhitespace), after.first?.isWhitespace == true,
+              !ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(after),
               BackchannelLanguage.isVocalization(word) else { return false }
-        let following = RussianRecognition.words(after).prefix(2)
-        return following.count == 2 && following.contains { $0.count >= 4 }
-            && following.allSatisfy(TranscriptTerms.isCommonRussianWord)
+        let following = Array(RussianRecognition.words(after).prefix(4))
+        guard following.count >= 2,
+              let contentIndex = following.firstIndex(where: { $0.count >= 4 && TranscriptTerms.isCommonRussianWord($0) }) else {
+            return false
+        }
+        let requiredCount = max(2, contentIndex + 1)
+        return following.prefix(requiredCount).allSatisfy {
+            $0.unicodeScalars.allSatisfy { (0x0430...0x044F).contains($0.value) }
+                && (TranscriptTerms.isCommonRussianWord($0) || AbbreviationFamilies.isRussianFunctionWord($0))
+        }
     }
 
     private final class CompiledGlossaryMatcher {

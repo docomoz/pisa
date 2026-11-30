@@ -30,8 +30,45 @@ actor Transcriber {
     private var precomputedPrimary: [AudioFingerprint: String] = [:]
     // A completed decode can legitimately abstain. Cache that outcome as well.
     private var precomputedAcoustic: [AudioFingerprint: RecognitionAcousticResult?] = [:]
+    private struct PendingLiveLanguageEvidence {
+        var backchannels: [UUID: String] = [:]
+        var lexicalBackchannels: [UUID: String] = [:]
+        var uncertainShortLanguage: Set<UUID> = []
+        var segmentsByID: [UUID: TranscriptSegment] = [:]
+
+        mutating func reset() {
+            backchannels.removeAll()
+            lexicalBackchannels.removeAll()
+            uncertainShortLanguage.removeAll()
+            segmentsByID.removeAll()
+        }
+
+        mutating func prune(after maxEnd: Double, olderThan minEnd: Double) {
+            let staleIDs = segmentsByID.values.compactMap { segment -> UUID? in
+                (segment.end > maxEnd + 0.01 || segment.end < minEnd) ? segment.id : nil
+            }
+            for id in staleIDs {
+                segmentsByID.removeValue(forKey: id)
+                backchannels.removeValue(forKey: id)
+                lexicalBackchannels.removeValue(forKey: id)
+                uncertainShortLanguage.remove(id)
+            }
+        }
+
+        func snapshot() -> BatchTranscriptionCheckpoint.FirstPass? {
+            guard !segmentsByID.isEmpty else { return nil }
+            let evidence = BatchTranscriptionCheckpoint.FirstPass()
+            evidence.segments = Array(segmentsByID.values)
+            evidence.backchannels = backchannels
+            evidence.lexicalBackchannels = lexicalBackchannels
+            evidence.uncertainShortLanguage = uncertainShortLanguage
+            return evidence
+        }
+    }
+
     private var batchVerifyCalls = 0
     private var recentLanguageSegments: [TranscriptSegment] = []
+    private var pendingLiveLanguage = PendingLiveLanguageEvidence()
     private var previousLiveCacheLimit: Int?
     private var activeShortDecodes = 0
     private var vocabularySource: String?
@@ -251,8 +288,15 @@ actor Transcriber {
     func finishLive() {
         liveModel = nil; liveActivity = nil; liveVoices = nil; liveRussian = nil
         recentLanguageSegments = []
+        pendingLiveLanguage.reset()
         Memory.clearCache()
         if let limit = previousLiveCacheLimit { Memory.cacheLimit = limit; previousLiveCacheLimit = nil }
+    }
+
+    func commitLiveWindow(through committedEnd: Double) -> BatchTranscriptionCheckpoint.FirstPass? {
+        recentLanguageSegments.removeAll { $0.end > committedEnd + 0.01 }
+        pendingLiveLanguage.prune(after: committedEnd, olderThan: committedEnd - 120)
+        return pendingLiveLanguage.snapshot()
     }
 
     func transcribe(files: [(URL, Double)], modelDirectory: URL, context: String,
@@ -2053,9 +2097,13 @@ actor Transcriber {
                     }
                     let isMicSegment = segment.audioFile?.contains("-mic.") == true
                     let canVerifyTimedClause = !isMicSegment && segment.speakerEvidenceIsMixed != true
-                        && BackchannelLanguage.shouldVerifyTimedClause(segment.text, duration: duration, vocabulary: context)
-                        && firstPass.segments.contains(where: {
-                            $0.id != segment.id && $0.audioFile == segment.audioFile && $0.independentRecognitionLanguage != false
+                        && BackchannelLanguage.shouldVerifyTimedClause(segment.text, duration: duration,
+                            vocabulary: context, independentLanguage: segment.independentRecognitionLanguage)
+                        && (firstPass.segments + preceding).contains(where: {
+                            $0.id != segment.id
+                                && ($0.audioFile == segment.audioFile
+                                    || ($0.audioFile?.contains("-remote.") == true && segment.audioFile?.contains("-remote.") == true))
+                                && $0.independentRecognitionLanguage != false
                                 && max($0.start - segment.end, segment.start - $0.end) <= 15
                                 && BackchannelLanguage.isRussianContext($0.text)
                         }) && !firstPass.segments.contains(where: {
@@ -2271,9 +2319,26 @@ actor Transcriber {
         defer { endPerformanceInterval(finalizationTiming, kind: "finalizationTotal") }
         let finRange = progressScale.finalizationRange
         await reportUpdate(finRange.lowerBound, finRange.upperBound, "Завершаю проверку", true)
-        if let first = sorted.first, let previous = recentLanguageSegments.first, first.start <= previous.start { recentLanguageSegments = [] }
-        if live, recentLanguageSegments.isEmpty {
-            recentLanguageSegments = preceding.filter(BackchannelLanguage.canRestoreLanguageAnchor)
+        if let first = sorted.first, let previous = recentLanguageSegments.first, first.start <= previous.start {
+            recentLanguageSegments = []
+            pendingLiveLanguage.reset()
+        }
+        if live {
+            if let windowStart = files.map(\.1).min() {
+                if windowStart <= 0.01 {
+                    recentLanguageSegments = []
+                    pendingLiveLanguage.reset()
+                } else {
+                    recentLanguageSegments.removeAll { $0.end > windowStart + 0.05 }
+                    pendingLiveLanguage.prune(after: windowStart + 0.05, olderThan: windowStart - 120)
+                }
+            }
+            if !preceding.isEmpty {
+                let restored = preceding.filter(BackchannelLanguage.canRestoreLanguageAnchor)
+                let existingIDs = Set(recentLanguageSegments.map(\.id))
+                recentLanguageSegments.append(contentsOf: restored.filter { !existingIDs.contains($0.id) })
+                recentLanguageSegments.sort { $0.start < $1.start }
+            }
         }
         let languageResolved = BackchannelLanguage.resolve(sorted, evidence: firstPass,
             preceding: live ? recentLanguageSegments : [], vocabulary: context)
@@ -2385,6 +2450,27 @@ actor Transcriber {
             // later windows, and its disproven Latin source is not an anchor.
             let independent = localized.filter(BackchannelLanguage.canRestoreLanguageAnchor)
             recentLanguageSegments = (recentLanguageSegments + independent).filter { $0.end >= end - 60 }
+            let sortedByID = Dictionary(sorted.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+            let resolvedByID = Dictionary(languageResolved.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+            let firstPassByID = Dictionary(firstPass.segments.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
+            for segment in localized {
+                let id = segment.id
+                let hasEvidence = firstPass.backchannels[id] != nil
+                    || firstPass.lexicalBackchannels[id] != nil
+                    || firstPass.uncertainShortLanguage.contains(id)
+                let isLatinFiller = segment.text.utf8.contains(where: { (65...90).contains($0) || (97...122).contains($0) })
+                    && BackchannelLanguage.russianSpelling(ofFiller: segment.text) != nil
+                guard hasEvidence || isLatinFiller,
+                      let sortedText = sortedByID[id],
+                      resolvedByID[id] == sortedText,
+                      segment.text == TranscriptOrthography.normalize(sortedText, vocabulary: context),
+                      !hasEvidence || firstPassByID[id] == sortedText else { continue }
+                pendingLiveLanguage.segmentsByID[id] = segment
+                if let backchannel = firstPass.backchannels[id] { pendingLiveLanguage.backchannels[id] = backchannel }
+                if let lexical = firstPass.lexicalBackchannels[id] { pendingLiveLanguage.lexicalBackchannels[id] = lexical }
+                if firstPass.uncertainShortLanguage.contains(id) { pendingLiveLanguage.uncertainShortLanguage.insert(id) }
+            }
+            pendingLiveLanguage.prune(after: end + 2, olderThan: end - 120)
         }
         try Task.checkCancellation()
         if let generated, localized.contains(where: { $0.audioFile == generated.lastPathComponent }) {
@@ -2858,9 +2944,13 @@ actor Transcriber {
                 }
             }
             if !name.contains("-mic."), segment.speakerEvidenceIsMixed != true,
-               BackchannelLanguage.shouldVerifyTimedClause(segment.text, duration: duration, vocabulary: baseVocabulary),
-               segments.contains(where: {
-                   $0.id != segment.id && $0.audioFile == name && $0.independentRecognitionLanguage != false
+               BackchannelLanguage.shouldVerifyTimedClause(segment.text, duration: duration,
+                   vocabulary: baseVocabulary, independentLanguage: segment.independentRecognitionLanguage),
+               (segments + preceding).contains(where: {
+                   $0.id != segment.id
+                       && ($0.audioFile == name
+                           || ($0.audioFile?.contains("-remote.") == true && name.contains("-remote.")))
+                       && $0.independentRecognitionLanguage != false
                        && max($0.start - segment.end, segment.start - $0.end) <= 15
                        && BackchannelLanguage.isRussianContext($0.text)
                }), !segments.contains(where: {
@@ -4077,10 +4167,19 @@ actor Transcriber {
                     uncertainLanguage: latinTurn && alternative == nil && independent != nil,
                     independentLanguage: false, acoustic: independent)
             }
+            let normalizedDecoded = spokenVocabulary.apply(to: decoded.text)
             var alternative = decoded.language?.lowercased() == "russian"
-                ? BackchannelLanguage.lexicalAlternative(original: text,
-                    russian: spokenVocabulary.apply(to: decoded.text),
-                    corroboration: independent?.text, vocabulary: vocabulary) : nil
+                ? (BackchannelLanguage.lexicalAlternative(original: text,
+                        russian: normalizedDecoded,
+                        corroboration: independent?.text, vocabulary: vocabulary)
+                    ?? BackchannelLanguage.corroboratedShortRussianTurn(original: text,
+                        language: decoded.language, reread: normalizedDecoded,
+                        corroboration: independent?.text, vocabulary: vocabulary)
+                    ?? independent.flatMap {
+                        BackchannelLanguage.russianRereadAlternative(original: text,
+                            russian: normalizedDecoded, corroboration: $0.text, vocabulary: vocabulary)
+                    })
+                : nil
             var russianReread: String?
             if alternative == nil, decoded.language?.lowercased() != "russian", !decodedIsSilent,
                !BackchannelLanguage.isBriefCyrillicSource(text, vocabulary: vocabulary),
