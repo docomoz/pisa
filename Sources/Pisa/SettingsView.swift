@@ -134,7 +134,6 @@ struct SettingsWindowRoot: View {
 struct SettingsView: View {
     static let sidebarWidth: CGFloat = 216
     static let systemContentMaxWidth: CGFloat = 540
-    static let dictionaryContentMaxWidth: CGFloat = 680
 
     @EnvironmentObject var state: AppState
     @ObservedObject private var updates = AppUpdates.shared
@@ -300,7 +299,7 @@ struct SettingsView: View {
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if section == .dictionary {
                 VocabularyDictionaryView(escapeCoordinator: escapeCoordinator)
-                    .frame(minWidth: 0, maxWidth: Self.dictionaryContentMaxWidth, maxHeight: .infinity, alignment: .topLeading)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .measuredForInterfaceTest(.settingsContent(section.rawValue))
                     .padding(.horizontal, PisaDesign.Spacing.section)
                     .padding(.top, PisaDesign.Spacing.section)

@@ -1477,12 +1477,13 @@ private final class LayoutSuite {
                     host.click(tabFrames[index].center)
                     guard let content = frames([.settingsContent(tab)], in: host)?.first else { continue }
                     check(content.minX >= sidebar.maxX, "settings content sits to the right of the sidebar")
-                    if section == .dictionary {
-                        check(content.width <= SettingsView.dictionaryContentMaxWidth + 0.5,
-                              "settings section «\(tab)» keeps its dictionary max width (\(content.width) <= \(SettingsView.dictionaryContentMaxWidth))")
-                    } else if section == .voices {
+                    if section.isListSection {
+                        equal(content.minX - sidebar.maxX, PisaDesign.Spacing.section + 1,
+                              "settings section «\(tab)» starts one divider plus one section inset right of the sidebar")
+                        equal(host.bounds.maxX - content.maxX, PisaDesign.Spacing.section,
+                              "settings section «\(tab)» reaches the right window inset without extra trailing gap")
                         check(content.width > SettingsView.systemContentMaxWidth,
-                              "settings section «\(tab)» uses the full master-detail width (\(content.width))")
+                              "settings section «\(tab)» uses the full detail width (\(content.width))")
                     } else {
                         check(content.width <= SettingsView.systemContentMaxWidth + 0.5,
                               "settings section «\(tab)» keeps its single-column max width (\(content.width) <= \(SettingsView.systemContentMaxWidth))")
@@ -1558,12 +1559,18 @@ private final class LayoutSuite {
             }
             if let measured = frames([.dictionaryEntry, .dictionaryAdd, .dictionaryResult, .dictionaryListToggle], in: host) {
                 checkFormRow(measured.prefix(2))
+                equal(host.bounds.maxX - measured[3].maxX, PisaDesign.Spacing.section,
+                      "dictionary mode toggle aligns with the right window inset")
+                equal(host.bounds.maxX - measured[1].maxX, PisaDesign.Spacing.section,
+                      "dictionary Add button aligns with the right window inset")
                 let entries = VocabularyDictionary.entries(in: state.preferences.vocabulary)
                 let rows = entries.map { InterfaceLayoutElement.dictionaryRow($0.id) }
                 if let rowFrames = frames(rows, in: host) {
                     check(rowFrames.count == entries.count, "all dictionary terms render as table rows")
                     equal(rowFrames[0].minX, rowFrames[1].minX, "dictionary table rows align on the left edge")
                     equal(rowFrames[0].width, rowFrames[1].width, "dictionary table rows share the same column width")
+                    equal(host.bounds.maxX - rowFrames[0].maxX, PisaDesign.Spacing.section,
+                          "dictionary table rows extend to the right window inset")
                     check(rowFrames[1].minY >= rowFrames[0].maxY, "dictionary table rows stack vertically without overlapping")
 
                     // Clicking a dictionary chip enters in-place inline editing without opening a modal sheet.
@@ -1596,6 +1603,9 @@ private final class LayoutSuite {
                             check(false, "remaining dictionary entry stays visible while Undo is shown")
                         }
                         if let undoFrame = host.frames[.dictionaryUndo] {
+                            if percent == 100 {
+                                try saveScreenshot("dictionary-undo-100", in: host)
+                            }
                             host.click(undoFrame.center)
                             check(host.wait { host.frames[.dictionaryRow(entries[0].id)] != nil },
                                   "clicking Undo restores the removed dictionary term")
@@ -1627,6 +1637,13 @@ private final class LayoutSuite {
                 host.click(measured[3].center)
                 check(host.wait { host.frames[.dictionaryListEditor] != nil && host.frames[.dictionaryListSave] != nil },
                       "toggling list mode opens the multiline dictionary editor")
+                if let listFrames = frames([.dictionaryListToggle, .dictionaryListEditor, .dictionaryListSave], in: host) {
+                    let labels = ["dictionary list mode toggle", "dictionary list editor", "dictionary list save button"]
+                    for (label, frame) in zip(labels, listFrames) {
+                        equal(host.bounds.maxX - frame.maxX, PisaDesign.Spacing.section,
+                              "\(label) aligns with the right window inset")
+                    }
+                }
                 try saveScreenshot("dictionary-list-mode-\(percent)", in: host)
                 if let backToggle = frames([.dictionaryListToggle], in: host)?.first {
                     host.click(backToggle.center)
@@ -1650,6 +1667,37 @@ private final class LayoutSuite {
                     check(false, "dictionary smart field exposes a native text field")
                 }
             }
+        }
+
+        if percent == 100 {
+            scenario = "dictionary wide window, 100%"
+            let wideHost = LayoutHost(SettingsView(initialSection: .dictionary).environmentObject(state),
+                                      size: CGSize(width: 1120, height: 700), scale: scale)
+            defer { wideHost.close() }
+            let firstEntryID = VocabularyDictionary.entries(in: state.preferences.vocabulary)
+                .sorted { $0.text.localizedStandardCompare($1.text) == .orderedAscending }
+                .first?.id
+            var wideElements: [InterfaceLayoutElement] = [
+                .settingsContent(SettingsSection.dictionary.rawValue),
+                .dictionaryListToggle,
+                .dictionaryAdd,
+            ]
+            if let firstEntryID {
+                wideElements.append(.dictionaryRow(firstEntryID))
+            }
+            if let wideFrames = frames(wideElements, in: wideHost) {
+                let wideLabels = [
+                    "dictionary content",
+                    "dictionary mode toggle",
+                    "dictionary Add button",
+                    "dictionary table row",
+                ]
+                for (label, frame) in zip(wideLabels, wideFrames) {
+                    equal(wideHost.bounds.maxX - frame.maxX, PisaDesign.Spacing.section,
+                          "\(label) aligns with the right window inset at 1120pt")
+                }
+            }
+            try saveScreenshot("dictionary-wide-100", in: wideHost)
         }
 
         scenario = "term review form, \(percent)%"
