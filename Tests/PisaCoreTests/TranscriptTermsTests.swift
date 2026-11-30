@@ -158,7 +158,7 @@ final class TranscriptTermsTests: XCTestCase {
     func testBranchTargetBufferAndBusinessToBusinessAreSeparateMeetingTerms() {
         let segments = [segment("Проверили би ти би и BTB, потом обсудили би ту би и B2B.")]
         let candidates = TranscriptTerms.candidates(in: segments, vocabulary: "")
-        XCTAssertEqual(candidates.first { $0.text == "BTB" }?.occurrences.map(\.text), ["би ти би", "BTB"])
+        XCTAssertEqual(candidates.first { $0.text == "BTB" }?.occurrences.map(\.text), ["BTB"])
         XCTAssertEqual(candidates.first { $0.text == "B2B" }?.occurrences.map(\.text), ["би ту би", "B2B"])
     }
 
@@ -426,7 +426,7 @@ final class TranscriptTermsTests: XCTestCase {
     func testCandidatesSkipContextualNameVariantsAndJoinsWithPersonWords() {
         let segments = [
             segment("Решили, Тэд, подробнее обсудить вечером."),
-            segment("Спросили у Кирилла-дизайнера о прототипе."),
+            segment("Спросили у Кирилла-дизайнера, Антона-продакта и Игоря-тимлида о прототипе."),
             segment("Тогда выступал Вадимон после обеда, и он ответил."),
             segment("Затем обсудили сервис Вадимон и API.")
         ]
@@ -434,18 +434,19 @@ final class TranscriptTermsTests: XCTestCase {
         XCTAssertEqual(Set(candidates.map(\.text)), ["Вадимон", "API"])
         XCTAssertEqual(candidates.first { $0.text == "Вадимон" }?.occurrences.map(\.segmentID), [segments[3].id])
         XCTAssertEqual(TranscriptTerms.matches("Кирилла-дизайнера", in: segments).map(\.text), ["Кирилла-дизайнера"])
+        XCTAssertEqual(TranscriptTerms.matches("Антона-продакта", in: segments).map(\.text), ["Антона-продакта"])
+        XCTAssertEqual(TranscriptTerms.matches("Игоря-тимлида", in: segments).map(\.text), ["Игоря-тимлида"])
     }
 
     func testCandidatesRequireEvidenceForCommonAdjacentWords() {
-        let ordinary = [segment("Сдали план. Факт проверим завтра. Ввели код безопасности. На картине Глаз Бога в центре."),
+        let ordinary = [segment("Сдали план. Факт проверим завтра. Ввели код безопасности. На холодильнике висит магнит, рядом стоит самокат."),
                         segment("Снова поменяли Отчёт-План. Проверили би - ту би.")]
         XCTAssertTrue(TranscriptTerms.candidates(in: ordinary, vocabulary: "").isEmpty)
         XCTAssertTrue(TranscriptTerms.candidates(in: [segment("Сдали план."), segment("Факт проверим завтра.")], vocabulary: "").isEmpty)
         let names = [segment("Обсудили компанию Код Безопасности, Positive Technologies и pull request. Проверили би-ту-би."),
-                     segment("Выбрали компанию Глаз Бога.")]
+                     segment("Выбрали компанию Магнит и сервис Самокат.")]
         let candidates = TranscriptTerms.candidates(in: names, vocabulary: "")
-        XCTAssertEqual(Set(candidates.map(\.text)), ["Код Безопасности", "The Eye of God", "Positive Technologies", "pull request", "B2B"])
-        XCTAssertEqual(candidates.first(where: { $0.text == "The Eye of God" })?.occurrences.map(\.text), ["Глаз Бога"])
+        XCTAssertEqual(Set(candidates.map(\.text)), ["Код Безопасности", "Магнит", "Самокат", "Positive Technologies", "pull request", "B2B"])
         XCTAssertEqual(candidates.first(where: { $0.text == "B2B" })?.occurrences.map(\.text), ["би-ту-би"])
         XCTAssertEqual(TranscriptTerms.candidates(in: [segment("Выбрали ПланФакт.")], vocabulary: "").map(\.text), ["ПланФакт"])
     }

@@ -408,7 +408,7 @@ struct VocabularyDictionaryView: View {
     private var emptyDictionaryCard: some View {
         SectionHeading(
             "Словарь пока пуст",
-            subtitle: "Добавьте имена, названия проектов и термины, например 2ГИС, Parakeet или идея-фикс",
+            subtitle: "Добавьте имена, названия проектов и термины, например ClickHouse, ЛПР или идея-фикс",
             style: .settingsSection
         )
         .padding(PisaDesign.Spacing.content)

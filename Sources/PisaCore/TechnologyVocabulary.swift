@@ -43,10 +43,61 @@ struct TechnologyVocabulary {
         #"(?i)\b(?:кеш[а-яё]*|кэш[а-яё]*|баз[а-яё]*|ключ[а-яё]*|кластер[а-яё]*|очеред[а-яё]*|сесси[а-яё]*|бэкенд[а-яё]*|сервис[а-яё]*|брокер[а-яё]*|хранилищ[а-яё]*|инстанс[а-яё]*|cache|in-memory)\b"#)
     private static let wikiCue = try! NSRegularExpression(pattern:
         #"(?i)\b(?:страниц[а-яё]*|стать[яиюей][а-яё]*|документац[а-яё]*|раздел[а-яё]*|портал[а-яё]*|проект[а-яё]*|команд[а-яё]*|сервис[а-яё]*|продукт[а-яё]*|конфлюенс[а-яё]*|confluence|баз[а-яё]*\p{Zs}+знаний|корпоративн[а-яё]*|внутренн[а-яё]*|ссылк[а-яё]*|откро[яйе][а-яё]*\p{Zs}+вики|описа[а-яё]*\p{Zs}+в\p{Zs}+вики|обнови[а-яё]*\p{Zs}+в\p{Zs}+вики)\b"#)
+    private static let aiModelCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:модел[ьияюей][а-яё]*|нейросет[ьияюей][а-яё]*|ассистент[а-яё]*|агент[а-яё]*|промпт[а-яё]*|токен[а-яё]*|контекстн[а-яё]*|генерац[а-яё]*|инференс[а-яё]*|дообуч[а-яё]*|распознава[а-яё]*|транскрибац[а-яё]*|расшифровк[а-яё]*|компани[яиюей]|сервис[а-яё]*|платформ[а-яё]*|подписк[а-яё]*|llm|gpt|asr|stt|openai|anthropic|claude|gemini|deepseek|qwen|cursor|курсор[а-яё]*)\b"#)
+    private static let cursorCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:редактор[а-яё]*|ide|код[а-яё]*|агент[а-яё]*|промпт[а-яё]*|коммит[а-яё]*|ветк[а-яё]*|репозитори[а-яё]*|плагин[а-яё]*|подписк[а-яё]*|приложени[а-яё]*|vs\p{Zs}*code|vscode|claude|codex|copilot)\b"#)
+    private static let languageCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:язык[а-яё]*|код[а-яё]*\p{Zs}+на|пиш[еуая][а-яё]*\p{Zs}+на|написа[а-яё]*\p{Zs}+на|переписа[а-яё]*\p{Zs}+на|бэкенд[а-яё]*\p{Zs}+на|сервис[а-яё]*\p{Zs}+на|приложени[а-яё]*\p{Zs}+на|компилятор[а-яё]*|фреймворк[а-яё]*|библиотек[а-яё]*|крейт[а-яё]*|cargo|xcode|swiftui|ios|macos|flutter|jvm|rails|python|пайтон[а-яё]*)\b"#)
+    private static let devCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:сборк[а-яё]*|бандлер[а-яё]*|конфиг[а-яё]*|фронтенд[а-яё]*|принцип[а-яё]*|архитектур[а-яё]*|рефакторинг[а-яё]*|метрик[а-яё]*|прокси|балансиров[а-яё]*|ingress|service\p{Zs}+mesh|react|vue|svelte|webpack|devops)\b"#)
+    private static let analyticsCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:дашборд[а-яё]*|аналитик[а-яё]*|метрик[а-яё]*|отч[её]т[а-яё]*|воронк[а-яё]*|когорт[а-яё]*|событи[яйе][а-яё]*|трекинг[а-яё]*|атрибуц[а-яё]*|приоритизац[а-яё]*|гипотез[а-яё]*|эксперимент[а-яё]*|цикл[а-яё]*|скоринг[а-яё]*|bi|power\p{Zs}+bi|datalens|superset)\b"#)
+    private static let trackerCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:задач[а-яё]*|таск[а-яё]*|тикет[а-яё]*|трекер[а-яё]*|бэклог[а-яё]*|спринт[а-яё]*|роадмап[а-яё]*|roadmap|jira|джир[а-яё]*)\b"#)
+    private static let obsidianCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:заметк[а-яё]*|баз[а-яё]*\p{Zs}+знаний|конспект[а-яё]*|папк[а-яё]*|плагин[а-яё]*|markdown|маркдаун[а-яё]*|vault|notion|ноуш[еэ]н[а-яё]*)\b"#)
+    private static let callCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:созвон[а-яё]*|встреч[а-яё]*|звон[окауеи][а-яё]*|конференц[а-яё]*|комнат[а-яё]*|ссылк[а-яё]*\p{Zs}+на|подключ[а-яё]*\p{Zs}+в|зайд[а-яё]*\p{Zs}+в|перейд[а-яё]*\p{Zs}+в|запис[ьи][а-яё]*\p{Zs}+в|контур[а-яё]*|яндекс[а-яё]*|вкс|zoom|зум[а-яё]*)\b"#)
+    private static let messengerCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:мессенджер[а-яё]*|чат[а-яё]*|канал[а-яё]*|тред[а-яё]*|сообщени[а-яё]*|написа[а-яё]*\p{Zs}+в\p{Zs}+пачк[еу]|скин[а-яё]*\p{Zs}+в\p{Zs}+пачк[еу]|корпоративн[а-яё]*)\b"#)
+    private static let kpCue = try! NSRegularExpression(pattern:
+        #"(?i)\b(?:клиент[а-яё]*|заказчик[а-яё]*|сделк[а-яё]*|продаж[а-яё]*|презентац[а-яё]*|смет[а-яё]*|прайс[а-яё]*|договор[а-яё]*|тендер[а-яё]*|коммерческ[а-яё]*|отправи[а-яё]*|согласова[а-яё]*|подготови[а-яё]*|высла[а-яё]*)\b"#)
+    private static let tolkIdiom = try! NSRegularExpression(pattern:
+        #"(?i)(?:\b(?:с|со|без|нет|мало|никакого|какой|больше)\p{Zs}+толк[ау]?|\bтолку\p{Zs}+(?:нет|мало|от|с))\b"#)
     private static let nearbyCues: [String: NSRegularExpression] = [
         "Docker": dockerCue,
         "Redis": redisCue,
+        "Tarantool": redisCue,
         "Wiki": wikiCue,
+        "Gemini": aiModelCue,
+        "Claude": aiModelCue,
+        "Codex": aiModelCue,
+        "Llama": aiModelCue,
+        "Whisper": aiModelCue,
+        "Cursor": cursorCue,
+        "Rust": languageCue,
+        "Swift": languageCue,
+        "Ruby": languageCue,
+        "Scala": languageCue,
+        "Dart": languageCue,
+        "Flask": languageCue,
+        "Vite": devCue,
+        "SOLID": devCue,
+        "DRY": devCue,
+        "DORA": devCue,
+        "Envoy": devCue,
+        "Tableau": analyticsCue,
+        "Amplitude": analyticsCue,
+        "Adjust": analyticsCue,
+        "RICE": analyticsCue,
+        "HADI": analyticsCue,
+        "Linear": trackerCue,
+        "Obsidian": obsidianCue,
+        "Толк": callCue,
+        "Телемост": callCue,
+        "Пачка": messengerCue,
+        "КП": kpCue,
         "white-label": try! NSRegularExpression(pattern:
             #"\b(?:продукт[а-яё]*|решени[а-яё]*|технолог[а-яё]*|бренд[а-яё]*|бизнес[а-яё]*|платформ[а-яё]*|направлени[а-яё]*|модел[а-яё]*|партн[её]р[а-яё]*|предлага[а-яё]*|products?|solutions?|services?|platforms?|brands?|business|offer[а-яёa-z]*)\b"#,
             options: .caseInsensitive)
@@ -54,13 +105,14 @@ struct TechnologyVocabulary {
     private static let precedingCues: [String: NSRegularExpression] = [
         "JSON": #"формат(?:а|е|ом|у)?|схем(?:а|у|ы|е|ой)|парсим|распарсить"#,
         "Kotlin": #"языке|язык|языком|код\p{Zs}+на|переписать\p{Zs}+на"#,
+        "Go": #"язык(?:а|е|ом|у)?|код\p{Zs}+на|пиш[еуая][а-яё]*\p{Zs}+на|переписа[а-яё]*\p{Zs}+на|сервис[а-яё]*\p{Zs}+на|бэкенд[а-яё]*\p{Zs}+на|микросервис[а-яё]*\p{Zs}+на"#,
         "Android": #"под|для\p{Zs}+платформы|платформ[а-яё]*|верси[а-яё]*\p{Zs}+для"#,
         "LoRA": #"адаптер[а-яё]*|вес[а-яё]*|чекпоинт[а-яё]*|дообучени[а-яё]*"#,
         "CUDA": #"драйвер[а-яё]*|ядр[а-яё]*|тулкит[а-яё]*|вычислени[а-яё]*\p{Zs}+на"#,
         "QUIC": #"протокол[а-яё]*|транспорт[а-яё]*"#,
     ].mapValues { try! NSRegularExpression(pattern: #"\b(?:"# + $0 + #")\p{Zs}+\z"#, options: .caseInsensitive) }
     private static let companyCue = try? NSRegularExpression(pattern:
-        #"\b(?:компани[яиюей]|компанией|компаний|корпораци[яиюей]|сервис(?:а|ом|у|е)?|платформ[аыуе]|платформой|банк(?:а|ом|у|е)?|вендор(?:а|ом|у|е)?|маркетплейс(?:а|ом|у|е)?|стартап(?:а|ом|у|е)?|company|vendor|platform)[ \u00A0]+\z"#,
+        #"\b(?:компани[яиюей]|компанией|компаний|корпораци[яиюей]|сервис(?:а|ом|у|е)?|платформ[аыуе]|платформой|банк(?:а|ом|у|е)?|вендор(?:а|ом|у|е)?|маркетплейс(?:а|ом|у|е)?|стартап(?:а|ом|у|е)?|продукт(?:а|ом|у|е)?|приложени[яеюем]|мессенджер(?:а|ом|у|е)?|бренд(?:а|ом|у|е)?|групп[аыуеой]|экосистем[аыуеой]|сеть|сети|ритейлер(?:а|ом|у)?|доставк[аиуеой]|company|vendor|platform)[ \u00A0]+\z"#,
         options: .caseInsensitive)
     private static let platformPreposition = try! NSRegularExpression(
         pattern: #"\b(?:в|на)[ \u00A0]+\z"#, options: .caseInsensitive)
@@ -116,7 +168,7 @@ struct TechnologyVocabulary {
     }
 
     func apply(to text: String) -> String {
-        let replacements = matches(in: text, includeCompanies: false).filter { $0.replacement != nil }
+        let replacements = matches(in: text).filter { $0.replacement != nil }
         guard !replacements.isEmpty else { return text }
         let result = NSMutableString(string: text)
         for match in replacements.reversed() {
@@ -125,7 +177,7 @@ struct TechnologyVocabulary {
         return result as String
     }
 
-    func matches(in text: String, includeCompanies: Bool = true, literalRanges: [NSRange]? = nil) -> [Match] {
+    func matches(in text: String, literalRanges: [NSRange]? = nil) -> [Match] {
         let fullRange = NSRange(text.startIndex..., in: text)
         let ns = text as NSString
         let protected = (literalRanges ?? TranscriptOrthography.literalRanges(in: text))
@@ -190,9 +242,12 @@ struct TechnologyVocabulary {
                           !hasPersonalSpokenSpelling(base) else { continue }
                     // Guard against matching declined ordinary Russian homonyms
                     // when no explicit company/technical cue is required.
-                    if !pattern.isAbbreviation, !ending.isEmpty, !pattern.requiresCompanyCue, !pattern.requiresContext,
-                       TranscriptTerms.isCommonRussianWord(source.lowercased().replacingOccurrences(of: "ё", with: "е")) {
-                        continue
+                    if !ending.isEmpty, !pattern.requiresCompanyCue, !pattern.requiresContext {
+                        let folded = source.lowercased().replacingOccurrences(of: "ё", with: "е")
+                        if TranscriptTerms.isCommonRussianWord(folded)
+                            || (source.first?.isUppercase == true && TranscriptTerms.isKnownEntityForm(folded)) {
+                            continue
+                        }
                     }
                 } else if !Self.writtenMatch(base, spelling: pattern.spelling) { continue }
 
@@ -240,13 +295,7 @@ struct TechnologyVocabulary {
             }
             index += 1
         }
-        guard includeCompanies else { return found }
-        let companyMatches = TechnologyCompanyVocabulary.matches(in: text, protecting: protected + found.map(\.range))
-            .filter { match in
-                !personalKeys.contains(Self.key(match.term)) && !personalKeys.contains(Self.key(ns.substring(with: match.range)))
-                    && personalFamilies.known(ns.substring(with: match.range)) == nil
-            }.map { Match(term: $0.term, range: $0.range, ending: "", replacement: $0.replacement) }
-        return (found + companyMatches).sorted { $0.range.location < $1.range.location }
+        return found.sorted { $0.range.location < $1.range.location }
     }
 
     func observedTerms(in texts: [String], limit: Int) -> [String] {
@@ -274,7 +323,7 @@ struct TechnologyVocabulary {
             !literals.contains { NSIntersectionRange($0, cue.range).length > 0 }
         }
         guard !cues.isEmpty else { return nil }
-        let known = matches(in: text, includeCompanies: false)
+        let known = matches(in: text)
         var found: (term: String, range: Range<String.Index>)?
         for site in sites {
             let span = site.range(at: 1)
@@ -286,7 +335,9 @@ struct TechnologyVocabulary {
             let key = Self.spokenKey(source)
             guard key.count >= 5, !personalSpokenKeys.contains(key) else { continue }
             let phonetic = key.filter { $0 != "ь" && $0 != "ъ" }
-            let trailing = source.lowercased().split { Self.hyphens.contains($0) }.dropFirst().last
+            let parts = source.lowercased().split { Self.hyphens.contains($0) }
+            if parts.count == 3, parts.allSatisfy({ Self.nonNumericLetterNames.contains(String($0)) }) { continue }
+            let trailing = parts.dropFirst().last
             let candidates = Self.numericRereadPhonetics.compactMap { term, forms -> (String, Int)? in
                 guard !personalKeys.contains(Self.key(term)), personalSpokenKeys.isDisjoint(with: forms) else { return nil }
                 let distance = forms.filter { $0.first == phonetic.first }.map { SpokenVocabulary.distance(phonetic, $0) }.min()
@@ -306,7 +357,7 @@ struct TechnologyVocabulary {
     }
 
     static func isCanonical(_ term: String) -> Bool {
-        isCuratedTerm(term) || TechnologyCompanyVocabulary.isCanonical(term)
+        isCuratedTerm(term)
     }
 
     static func isCuratedTerm(_ term: String) -> Bool {
@@ -414,7 +465,12 @@ struct TechnologyVocabulary {
             let right = ns.rangeOfCharacter(from: sentenceBreaks, options: [],
                 range: NSRange(location: NSMaxRange(range), length: ns.length - NSMaxRange(range)))
             let end = min(right.location == NSNotFound ? ns.length : right.location, NSMaxRange(range) + 72)
-            cues = nearbyCue.matches(in: text, range: NSRange(location: start, length: end - start))
+            let window = NSRange(location: start, length: end - start)
+            if term == "Толк",
+               tolkIdiom.matches(in: text, range: window).contains(where: { NSIntersectionRange($0.range, range).length > 0 }) {
+                return false
+            }
+            cues += nearbyCue.matches(in: text, range: window)
         }
         return cues.contains { cue in
             (protected + [range]).allSatisfy { NSIntersectionRange($0, cue.range).length == 0 }
@@ -447,6 +503,7 @@ struct TechnologyVocabulary {
         "J": "джей", "K": "кей", "L": "эл", "M": "эм", "N": "эн", "O": "оу", "P": "пи", "Q": "кью", "R": "ар",
         "S": "эс", "T": "ти", "U": "ю", "V": "ви", "W": "дабл ю", "X": "икс", "Y": "вай", "Z": "зет", "2": "ту"
     ]
+    private static let nonNumericLetterNames: Set<String> = Set(letterNames.filter { $0.key != "2" }.map(\.value))
 
     private static func words(in spelling: String) -> [String] {
         let ns = spelling as NSString
@@ -503,7 +560,8 @@ struct TechnologyVocabulary {
             }
             var patterns = ([term] + aliases.filter { $0.hasPrefix("=") }.map { String($0.dropFirst()) }).map { spelling in
                 Pattern(term: term, words: words(in: spelling), spelling: spelling, spoken: false, personalOnly: false,
-                        requiresContext: false, requiresCompanyCue: mode.contains("c") && spelledLikeAlias(spelling, spoken.map(\.syllables)),
+                        requiresContext: (mode.contains("?") && spelledLikeAlias(spelling, spoken.map(\.syllables))) || term == "Go",
+                        requiresCompanyCue: mode.contains("c") && spelledLikeAlias(spelling, spoken.map(\.syllables)),
                         inflectable: inflectable, isAbbreviation: isAbbreviation, vowelStem: false)
             }
             var seen = Set<[String]>()

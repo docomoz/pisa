@@ -86,17 +86,10 @@ enum TechnologyVocabularyCatalog {
     EVP|+
     C-suite||си сюит;си свит;=C‑suite
     C-level||си левел;си лэвел;=C‑level
-    board of directors
     steering committee||стиринг комити;стиринг коммити
-    governance model
-    succession planning
-    operating model
     QBR|+
     MBR|+
     executive summary||экзекьютив саммари;экзекьютив самэри
-    span of control
-    headcount planning
-    target operating model
     IPO|+|и пэ о
     M&A||эм энд эй;эм эн эй
     NDA|+|эн дэ а
@@ -118,37 +111,48 @@ enum TechnologyVocabularyCatalog {
     DAU||дау;ди эй ю
     WAU||дабл ю эй ю
     MAU||мау;эм эй ю
-    DORA
-    AAARRR
-    AARRR
+    DORA|?!|дора
+    AARRR||эй эй ар ар ар
     north star metric||норс стар метрик;норт стар метрик
     go-to-market||гоу ту маркет;гоу ту маркэт;go to market
     product-market fit||продакт маркет фит;product market fit
-    total addressable market
-    unit economics||юнит экономика
-    cohort analysis
-    market fit
     jobs to be done||джобс ту би дан
-    working backwards
-    design thinking||дизайн синкинг;дизайн тикинг
+    design thinking||дизайн синкинг;дизайн тинкинг
     decision log||десижн лог
-    product strategy
     product discovery||продакт дискавери
     product delivery||продакт деливери
-    customer journey map
+    customer journey map||кастомер джорни мэп;кастомер джорни мап
     impact mapping||импакт мэппинг
-    opportunity solution tree
     customer development||кастомер девелопмент
-    design sprint
     user story||юзер стори
-    user research
     use case||юз кейс
-    growth loop
     win rate||вин рейт
     churn rate||чёрн рейт;черн рейт
-    retention rate
-    activation rate
-    conversion rate
+    retention rate||ретеншн рейт;ретэншн рейт
+    conversion rate||конвершн рейт;конвёршн рейт
+    ЛПР||эл пэ эр;лпр
+    ФОТ||эф о тэ
+    ТЗ||тэ зэ;тэ зе
+    КП|?!|ка пэ
+    ЭДО||э дэ о
+    КЭДО||ка э дэ о;кэдо
+    ЭЦП||э цэ пэ
+    УКЭП||у ка э пэ;укэп
+    ДМС||дэ эм эс
+    ВКС||вэ ка эс
+    NRR|+|эн эр эр
+    GRR|+|джи эр эр
+    ROMI||роми;эр о эм ай
+    CBDO|+
+    TPM|+
+    DevRel||деврел;дев рел;дэврел
+    BizDev||биздев;биз дев
+    TBD|+
+    TBA|+
+    ASAP|+|асап
+    FYI|+
+    ETA||и ти эй
+    1-on-1|h|ван он ван;уан он уан;one on one;=1:1
     # Finance and investment
     IFRS|+
     GAAP|+
@@ -159,8 +163,6 @@ enum TechnologyVocabularyCatalog {
     ROIC|+
     ROCE|+
     EBT|+
-    EV/EBITDA
-    EV/Sales
     LBO|+
     MBO|+
     AUM|+
@@ -178,24 +180,20 @@ enum TechnologyVocabularyCatalog {
     cash runway||кэш ранвей;кеш ранвей
     cash flow||кэш флоу;кеш флоу
     free cash flow||фри кэш флоу;фри кеш флоу
-    cash conversion cycle
-    working capital
-    enterprise value
-    contribution margin
-    gross margin
-    break-even point
-    discount rate
     due diligence||дью дилидженс;дю дилидженс;дью дилиджэнс
     data room||дата рум;дэйта рум
     term sheet||терм шит;тёрм шит
     cap table||кап тейбл;кэп тейбл;кэп тэйбл
     earn-out||ёрн аут;ерн аут;earn out
-    оборотный капитал
-    кассовый разрыв
-    валовая маржа
-    операционная прибыль
-    точка безубыточности
-    дисконтированный денежный поток
+    НДС||эн дэ эс
+    НДФЛ||эн дэ эф эл;эн дэ эф эль
+    УСН||у эс эн
+    РСБУ||эр эс бэ у
+    СБП||эс бэ пэ
+    ЦБ||цэ бэ
+    ФАС||эф а эс
+    РКН||эр ка эн
+    152-ФЗ||сто пятьдесят два эф зэ;152 фз;=ФЗ-152
     # Product, analytics and working methods
     Q1|h|кью один;кью 1;=q1
     Q2|h|кью два;кью 2;=q2
@@ -212,29 +210,23 @@ enum TechnologyVocabularyCatalog {
     RFC|+
     ADR|+
     RACI||раси;рэйси;рэйсай
-    RICE
-    ICE
-    MoSCoW
+    RICE|?!|райс
     JTBD|+|джей ти би ди
     CJM|+|си джи эм;си джей эм
     UX|+|ю икс;юэкс
     UI|+|ю ай
-    HADI
+    HADI|?!|хади
     FMEA|+
     QA|+|ку а
     UAT|+
-    KPI tree
     feature flag||фича флаг;фиче флаг;фичер флаг
     feature toggle||фича тогл;фича тоггл;фичер тогл;фичер тоггл
     change request||чейндж реквест;чендж реквест
     peer review||пир ревью;пиэр ревью
     code review||код ревью
-    tech debt||тех долг
     acceptance criteria||аксептанс критерии;аксептанс критерья;эксептанс крайтирия
     backlog refinement||бэклог рефайнмент;беклог рефайнмент;бэклог рифайнмент
-    product backlog
     product ownership||продакт оунершип;продакт оунэршип
-    experiment design
     AOV|+
     CTR|+
     CPC|+
@@ -242,12 +234,9 @@ enum TechnologyVocabularyCatalog {
     CPA|+
     CUPED||кьюпед;кьюпэд
     time to value||тайм ту вэлью;тайм ту велью
-    cohort retention
-    revenue retention
     sprint planning||спринт пленнинг;спринт планнинг;спринт плэннинг
     story points||стори поинты;стори пойнты;стори пойнтс;стори поинтс
     incident review||инцидент ревью;инсидент ревью
-    blameless postmortem
     A/B||эй би;=А/Б
     A/B-тест||эй би тест;а бе тест;=А/Б-тест;=A/B test;=AB-тест
     A/B-тестирование||эй би тестирование;=А/Б-тестирование
@@ -264,7 +253,16 @@ enum TechnologyVocabularyCatalog {
     JavaScript|i|джава скрипт;жава скрипт;=Javascript
     TypeScript|i|тайп скрипт;тайпскрипт;=Typescript
     CPython||си пайтон;си питон
-    Python|i|пайтон;пай тон
+    Python|i|пайтон
+    Golang|i|голанг;гоуланг;го лэнг
+    Go|?!|го;гоу
+    Rust|?!|раст
+    Swift|?!|свифт
+    PHP|+|пэ ха пэ;пэ аш пэ;пи эйч пи
+    Ruby|?!|руби
+    Scala|?!|скала
+    Dart|?!|дарт
+    Lua||луа
     Java|i|джава
     Kotlin|?|котлин
     SwiftUI|i|свифт ю ай
@@ -278,23 +276,28 @@ enum TechnologyVocabularyCatalog {
     macOS||мак ос;мак оу эс;макось;=MacOS
     watchOS||вотч ос
     Android|?i|андроид
+    Linux|i|линукс
+    Ubuntu||убунту
+    Debian|i|дебиан;дэбиан
+    Windows||виндоус;виндовс
+    iPhone|i|айфон
+    iPad|i|айпад
+    MacBook|i|макбук;мак бук
     WebAssembly||веб ассембли;вебассембли
     WASM||васм;уасм
     JVM|+
     JDK|+
-    JVM bytecode
     GC|+
     OOP|+|о о пэ
-    SOLID
-    DRY
-    KISS
+    SOLID|?!|солид
+    DRY|?!|драй
     YAGNI||ягни
     TDD|+
     BDD|+
     DDD|+
     CQRS|+
     ORM|+
-    CRUD||круд;крад;си ар ю ди
+    CRUD||круд;си ар ю ди
     RPC|+|эр пэ цэ
     gRPC||джи ар пи си;джи эр пэ цэ
     REST|+|рэст
@@ -332,16 +335,27 @@ enum TechnologyVocabularyCatalog {
     IP|+|ай пи
     IPv4||ай пи ви фор;ай пи версии четыре
     IPv6||ай пи ви сикс;ай пи версии шесть
-    UDP/IP
-    TCP/IP
     DHCP|+
     NAT|+
     CORS||корс
     TLS|+|тэ эль эс
     SSL|+
     QUIC|?!|квик;кью ю ай си
-    CDN cache
     RxJS||ар икс джей эс
+    React|i|реакт;реэкт
+    Vue.js||вью джей эс;вью джи эс
+    Angular|i|ангуляр;энгулар
+    Svelte||свелт;свэлт
+    Vite|?!|вит
+    Tailwind CSS||тейлвинд си эс эс
+    Tailwind||тейлвинд;тэйлвинд
+    Flutter|i|флаттер;флатер
+    Django|i|джанго
+    Flask|?!|фласк
+    Laravel|i|ларавел;ларавэль
+    NestJS||нест джей эс;нэст джей эс
+    Gradle||градл;грэдл;грейдл
+    Maven||мавен;мэйвен
     Next.js||некст джей эс;некст джи эс
     Node.js||нод джей эс;ноуд джей эс
     React Native||реакт нейтив;реэкт нэйтив
@@ -353,7 +367,6 @@ enum TechnologyVocabularyCatalog {
     npm|+|эн пи эм
     pnpm|+|пи эн пи эм
     Webpack||вебпак
-    TypeScript compiler
     GitHub|i|гит хаб;гитхаб
     GitLab|i|гит лаб;гитлаб
     Bitbucket|i|битбакет;бит бакет
@@ -361,7 +374,6 @@ enum TechnologyVocabularyCatalog {
     merge request||мёрдж реквест;мердж реквест
     pull request||пул реквест;пулл реквест
     draft pull request||драфт пул реквест;драфт пулл реквест
-    CODEOWNERS
     trunk-based development||транк бейст девелопмент;trunk based development
     GitFlow||гит флоу;гитфлоу
     release train||релиз трейн;релиз трэйн
@@ -374,11 +386,6 @@ enum TechnologyVocabularyCatalog {
     transactional outbox||транзакшнл аутбокс;транзакшенал аутбокс
     circuit breaker||сёркит брейкер;серкит брейкер
     dependency injection||депенденси инджекшен;дипенденси инджекшн
-    контрактное тестирование
-    интеграционное тестирование
-    регрессионное тестирование
-    monorepo
-    monorepository
     # Infrastructure, quality, security and operations
     CI/CD||си ай си ди;си ай и си ди;це и це де
     CD pipeline||си ди пайплайн
@@ -386,11 +393,8 @@ enum TechnologyVocabularyCatalog {
     smoke test||смоук тест
     load testing||лоуд тестинг;лод тестинг
     chaos engineering||кейос инжиниринг
-    release candidate||релиз кандидат
     canary deployment||канари деплоймент;кэнери деплоймент
     blue-green deployment||блю грин деплоймент;blue green deployment
-    progressive delivery
-    канареечный релиз
     staged rollout||стейджд роллаут;стейджд ролаут
     dead letter queue||дэд леттер кью;дед леттер кью;дед летер кью
     DLQ|+
@@ -403,7 +407,7 @@ enum TechnologyVocabularyCatalog {
     memory leak||мемори лик;мэмори лик
     rate limit||рейт лимит;рэйт лимит
     rate limiting||рейт лимитинг;рэйт лимитинг
-    race condition||рейс кондишен;рэйс кондишн;рэйс кондишн
+    race condition||рейс кондишен;рэйс кондишн
     out of memory||аут оф мемори;аут ов мемори
     garbage collector||гарбидж коллектор;гарбедж коллектор
     zero downtime||зиро даунтайм;зеро даунтайм
@@ -437,7 +441,8 @@ enum TechnologyVocabularyCatalog {
     RabbitMQ||рэббит эм кью;раббит эм кью
     Kafka|i|кафка;кавка
     Apache Kafka||апачи кафка
-    Kubernetes operator
+    Envoy|?!|энвой
+    Traefik|i|трефик;трэфик
     GitOps||гит опс;гитопс
     RBAC||ар бак;эр бак;ар би эй си
     ABAC||эй бак;эй би эй си
@@ -445,7 +450,7 @@ enum TechnologyVocabularyCatalog {
     SSO|+
     SAML||самл;эс эй эм эл
     OAuth||оу аут;о аут;оауз
-    OAuth 2.0
+    OAuth 2.0||оу аут два ноль;оауз два ноль
     OIDC|+
     WebAuthn||веб аут эн;вэб аут эн
     mTLS||эм ти эл эс
@@ -465,12 +470,8 @@ enum TechnologyVocabularyCatalog {
     WAF|+
     DDoS||дедос;ди дос;=DDOS
     GDPR|+
-    ISO 27001
-    SOC 2
+    SOC 2||сок два;сок 2
     zero trust||зиро траст
-    least privilege
-    data residency
-    software supply chain
     # Data, machine learning and AI
     BI|+|би ай
     DWH|+
@@ -478,18 +479,15 @@ enum TechnologyVocabularyCatalog {
     ELT|+
     OLTP|+
     OLAP||олап
-    Data Vault
+    CDC|+
     data lake||дата лейк;дата лэйк
     data warehouse||дата вэрхаус;дэйта вэрхаус;дата веархаус
     data pipeline||дата пайплайн;дэйта пайплайн
     data lineage||дата линидж;дэйта линидж
-    data catalog
-    data quality
-    change data capture
     feature store||фича стор;фичер стор
     data mesh||дата меш;дэйта меш
     lakehouse||лейкхаус;лейк хаус
-    SQL|+|эс ку эль;эс кью эл;эс ку эл;сиквел
+    SQL|+|эс ку эль;эс кью эл
     NoSQL||ноу сиквел;ноу эс кью эл;ноу эс ку эль
     T-SQL||ти эс кью эл
     PostgreSQL|i|постгрес кью эл;постгрес ку эль;постгре эс кью эл
@@ -503,10 +501,25 @@ enum TechnologyVocabularyCatalog {
     MongoDB|i|монго ди би;монгодиби
     DuckDB|i|дак ди би;дак диби
     BigQuery||биг квери;биг куэри
+    Greenplum|i|гринплам;грин плам
+    YDB||вай ди би;уай ди би
+    Tarantool|?i!|тарантул
+    Qdrant|i|кьюдрант;кудрант
+    Milvus|i|милвус
+    Apache Spark||апачи спарк
+    Trino||трино
+    Superset|i|суперсет;суперсэт
+    DataLens|i|даталенс;дата ленс
+    Power BI||пауэр би ай;павер би ай
+    Tableau|?!|табло
+    Amplitude|?i!|амплитуда;амплитьюд
+    Mixpanel||микспанел;микспэнел
+    AppsFlyer||аппсфлайер;апсфлаер
+    Adjust|?!|аджаст;эджаст
     Airflow|i|эйрфлоу;эйр флоу
     dbt|+|ди би ти
-    pandas
-    NumPy||нампай;нам пай
+    pandas||пандас
+    NumPy||нампай
     PyTorch|i|пайторч;пай торч
     TensorFlow|i|тензорфлоу;тензор флоу
     Hugging Face||хаггинг фейс;хагинг фейс
@@ -529,6 +542,17 @@ enum TechnologyVocabularyCatalog {
     GPT|+|джи пи ти
     GPT-4||джи пи ти четыре;джи пи ти фор
     ChatGPT|i|чат джи пи ти;чат джипити
+    Claude|?!|клод
+    Codex|?!|кодекс
+    Qwen|i|квен;куэн;квэн
+    Llama|?!|лама;ллама
+    Whisper|?!|виспер;уиспер
+    Midjourney||миджорни;мидджорни
+    Grok||грок
+    OpenRouter||оупен роутер;опен роутер;опенроутер
+    LlamaIndex||лама индекс;ллама индекс
+    Langfuse||лэнгфьюз;лангфьюз
+    LiteLLM||лайт эл эл эм
     RAG||рэг;ар эй джи
     LoRA|?!|лора;эль о эр эй
     QLoRA||кью лора
@@ -540,16 +564,13 @@ enum TechnologyVocabularyCatalog {
     CUDA|?!|куда;кьюда;си ю ди эй
     GPU|+|джи пи ю
     CPU|+
-    BTB|+
     TPU|+
     NPU|+
-    Metal Performance Shaders
     fine-tuning||файн тюнинг;файнтьюнинг
     prompt engineering||промпт инжиниринг
     vector database||вектор дейтабейз;вектор дэйтабэйз;вектор датабейз;вэктор дэйтабэйс
     function calling||фанкшн коллинг;фанкшн колинг;фанкшен коллинг
     mixture of experts||микстур оф экспертс;миксчер оф экспертс;миксчер ов экспертс;микстчер оф экспертс
-    retrieval-augmented generation
     context window||контекст виндоу
     structured output||стракчурд аутпут
     tool calling||тул коллинг;тул колинг
@@ -565,9 +586,7 @@ enum TechnologyVocabularyCatalog {
     Google Cloud||гугл клауд
     AWS|+
     GCP|+
-    Amazon Web Services
     Microsoft Azure||майкрософт ажур;майкрософт эжур
-    Azure DevOps
     OpenSearch|i|оупен сёрч;опен серч
     Elasticsearch|i|эластиксёрч;эластик серч
     Kibana|i|кибана
@@ -588,7 +607,19 @@ enum TechnologyVocabularyCatalog {
     Ollama|i|оллама;олама
     LangChain|i|лэнгчейн;лангчейн
     Claude Code||клод код;клауд код
-    Gemini|c!|джемини;гемини
+    Gemini|?!|джемини;гемини
+    Cursor|?i!|курсор
+    GitHub Copilot||гитхаб копайлот;гит хаб копайлот
+    Copilot||копайлот;копилот
+    Linear|?i!|линеар;линиар
+    Obsidian|?i!|обсидиан
+    Postman|i|постман;постмэн
+    Swagger|i|сваггер;свагер
+    Storybook||сторибук;стори бук
+    Firebase|i|файрбейз;фаербейз
+    n8n||эн восемь эн;эн эйт эн
+    Google Meet||гугл мит
+    Microsoft Teams||майкрософт тимс
     MLflow||эм эл флоу
     Metabase|i|метабейз;метабэйз
     Rocket.Chat||рокет чат
@@ -599,7 +630,7 @@ enum TechnologyVocabularyCatalog {
     VK Cloud||вк клауд
     AppMetrica||апп метрика;апметрика;эпметрика
     RuStore||рустор;ру стор
-    YCLIENTS||=YClients
+    YClients|i|вай клаентс;уай клаентс;вай клиентс;=YCLIENTS
     # International technology companies and products
     Microsoft||майкрософт;микрософт
     Google||гугл;гоогл
@@ -643,7 +674,6 @@ enum TechnologyVocabularyCatalog {
     ASML|+
     TSMC|+|ти эс эм си
     ASUS||асус;эйсус
-    ASUSTeK||асустек
     Acer||эйсер;асер
     AMD|+
     NVIDIA||энвидиа;энвидия;нвидиа
@@ -653,9 +683,7 @@ enum TechnologyVocabularyCatalog {
     Tencent||тенсент;тэнсент
     Baidu||байду
     ByteDance||байт дэнс;байт денс;байтдэнс
-    JD.com||джей ди ком
-    Rakuten||ракутен
-    Sony||сони
+    Sony|c!|сони
     Nintendo||нинтендо
     Ubisoft||юбисофт;убисофт
     Epic Games||эпик геймс;эпик гэймс
@@ -663,12 +691,8 @@ enum TechnologyVocabularyCatalog {
     PayPal||пэйпал;пейпал;пэй пал
     Stripe||страйп
     Shopify||шопифай
-    Adyen||адьен;адйен
     Wise|c!|вайз
     Revolut||револют
-    Nubank||нюбанк;ну банк
-    Klarna||кларна
-    Plaid||плэд
     Block|c!|блок
     Mastercard||мастеркард;мастер кард
     Visa|c!|виза
@@ -682,8 +706,7 @@ enum TechnologyVocabularyCatalog {
     Miro|c!|миро
     monday.com||мандей ком;мандэй ком
     Airtable||эйртейбл;эйр тейбл
-    Canva||канва;кэнва
-    Lucid Software||люсид софтвер
+    Canva|c!|канва;кэнва
     HubSpot||хабспот;хаб спот
     ServiceNow||сервис нау;сёрвис нау;сервисноу
     Workday||воркдей;ворк дей
@@ -709,8 +732,6 @@ enum TechnologyVocabularyCatalog {
     Fortinet||фортинет;форти нет
     Palo Alto Networks||пало альто нетворкс;пало алто нетворкс
     CrowdStrike||краудстрайк;крауд страйк
-    Check Point||чек пойнт;чекпоинт
-    Zscaler||зи скейлер;зед скейлер
     OpenAI|i|оупен эй ай;опен эй ай;опен аи
     DeepMind||дип майнд;дипмайнд
     DeepSeek|i|дип сик;дипсик
@@ -725,14 +746,12 @@ enum TechnologyVocabularyCatalog {
     ВКонтакте||вконтакте
     Сбер||сбер
     Сбербанк||сбербанк;сбер банк
-    Т-Банк||тэ банк;те банк;т банк;=Т‑Банк;=Т‐Банк
+    Т-Банк||тэ банк;=Т‑Банк;=Т‐Банк
     Тинькофф||тинькофф;=Tinkoff
     Авито||авито;=Avito
     HeadHunter|ic!|хэд хантер;хед хантер;хит хантер;=Headhunter
-    Otello|c|отелло;отэлло;отелла;отэлла;=Otella;=otello
     Ozon|c!|озон
     Wildberries||вайлдберриз;вайлд берриз;вайлдберрис;валдберис;вайлдберис
-    RWB||эр дабл ю би;эр вэ бэ
     Контур|c!|контур
     Точка|c!|точка
     Мир|c!|мир
@@ -742,16 +761,15 @@ enum TechnologyVocabularyCatalog {
     РЕД СОФТ||рэд софт;ред софт;=РЕД Софт
     РЕД ОС||рэд ос;ред ос
     МойОфис||мойофис
-    Группа Астра||группа астра
+    Группа Астра||группа астра;гэ ка астра
     Astra Linux||астра линукс;астра линакс
-    ГК Астра||гэ ка астра
     Ростелеком||ростелеком;рос телеком;=Rostelecom
     МТС||эм тэ эс;мтс;=MTS
     МегаФон||мегафон;=MegaFon
     билайн||билайн;би лайн;=Билайн;=Beeline
     T2||тэ два;=Т2
     Naumen||наумен;=NAUMEN
-    ЛАНИТ||ланит;=LANIT
+    ЛАНИТ|c|ланит;=LANIT
     IBS|+|ай би эс;и бэ эс
     КРОК|c!|крок;=CROC
     1С||один эс;один цэ;=1C
@@ -761,12 +779,11 @@ enum TechnologyVocabularyCatalog {
     Код Безопасности|c!|код безопасности
     UserGate||юзергейт;юзер гейт
     F.A.C.C.T.|c!|факт
-    BI.ZONE||би зона;би зон;би зоун
+    BI.ZONE|c!|би зоун;би ай зоун
     Selectel||селектел;селектэл
     Timeweb||таймвеб;тайм веб
     Cloud.ru||клауд ру;клаудру
-    Softline||софтлайн;софт лайн
-    ГК Softline||гэ ка софтлайн
+    Softline||софтлайн;софт лайн;гэ ка софтлайн
     АйТеко||ай теко;айтеко
     Т1||тэ один;тэ 1;=T1
     МТС Линк||мтс линк;эм тэ эс линк
@@ -777,5 +794,35 @@ enum TechnologyVocabularyCatalog {
     Купер|c!|купер
     СДЭК||сдэк;сдек
     2ГИС||ту гис;~два гис;~дву гис;~двух гис;~2 ги;~два гес;~два гиз;=2GIS
+    Контур.Толк||контур толк
+    Толк|?i!|толк
+    Яндекс Телемост||яндекс телемост
+    Телемост|?i!|телемост
+    СалютДжаз||салют джаз
+    SberJazz||сбер джаз
+    Яндекс Трекер||яндекс трекер
+    Яндекс Вики||яндекс вики
+    Яндекс Метрика||яндекс метрика
+    Яндекс Директ||яндекс директ
+    Пачка|?i!|пачка
+    Kaiten|i|кайтен;кайтэн
+    Альфа-Банк||альфа банк;=Альфа‑Банк;=Альфабанк
+    ВТБ||вэ тэ бэ;=VTB
+    Газпромбанк||газпромбанк;газпром банк
+    Совкомбанк||совкомбанк;совком банк
+    Райффайзенбанк||райффайзенбанк;райффайзен банк
+    ЮKassa||юкасса;ю касса;=ЮКасса;=YooKassa
+    ЮMoney||юмани;ю мани;=ЮМани;=YooMoney
+    CloudPayments||клауд пейментс;клауд пэйментс
+    Яндекс Маркет||яндекс маркет
+    Яндекс Лавка||яндекс лавка
+    Яндекс Еда||яндекс еда
+    Яндекс Go||яндекс гоу;яндекс го
+    ВкусВилл||вкусвилл;вкус вилл
+    Lamoda|i|ламода;=Ламода
+    X5 Group||икс пять групп;икс 5 групп;=X5
+    Магнит|c!|магнит
+    Кинопоиск||кинопоиск;кино поиск
+    Дзен|c!|дзен
     """
 }

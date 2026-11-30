@@ -51,7 +51,7 @@ public enum TranscriptTerms {
     private static let russianSurname = try! NSRegularExpression(pattern:
         #"\A[а-я]{2,}(?:(?:ов|ев|ин|ын)(?:а|у|е|ым|ой|ою|ых|ыми)?|(?:ск|цк)(?:ий|ая|ого|ому|им|ом|ой|ую|ие|их|ими))\z"#)
     private static let personRole = try! NSRegularExpression(pattern:
-        #"\A(?:администратор|аналитик|архитектор|врач|дизайнер|директор|инженер|клиент|коллег|консультант|менеджер|программист|разработчик|редактор)(?:а|у|е|ом|ы|и|ов|ам|ами|ах)?\z"#)
+        #"\A(?:администратор|аналитик|архитектор|бухгалтер|врач|девопс|дизайнер|директор|инженер|клиент|коллег|консультант|лид|маркетолог|менеджер|продакт|проджект|программист|разработчик|редактор|рекрутер|руководитель|тестировщик|техлид|тимлид|фаундер|юрист)(?:а|у|е|ом|ы|и|ов|ам|ами|ах)?\z"#)
     private static let repeatedPersonSubject = try! NSRegularExpression(
         pattern: #"\A(?:[\p{Zs},]+\p{L}+){0,4}[\p{Zs},]+(?:он|она)(?![\p{L}\p{M}])"#, options: .caseInsensitive)
     private static let sentenceBreaks = Set<Character>(".!?…\n\r")

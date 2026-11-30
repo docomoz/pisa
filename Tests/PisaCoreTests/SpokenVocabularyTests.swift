@@ -136,9 +136,10 @@ final class SpokenVocabularyTests: XCTestCase {
 
     func testBranchTargetBufferAndBusinessToBusinessKeepDistinctPronunciations() {
         let vocabulary = SpokenVocabulary("")
-        let text = "Для процессора нужен би ти би, а для продаж — би ту би. Сверили BTB и B2B."
-        XCTAssertEqual(vocabulary.apply(to: text), "Для процессора нужен BTB, а для продаж — B2B. Сверили BTB и B2B.")
-        XCTAssertEqual(vocabulary.relevantTerms(in: ["Проверили би ти би в процессоре."]), "BTB")
+        let text = "Проверили би ти би, а для продаж — би ту би."
+        XCTAssertEqual(vocabulary.apply(to: text), "Проверили би ти би, а для продаж — B2B.")
+        XCTAssertEqual(vocabulary.relevantTerms(in: ["Проверили би ти би в процессоре."]), "")
+        XCTAssertEqual(vocabulary.relevantTerms(in: ["Для продаж — би ту би."]), "B2B")
     }
 
     func testConfusableCyrillicNumericAcronymProvidesOnlyALocalRereadHint() throws {

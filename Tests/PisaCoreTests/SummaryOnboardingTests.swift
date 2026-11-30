@@ -15,6 +15,7 @@ final class SummaryOnboardingTests: XCTestCase {
 
     func testExistingPreferencesShowOnboardingWithoutResettingOtherSettings() throws {
         var preferences = Preferences()
+        XCTAssertEqual(preferences.vocabulary, "")
         preferences.mcpEnabled = false
         preferences.vocabulary = "Свой словарь"
         let data = try JSONEncoder().encode(preferences)

@@ -143,7 +143,7 @@ public struct Preferences: Codable, Sendable {
     // Legacy model fields continue to select the Qwen contextual verifier.
     public var parakeetModelBookmark: Data?
     public var parakeetModelDisplayPath: String?
-    public var vocabulary = "2ГИС, Яндекс, YClients"
+    public var vocabulary = ""
     // Retain manually entered variants when saving preferences from older builds.
     private var storedVocabularyVariants: [String: [String]]?
     public var keepAudio = true

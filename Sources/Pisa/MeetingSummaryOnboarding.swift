@@ -45,7 +45,7 @@ struct MeetingSummaryOnboarding: View {
 
     private var instructions: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-            SupportingText("Pisa расшифровывает встречи и сознательно оставляет саммари вашему AI‑ассистенту. Ассистент знает, над чем вы работаете, и выделит главное для текущих задач. Claude, ChatGPT, Hermes, BB или другой — на локальной или облачной модели по вашему\u{00a0}выбору.")
+            SupportingText("Pisa расшифровывает встречи и сознательно оставляет саммари вашему AI‑ассистенту. Ассистент знает, над чем вы работаете, и выделит главное для текущих задач. Claude, ChatGPT, Cursor или другой — на локальной или облачной модели по вашему\u{00a0}выбору.")
 
             SectionHeading("Подключите Pisa к ассистенту", subtitle: "Сделайте скриншот настроек ниже и попросите своего AI‑ассистента подключить MCP‑сервер Pisa. Нужна поддержка локального MCP (stdio).")
 
