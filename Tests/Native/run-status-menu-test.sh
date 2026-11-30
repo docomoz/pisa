@@ -1,15 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-binary="$(mktemp -t pisa-status-menu)"
-trap 'rm -f "$binary"' EXIT
-toolchain="$(xcrun --find swiftc)"
-sdk="$(xcrun --sdk macosx --show-sdk-path)"
-platform="$(xcrun --sdk macosx --show-sdk-platform-path)"
-plugin_path="$platform/Developer/usr/lib/swift/host/plugins"
-"$toolchain" -sdk "$sdk" -plugin-path "$plugin_path" \
+source "$root/Tests/Native/common.sh"
+build_cached_probe "status-menu" -- \
+  "$root/Sources/PisaCore/Models.swift" \
+  "$root/Sources/PisaCore/MeetingTitles.swift" \
+  "$root/Sources/PisaCore/LiveTranscriptionSchedule.swift" \
+  "$root/Sources/Pisa/Appearance.swift" \
   "$root/Sources/Pisa/AppTypography.swift" \
+  "$root/Sources/Pisa/ScreenTypography.swift" \
+  "$root/Sources/Pisa/SlimScrollbars.swift" \
   "$root/Sources/Pisa/LaunchAtLogin.swift" \
   "$root/Sources/Pisa/StatusBarController.swift" \
-  "$root/Tests/Native/StatusBarMenuProbe.swift" -o "$binary"
-"$binary" "$@"
+  "$root/Tests/Native/StatusBarMenuProbe.swift"
+"$PROBE_BINARY" "$@"

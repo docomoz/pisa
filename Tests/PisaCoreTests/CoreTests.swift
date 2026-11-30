@@ -1,74 +1,6 @@
 import XCTest
 @testable import PisaCore
 final class CoreTests: XCTestCase {
-    func testVoiceNameSuggestionsCombineSavedAndMeetingNamesWithoutCaseDuplicates() {
-        XCTAssertEqual(voiceNameSuggestions(query: "артем", meetingNames: ["артём Смирнов", "Артём Петров", "Спикер 1"], savedNames: ["Артём Смирнов", "МАРТА"]), ["Артём Смирнов", "Артём Петров"])
-        XCTAssertEqual(voiceNameSuggestions(query: " СМИР", meetingNames: [], savedNames: ["Артём Смирнов", "Анна"]), ["Артём Смирнов"])
-        XCTAssertTrue(voiceNameSuggestions(query: "  ", meetingNames: ["Артём"], savedNames: []).isEmpty)
-        XCTAssertTrue(voiceNameSuggestions(query: "Артём", meetingNames: [], savedNames: ["Артём"]).isEmpty)
-    }
-
-    func testVoiceNameSuggestionsMatchPrefixesOfAnyNameWord() {
-        let savedNames = ["Денис Петров", "Наталья Иванова"]
-        let meetingNames = ["Лидия Смирнова", "Анна-Мария Петровна"]
-        XCTAssertEqual(voiceNameSuggestions(query: "И", meetingNames: meetingNames, savedNames: savedNames), ["Наталья Иванова"])
-        XCTAssertEqual(voiceNameSuggestions(query: "ива нат", meetingNames: meetingNames, savedNames: savedNames), ["Наталья Иванова"])
-        XCTAssertEqual(voiceNameSuggestions(query: "мар петр", meetingNames: meetingNames, savedNames: savedNames), ["Анна-Мария Петровна"])
-        XCTAssertTrue(voiceNameSuggestions(query: "нат ван", meetingNames: meetingNames, savedNames: savedNames).isEmpty)
-    }
-
-    func testTranscriptSearchFindsEveryCaseInsensitiveSubstring() {
-        let text = "😀 Смерцы, СМЕРЦЫ и смерцы"
-        let ranges = transcriptSearchRanges(in: text, query: "смер")
-        XCTAssertEqual(ranges.map { (text as NSString).substring(with: $0) }, ["Смер", "СМЕР", "смер"])
-        XCTAssertEqual(ranges.first?.location, 3) // Emoji occupies two UTF-16 code units.
-        XCTAssertTrue(transcriptSearchRanges(in: text, query: "").isEmpty)
-        XCTAssertTrue(transcriptSearchRanges(in: text, query: "другое").isEmpty)
-    }
-
-    func testTranscriptSearchMatchesAcrossTypographicSpacesWithoutChangingOffsets() {
-        let text = typographicText("Я в Москве, а в Москве ещё снег")
-        let ranges = transcriptSearchRanges(in: text, query: "в Москве")
-        XCTAssertEqual(ranges.count, 2)
-        XCTAssertEqual(ranges.map { (text as NSString).substring(with: $0) }, ["в\u{00a0}Москве", "в\u{00a0}Москве"])
-        XCTAssertEqual(transcriptSearchRanges(in: "Я в Москве", query: "в\u{00a0}Москве").count, 1)
-        XCTAssertEqual(transcriptSearchRanges(in: "Спикер 1", query: "СПИКЕР"), [NSRange(location: 0, length: 6)])
-    }
-
-    func testVoiceNameDraftFollowsSpeakerAcrossSamples() {
-        let first = TranscriptSegment(start: 0, end: 2, speaker: "Спикер 1", text: "Первый")
-        let second = TranscriptSegment(start: 3, end: 5, speaker: "Спикер 1", text: "Второй")
-        let other = TranscriptSegment(start: 6, end: 8, speaker: "Спикер 2", text: "Другой")
-        XCTAssertEqual(voiceNameForSelection(currentSpeaker: first.speaker, currentName: "Юра Соколов", segment: first), "Юра Соколов")
-        XCTAssertEqual(voiceNameForSelection(currentSpeaker: first.speaker, currentName: "Юра Соколов", segment: second), "Юра Соколов")
-        XCTAssertEqual(voiceNameForSelection(currentSpeaker: first.speaker, currentName: "Юра Соколов", segment: other), "Спикер 2")
-        XCTAssertEqual(voiceNameForSelection(currentSpeaker: nil, currentName: "", segment: first), "Спикер 1")
-    }
-
-    func testSidebarDurationRoundsUpAndUsesNonbreakingUnits() {
-        let space = "\u{00A0}"
-        for (seconds, expected) in [
-            (0.0, "0\(space)мин"), (0.1, "1\(space)мин"), (11, "1\(space)мин"),
-            (60, "1\(space)мин"), (61, "2\(space)мин"), (118, "2\(space)мин"),
-            (3599, "1\(space)ч"), (3600, "1\(space)ч"),
-            (3601, "1\(space)ч\(space)1\(space)мин"), (7199, "2\(space)ч")
-        ] { XCTAssertEqual(sidebarDuration(seconds), expected) }
-        XCTAssertEqual(sidebarDuration(-1), "0\(space)мин")
-        XCTAssertEqual(sidebarDuration(.nan), "—")
-        XCTAssertEqual(sidebarDuration(.infinity), "—")
-        XCTAssertEqual(sidebarDuration(.greatestFiniteMagnitude), "—")
-    }
-
-    func testRecordingCounterSwitchesToHoursAtOneHour() {
-        XCTAssertEqual(recordingTimecode(0), "00:00")
-        XCTAssertEqual(recordingTimecode(9), "00:09")
-        XCTAssertEqual(recordingTimecode(10), "00:10")
-        XCTAssertEqual(recordingTimecode(3599), "59:59")
-        XCTAssertEqual(recordingTimecode(3600), "01:00:00")
-        XCTAssertEqual(recordingTimecode(6000), "01:40:00")
-        XCTAssertEqual(recordingTimecode(3601), "01:00:01")
-        XCTAssertEqual(recordingTimecode(45296), "12:34:56")
-    }
     func testCaptureTimelinePreservesDropoutsAndDetectsDuplicateBuffers() {
         XCTAssertEqual(AudioTimeline.adjustment(timestamp: 12, firstTimestamp: 10, framesWritten: 16000, sampleRate: 16000), 16000)
         XCTAssertEqual(AudioTimeline.adjustment(timestamp: 10.5, firstTimestamp: 10, framesWritten: 16000, sampleRate: 16000), -8000)
@@ -202,69 +134,6 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(imported.rename(to: customTitle))
         XCTAssertEqual(imported.headingTitle, customTitle)
     }
-    func testMeetingDateUsesLocalCalendarDayAtMidnight() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Moscow"))
-        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 1, day: 1, minute: 5)))
-        let yesterday = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 12, day: 31, hour: 23, minute: 55)))
-        let older = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 12, day: 30, hour: 23, minute: 55)))
-
-        XCTAssertEqual(meetingDateLabel(now, now: now, calendar: calendar), "Сегодня в\u{00a0}00:05")
-        XCTAssertEqual(meetingDateLabel(yesterday, now: now, calendar: calendar), "Вчера в\u{00a0}23:55")
-        XCTAssertEqual(meetingDateLabel(older, now: now, calendar: calendar), "30\u{00a0}декабря в\u{00a0}23:55")
-        XCTAssertEqual(meetingDateLabel(yesterday, now: now, calendar: calendar, showsRelativeDay: false), "31\u{00a0}декабря в\u{00a0}23:55")
-    }
-    func testDateYearAppearsAtCalendarAnniversary() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
-            calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
-        }
-        let now = date(2026, 11, 3)
-        XCTAssertFalse(meetingDateLabel(date(2026, 11, 3), now: now, calendar: calendar).contains("2026"))
-        XCTAssertFalse(meetingDateLabel(date(2025, 11, 4), now: now, calendar: calendar).contains("2025"))
-        XCTAssertTrue(meetingDateLabel(date(2025, 11, 3), now: now, calendar: calendar).contains("2025"))
-        XCTAssertTrue(meetingDateLabel(date(2024, 2, 29), now: date(2025, 2, 28), calendar: calendar).contains("2024"))
-        XCTAssertFalse(meetingDateLabel(date(2027, 1, 1), now: now, calendar: calendar).contains("2027"))
-    }
-    func testCompactMeetingDateKeepsYearAndTimeAtCalendarAnniversary() {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        func date(_ year: Int, _ day: Int) -> Date {
-            calendar.date(from: DateComponents(year: year, month: 10, day: day, hour: 12, minute: 7))!
-        }
-        let now = date(2026, 8)
-        XCTAssertEqual(meetingDateLabel(date(2025, 8), now: now, calendar: calendar, compact: true), "08.10.2025, 12:07")
-        XCTAssertEqual(meetingDateLabel(date(2025, 9), now: now, calendar: calendar, compact: true), "09.10, 12:07")
-        XCTAssertEqual(meetingDateLabel(now, now: now, calendar: calendar, compact: true), "Сегодня в\u{00a0}12:07")
-        XCTAssertEqual(meetingDateLabel(date(2026, 7), now: now, calendar: calendar, compact: true), "Вчера в\u{00a0}12:07")
-    }
-    func testScreenTypographyBindsShortWordsDatesAndUnitsWithoutChangingCode() {
-        XCTAssertEqual(typographicText("В папку отправляется текст для встречи"), "В\u{00a0}папку отправляется текст для\u{00a0}встречи")
-        XCTAssertEqual(typographicText("3 ноября · 45 секунд · 16 кГц · 25%"), "3\u{00a0}ноября · 45\u{00a0}секунд · 16\u{00a0}кГц · 25%")
-        XCTAssertEqual(typographicText("команда\nи результат"), "команда\nи\u{00a0}результат")
-        XCTAssertEqual(typographicText("https://example.com/a/b?x=1"), "https://example.com/a/b?x=1")
-        XCTAssertEqual(typographicText("https://example.com/a?x=25%20"), "https://example.com/a?x=25%20")
-        let text = "А в папку для записи — через 45 секунд"
-        XCTAssertEqual(typographicText(typographicText(text)), typographicText(text))
-    }
-    func testScreenTypographyKeepsPercentagesCompactWithoutChangingCurrency() {
-        let text = "75% · 75 % · 75\u{00a0}% · 75\u{202f}% · 12,5 % · 12.5\u{202f}% · 50 ₽"
-        XCTAssertEqual(typographicText(text), "75% · 75% · 75% · 75% · 12,5% · 12.5% · 50\u{00a0}₽")
-    }
-
-    func testScreenTypographySeparatesAWordFromADollarPrice() {
-        XCTAssertEqual(typographicText("Купили за$37, позже за$12.50."), "Купили за\u{00a0}$37, позже за\u{00a0}$12.50.")
-        XCTAssertEqual(typographicText("От$5 до$20, по$7 за штуку."), "От\u{00a0}$5 до\u{00a0}$20, по\u{00a0}$7 за\u{00a0}штуку.")
-        XCTAssertEqual(typographicText("«За$37»"), "«За\u{00a0}$37»")
-        XCTAssertEqual(typographicText("Купили за\u{00a0}$37."), "Купили за\u{00a0}$37.")
-    }
-
-    func testScreenTypographyLeavesDollarSignsInPathsURLsAndCode() {
-        for value in ["/tmp/за$37", "за$37.txt", "https://example.com/за$37?q=37", "https://example.com/?q=за$37", "цена$37", "`echo за$37 test`"] {
-            XCTAssertEqual(typographicText(value), value)
-        }
-    }
 
     func testMarkdownCompactsPercentagesInSavedTranscript() {
         var meeting = Meeting(title: "План", source: "Аудиофайл")
@@ -361,10 +230,6 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(detector.update(active: true, now: now.addingTimeInterval(114)), .start)
         _ = detector.update(active: false, now: now.addingTimeInterval(115))
         XCTAssertEqual(detector.update(active: false, now: now.addingTimeInterval(161)), .stop)
-    }
-    func testTypographyBindsShortWordsWithoutBreakingParagraphs() {
-        XCTAssertEqual(typographicText("а в четверг"), "а\u{00a0}в\u{00a0}четверг")
-        XCTAssertEqual(typographicText("Привет.\nСледующая строка"), "Привет.\nСледующая строка")
     }
     func testVoiceMatcherRejectsAmbiguityAndDifferentDimensions() {
         XCTAssertEqual(VoiceMatcher.similarity([1, 0], [0, 1]), 0)
@@ -535,5 +400,31 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(try reopened.preferences().mcpEnabled)
         prefs.mcpEnabled = true; try reopened.savePreferences(prefs)
         XCTAssertTrue(try lib.preferences().mcpEnabled)
+    }
+    func testExistingPreferencesShowSummaryOnboardingWithoutResettingOtherSettings() throws {
+        var preferences = Preferences()
+        XCTAssertEqual(preferences.vocabulary, "")
+        preferences.mcpEnabled = false
+        preferences.vocabulary = "Свой словарь"
+        let data = try JSONEncoder().encode(preferences)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNil(object["summaryOnboardingAcknowledged"])
+        let restored = try JSONDecoder().decode(Preferences.self, from: data)
+        XCTAssertTrue(restored.showsSummaryOnboarding)
+        XCTAssertFalse(restored.mcpEnabled)
+        XCTAssertEqual(restored.vocabulary, preferences.vocabulary)
+    }
+    func testSummaryOnboardingAcknowledgementSurvivesReopeningLibraryAndOtherPreferenceChanges() throws {
+        let lib = try temporaryLibrary(); defer { try? FileManager.default.removeItem(at: lib.root) }
+        var preferences = try lib.preferences()
+        XCTAssertTrue(preferences.showsSummaryOnboarding)
+        preferences.summaryOnboardingAcknowledged = true
+        try lib.savePreferences(preferences)
+        let reopened = try MeetingLibrary(root: lib.root)
+        preferences = try reopened.preferences()
+        XCTAssertFalse(preferences.showsSummaryOnboarding)
+        preferences.mcpEnabled = false
+        try reopened.savePreferences(preferences)
+        XCTAssertFalse(try lib.preferences().showsSummaryOnboarding)
     }
 }

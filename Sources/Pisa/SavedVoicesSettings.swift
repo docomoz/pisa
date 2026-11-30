@@ -537,7 +537,6 @@ struct SavedVoicesSettings: View {
                         return false
                     }
                 )
-                .measuredForInterfaceTest(.voiceMergeSearch)
             }
 
             if candidates.isEmpty {
@@ -593,7 +592,6 @@ struct SavedVoicesSettings: View {
                     }
                 }
                 .frame(maxHeight: 220)
-                .measuredForInterfaceTest(.voiceMergeList)
             }
 
             if let selectedTarget {

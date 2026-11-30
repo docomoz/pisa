@@ -27,7 +27,6 @@ EXIT_CODES = {"PASS": 0, "FAIL": 1, "BLOCKED": 2}
 GENERATED_ROOTS = {"build", ".build", "DerivedData"}
 GENERATED_NAMES = {"__pycache__", ".pytest_cache", "node_modules"}
 SOURCE_DIRECTORIES = {"Sources", "Tests", "scripts", ".github", ".agents", "docs", "website"}
-APP_PATHS = ("Sources/", "Resources/", "Tests/PisaCoreTests/", "Tests/Native/")
 CORE_PATHS = ("Sources/PisaCore/", "Sources/PisaMCP/", "Tests/PisaCoreTests/")
 BUILD_FILES = {"Package.swift", "project.yml", "Pisa.xcodeproj/project.pbxproj",
                "dependencies.resolved.json", ".gitmodules"}
@@ -35,7 +34,18 @@ CHECK_PATHS = {
     "design-system": ("Sources/Pisa/",),
     "versioning": ("scripts/versioning/", "Tests/Versioning/", ".gitattributes"),
     "pretest-runner": ("scripts/pretest.py", ".github/workflows/pretest.yml", "Tests/Pretest/"),
-    "website": ("website/",),
+    "website": ("website/", "docs/migration.md"),
+}
+CORE_TEST_ALIASES = {
+    "TranscriptionStatus.swift": "TranscriptionProgressTests.swift",
+    "TranscriptionProgress.swift": "TranscriptionProgressTests.swift",
+    "TranscriptLink.swift": "TranscriptNavigationTests.swift",
+    "SegmentAudioRange.swift": "TranscriptNavigationTests.swift",
+    "TranscriptReviewReport.swift": "TranscriptNavigationTests.swift",
+    "LibrarySearchIndex.swift": "MeetingSearchTests.swift",
+    "MeetingSearch.swift": "MeetingSearchTests.swift",
+    "VoiceNameDraft.swift": "InterfacePresentationRegressionTests.swift",
+    "MCPClientConfiguration.swift": "MCPContextTests.swift",
 }
 
 
@@ -70,8 +80,9 @@ def default_checks() -> tuple[Check, ...]:
     python = sys.executable
     native = (
         ("quit-shortcut", "QuitShortcutProbe", ("QuitShortcut",), ()),
-        ("capture-window", "CaptureWindowProbe", ("CaptureWindow",), ()),
-        ("status-menu", "StatusBarMenuProbe", ("AppTypography", "LaunchAtLogin", "StatusBarController"), ()),
+        ("status-menu", "StatusBarMenuProbe",
+         ("Appearance", "AppTypography", "ScreenTypography", "SlimScrollbars", "LaunchAtLogin", "StatusBarController"),
+         ("Models", "MeetingTitles", "LiveTranscriptionSchedule")),
         ("interface-controls", "InterfaceControlsProbe",
          ("Appearance", "AppTypography", "ScreenTypography", "DesignComponents", "SlimScrollbars", "SettingsSectionPicker"),
          ("Models", "MeetingTitles", "LiveTranscriptionSchedule")),
@@ -89,7 +100,8 @@ def default_checks() -> tuple[Check, ...]:
         Check("swift-core", ("swift", "test"), files=("Package.swift",),
               tools=("swift",), portable=False, macos=True),
         *(Check("native-" + name, ("bash", f"Tests/Native/run-{name}-test.sh"),
-                files=(f"Tests/Native/run-{name}-test.sh", f"Tests/Native/{probe}.swift",
+                files=("Tests/Native/common.sh",
+                       f"Tests/Native/run-{name}-test.sh", f"Tests/Native/{probe}.swift",
                        *(f"Sources/Pisa/{source}.swift" for source in app_sources),
                        *(f"Sources/PisaCore/{source}.swift" for source in core_sources)),
                 tools=("bash", "swiftc", "xcrun"), portable=False, macos=True, gui=True, native=True)
@@ -105,9 +117,7 @@ def changed_checks(repo: Path, base: str, plan: Sequence[Check]) -> tuple[str, t
         added, deleted, path = record.split(b"\t", 2)
         changes[os.fsdecode(path)] = sum(int(count) for count in (added, deleted) if count != b"-")
 
-    app_changes = [lines for path, lines in changes.items() if path.startswith(APP_PATHS)]
-    full = (len(app_changes) >= 10 or sum(app_changes) >= 300
-            or bool(BUILD_FILES.intersection(changes))
+    full = (bool(BUILD_FILES.intersection(changes))
             or any(path.startswith(("Vendor/", "patches/", "Pisa.xcodeproj/")) for path in changes))
     scope = "full" if full else "targeted"
     checks = []
@@ -117,7 +127,10 @@ def changed_checks(repo: Path, base: str, plan: Sequence[Check]) -> tuple[str, t
         elif full:
             checks.append(check)
         elif check.id == "swift-core":
-            if any(path.startswith(CORE_PATHS) for path in changes):
+            core_changes = [path for path in changes if path.startswith(CORE_PATHS)]
+            if len(core_changes) >= 8:
+                checks.append(check)
+            elif core_changes:
                 checks.append(focused_core_check(repo, changes, check))
         elif check.id == "design-system" and not set(check.files).intersection(changes):
             sources = sorted(path for path in changes if path.startswith("Sources/Pisa/")
@@ -132,7 +145,11 @@ def changed_checks(repo: Path, base: str, plan: Sequence[Check]) -> tuple[str, t
 
 def focused_core_check(repo: Path, changes: dict[str, int], check: Check) -> Check:
     test_root = repo / "Tests/PisaCoreTests"
-    matching_names = {Path(path).stem + "Tests.swift" for path in changes if path.startswith(CORE_PATHS[:2])}
+    matching_names = set()
+    for path in changes:
+        if path.startswith(CORE_PATHS[:2]):
+            name = Path(path).name
+            matching_names.add(CORE_TEST_ALIASES.get(name, Path(path).stem + "Tests.swift"))
     if any(path.startswith("Sources/PisaMCP/") for path in changes):
         matching_names.add("MCPTransportTests.swift")
     suites = set()

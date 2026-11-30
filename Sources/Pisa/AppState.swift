@@ -1846,10 +1846,17 @@ final class AppState: ObservableObject {
         modelSetup.check(presentWhenNeeded: false)
         objectWillChange.send()
     }
+    var pickExportFolder: (() -> URL?)?
     func chooseExportFolder() {
-        let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
-        panel.message = "Папка для Markdown. Если это Dropbox или iCloud, тексты будут синхронизироваться их приложением"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let url: URL?
+        if let pickExportFolder {
+            url = pickExportFolder()
+        } else {
+            let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
+            panel.message = "Папка для Markdown. Если это Dropbox или iCloud, тексты будут синхронизироваться их приложением"
+            url = panel.runModal() == .OK ? panel.url : nil
+        }
+        guard let url else { return }
         do { try setExportFolder(url) }
         catch { message = error.localizedDescription }
     }

@@ -8,14 +8,42 @@ private final class RefuseTermination: NSObject, NSApplicationDelegate {
     }
 }
 
+private final class OffscreenTestWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    override var isKeyWindow: Bool { true }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
 @main
 struct QuitShortcutProbe {
     @MainActor static func main() {
         let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
-        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
-        window.makeKeyAndOrderFront(nil)
+        guard NSScreen.main != nil else {
+            fputs("BLOCKED: quit shortcut probe requires a macOS WindowServer session\n", stderr)
+            exit(77)
+        }
+        let frontmostBefore = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        app.setActivationPolicy(.accessory)
+        app.finishLaunching()
+
+        let window = OffscreenTestWindow(
+            contentRect: NSRect(x: -32_000, y: -32_000, width: 400, height: 300),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.animationBehavior = .none
+        window.collectionBehavior = [.transient, .ignoresCycle]
+
+        let sheet = OffscreenTestWindow(
+            contentRect: NSRect(x: -32_000, y: -32_000, width: 200, height: 100),
+            styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        sheet.alphaValue = 0
+        sheet.animationBehavior = .none
+        sheet.collectionBehavior = [.transient, .ignoresCycle]
+
+        window.orderBack(nil)
         window.beginSheet(sheet)
         var quits = 0
         let monitor = QuitShortcut.install { quits += 1 }
@@ -40,6 +68,10 @@ struct QuitShortcutProbe {
         precondition(sheet.preventsApplicationTerminationWhenModal, "A refused quit must restore the modal window's original setting")
         NSEvent.removeMonitor(monitor)
         window.endSheet(sheet)
+        window.close()
+        precondition(!app.isActive, "Offscreen quit shortcut probe must not activate the application")
+        precondition(NSWorkspace.shared.frontmostApplication?.bundleIdentifier == frontmostBefore,
+                     "Offscreen quit shortcut probe must not steal frontmost application focus")
         print("QUIT_SHORTCUT_TEST_OK")
     }
 }

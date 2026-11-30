@@ -44,7 +44,7 @@ class PretestRunnerTests(unittest.TestCase):
         plan = pretest.default_checks()
         self.assertEqual([check.id for check in plan], [
             "diff-check", "design-system", "versioning", "pretest-runner", "website", "swift-core",
-            "native-quit-shortcut", "native-capture-window", "native-status-menu", "native-interface-controls",
+            "native-quit-shortcut", "native-status-menu", "native-interface-controls",
         ])
         self.assertEqual(next(c.command for c in plan if c.id == "swift-core"), ("swift", "test"))
         self.assertEqual(sum(check.portable for check in plan), 5)
@@ -215,9 +215,13 @@ class ChangedChecksTests(unittest.TestCase):
         self.assertEqual(checks["design-system"][-1], "Sources/Pisa/MainView.swift")
 
     def test_shared_control_uses_its_probe(self):
-        scope, checks = self.select(("Sources/Pisa/Appearance.swift", 1, 1))
+        scope, checks = self.select(("Sources/Pisa/DesignComponents.swift", 1, 1))
         self.assertEqual(scope, "targeted")
         self.assertEqual(list(checks), ["diff-check", "design-system", "native-interface-controls"])
+        scope, appearance_checks = self.select(("Sources/Pisa/Appearance.swift", 1, 1))
+        self.assertEqual(scope, "targeted")
+        self.assertEqual(list(appearance_checks),
+                         ["diff-check", "design-system", "native-status-menu", "native-interface-controls"])
 
     def test_small_core_change_runs_matching_suites_or_builds_tests(self):
         for path, expected in [
@@ -233,11 +237,34 @@ class ChangedChecksTests(unittest.TestCase):
                 self.assertNotIn("swift-core", checks)
                 self.assertIn(expected, checks.values())
 
-    def test_broad_app_changes_and_dependency_changes_run_full_suite(self):
+    def test_large_isolated_ui_change_stays_targeted(self):
+        scope, checks = self.select(("Sources/Pisa/AboutWindow.swift", 250, 200))
+        self.assertEqual(scope, "targeted")
+        self.assertEqual(list(checks), ["diff-check", "design-system"])
+        self.assertEqual(checks["design-system"][-1], "Sources/Pisa/AboutWindow.swift")
+
+    def test_broad_core_change_runs_full_swift_core_only(self):
+        changes = [(f"Sources/PisaCore/CoreFile{i}.swift", 5, 2) for i in range(8)]
+        scope, checks = self.select(*changes)
+        self.assertEqual(scope, "targeted")
+        self.assertEqual(list(checks), ["diff-check", "swift-core"])
+        self.assertEqual(checks["swift-core"], ("swift", "test"))
+
+    def test_core_aliases_map_to_consolidated_suites(self):
+        for path, suite in [
+            ("Sources/PisaCore/LibrarySearchIndex.swift", "MeetingSearchTests"),
+            ("Sources/PisaCore/MCPClientConfiguration.swift", "MCPContextTests"),
+        ]:
+            with self.subTest(path=path):
+                scope, checks = self.select((path, 2, 1))
+                self.assertEqual(scope, "targeted")
+                self.assertIn("swift-core-focused", checks)
+                self.assertIn(suite, checks["swift-core-focused"][-1])
+
+    def test_dependency_and_build_config_changes_run_full_suite(self):
         for changes in [
-            [("Sources/Pisa/MainView.swift", 151, 149)],
-            [(f"Sources/Pisa/View{i}.swift", 1, 0) for i in range(10)],
             [("Package.swift", 1, 1)],
+            [("project.yml", 2, 1)],
             [("Vendor/mlx-audio-swift", 1, 1)],
         ]:
             with self.subTest(changes=changes):
@@ -250,6 +277,8 @@ class ChangedChecksTests(unittest.TestCase):
                                     (".github/workflows/pretest.yml", 2, 1))
         self.assertEqual(scope, "targeted")
         self.assertEqual(list(checks), ["diff-check", "pretest-runner", "website"])
+        _, migration_checks = self.select(("docs/migration.md", 3, 1))
+        self.assertEqual(list(migration_checks), ["diff-check", "website"])
 
 
 @unittest.skipUnless(shutil.which("git"), "Git is required for source fingerprint tests")

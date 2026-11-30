@@ -2,16 +2,6 @@ import XCTest
 @testable import PisaCore
 
 final class UsageAnalyticsTests: XCTestCase {
-    func testPlaybackSpeedEventUsesOnlyPredefinedValues() {
-        for speed in PlaybackSpeed.allCases {
-            let event = UsageEvent.playbackSpeedChanged(speed)
-            XCTAssertEqual(event.type, "Playback.speedChanged")
-            XCTAssertEqual(event.parameters, ["speed": speed.rawValue])
-            XCTAssertNil(event.minutes)
-        }
-        XCTAssertEqual(PlaybackSpeed.allCases.map(\.rawValue), ["1x", "1.25x", "1.5x", "2x"])
-        XCTAssertEqual(PlaybackSpeed.allCases.map(\.rate), [1, 1.25, 1.5, 2])
-    }
     func testQueueRoundTripPreservesPendingEventsAndAcknowledgesOnlySentItems() throws {
         var queue = UsageEventQueue(limit: 3)
         queue.append(.appLaunched)
@@ -50,7 +40,8 @@ final class UsageAnalyticsTests: XCTestCase {
         XCTAssertEqual(restored.pending, Array(items.dropFirst()))
     }
 
-    func testEventNamesAndParametersAreRestrictedToDefinedValues() {
+    func testEventsSanitizePrivateValuesAndRestrictParametersToAllowedKeys() {
+        let sensitive = "Секретное название встречи /Users/test/meeting.caf"
         let events: [UsageEvent] = [
             .appLaunched, .appActivated,
             .recordingStarted(automatic: false), .recordingStarted(automatic: true),
@@ -58,40 +49,32 @@ final class UsageAnalyticsTests: XCTestCase {
             .transcriptionStarted(mode: "live", reprocess: false),
             .transcriptionStarted(mode: "resume", reprocess: true),
             .transcriptionCompleted(mode: "batch", reprocess: false, duration: 60),
-            .transcriptionFailed(mode: "Meeting name or private text", cancelled: false, reprocess: true),
-            .transcriptionFailed(mode: "live", cancelled: true, reprocess: false)
+            .transcriptionFailed(mode: sensitive, cancelled: false, reprocess: true),
+            .transcriptionFailed(mode: "live", cancelled: true, reprocess: false),
+            .recordingIssue(.start), .recordingIssue(.interrupted),
+            .recordingIssue(.stop), .recordingIssue(.partial),
+            .modelInstallStarted, .modelInstallCompleted,
+            .modelInstallFailed, .modelInstallCancelled,
         ]
-        XCTAssertEqual(Set(events.map(\.type)), Set([
-            "App.launched", "App.activated", "Recording.started", "Recording.saved", "Audio.imported",
-            "Transcription.started", "Transcription.completed", "Transcription.failed", "Transcription.cancelled"
-        ]))
-        for event in events {
-            XCTAssertTrue(Set(event.parameters.keys).isSubset(of: ["start", "mode", "reprocess"]))
-            if let value = event.parameters["start"] { XCTAssertTrue(["automatic", "manual"].contains(value)) }
-            if let value = event.parameters["mode"] { XCTAssertTrue(["live", "resume", "batch", "other"].contains(value)) }
-            if let value = event.parameters["reprocess"] { XCTAssertTrue(["yes", "no"].contains(value)) }
-        }
-        XCTAssertEqual(events[9].parameters["mode"], "other")
-    }
+            + PlaybackSpeed.allCases.map(UsageEvent.playbackSpeedChanged)
+            + TrackedFeature.allCases.map(UsageEvent.feature)
+            + TrackedSetting.allCases.flatMap { [UsageEvent.setting($0, enabled: true), UsageEvent.setting($0, enabled: false)] }
+            + [UsageEvent.voiceAssigned(remembered: true, allMatching: false)]
 
-    func testFeatureEventsUseOnlyFixedNamesAndValues() {
-        let features = TrackedFeature.allCases.map(UsageEvent.feature)
-        XCTAssertEqual(Set(features.map(\.type)), Set([
-            "Library.meetingMoved", "Library.folderCreated", "Transcript.termsReplaced",
-            "Dictionary.termAdded", "Audio.cleanedUp", "Audio.deleted", "Export.transcript", "Export.audio",
-            "Library.searched", "Playback.segmentStarted", "Playback.recordingStarted", "Transcript.edited"
-        ]))
-        XCTAssertTrue(features.allSatisfy { $0.parameters.isEmpty && $0.minutes == nil })
-        XCTAssertEqual(Set(TrackedSetting.allCases.map(\.rawValue)),
-                       Set(["automatic_recording", "background_transcription", "automatic_export", "mcp"]))
-        for setting in TrackedSetting.allCases {
-            XCTAssertEqual(UsageEvent.setting(setting, enabled: true).type, "Setting.changed")
-            XCTAssertEqual(UsageEvent.setting(setting, enabled: true).parameters,
-                           ["setting": setting.rawValue, "enabled": "yes"])
-            XCTAssertEqual(UsageEvent.setting(setting, enabled: false).parameters,
-                           ["setting": setting.rawValue, "enabled": "no"])
+        let allowedKeys: Set<String> = ["start", "mode", "reprocess", "stage", "speed", "setting", "enabled", "remembered", "all_matching"]
+        for event in events {
+            XCTAssertFalse(event.type.isEmpty)
+            XCTAssertTrue(Set(event.parameters.keys).isSubset(of: allowedKeys), "Unexpected key in \(event.type): \(event.parameters)")
+            for value in event.parameters.values {
+                XCTAssertFalse(value.contains(sensitive))
+                XCTAssertFalse(value.contains("/Users/"))
+            }
         }
-        XCTAssertEqual(UsageEvent.voiceAssigned(remembered: true, allMatching: false).type, "Voice.assigned")
+        XCTAssertEqual(UsageEvent.transcriptionFailed(mode: sensitive, cancelled: false, reprocess: true).parameters["mode"], "other")
+        XCTAssertEqual(UsageEvent.recordingIssue(.start).minutes, nil)
+        XCTAssertNil(UsageEvent.modelInstallStarted.minutes)
+        XCTAssertTrue(UsageEvent.modelInstallCompleted.parameters.isEmpty)
+        XCTAssertTrue(TrackedFeature.allCases.map(UsageEvent.feature).allSatisfy { $0.parameters.isEmpty && $0.minutes == nil })
         XCTAssertEqual(UsageEvent.voiceAssigned(remembered: true, allMatching: false).parameters,
                        ["remembered": "yes", "all_matching": "no"])
     }

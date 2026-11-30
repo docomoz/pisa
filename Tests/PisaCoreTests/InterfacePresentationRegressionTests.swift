@@ -4,8 +4,6 @@ import XCTest
 
 // These are presentation *behaviour* checks, not proof of rendered layout.
 // The native controls probe and the UI matrix still own clipping, focus and input.
-// History: 2eb4821/aeb7bc6 (dates), b3c0382/b64ddab (search highlights),
-// 522745b/ed42e7d (voice drafts/groups), 94a7767/b5f75ee (interrupted progress).
 final class InterfaceDateRegressionTests: XCTestCase {
     private func makeCalendar(_ timeZone: String = "Europe/Moscow") throws -> Calendar {
         var value = Calendar(identifier: .gregorian)
@@ -36,6 +34,19 @@ final class InterfaceDateRegressionTests: XCTestCase {
                        "12\u{00a0}ноября в\u{00a0}23:50")
         XCTAssertEqual(meetingDateLabel(recorded, now: twoDaysLater, calendar: calendar, compact: true),
                        "12.11, 23:50")
+    }
+
+    func testMeetingDateUsesLocalCalendarDayAcrossNewYearMidnight() throws {
+        let calendar = try makeCalendar()
+        let now = try date(2026, 1, 1, 0, 5, in: calendar)
+        let yesterday = try date(2025, 12, 31, 23, 55, in: calendar)
+        let older = try date(2025, 12, 30, 23, 55, in: calendar)
+
+        XCTAssertEqual(meetingDateLabel(now, now: now, calendar: calendar), "Сегодня в\u{00a0}00:05")
+        XCTAssertEqual(meetingDateLabel(yesterday, now: now, calendar: calendar), "Вчера в\u{00a0}23:55")
+        XCTAssertEqual(meetingDateLabel(older, now: now, calendar: calendar), "30\u{00a0}декабря в\u{00a0}23:55")
+        XCTAssertEqual(meetingDateLabel(yesterday, now: now, calendar: calendar, showsRelativeDay: false),
+                       "31\u{00a0}декабря в\u{00a0}23:55")
     }
 
     func testYesterdayUsesCalendarDaysAcrossTheAutumnClockChange() throws {
@@ -75,12 +86,44 @@ final class InterfaceDateRegressionTests: XCTestCase {
         }
     }
 
+    func testDateYearAppearsAtCalendarAnniversaryInFullAndCompactFormats() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        let novNow = try date(2026, 11, 3, 12, 0, in: calendar)
+        XCTAssertFalse(meetingDateLabel(try date(2026, 11, 3, 12, 0, in: calendar), now: novNow, calendar: calendar).contains("2026"))
+        XCTAssertFalse(meetingDateLabel(try date(2025, 11, 4, 12, 0, in: calendar), now: novNow, calendar: calendar).contains("2025"))
+        XCTAssertTrue(meetingDateLabel(try date(2025, 11, 3, 12, 0, in: calendar), now: novNow, calendar: calendar).contains("2025"))
+        XCTAssertTrue(meetingDateLabel(try date(2024, 2, 29, 12, 0, in: calendar),
+                                      now: try date(2025, 2, 28, 12, 0, in: calendar), calendar: calendar).contains("2024"))
+        XCTAssertFalse(meetingDateLabel(try date(2027, 1, 1, 12, 0, in: calendar), now: novNow, calendar: calendar).contains("2027"))
+
+        let octNow = try date(2026, 10, 8, 12, 7, in: calendar)
+        XCTAssertEqual(meetingDateLabel(try date(2025, 10, 8, 12, 7, in: calendar), now: octNow, calendar: calendar, compact: true),
+                       "08.10.2025, 12:07")
+        XCTAssertEqual(meetingDateLabel(try date(2025, 10, 9, 12, 7, in: calendar), now: octNow, calendar: calendar, compact: true),
+                       "09.10, 12:07")
+        XCTAssertEqual(meetingDateLabel(octNow, now: octNow, calendar: calendar, compact: true), "Сегодня в\u{00a0}12:07")
+        XCTAssertEqual(meetingDateLabel(try date(2026, 10, 7, 12, 7, in: calendar), now: octNow, calendar: calendar, compact: true),
+                       "Вчера в\u{00a0}12:07")
+    }
+
     func testSavedMinutesRoundUpWhileLiveAndTranscriptClocksKeepSeconds() {
         let cases: [(Double, String, String, String)] = [
+            (0.0, "0\u{00a0}мин", "00:00", "00:00"),
+            (0.1, "1\u{00a0}мин", "00:00", "00:00"),
+            (9.0, "1\u{00a0}мин", "00:09", "00:09"),
+            (11.0, "1\u{00a0}мин", "00:11", "00:11"),
             (59.999, "1\u{00a0}мин", "00:59", "00:59"),
+            (60.0, "1\u{00a0}мин", "01:00", "01:00"),
             (60.001, "2\u{00a0}мин", "01:00", "01:00"),
+            (118.0, "2\u{00a0}мин", "01:58", "01:58"),
             (3_599.999, "1\u{00a0}ч", "59:59", "59:59"),
+            (3_600.0, "1\u{00a0}ч", "01:00:00", "1:00:00"),
             (3_600.001, "1\u{00a0}ч\u{00a0}1\u{00a0}мин", "01:00:00", "1:00:00"),
+            (6_000.0, "1\u{00a0}ч\u{00a0}40\u{00a0}мин", "01:40:00", "1:40:00"),
+            (7_199.0, "2\u{00a0}ч", "01:59:59", "1:59:59"),
+            (45_296.0, "12\u{00a0}ч\u{00a0}35\u{00a0}мин", "12:34:56", "12:34:56"),
             (27 * 3_600 + 3 * 60 + 1, "27\u{00a0}ч\u{00a0}4\u{00a0}мин", "27:03:01", "27:03:01")
         ]
         for (seconds, saved, live, transcript) in cases {
@@ -88,12 +131,22 @@ final class InterfaceDateRegressionTests: XCTestCase {
             XCTAssertEqual(recordingTimecode(seconds), live, "duration: \(seconds)")
             XCTAssertEqual(timecode(seconds), transcript, "duration: \(seconds)")
         }
+        XCTAssertEqual(sidebarDuration(-1), "0\u{00a0}мин")
+        for nonFinite in [-Double.infinity, .infinity, .nan, .greatestFiniteMagnitude] {
+            XCTAssertEqual(sidebarDuration(nonFinite), "—")
+        }
     }
 
     func testMissingClockMeasurementsDoNotBecomeNegativeOrInvalidLiveLabels() {
         for seconds in [-1.0, -.infinity, .infinity, .nan] {
             XCTAssertEqual(recordingTimecode(seconds), "00:00")
         }
+    }
+
+    func testAudioSizeLabelRoundsAndUsesSuitableUnits() {
+        XCTAssertEqual(meetingAudioSizeLabel(400_000), "0,4\u{00a0}МБ")
+        XCTAssertEqual(meetingAudioSizeLabel(87_400_000), "87\u{00a0}МБ")
+        XCTAssertEqual(meetingAudioSizeLabel(1_500_000_000), "1,5\u{00a0}ГБ")
     }
 
     func testVoiceStatsUseFullRussianDeclensionsWithoutAbbreviations() {
@@ -154,6 +207,62 @@ final class InterfaceDateRegressionTests: XCTestCase {
     }
 }
 
+final class InterfaceTypographyRegressionTests: XCTestCase {
+    func testScreenTypographyBindsShortWordsDatesAndUnitsWithoutChangingCode() {
+        XCTAssertEqual(typographicText("В папку отправляется текст для встречи"),
+                       "В\u{00a0}папку отправляется текст для\u{00a0}встречи")
+        XCTAssertEqual(typographicText("3 ноября · 45 секунд · 16 кГц · 25%"),
+                       "3\u{00a0}ноября · 45\u{00a0}секунд · 16\u{00a0}кГц · 25%")
+        XCTAssertEqual(typographicText("команда\nи результат"), "команда\nи\u{00a0}результат")
+        XCTAssertEqual(typographicText("https://example.com/a/b?x=1"), "https://example.com/a/b?x=1")
+        XCTAssertEqual(typographicText("https://example.com/a?x=25%20"), "https://example.com/a?x=25%20")
+        let text = "А в папку для записи — через 45 секунд"
+        XCTAssertEqual(typographicText(typographicText(text)), typographicText(text))
+    }
+
+    func testTypographyBindsShortWordsWithoutBreakingParagraphs() {
+        XCTAssertEqual(typographicText("а в четверг"), "а\u{00a0}в\u{00a0}четверг")
+        XCTAssertEqual(typographicText("Привет.\nСледующая строка"), "Привет.\nСледующая строка")
+    }
+
+    func testScreenTypographyKeepsPercentagesCompactWithoutChangingCurrency() {
+        let text = "75% · 75 % · 75\u{00a0}% · 75\u{202f}% · 12,5 % · 12.5\u{202f}% · 50 ₽"
+        XCTAssertEqual(typographicText(text), "75% · 75% · 75% · 75% · 12,5% · 12.5% · 50\u{00a0}₽")
+    }
+
+    func testScreenTypographySeparatesAWordFromADollarPrice() {
+        XCTAssertEqual(typographicText("Купили за$37, позже за$12.50."),
+                       "Купили за\u{00a0}$37, позже за\u{00a0}$12.50.")
+        XCTAssertEqual(typographicText("От$5 до$20, по$7 за штуку."),
+                       "От\u{00a0}$5 до\u{00a0}$20, по\u{00a0}$7 за\u{00a0}штуку.")
+        XCTAssertEqual(typographicText("«За$37»"), "«За\u{00a0}$37»")
+        XCTAssertEqual(typographicText("Купили за\u{00a0}$37."), "Купили за\u{00a0}$37.")
+    }
+
+    func testScreenTypographyLeavesDollarSignsInPathsURLsAndCode() {
+        for value in ["/tmp/за$37", "за$37.txt", "https://example.com/за$37?q=37",
+                      "https://example.com/?q=за$37", "цена$37", "`echo за$37 test`"] {
+            XCTAssertEqual(typographicText(value), value)
+        }
+    }
+
+    func testDisplayCapitalizesFirstLetterWithoutChangingTheRest() {
+        let examples = [
+            ("онлайн транспорт то никакая", "Онлайн транспорт то никакая"),
+            ("  «сразу же» iPhone", "  «Сразу же» iPhone"),
+            ("123 test", "123 Test"),
+            ("Уже готово", "Уже готово"),
+            ("...", "..."),
+            ("", "")
+        ]
+        for (original, expected) in examples {
+            let segment = TranscriptSegment(start: 0, end: 1, speaker: "Я", text: original)
+            XCTAssertEqual(segment.displayText, expected)
+            XCTAssertEqual(segment.text, original)
+        }
+    }
+}
+
 final class InterfaceSearchRegressionTests: XCTestCase {
     private func highlightedParts(in value: String, query: String,
                                   file: StaticString = #filePath, line: UInt = #line) -> [String] {
@@ -201,6 +310,18 @@ final class InterfaceSearchRegressionTests: XCTestCase {
         XCTAssertEqual(highlightedParts(in: displayed, query: "и API"), ["и\u{00a0}API"])
         XCTAssertEqual(transcriptSearchRanges(in: displayed, query: "API").first?.location,
                        ("👩🏽‍💻 75% " as NSString).length)
+
+        let moscow = typographicText("Я в Москве, а в Москве ещё снег")
+        XCTAssertEqual(highlightedParts(in: moscow, query: "в Москве"), ["в\u{00a0}Москве", "в\u{00a0}Москве"])
+        XCTAssertEqual(highlightedParts(in: "Я в Москве", query: "в\u{00a0}Москве"), ["в Москве"])
+    }
+
+    func testTranscriptSearchMatchesAcrossTypographicSpacesAndEmojiOffsets() {
+        let emojiText = "😀 Смерцы, СМЕРЦЫ и смерцы"
+        XCTAssertEqual(highlightedParts(in: emojiText, query: "смер"), ["Смер", "СМЕР", "смер"])
+        XCTAssertEqual(transcriptSearchRanges(in: emojiText, query: "смер").first?.location, 3)
+        XCTAssertEqual(transcriptSearchRanges(in: "Я в Москве", query: "в\u{00a0}Москве").count, 1)
+        XCTAssertEqual(transcriptSearchRanges(in: "Спикер 1", query: "СПИКЕР"), [NSRange(location: 0, length: 6)])
     }
 
     func testAdjacentMatchesRemainSeparateAndEmptyOrMissingQueriesReturnNoRanges() {
@@ -223,12 +344,17 @@ final class InterfaceVoiceDraftRegressionTests: XCTestCase {
         }
     }
 
-    func testChoosingAnotherFragmentOfTheSameSpeakerRetainsUnappliedName() {
+    func testChoosingAnotherFragmentOfTheSameSpeakerRetainsUnappliedNameAndSwitchesForDifferentSpeaker() {
         let first = TranscriptSegment(start: 0, end: 4, speaker: "Голос 1", text: "Первая реплика")
         let second = TranscriptSegment(start: 8, end: 12, speaker: "Голос 1", text: "Другая реплика")
+        let other = TranscriptSegment(start: 14, end: 18, speaker: "Спикер 2", text: "Чужая реплика")
         XCTAssertNotEqual(first.id, second.id)
         XCTAssertEqual(voiceNameForSelection(currentSpeaker: first.speaker, currentName: "Черновик имени", segment: second),
                        "Черновик имени")
+        XCTAssertEqual(voiceNameForSelection(currentSpeaker: first.speaker, currentName: "Черновик имени", segment: other),
+                       "Спикер 2")
+        XCTAssertEqual(voiceNameForSelection(currentSpeaker: nil, currentName: "", segment: first),
+                       "Голос 1")
     }
 
     func testRenamingToAnExistingParticipantMergesGroupsAtTheEarliestFragment() throws {
@@ -245,51 +371,32 @@ final class InterfaceVoiceDraftRegressionTests: XCTestCase {
         XCTAssertEqual(anchors.map(\.speaker), ["Анна", "Борис"])
         XCTAssertEqual(voiceSamples(for: "Анна", in: reloaded).map(\.id), [first.id, existing.id])
     }
-}
 
-final class InterfaceProgressRegressionTests: XCTestCase {
-    private func interruptedMeeting() -> Meeting {
-        var meeting = Meeting(title: "Проверка состояния", source: "Тестовое аудио")
-        meeting.status = .failed
-        meeting.duration = 100
-        meeting.liveCommittedUntil = 25
-        return meeting
+    func testVoiceNameSuggestionsCombineSavedAndMeetingNamesWithoutCaseDuplicates() {
+        XCTAssertEqual(
+            voiceNameSuggestions(query: "артем",
+                                 meetingNames: ["артём Смирнов", "Артём Петров", "Спикер 1"],
+                                 savedNames: ["Артём Смирнов", "МАРТА"]),
+            ["Артём Смирнов", "Артём Петров"]
+        )
+        XCTAssertEqual(
+            voiceNameSuggestions(query: " СМИР", meetingNames: [], savedNames: ["Артём Смирнов", "Анна"]),
+            ["Артём Смирнов"]
+        )
+        XCTAssertTrue(voiceNameSuggestions(query: "  ", meetingNames: ["Артём"], savedNames: []).isEmpty)
+        XCTAssertTrue(voiceNameSuggestions(query: "Артём", meetingNames: [], savedNames: ["Артём"]).isEmpty)
     }
 
-    func testInvalidBatchProgressFallsBackToTheDurableLiveCheckpoint() {
-        var meeting = interruptedMeeting()
-        for progress in [-0.1, 1.1, .nan, .infinity, -.infinity] {
-            meeting.interruptedBatchProgress = progress
-            XCTAssertEqual(meeting.interruptedTranscriptionProgress, .savedAudio(0.25))
-        }
-    }
-
-    func testNewBatchAtZeroDoesNotReuseAnOlderLivePercentage() throws {
-        var meeting = interruptedMeeting()
-        meeting.interruptedBatchProgress = 0
-        let reloaded = try JSONDecoder().decode(Meeting.self, from: JSONEncoder().encode(meeting))
-        XCTAssertEqual(reloaded.interruptedTranscriptionProgress, .batch(0))
-    }
-
-    func testInterruptedProgressIsOnlyExposedInTheFailedState() {
-        var meeting = interruptedMeeting()
-        XCTAssertEqual(meeting.interruptedTranscriptionProgress, .savedAudio(0.25))
-        for status in [MeetingStatus.recorded, .processing, .ready] {
-            meeting.status = status
-            XCTAssertNil(meeting.interruptedTranscriptionProgress, "status: \(status)")
-        }
-        meeting.status = .failed
-        meeting.interruptedBatchProgress = 0.5
-        XCTAssertEqual(meeting.interruptedTranscriptionProgress, .batch(0.5))
-    }
-
-    func testUnusableCheckpointsDoNotInventAnInterruptedPercentage() {
-        var meeting = interruptedMeeting()
-        meeting.interruptedBatchProgress = nil
-        for checkpoint in [-1.0, 101, .nan, .infinity] {
-            meeting.liveCommittedUntil = checkpoint
-            XCTAssertNil(meeting.interruptedTranscriptionProgress)
-        }
+    func testVoiceNameSuggestionsMatchPrefixesOfAnyNameWord() {
+        let savedNames = ["Денис Петров", "Наталья Иванова"]
+        let meetingNames = ["Лидия Смирнова", "Анна-Мария Петровна"]
+        XCTAssertEqual(voiceNameSuggestions(query: "И", meetingNames: meetingNames, savedNames: savedNames),
+                       ["Наталья Иванова"])
+        XCTAssertEqual(voiceNameSuggestions(query: "ива нат", meetingNames: meetingNames, savedNames: savedNames),
+                       ["Наталья Иванова"])
+        XCTAssertEqual(voiceNameSuggestions(query: "мар петр", meetingNames: meetingNames, savedNames: savedNames),
+                       ["Анна-Мария Петровна"])
+        XCTAssertTrue(voiceNameSuggestions(query: "нат ван", meetingNames: meetingNames, savedNames: savedNames).isEmpty)
     }
 }
 

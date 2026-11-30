@@ -3,21 +3,34 @@ import AVFoundation
 
 /// Metadata captured atomically on AudioCapture's writer queue. `frames` is an
 /// upper bound published only after writes succeed, not a CAF header estimate.
-struct CaptureTrackBoundary: Sendable {
-    let url: URL
-    let offset: Double
-    let frames: Int64
-    let sampleRate: Double
+public struct CaptureTrackBoundary: Sendable {
+    public let url: URL
+    public let offset: Double
+    public let frames: Int64
+    public let sampleRate: Double
+
+    public init(url: URL, offset: Double, frames: Int64, sampleRate: Double) {
+        self.url = url
+        self.offset = offset
+        self.frames = frames
+        self.sampleRate = sampleRate
+    }
 }
 
-struct CaptureWindowFile: Sendable {
-    let url: URL
-    let original: URL
-    let offset: Double
+public struct CaptureWindowFile: Sendable {
+    public let url: URL
+    public let original: URL
+    public let offset: Double
+
+    public init(url: URL, original: URL, offset: Double) {
+        self.url = url
+        self.original = original
+        self.offset = offset
+    }
 }
 
-enum CaptureWindow {
-    static func live(_ tracks: [CaptureTrackBoundary], start: Double, end: Double, directory: URL) throws
+public enum CaptureWindow {
+    public static func live(_ tracks: [CaptureTrackBoundary], start: Double, end: Double, directory: URL) throws
         -> (files: [CaptureWindowFile], echoHistory: [CaptureWindowFile]) {
         let current = try copy(tracks, start: start, end: end, directory: directory, startRounding: .up)
         guard start > 0, current.contains(where: { $0.url.lastPathComponent.contains("-mic.") }),
@@ -30,8 +43,8 @@ enum CaptureWindow {
 
     /// Copies only the already-written prefix. Called off the capture queue;
     /// an incomplete or unreadable snapshot fails without advancing the cursor.
-    static func copy(_ tracks: [CaptureTrackBoundary], start: Double, end: Double, directory: URL,
-                     startRounding: FloatingPointRoundingRule = .down) throws -> [CaptureWindowFile] {
+    public static func copy(_ tracks: [CaptureTrackBoundary], start: Double, end: Double, directory: URL,
+                            startRounding: FloatingPointRoundingRule = .down) throws -> [CaptureWindowFile] {
         guard start.isFinite, end.isFinite, start >= 0, end > start else { throw PisaError.message("Некорректный диапазон аудио") }
         var outputs: [CaptureWindowFile] = []
         do {

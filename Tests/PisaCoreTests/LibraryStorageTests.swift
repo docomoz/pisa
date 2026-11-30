@@ -72,6 +72,17 @@ final class LibraryStorageTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: retained.path))
     }
 
+    func testAudioSizeAddsDistinctTracksAndHandlesMissingFiles() throws {
+        let library = try temporaryLibrary()
+        var meeting = Meeting(title: "Test", source: "Test")
+        try Data(repeating: 1, count: 1_500).write(to: library.audioURL("mic.caf"))
+        try Data(repeating: 2, count: 2_500).write(to: library.audioURL("remote.caf"))
+        meeting.audioFiles = ["mic.caf", "remote.caf", "mic.caf"]
+        XCTAssertEqual(library.audioSize(for: meeting), 4_000)
+        meeting.audioFiles.append("missing.caf")
+        XCTAssertNil(library.audioSize(for: meeting))
+    }
+
     private func temporaryLibrary() throws -> MeetingLibrary {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try FileManager.default.removeItem(at: root) }

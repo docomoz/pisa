@@ -109,7 +109,7 @@ struct VocabularyDictionaryView: View {
     }
 
     private static let batchSeparators = CharacterSet(charactersIn: ",;\r\n")
-    static let removalBannerDuration: Duration = .seconds(3)
+    static var removalBannerDuration: Duration = .seconds(3)
 
     private var currentCatalog: VocabularyCatalogCache {
         if let catalogCache, catalogCache.vocabulary == state.preferences.vocabulary {
@@ -211,7 +211,6 @@ struct VocabularyDictionaryView: View {
                 style: .settingsPanel
             )
             .frame(maxWidth: .infinity, alignment: .leading)
-            .measuredForInterfaceTest(.dictionaryHeading)
 
             if listMode {
                 screenButton("Списком") { requestExitListMode() }

@@ -130,6 +130,16 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func showMainWindow() {
         openMain(); NSApp.activate(ignoringOtherApps: true)
     }
+    func invalidate() {
+        timer?.invalidate()
+        timer = nil
+        if let keyboardMonitor {
+            NSEvent.removeMonitor(keyboardMonitor)
+            self.keyboardMonitor = nil
+        }
+        subscriptions.removeAll()
+        NSStatusBar.system.removeStatusItem(item)
+    }
     deinit {
         timer?.invalidate()
         if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }

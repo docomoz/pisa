@@ -327,4 +327,16 @@ final class MCPContextTests: XCTestCase {
             XCTAssertEqual((response(name, ["query": "бюджет"])["error"] as? [String: Any])?["code"] as? Int, -32001)
         }
     }
+
+    func testClientConfigurationPreservesSpacesUnicodeQuotesAndControlCharacters() throws {
+        for path in ["/Applications/Pisa.app/Contents/Helpers/pisa-mcp",
+                     "/Папка с пробелами/\"Pisa\"\\test\n\t\u{7F}.app/Contents/Helpers/pisa-mcp"] {
+            let configuration = MCPClientConfiguration.toml(commandPath: path)
+            let prefix = "[mcp_servers.pisa]\ncommand = "
+            XCTAssertTrue(configuration.hasPrefix(prefix))
+            let literal = String(configuration.dropFirst(prefix.count))
+            XCTAssertEqual(try JSONDecoder().decode(String.self, from: Data(literal.utf8)), path)
+            XCTAssertEqual(configuration.components(separatedBy: "\n").count, 2)
+        }
+    }
 }

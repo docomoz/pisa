@@ -23,6 +23,7 @@ enum AppUpdateChecksProbe {
         }
 
         let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
         UserDefaults.standard.register(defaults: ["SULastCheckTime": Date()])
         var foundUpdate = false
         let discovery = NotificationCenter.default.publisher(for: .SUUpdaterDidFindValidUpdate)

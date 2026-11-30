@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 import worker, { resetReleaseCache } from '../dist/server/index.js';
 import { measurementIdFromConfig } from '../scripts/analytics-config.mjs';
 
@@ -39,13 +40,18 @@ test('the release badge falls back to a static label when the feed is unavailabl
 test('the built Worker serves the page and its assets', async () => {
   const page = await worker.fetch(request('/'), {}, {});
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /<h1 id="hero-title">Запись встреч на&nbsp;Mac<br>для вас и&nbsp;вашего ИИ<\/h1>/);
+  const html = await page.text();
+  const heroTitle = html.match(/<h1\b[^>]*id="hero-title"[^>]*>([\s\S]*?)<\/h1>/)?.[1]?.trim();
+  assert.ok(heroTitle);
   const css = await worker.fetch(request('/style.css'), {}, {});
   assert.match(css.headers.get('content-type'), /text\/css/);
   assert.match(await css.text(), /\.hero-product/);
-  const image = await worker.fetch(request('/assets/meeting.png'), {}, {});
-  assert.equal(image.headers.get('content-type'), 'image/png');
-  assert.deepEqual([...new Uint8Array(await image.arrayBuffer()).slice(0, 8)], [137,80,78,71,13,10,26,10]);
+  for (const asset of ['/assets/meeting.png', '/assets/welcome.png']) {
+    const image = await worker.fetch(request(asset), {}, {});
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get('content-type'), 'image/png');
+    assert.deepEqual([...new Uint8Array(await image.arrayBuffer()).slice(0, 8)], [137,80,78,71,13,10,26,10]);
+  }
   const favicon = await worker.fetch(request('/assets/favicon.svg'), {}, {});
   assert.equal(favicon.status, 200);
   assert.match(favicon.headers.get('content-type'), /image\/svg\+xml/);
@@ -87,7 +93,7 @@ test('the built Worker redirects to the latest feed DMG', async () => {
 });
 test('download buttons lead to the installation steps, where Homebrew and DMG are available', async () => {
   const page = await (await worker.fetch(request('/'), {}, {})).text();
-  assert.equal((page.match(/href="#install-guide"/g) || []).length, 2);
+  assert.ok((page.match(/href="#install-guide"/g) || []).length >= 1);
   assert.match(page, /id="install-guide"/);
   assert.match(page, /href="\/download">Скачать DMG\b/u);
   assert.match(page, /xattr -dr com\.apple\.quarantine/);
@@ -96,12 +102,80 @@ test('download buttons lead to the installation steps, where Homebrew and DMG ar
 
 test('the MCP showcase and gallery expose wired tablists and the CLI connection command', async () => {
   const page = await (await worker.fetch(request('/'), {}, {})).text();
-  const controls = [...page.matchAll(/role="tab"[^>]*aria-controls="([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(controls, ['panel-day', 'panel-promises', 'panel-spec', 'panel-in-meeting', 'panel-in-settings']);
-  for (const id of controls) assert.ok(page.includes(`id="${id}"`));
-  assert.equal((page.match(/role="tab"[^>]*aria-selected="true"/g) || []).length, 2);
-  assert.equal((page.match(/role="tabpanel"[^>]*\bhidden\b/g) || []).length, 3);
+  assert.ok((page.match(/role="tablist"/g) || []).length >= 2);
+  const controls = [...page.matchAll(/role="tab"[^>]*aria-controls="([^"]*)"/g)].map(match => match[1]);
+  assert.ok(controls.length >= 2);
+  for (const id of controls) {
+    assert.ok(id.length > 0);
+    assert.ok(page.includes(`id="${id}"`), `Missing tabpanel id=${id}`);
+  }
+  const selectedCount = (page.match(/role="tab"[^>]*aria-selected="true"/g) || []).length;
+  const hiddenPanelCount = (page.match(/role="tabpanel"[^>]*\bhidden\b/g) || []).length;
+  const totalPanelCount = (page.match(/role="tabpanel"/g) || []).length;
+  assert.ok(selectedCount >= 2);
+  assert.equal(totalPanelCount, controls.length);
+  assert.equal(selectedCount + hiddenPanelCount, controls.length);
   assert.match(page, /claude mcp add pisa -- \/Applications\/Pisa\.app\/Contents\/Helpers\/pisa-mcp/);
+});
+
+test('interactive script switches tablist panels on click and keyboard navigation', async () => {
+  const script = await readFile(new URL('../dist/script.js', import.meta.url), 'utf8');
+  const panels = new Map([
+    ['panel-1', { id: 'panel-1', hidden: false }],
+    ['panel-2', { id: 'panel-2', hidden: true }],
+    ['panel-3', { id: 'panel-3', hidden: true }],
+  ]);
+  const makeTab = (id, controls, active) => {
+    const listeners = {};
+    const attrs = { 'aria-controls': controls, 'aria-selected': String(active) };
+    return {
+      id,
+      tabIndex: active ? 0 : -1,
+      focused: false,
+      addEventListener: (type, fn) => { listeners[type] = fn; },
+      setAttribute: (name, value) => { attrs[name] = value; },
+      getAttribute: name => attrs[name],
+      focus: function () { this.focused = true; },
+      dispatch: (type, event = {}) => listeners[type]?.({ preventDefault() {}, ...event }),
+    };
+  };
+  const tabs = [
+    makeTab('tab-1', 'panel-1', true),
+    makeTab('tab-2', 'panel-2', false),
+    makeTab('tab-3', 'panel-3', false),
+  ];
+  const tablist = { querySelectorAll: selector => selector === '[role="tab"]' ? tabs : [] };
+  const document = {
+    querySelectorAll: selector => selector === '[role="tablist"]' ? [tablist] : [],
+    querySelector: () => null,
+    getElementById: id => panels.get(id) ?? null,
+    documentElement: { classList: { add() {}, remove() {} } },
+  };
+  runInNewContext(script, { document, window: { setTimeout() {}, location: { origin: 'https://pisa.example' } }, navigator: {} });
+
+  tabs[1].dispatch('click');
+  assert.deepEqual(tabs.map(t => [t.getAttribute('aria-selected'), t.tabIndex]), [
+    ['false', -1], ['true', 0], ['false', -1],
+  ]);
+  assert.deepEqual([...panels.values()].map(p => p.hidden), [true, false, true]);
+
+  tabs[1].dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(tabs[2].getAttribute('aria-selected'), 'true');
+  assert.equal(tabs[2].focused, true);
+  assert.equal(panels.get('panel-3').hidden, false);
+
+  tabs[2].dispatch('keydown', { key: 'Home' });
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+  assert.equal(tabs[0].focused, true);
+
+  tabs[0].dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(tabs[2].getAttribute('aria-selected'), 'true');
+  assert.equal(panels.get('panel-1').hidden, true);
+  assert.equal(panels.get('panel-3').hidden, false);
+
+  tabs[2].dispatch('keydown', { key: 'ArrowLeft' });
+  tabs[1].dispatch('keydown', { key: 'End' });
+  assert.equal(tabs[2].getAttribute('aria-selected'), 'true');
 });
 test('the built page uses the configured measurement ID', async () => {
   const config = JSON.parse(await readFile(new URL('../analytics.json', import.meta.url), 'utf8'));

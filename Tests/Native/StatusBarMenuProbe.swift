@@ -14,7 +14,7 @@ private final class LoginItemProbe: LoginItemRegistration {
     var status: SMAppService.Status { state.withLock { $0.status } }
 
     func register() throws {
-        Thread.sleep(forTimeInterval: 0.4)
+        Thread.sleep(forTimeInterval: 0.06)
         try state.withLock {
             if $0.rejectsRegistration { throw CocoaError(.fileWriteNoPermission) }
             $0.status = $0.registrationResult
@@ -23,7 +23,7 @@ private final class LoginItemProbe: LoginItemRegistration {
     }
 
     func unregister() throws {
-        Thread.sleep(forTimeInterval: 0.4)
+        Thread.sleep(forTimeInterval: 0.06)
         state.withLock {
             $0.status = .notRegistered
             $0.completedWrites += 1
@@ -50,21 +50,6 @@ final class AppState: ObservableObject {
 }
 
 enum BrandMark { static var menuIcon: NSImage { NSImage(size: NSSize(width: 16, height: 16)) } }
-enum PisaDesign {
-    enum Metrics { static let cornerRadius: CGFloat = 8 }
-    enum Spacing {
-        static let none: CGFloat = 0
-        static let hairline: CGFloat = 2
-        static let compact: CGFloat = 4
-        static let menuItemInset: CGFloat = 5
-        static let textLine: CGFloat = 7
-        static let inline: CGFloat = 8
-        static let related: CGFloat = 12
-        static let content: CGFloat = 16
-        static let section: CGFloat = 24
-    }
-}
-func recordingTimecode(_ elapsed: TimeInterval) -> String { "00:01" }
 
 private final class MenuProbeWindow: NSWindow {
     var pointerLocation = NSPoint(x: -100, y: -100)
@@ -75,13 +60,20 @@ private final class MenuProbeWindow: NSWindow {
 enum StatusBarMenuProbe {
     @MainActor
     static func main() {
-        _ = NSApplication.shared
+        let app = NSApplication.shared
+        guard NSScreen.main != nil else {
+            fputs("BLOCKED: status menu probe requires a macOS WindowServer session\n", stderr)
+            exit(77)
+        }
+        app.setActivationPolicy(.accessory)
+        app.finishLaunching()
         let loginItem = LoginItemProbe()
         var settingsOpens = 0
         let launchAtLogin = LaunchAtLogin(service: loginItem, openSettings: { settingsOpens += 1 })
         let state = AppState(launchAtLogin: launchAtLogin)
         var mainWindowOpens = 0
         let controller = StatusBarController(state: state, openMain: { mainWindowOpens += 1 })
+        defer { controller.invalidate() }
         let menu = Mirror(reflecting: controller).children.compactMap { $0.value as? NSMenu }.first!
         let automatic = menu.items.first { $0.title == "Автоматическая запись" }!
         guard menu.items.count >= 3, menu.items[0].title == "Открыть Pisa",

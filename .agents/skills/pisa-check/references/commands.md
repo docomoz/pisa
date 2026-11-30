@@ -7,20 +7,13 @@
 
 ## Снимок и автоматические проверки
 
-После нового функционала или фикса запускай единый обязательный набор:
+Для полного аудита запускай единый обязательный набор:
 
 ```sh
 python3 scripts/pretest.py
 ```
 
-Он сохраняет `summary.json`, `report.md` и отдельный лог каждой команды в
-`build/pretest/`. Полный прогон включает core, дизайн-систему, сайт, versioning,
-проверки самого runner и нативные probes меню, клавиатуры, аудиоокна и общих
-контролов. Ошибка, timeout, изменение снимка или недоступная обязательная
-проверка дают ненулевой код. Отдельные команды ниже нужны для диагностики,
-а не для повторения уже успешного неизменившегося прогона.
-`--portable` пригоден для Linux и явно оставляет macOS-часть непроверенной.
-Границы новой автоматики и исторические причины: `docs/pretest.md`.
+Он сохраняет `summary.json`, `report.md` и отдельный лог каждой команды в `build/pretest/`. Полный прогон включает 9 проверок: 5 portable (`diff-check`, `design-system`, `versioning`, `pretest-runner`, `website`), `swift-core` (включая `CaptureWindowTests`) и 3 offscreen нативных пробы (`quit-shortcut`, `status-menu`, `interface-controls` с кэшированием бинарников в `build/native-probes/`). Ошибка, timeout, изменение снимка или недоступная обязательная проверка дают ненулевой код. При локальной правке одного экрана запрещено гонять полный `pretest.py` или все экраны UI — используй `--changed-from <commit>`, `check-design-system.py <файлы>` и `run-interface-layout-test.sh --scenario <сценарий> --screenshots <каталог>`. `--portable` пригоден для Linux и явно оставляет macOS-часть непроверенной. Границы новой автоматики и исторические причины: `docs/pretest.md`.
 
 ```sh
 git rev-parse HEAD
@@ -31,7 +24,6 @@ git submodule status --recursive
 python3 scripts/check-design-system.py
 swift test
 bash Tests/Native/run-quit-shortcut-test.sh
-bash Tests/Native/run-capture-window-test.sh
 ```
 
 `swift test` — полный набор ядра, не фиксированное историческое число тестов.
@@ -47,10 +39,7 @@ bash Tests/Native/run-capture-window-test.sh
 
 ## Одна окончательная нативная сборка
 
-`./scripts/build.sh` — существующий полный путь Pretest + Release + упаковка + DMG.
-Он изменяет проект через XcodeGen, подготавливает/патчит Vendor, копирует
-`dependencies.resolved.json`, может устанавливать runtime. Поэтому его нельзя
-без проверки запускать поверх параллельной незавершённой работы.
+`./scripts/build.sh` — существующий путь Pretest + Release + упаковка + DMG. Для точечной проверки приложения без DMG и полного прогона используй `./scripts/build.sh --app-only --skip-pretest` (или `--changed-from <commit>`). Он изменяет проект через XcodeGen, подготавливает/патчит Vendor, копирует `dependencies.resolved.json`, может устанавливать runtime. Поэтому его нельзя без проверки запускать поверх параллельной незавершённой работы.
 
 Подготовь отдельный каталог исходников для сборки. Выбери и запиши один вариант:
 коммит либо снимок текущего дерева с явно включёнными dirty-файлами и подмодулями.
@@ -105,49 +94,19 @@ Metal-ресурсы, модели/словари и лицензии. Утве
 
 ## Интерфейс
 
-Перед ручным просмотром в графической сессии запусти нативные проверки
-на том же снимке исходников и сборки. Запуски принадлежат одному
-владельцу интерфейса.
+Все автоматические UI-пробы работают **строго offscreen** (`.accessory`, закадровое окно с `alphaValue = 0`), не перехватывают фокус и не открывают видимых окон на рабочем столе пользователя. На подключённом Mac **запрещено** запускать видимые окна (`--*-preview`, `setActivationPolicy(.regular)`, `NSApp.activate`, `makeKeyAndOrderFront`, одноразовые `swift -e` с окнами) — визуальную проверку проводи по сохранённым PNG-рендерам (`--screenshots` / `--render`). Запуски принадлежат одному владельцу интерфейса.
 
 ```sh
-bash Tests/Native/run-interface-controls-test.sh
-bash Tests/Native/run-interface-layout-test.sh "$audit_app"
+# Только при правке общих контролов и токенов (Appearance, DesignComponents, AppTypography, ScreenTypography, SettingsSectionPicker):
+bash Tests/Native/run-interface-controls-test.sh [--render DIR] [--scale 100|110|120]
+
+# Точечный прогон и offscreen-рендеры конкретного экрана (для списка сценариев: --list-scenarios):
+bash Tests/Native/run-interface-layout-test.sh --scenario <имя> --screenshots <каталог> "$audit_app"
 ```
 
-Обе команды работают с вымышленными данными. Первая проверяет общие
-контролы и клавиатурный фокус, вторая измеряет экраны и проверяет
-открытие и закрытие плеера. Код 77 означает отсутствие графической
-сессии. Переносы, обрезку и остальные состояния проверь визуально.
+Обе команды работают с вымышленными данными. Первая проверяет общие контролы и клавиатурный фокус в 3 ортогональных конфигурациях (`100%/regular`, `110%/regular`, `120%/large`), вторая измеряет выбранный сценарий (или весь набор без `--scenario` при полном аудите) и сохраняет offscreen-снимки. Код 77 означает отсутствие графической сессии.
 
-```sh
-"$audit_app/Contents/MacOS/Pisa" --interface-preview
-"$audit_app/Contents/MacOS/Pisa" --interface-preview --medium-text-preview
-"$audit_app/Contents/MacOS/Pisa" --interface-preview --large-text-preview
-"$audit_app/Contents/MacOS/Pisa" --term-review-preview
-"$audit_app/Contents/MacOS/Pisa" --term-review-preview --large-text
-"$audit_app/Contents/MacOS/Pisa" --voices-preview
-"$audit_app/Contents/MacOS/Pisa" --setup-preview
-```
-
-Запуски последовательные, предыдущую тестовую копию закрой по её PID/окну.
-Не используй `killall Pisa`. Главный preview имеет временную библиотеку,
-меню состояний и размеры 1200 × 800 и 980 × 660. Размеры текста 100%, 110%,
-120% проверяются отдельно; недоступные состояния добавь как блокеры.
-
-Для Finder-запуска preview документирован ключ `PisaInterfacePreview` только
-в тестовой копии. Изменение Info.plist/идентификатора требует новой подписи;
-такая копия не доказывает неизменённую подпись и TCC-поведение релизного пакета.
-Сохрани сравнение основного кода/ресурсов до и после подготовки копии.
-
-Preview показывает настоящие компоненты, но имеет свои меню и фиктивное
-состояние: ⌘Q, status menu, настоящий импорт/запись, persistence/restart,
-настройки обновлений проверяй также обычным запуском изолированной копии.
-Обычный запуск с тем же bundle ID без доказанной изоляции может открыть
-пользовательскую библиотеку. Не делай этого ради формальной галочки.
-
-`bash Tests/Native/run-status-menu-test.sh` открывает меню AppKit. Только
-владелец UI может запускать этот probe; он не заменяет мышь в итоговой `.app`.
-`QuitShortcutProbe` проверяет маршрутизацию событий, а не все настоящие sheets.
+`bash Tests/Native/run-status-menu-test.sh` проверяет меню AppKit offscreen. Только владелец UI может запускать этот probe; он не заменяет ручной прогон мышью при физическом тестовом сеансе. `QuitShortcutProbe` проверяет маршрутизацию событий offscreen, а не все настоящие sheets.
 
 ## Распознавание и устройства
 

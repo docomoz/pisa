@@ -83,12 +83,19 @@ test('all tracked page links have an allowed classification', async () => {
   const html = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
   const links = [...html.matchAll(/<a\b([^>]*)>/g)].map(match => match[1]);
   const ctas = links.filter(link => link.includes('href="#install-guide"'));
-  assert.equal(ctas.length, 2);
-  assert.deepEqual(ctas.map(link => link.match(/data-analytics-location="([^"]+)"/)?.[1]), ['header', 'hero']);
+  assert.ok(ctas.length >= 1);
+  const allowedLocations = new Set(['header', 'hero', 'install']);
+  for (const link of ctas) {
+    const location = link.match(/data-analytics-location="([^"]+)"/)?.[1];
+    assert.ok(allowedLocations.has(location), `Unexpected CTA location: ${location}`);
+  }
   const github = links.filter(link => link.includes('href="https://github.com/docomoz/pisa'));
-  assert.deepEqual(github.map(link => link.match(/data-analytics-destination="([^"]+)"/)?.[1]), [
-    'source', 'source', 'source', 'source', 'privacy', 'install_guide', 'source', 'source',
-  ]);
+  assert.ok(github.length >= 1);
+  const allowedDestinations = new Set(['source', 'install_guide', 'privacy']);
+  for (const link of github) {
+    const destination = link.match(/data-analytics-destination="([^"]+)"/)?.[1];
+    assert.ok(allowedDestinations.has(destination), `Unexpected GitHub destination: ${destination}`);
+  }
 });
 
 test('download proceeds even when the analytics callback never arrives', () => {

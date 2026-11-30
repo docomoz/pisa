@@ -35,7 +35,7 @@ live и batch, отрицательные примеры, clip/replay и по�
 её на подслучаи, сохранив родительский ID и отдельно показав непроверенное.
 
 Общая UI-сетка: обычный и минимальный размер окна, 100% и 120% текста;
-в full и после правок ввода/типографики также 110%. Для каждого поля снимки
+в full и после правок ввода/типографики также 110%. При изолированной правке одного экрана проверяй только сценарий этого экрана (`run-interface-layout-test.sh --scenario <имя> --screenshots <каталог>`), а `run-interface-controls-test.sh` запускай только при правке общих контролов/токенов. На подключённом Mac пользователя визуальная проверка (`V`) выполняется строго по offscreen-рендерам (`--screenshots` / `--render`), без открытия видимых окон, `--*-preview`, `setActivationPolicy(.regular)`, `NSApp.activate` и `makeKeyAndOrderFront`. Для каждого поля снимки
 focus/blur при неизменной геометрии. Открытые/закрытые секции, пустые/длинные
 списки, верх и конец прокрутки — отдельные наблюдаемые состояния.
 Фиксированные размеры 980 × 660 и 1200 × 800 — доступные preview-фикстуры,
@@ -75,7 +75,7 @@ focus/blur при неизменной геометрии. Открытые/за
 | REC-01 D/T | Idle→recording/live→saved finalizing→ready, batch→queued→processing/cancel→resume; status точный, прогресс проценты/этапы где известны | A LiveTranscriptionScheduleTests + V fixture transitions, не запись окружающего звука. H67,80–85,95,118,186–190,375–376 |
 | REC-02 D/T | Во время live компактная панель, спокойный статус; до готовности скрыты лишние controls/search, Share draft недоступен; old transcript dim при rerun | V 980×660. `615e51c`,`ea387b7`,`46338cf`; H67,88,187,190 |
 | REC-03 D/T | Отменить queued item, очередь/иконка sidebar обновились; resume стартует с checkpoint, reprocess с нуля; cancel не удаляет аудио | A `--queue-self-test`, schedule tests + V. Команду и её isolation сверить в Launcher перед запуском |
-| REC-04 D/T | Снимок растущей CAF использует опубликованные frames/offsets; Float32/Int16; failed partial copy убран | A `run-capture-window-test.sh` и Core timeline tests. Микрофон не открывает |
+| REC-04 D/T | Снимок растущей CAF использует опубликованные frames/offsets; Float32/Int16; failed partial copy убран | A `CaptureWindowTests` в `PisaCoreTests` (`swift test`) и Core timeline tests. Микрофон не открывает |
 | REC-05 W/T | Live draft появляется до stop, pause/recover/tail не теряет/не повторяет короткое «да», stale completion не двигает cursor; models reuse/free | A/M `--live-pipeline-test` с готовой fixture; LiveTranscriptionScheduleTests. docs/verification |
 | REC-06 W/X | Настоящий звонок: обе tracks, mute, headset/device switch, reconnect/end/sleep, manual before call; отсутствующий buffer ≠ silence | V/M real devices только согласованный сценарий, wave/count/logs/audio references. docs/verification backlog, Core detector/meter tests |
 | REC-07 D/T | Core Audio taps захватывает только audio, не screen image; permission flow корректен, привычный auto-rec off на новой установке, debounce/manual-stop | A Core detector + source review; X actual permissions/call. H62; README; `ba75836` |

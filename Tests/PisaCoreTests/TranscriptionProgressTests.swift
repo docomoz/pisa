@@ -1,7 +1,7 @@
 import XCTest
 @testable import PisaCore
 
-final class TranscriptionProgressModelTests: XCTestCase {
+final class TranscriptionProgressTests: XCTestCase {
     func testBatchScaleStagesAreOrderedAndRespectCheckpointInvariants() {
         for hasEcho in [false, true] {
             let scale = BatchProgressScale(hasEchoCancellation: hasEcho, contextualVerification: true)
@@ -97,5 +97,96 @@ final class TranscriptionProgressModelTests: XCTestCase {
 
         let nanResult = pacer.receive(fraction: .nan, ceiling: .infinity, allowsCreep: true, at: 21.0)
         XCTAssertEqual(nanResult, moved, accuracy: 1e-9)
+    }
+
+    func testStatusProgressTransitionsOrderStagesAndFallbackSafely() {
+        let initial = TranscriptionStatus.title(fraction: 0.02)
+        let active = TranscriptionStatus.title(fraction: 0.50)
+        let finishing = TranscriptionStatus.title(fraction: 0.95)
+        XCTAssertFalse(initial.isEmpty)
+        XCTAssertFalse(active.isEmpty)
+        XCTAssertFalse(finishing.isEmpty)
+        XCTAssertEqual(Set([initial, active, finishing]).count, 3)
+
+        XCTAssertEqual(TranscriptionStatus.title(fraction: nil), active)
+        XCTAssertEqual(TranscriptionStatus.title(fraction: .nan), active)
+        XCTAssertEqual(TranscriptionStatus.title(fraction: -1), initial)
+        XCTAssertEqual(TranscriptionStatus.title(fraction: 2), finishing)
+        XCTAssertEqual(TranscriptionStatus.title(fraction: 0.049, roundsDown: true), initial)
+        XCTAssertEqual(TranscriptionStatus.title(fraction: 0.049, roundsDown: false), active)
+    }
+}
+
+final class InterruptedTranscriptionProgressTests: XCTestCase {
+    private func interruptedMeeting() -> Meeting {
+        var meeting = Meeting(title: "Проверка состояния", source: "Тестовое аудио")
+        meeting.status = .failed
+        meeting.duration = 100
+        meeting.liveCommittedUntil = 25
+        return meeting
+    }
+
+    func testSavedDraftProgressIncludesProcessedSilenceAndSurvivesReload() throws {
+        var meeting = Meeting(title: "Черновик", source: "Запись")
+        meeting.status = .failed
+        meeting.duration = 150
+        meeting.liveCommittedUntil = 30
+
+        let restored = try JSONDecoder().decode(Meeting.self, from: JSONEncoder().encode(meeting))
+        XCTAssertEqual(restored.interruptedTranscriptionProgress, .savedAudio(0.2))
+    }
+
+    func testInvalidBatchProgressFallsBackToTheDurableLiveCheckpoint() {
+        var meeting = interruptedMeeting()
+        for progress in [-0.1, 1.1, .nan, .infinity, -.infinity] {
+            meeting.interruptedBatchProgress = progress
+            XCTAssertEqual(meeting.interruptedTranscriptionProgress, .savedAudio(0.25))
+        }
+    }
+
+    func testBatchProgressSurvivesReloadAndClampsBeforeCompletion() throws {
+        var meeting = Meeting(title: "Аудиофайл", source: "Аудиофайл")
+        meeting.status = .failed
+        meeting.interruptedBatchProgress = 0.36
+
+        let restored = try JSONDecoder().decode(Meeting.self, from: JSONEncoder().encode(meeting))
+        XCTAssertEqual(restored.interruptedTranscriptionProgress, .batch(0.36))
+        XCTAssertNil(restored.liveCommittedUntil)
+
+        var zeroBatch = interruptedMeeting()
+        zeroBatch.interruptedBatchProgress = 0
+        let reloadedZero = try JSONDecoder().decode(Meeting.self, from: JSONEncoder().encode(zeroBatch))
+        XCTAssertEqual(reloadedZero.interruptedTranscriptionProgress, .batch(0))
+
+        meeting.interruptedBatchProgress = 1
+        XCTAssertEqual(meeting.interruptedTranscriptionProgress, .batch(0.99))
+    }
+
+    func testInterruptedProgressIsOnlyExposedInTheFailedState() {
+        var meeting = interruptedMeeting()
+        XCTAssertEqual(meeting.interruptedTranscriptionProgress, .savedAudio(0.25))
+        for status in [MeetingStatus.recorded, .processing, .ready] {
+            meeting.status = status
+            XCTAssertNil(meeting.interruptedTranscriptionProgress, "status: \(status)")
+        }
+        meeting.status = .failed
+        meeting.interruptedBatchProgress = 0.5
+        XCTAssertEqual(meeting.interruptedTranscriptionProgress, .batch(0.5))
+    }
+
+    func testUnusableCheckpointsAndLegacyMeetingsWithoutCheckpointHaveNoEstimate() throws {
+        var meeting = interruptedMeeting()
+        meeting.interruptedBatchProgress = nil
+        for checkpoint in [-1.0, 101, .nan, .infinity] {
+            meeting.liveCommittedUntil = checkpoint
+            XCTAssertNil(meeting.interruptedTranscriptionProgress)
+        }
+
+        var legacy = Meeting(title: "Старая встреча", source: "Запись")
+        legacy.status = .failed
+        legacy.duration = 150
+        legacy.segments = [TranscriptSegment(start: 0, end: 30, speaker: "Анна", text: "Старая реплика")]
+        let restored = try JSONDecoder().decode(Meeting.self, from: JSONEncoder().encode(legacy))
+        XCTAssertNil(restored.interruptedTranscriptionProgress)
     }
 }

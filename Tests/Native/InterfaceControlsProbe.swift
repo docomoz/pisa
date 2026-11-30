@@ -82,6 +82,13 @@ private struct ControlsView: View {
     }
 }
 
+private final class OffscreenTestWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+    override var isKeyWindow: Bool { true }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
 @MainActor
 private final class Probe {
     private(set) var checks = 0
@@ -283,15 +290,17 @@ private final class Probe {
         let prefix = "\(Int((scale * 100).rounded()))-\(controlSize == .large ? "large" : "regular")"
         let fixture = ControlsFixture()
         let host = NSHostingView(rootView: ControlsView(fixture: fixture, scale: scale).controlSize(controlSize))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
-                              styleMask: [.titled], backing: .buffered, defer: false)
+        let window = OffscreenTestWindow(contentRect: NSRect(x: -32_000, y: -32_000, width: 900, height: 620),
+                                         styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "Pisa isolated controls regression"
+        window.alphaValue = 0
+        window.animationBehavior = .none
+        window.collectionBehavior = [.transient, .ignoresCycle]
         window.contentView = host
-        window.center()
-        window.makeKeyAndOrderFront(nil)
+        window.orderBack(nil)
         defer { window.close() }
-        pump(host, for: 0.3)
+        pump(host, for: 0.08)
         window.makeFirstResponder(nil)
         pump(host)
 
@@ -511,30 +520,45 @@ enum InterfaceControlsProbe {
     @MainActor
     static func main() {
         let app = NSApplication.shared
-        app.setActivationPolicy(.regular)
         guard NSScreen.main != nil else {
             fputs("BLOCKED: native interface checks require a macOS WindowServer session\n", stderr)
             exit(77)
         }
+        let frontmostBefore = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        app.setActivationPolicy(.accessory)
         app.finishLaunching()
+
         var output: URL?
-        if CommandLine.arguments.count != 1 {
-            guard CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--render" else {
-                fputs("Usage: interface-controls-probe [--render DIRECTORY]\n", stderr)
+        var requestedScale: Int?
+        var index = 1
+        while index < CommandLine.arguments.count {
+            let arg = CommandLine.arguments[index]
+            if arg == "--render", index + 1 < CommandLine.arguments.count, output == nil {
+                let directory = URL(fileURLWithPath: CommandLine.arguments[index + 1], isDirectory: true)
+                do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+                catch { fputs("Cannot create evidence directory: \(error)\n", stderr); exit(2) }
+                output = directory
+                index += 2
+            } else if arg == "--scale", index + 1 < CommandLine.arguments.count, requestedScale == nil,
+                      let value = Int(CommandLine.arguments[index + 1]), [100, 110, 120].contains(value) {
+                requestedScale = value
+                index += 2
+            } else {
+                fputs("Usage: interface-controls-probe [--render DIRECTORY] [--scale 100|110|120]\n", stderr)
                 exit(2)
             }
-            let directory = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
-            do { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
-            catch { fputs("Cannot create evidence directory: \(error)\n", stderr); exit(2) }
-            output = directory
         }
+
         let probe = Probe(output: output)
         probe.checkNeutralPalette()
-        for percent in [100, 110, 120] {
-            for size in [ControlSize.regular, .large] {
-                probe.test(scale: AppTextSize.factor(for: percent), controlSize: size)
-            }
+        let configurations: [(Int, ControlSize)] = [(100, .regular), (110, .regular), (120, .large)]
+        let selected = requestedScale.map { scale in configurations.filter { $0.0 == scale } } ?? configurations
+        for (percent, size) in selected {
+            probe.test(scale: AppTextSize.factor(for: percent), controlSize: size)
         }
+        probe.check(!app.isActive, "offscreen controls probe must not activate the application")
+        probe.check(NSWorkspace.shared.frontmostApplication?.bundleIdentifier == frontmostBefore,
+                    "offscreen controls probe must not steal frontmost application focus")
         print("INTERFACE_CONTROLS_TEST_RESULT checks=\(probe.checks) failures=\(probe.failures)")
         print("LIMITATION: synthetic control harness; Space activation, full app screens and physical input require separate verification")
         exit(probe.failures == 0 && probe.checks > 0 ? 0 : 1)
