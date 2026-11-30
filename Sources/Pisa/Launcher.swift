@@ -270,6 +270,19 @@ enum Launcher {
             }
             return
         }
+        if CommandLine.arguments.contains("--about-preview") {
+            MainActor.assumeIsolated {
+                let app = NSApplication.shared
+                app.setActivationPolicy(.regular)
+                let menuActions = SettingsPreviewMenuActions()
+                app.mainMenu = menuActions.makeMenu()
+                let controller = AboutWindowController()
+                controller.onClose = { app.terminate(nil) }
+                controller.show()
+                withExtendedLifetime((controller, menuActions)) { app.run() }
+            }
+            return
+        }
         if CommandLine.arguments.contains("--setup-preview") {
             // An isolated window for checking first-run layout without opening the user's library.
             MainActor.assumeIsolated {

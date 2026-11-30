@@ -9,6 +9,7 @@ final class InterfacePreview: NSObject {
     private let state: AppState
     private let meeting: Meeting
     private let window: NSWindow
+    private let aboutWindow = AboutWindowController()
     private let settingsWindow = SettingsWindowController()
 
     private init(root: URL) throws {
@@ -157,6 +158,9 @@ final class InterfacePreview: NSObject {
         }
         state.onCloseSettings = { [weak self] in
             self?.settingsWindow.close()
+        }
+        state.onOpenAbout = { [weak self] in
+            self?.aboutWindow.show()
         }
         state.onFocusMainWindow = { [weak self] in
             self?.window.makeKeyAndOrderFront(nil)

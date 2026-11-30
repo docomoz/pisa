@@ -43,6 +43,7 @@ enum InterfaceLayoutElement: Hashable {
     case savedVoiceTransferSearch, savedVoiceTransferTarget(UUID), savedVoiceTransferCreateNew
     case voiceMergeList, voiceMergeCandidate(UUID)
     case voiceAllMatching, voiceRememberSample, voicePreviewSample, voiceSuggestion(String)
+    case aboutBrandMark, aboutHeading, aboutTagline, aboutVersionPill, aboutAuthorCard, aboutFooter
 }
 
 private struct InterfaceFrames: PreferenceKey {
@@ -368,6 +369,11 @@ enum InterfaceLayoutTests {
             state.modelSetup.phase = .ready
             let suite = LayoutSuite()
             let scenario = ProcessInfo.processInfo.environment["PISA_LAYOUT_SCENARIO"]
+            if scenario == "about" {
+                try suite.checkAboutWindow()
+                print("INTERFACE_LAYOUT_TEST_RESULT checks=\(suite.checks) failures=\(suite.failures)")
+                return suite.failures == 0 && suite.checks > 0 ? 0 : 1
+            }
             if scenario == "voice-suggestions" || scenario == "voice-sample" {
                 if scenario == "voice-sample" { try suite.checkVoiceSample(state: state) }
                 else { try suite.checkVoiceSuggestions(state: state) }
@@ -429,6 +435,7 @@ enum InterfaceLayoutTests {
                 throw PisaError.message("Неизвестный сценарий проверки интерфейса")
             }
             if scenario == nil {
+                try suite.checkAboutWindow()
                 try suite.checkVoiceSample(state: AppState(rootURL: root.appendingPathComponent("voice-sample")))
             }
             if scenario == nil || mainWindowOnly {
@@ -1224,6 +1231,471 @@ private final class LayoutSuite {
             check(host.wait { (host.frames[.settingsPanelHeading]?.height ?? normalHeight) > normalHeight + 1 },
                   "clicking 120% enlarges settings text immediately without reopening the window")
             try saveScreenshot("settings-live-scale-120", in: host)
+        }
+    }
+
+    func checkAboutWindow() throws {
+        func captureAboutWindow(_ name: String, window: NSWindow) throws {
+            guard let path = ProcessInfo.processInfo.environment["PISA_ABOUT_SCREENSHOTS"] else { return }
+            let directory = URL(fileURLWithPath: path, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+            let previousPolicy = NSApp.activationPolicy()
+            let previousResponder = window.firstResponder
+            if previousPolicy != .regular {
+                NSApp.setActivationPolicy(.regular)
+            }
+            defer {
+                if NSApp.activationPolicy() != previousPolicy {
+                    NSApp.setActivationPolicy(previousPolicy)
+                }
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            if let previousResponder, previousResponder !== window, window.firstResponder !== previousResponder {
+                window.makeFirstResponder(previousResponder)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            window.displayIfNeeded()
+
+            guard let targetView = window.contentView?.superview ?? window.contentView else {
+                throw PisaError.message("Окно «О программе» не содержит view для снимка")
+            }
+            let bounds = targetView.bounds
+            let padding: CGFloat = 20
+            let canvasSize = NSSize(width: bounds.width + padding * 2, height: bounds.height + padding * 2)
+            let radius: CGFloat = 10.5
+
+            func makeRetinaBitmap(size: NSSize) -> NSBitmapImageRep? {
+                guard let rep = NSBitmapImageRep(
+                    bitmapDataPlanes: nil,
+                    pixelsWide: max(1, Int((size.width * 2).rounded())),
+                    pixelsHigh: max(1, Int((size.height * 2).rounded())),
+                    bitsPerSample: 8,
+                    samplesPerPixel: 4,
+                    hasAlpha: true,
+                    isPlanar: false,
+                    colorSpaceName: .deviceRGB,
+                    bytesPerRow: 0,
+                    bitsPerPixel: 0
+                ) else { return nil }
+                rep.size = size
+                return rep
+            }
+
+            guard let raw = makeRetinaBitmap(size: bounds.size),
+                  let canvas = makeRetinaBitmap(size: canvasSize) else {
+                throw PisaError.message("Не удалось выделить Retina-буфер для снимка окна")
+            }
+            targetView.cacheDisplay(in: bounds, to: raw)
+
+            NSGraphicsContext.saveGraphicsState()
+            if let context = NSGraphicsContext(bitmapImageRep: canvas) {
+                NSGraphicsContext.current = context
+                let canvasRect = NSRect(origin: .zero, size: canvasSize)
+                let windowRect = NSRect(origin: NSPoint(x: padding, y: padding), size: bounds.size)
+
+                NSColor(srgbRed: 0.961, green: 0.969, blue: 0.976, alpha: 1.0).setFill()
+                canvasRect.fill()
+
+                NSGraphicsContext.saveGraphicsState()
+                let shadow = NSShadow()
+                shadow.shadowBlurRadius = 18
+                shadow.shadowOffset = NSSize(width: 0, height: -5)
+                shadow.shadowColor = NSColor.black.withAlphaComponent(0.12)
+                shadow.set()
+                NSColor(Color.paper).setFill()
+                NSBezierPath(roundedRect: windowRect, xRadius: radius, yRadius: radius).fill()
+                NSGraphicsContext.restoreGraphicsState()
+
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(roundedRect: windowRect, xRadius: radius, yRadius: radius).addClip()
+                raw.draw(in: windowRect)
+                NSGraphicsContext.restoreGraphicsState()
+
+                NSColor(srgbRed: 0.08, green: 0.12, blue: 0.16, alpha: 0.13).setStroke()
+                let borderPath = NSBezierPath(
+                    roundedRect: windowRect.insetBy(dx: 0.5, dy: 0.5),
+                    xRadius: radius - 0.5,
+                    yRadius: radius - 0.5
+                )
+                borderPath.lineWidth = 1
+                borderPath.stroke()
+
+                context.flushGraphics()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            guard let data = canvas.representation(using: .png, properties: [:]) else {
+                throw PisaError.message("Не удалось закодировать PNG снимка окна «О программе»")
+            }
+            try data.write(to: directory.appendingPathComponent("\(name).png"), options: .atomic)
+        }
+
+        func captureContentBitmap(of view: NSView) -> NSBitmapImageRep? {
+            view.layoutSubtreeIfNeeded()
+            view.displayIfNeeded()
+            guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+            view.cacheDisplay(in: view.bounds, to: image)
+            return image
+        }
+
+        func aboutFittingSize(scale: CGFloat, build: String = "46") -> CGSize {
+            let probe = NSHostingView(
+                rootView: AboutView(version: "0.4.6", build: build)
+                    .environment(\.appTextScale, scale)
+                    .environment(\.locale, Locale(identifier: "ru_RU"))
+                    .preferredColorScheme(.light)
+            )
+            probe.sizingOptions = [.intrinsicContentSize]
+            probe.layoutSubtreeIfNeeded()
+            return probe.fittingSize
+        }
+
+        func singleLineHeight<Content: View>(_ content: Content, scale: CGFloat) -> CGFloat {
+            let probe = NSHostingView(
+                rootView: content
+                    .fixedSize()
+                    .environment(\.appTextScale, scale)
+                    .environment(\.locale, Locale(identifier: "ru_RU"))
+            )
+            probe.sizingOptions = [.intrinsicContentSize]
+            probe.layoutSubtreeIfNeeded()
+            return probe.fittingSize.height
+        }
+
+        let expectedSecondary = NSColor(PisaDesign.Colors.secondary).usingColorSpace(.sRGB)
+        var fittingHeights: [CGFloat] = []
+        var fittingSize100: CGSize?
+        var cardFrame100: CGRect?
+
+        for scale: CGFloat in [0.8, 1.0, 1.2] {
+            let percent = Int((scale * 100).rounded())
+            scenario = "about view, \(percent)%"
+            let fitting = aboutFittingSize(scale: scale)
+            equal(fitting.width, AboutView.defaultWidth, "about window fitting width stays 380 pt at \(percent)%")
+            fittingHeights.append(fitting.height)
+
+            var authorClicks = 0
+            let host = LayoutHost(
+                AboutView(version: "0.4.6", build: "46", openAuthorURL: { authorClicks += 1 }),
+                size: fitting,
+                scale: scale
+            )
+            defer { host.close() }
+            host.blur()
+
+            guard let measured = frames(
+                [.aboutBrandMark, .aboutHeading, .aboutTagline, .aboutVersionPill, .aboutAuthorCard, .aboutFooter],
+                in: host
+            ) else { continue }
+
+            let (brandMark, heading, tagline, versionPill, authorCard, footer) = (
+                measured[0], measured[1], measured[2], measured[3], measured[4], measured[5]
+            )
+            if abs(scale - 1.0) < 0.01 {
+                fittingSize100 = fitting
+                cardFrame100 = authorCard
+            }
+            check(measured.allSatisfy { host.bounds.insetBy(dx: -0.5, dy: -0.5).contains($0) },
+                  "all about elements fit inside bounds at \(percent)%")
+            check(brandMark.maxY <= heading.minY + 0.5 &&
+                  heading.maxY <= tagline.minY + 0.5 &&
+                  tagline.maxY <= versionPill.minY + 0.5 &&
+                  versionPill.maxY <= authorCard.minY + 0.5 &&
+                  authorCard.maxY <= footer.minY + 0.5,
+                  "about elements appear strictly top-to-bottom without overlaps at \(percent)%")
+
+            let expectedMidX = AboutView.defaultWidth / 2
+            for (name, frame) in [
+                ("brandMark", brandMark),
+                ("heading", heading),
+                ("tagline", tagline),
+                ("versionPill", versionPill),
+                ("footer", footer),
+            ] {
+                check(abs(frame.midX - expectedMidX) <= 1.0,
+                      "\(name) is horizontally centered (actual \(frame.midX), expected \(expectedMidX) pt) at \(percent)%")
+            }
+
+            equal(brandMark.minY, PisaDesign.Spacing.page, "top spacing above brand mark matches spacing.page at \(percent)%")
+            equal(heading.minY - brandMark.maxY, PisaDesign.Spacing.inline, "brand mark to heading gap is spacing.inline at \(percent)%")
+            equal(tagline.minY - heading.maxY, PisaDesign.Spacing.compact, "heading to tagline gap is spacing.compact at \(percent)%")
+            equal(versionPill.minY - tagline.maxY, PisaDesign.Spacing.related, "tagline to version pill gap is spacing.related at \(percent)%")
+            equal(authorCard.minY - versionPill.maxY, PisaDesign.Spacing.section, "version pill to author card gap is spacing.section at \(percent)%")
+            equal(authorCard.minX, PisaDesign.Spacing.section, "author card has 24 pt left margin at \(percent)%")
+            equal(host.bounds.width - authorCard.maxX, PisaDesign.Spacing.section, "author card has 24 pt right margin at \(percent)%")
+            equal(footer.minY - authorCard.maxY, PisaDesign.Spacing.content, "author card to footer gap is spacing.content at \(percent)%")
+            equal(host.bounds.height - footer.maxY, PisaDesign.Spacing.section, "footer has 24 pt bottom margin at \(percent)%")
+
+            equal(heading.height, singleLineHeight(SectionHeading("Pisa", style: .page), scale: scale),
+                  "heading stays on a single line without wrapping at \(percent)%")
+            equal(tagline.height, singleLineHeight(SupportingText("Запись и расшифровка встреч на Mac", style: PisaDesign.Typography.detail), scale: scale),
+                  "tagline remains on a single line without wrapping at \(percent)%")
+            equal(versionPill.height, singleLineHeight(SettingsStatusPill(title: "Версия 0.4.6 (46)", tone: .neutral), scale: scale),
+                  "version pill stays on a single line without wrapping at \(percent)%")
+            equal(footer.height, singleLineHeight(HStack(spacing: PisaDesign.Spacing.compact) {
+                screenText("For us by us").textStyle(PisaDesign.Typography.footnote)
+                Image(systemName: "heart.fill").font(PisaDesign.Typography.Icon.small)
+            }, scale: scale),
+                  "footer stays on a single line without wrapping at \(percent)%")
+            check(tagline.width <= host.bounds.width - 2 * PisaDesign.Spacing.section + 0.5,
+                  "tagline fits within horizontal margins without clipping at \(percent)%")
+
+            if let bitmap = host.snapshotBitmap() {
+                let topStrip = CGRect(
+                    x: PisaDesign.Spacing.section,
+                    y: 1,
+                    width: host.bounds.width - 2 * PisaDesign.Spacing.section,
+                    height: max(2, brandMark.minY - 2)
+                )
+                let topMargin = CGRect(x: 2, y: 2, width: PisaDesign.Spacing.section - 4, height: brandMark.maxY)
+                let bottomStrip = CGRect(
+                    x: PisaDesign.Spacing.section,
+                    y: footer.maxY + 2,
+                    width: host.bounds.width - 2 * PisaDesign.Spacing.section,
+                    height: max(2, host.bounds.height - footer.maxY - 4)
+                )
+                check(host.isPaperColor(in: topStrip, of: bitmap),
+                      "top area uses pure paper background without green gradient at \(percent)%")
+                check(host.isPaperColor(in: topMargin, of: bitmap),
+                      "top side margins use pure paper background without gradient at \(percent)%")
+                check(host.isPaperColor(in: bottomStrip, of: bitmap),
+                      "bottom area uses pure paper background without green footer banner at \(percent)%")
+
+                if let expectedSecondary,
+                   let cardColor = host.pixelColor(at: CGPoint(x: authorCard.midX, y: authorCard.minY + 6), in: bitmap) {
+                    check(cardColor.blueComponent > cardColor.redComponent &&
+                          cardColor.redComponent < 0.98 &&
+                          abs(cardColor.redComponent - expectedSecondary.redComponent) < 0.02 &&
+                          abs(cardColor.greenComponent - expectedSecondary.greenComponent) < 0.02 &&
+                          abs(cardColor.blueComponent - expectedSecondary.blueComponent) < 0.02,
+                          "author card background matches slate PisaDesign.Colors.secondary at \(percent)%")
+                } else {
+                    check(false, "author card background pixel was readable at \(percent)%")
+                }
+            } else {
+                check(false, "rendered bitmap was available at \(percent)%")
+            }
+
+            host.click(authorCard.center)
+            check(authorClicks == 1, "clicking author card invokes openAuthorURL at \(percent)%")
+        }
+
+        check(fittingHeights.count == 3 && fittingHeights[0] < fittingHeights[1] && fittingHeights[1] < fittingHeights[2],
+              "about window height grows monotonically from 80% to 100% to 120% (\(fittingHeights))")
+
+        scenario = "about view without build number"
+        let noBuildFitting = aboutFittingSize(scale: 1.0, build: "")
+        let noBuildHost = LayoutHost(AboutView(version: "0.4.6", build: ""), size: noBuildFitting, scale: 1.0)
+        defer { noBuildHost.close() }
+        check(frames([.aboutVersionPill, .aboutAuthorCard], in: noBuildHost) != nil,
+              "about view renders version pill cleanly when build string is empty")
+
+        let defaults = UserDefaults.standard
+        let previousTextSize = defaults.object(forKey: "appTextSize")
+        defer {
+            if let previousTextSize { defaults.set(previousTextSize, forKey: "appTextSize") }
+            else { defaults.removeObject(forKey: "appTextSize") }
+        }
+
+        scenario = "about window controller lifecycle"
+        defaults.set(AppTextSize.normal, forKey: "appTextSize")
+        var controllerClicks = 0
+        let controller = AboutWindowController()
+        controller.show(openAuthorURL: { controllerClicks += 1 })
+        defer { controller.close() }
+
+        func waitOnRunLoop(seconds: TimeInterval = 2, for condition: () -> Bool) -> Bool {
+            let deadline = Date().addingTimeInterval(seconds)
+            repeat {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.025))
+                if condition() { return true }
+            } while Date() < deadline
+            return false
+        }
+
+        func sendKey(_ character: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], to window: NSWindow) {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let event = NSEvent.keyEvent(
+                    with: type,
+                    location: .zero,
+                    modifierFlags: modifiers,
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    characters: character,
+                    charactersIgnoringModifiers: character,
+                    isARepeat: false,
+                    keyCode: keyCode
+                ) {
+                    window.sendEvent(event)
+                }
+            }
+        }
+
+        func clickAuthorCard(in window: NSWindow) {
+            guard let cardFrame100, let contentView = window.contentView else { return }
+            let titlebarOffset = max(0, contentView.bounds.height - (fittingSize100?.height ?? aboutFittingSize(scale: 1.0).height))
+            let topY = titlebarOffset + cardFrame100.midY
+            let local = CGPoint(x: cardFrame100.midX, y: contentView.isFlipped ? topY : contentView.bounds.height - topY)
+            let location = contentView.convert(local, to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let event = NSEvent.mouseEvent(
+                    with: type,
+                    location: location,
+                    modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 0,
+                    clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0
+                ) {
+                    window.sendEvent(event)
+                }
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+        let aboutWindow = NSApp.windows.first { $0.identifier == AboutWindowController.windowIdentifier && $0.isVisible }
+        check(aboutWindow != nil, "AboutWindowController opens a visible panel")
+        check(aboutWindow?.identifier == AboutWindowController.windowIdentifier,
+              "About panel uses AboutWindowController.windowIdentifier")
+        check(aboutWindow?.firstResponder === aboutWindow || aboutWindow?.firstResponder == nil,
+              "About panel clears initial button focus on open")
+
+        if let aboutWindow {
+            equal(aboutWindow.frame.width, AboutView.defaultWidth, "About panel keeps 380 pt width")
+            if let fittingSize100 {
+                equal(aboutWindow.frame.height, fittingSize100.height,
+                      "About panel opens at exact fitting height without safeArea top jump")
+            }
+            if let contentView = aboutWindow.contentView,
+               let panelImage = captureContentBitmap(of: contentView) {
+                let topTitlebarStrip = CGRect(x: 100, y: 2, width: 180, height: 12)
+                check(LayoutHost.isPaperColor(in: topTitlebarStrip, of: panelImage, bounds: contentView.bounds),
+                      "About panel transparent titlebar region has seamless Color.paper background")
+            }
+            try captureAboutWindow("about-window-normal", window: aboutWindow)
+
+            let initialFrame = aboutWindow.frame
+            defaults.set(120, forKey: "appTextSize")
+            check(waitOnRunLoop { aboutWindow.frame.height > initialFrame.height + 1 },
+                  "changing appTextSize to 120% grows the open About window height live")
+            let frame120 = aboutWindow.frame
+            check(abs(frame120.width - AboutView.defaultWidth) <= 0.5 &&
+                  abs(frame120.minX - initialFrame.minX) <= 0.5 &&
+                  abs(frame120.maxY - initialFrame.maxY) <= 0.5,
+                  "live resize to 120% preserves width=380, minX, and top edge maxY")
+            try captureAboutWindow("about-window-large", window: aboutWindow)
+
+            defaults.set(80, forKey: "appTextSize")
+            check(waitOnRunLoop { aboutWindow.frame.height < initialFrame.height - 1 },
+                  "changing appTextSize to 80% shrinks the open About window height live")
+            let frame80 = aboutWindow.frame
+            check(abs(frame80.width - AboutView.defaultWidth) <= 0.5 &&
+                  abs(frame80.minX - initialFrame.minX) <= 0.5 &&
+                  abs(frame80.maxY - initialFrame.maxY) <= 0.5,
+                  "live resize to 80% preserves width=380, minX, and top edge maxY")
+            try captureAboutWindow("about-window-small", window: aboutWindow)
+
+            defaults.set(AppTextSize.normal, forKey: "appTextSize")
+            check(waitOnRunLoop { abs(aboutWindow.frame.height - initialFrame.height) <= 0.5 },
+                  "returning appTextSize to 100% restores the original About window height")
+            let restoredFrame = aboutWindow.frame
+            check(abs(restoredFrame.width - AboutView.defaultWidth) <= 0.5 &&
+                  abs(restoredFrame.minX - initialFrame.minX) <= 0.5 &&
+                  abs(restoredFrame.maxY - initialFrame.maxY) <= 0.5,
+                  "live resize back to 100% preserves width=380, minX, and top edge maxY")
+
+            controller.show(openAuthorURL: { controllerClicks += 1 }, previewAuthorHovered: true)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            try captureAboutWindow("about-window-hovered", window: aboutWindow)
+
+            controller.show(openAuthorURL: { controllerClicks += 1 })
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            clickAuthorCard(in: aboutWindow)
+            check(controllerClicks == 1, "clicking author card in AboutWindowController invokes openAuthorURL")
+
+            var updatedClicks = 0
+            controller.show(openAuthorURL: { updatedClicks += 1 })
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            clickAuthorCard(in: aboutWindow)
+            check(updatedClicks == 1 && controllerClicks == 1,
+                  "repeated show(openAuthorURL:) updates the action closure on an open About panel")
+
+            scenario = "about panel Tab and Shift+Tab focus"
+            aboutWindow.makeFirstResponder(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            check(aboutWindow.firstResponder === aboutWindow,
+                  "About panel firstResponder is window before Tab")
+            if let cardFrame100, let contentView = aboutWindow.contentView,
+               let neutralContent = captureContentBitmap(of: contentView) {
+                let samplePoint = CGPoint(x: cardFrame100.midX, y: cardFrame100.minY + 6)
+                let neutralInside = LayoutHost.pixelColor(at: samplePoint, in: neutralContent, bounds: contentView.bounds)
+                sendKey("\t", keyCode: 48, to: aboutWindow)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                check(aboutWindow.firstResponder !== aboutWindow,
+                      "Tab moves keyboard focus from window into AboutPanel author card")
+                if let focusedContent = captureContentBitmap(of: contentView) {
+                    check(LayoutHost.exteriorChanges(
+                        between: neutralContent,
+                        and: focusedContent,
+                        around: cardFrame100,
+                        bounds: contentView.bounds
+                    ) == 0, "Tab focus on AboutPanel paints no outer focus ring outside author card")
+                    if let neutralInside,
+                       let focusedInside = LayoutHost.pixelColor(at: samplePoint, in: focusedContent, bounds: contentView.bounds) {
+                        let delta = abs(neutralInside.redComponent - focusedInside.redComponent)
+                            + abs(neutralInside.greenComponent - focusedInside.greenComponent)
+                            + abs(neutralInside.blueComponent - focusedInside.blueComponent)
+                        check(delta > 0.02, "Tab focus on AboutPanel applies interior fill highlight (delta=\(delta))")
+                    } else {
+                        check(false, "AboutPanel author card interior focus pixels were readable")
+                    }
+                } else {
+                    check(false, "AboutPanel focused bitmap was captured after Tab")
+                }
+                try captureAboutWindow("about-window-focused", window: aboutWindow)
+
+                aboutWindow.makeFirstResponder(nil)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+                check(aboutWindow.firstResponder === aboutWindow,
+                      "About panel firstResponder is window before Shift+Tab")
+                sendKey("\u{19}", keyCode: 48, modifiers: .shift, to: aboutWindow)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                check(aboutWindow.firstResponder !== aboutWindow,
+                      "Shift+Tab moves keyboard focus from window into AboutPanel author card")
+
+                sendKey("\u{1b}", keyCode: 53, to: aboutWindow)
+                check(waitOnRunLoop {
+                    !aboutWindow.isVisible &&
+                    !NSApp.windows.contains { $0.identifier == AboutWindowController.windowIdentifier && $0.isVisible }
+                }, "real Esc key event closes the About panel after focus moves to author card")
+            }
+
+            controller.show(openAuthorURL: { controllerClicks += 1 })
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            if let freshPanel = NSApp.windows.first(where: { $0.identifier == AboutWindowController.windowIdentifier && $0.isVisible }) {
+                freshPanel.makeFirstResponder(nil)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                check(freshPanel.firstResponder === freshPanel,
+                      "firstResponder is the panel itself before pressing Esc")
+                sendKey("\u{1b}", keyCode: 53, to: freshPanel)
+                check(waitOnRunLoop {
+                    !freshPanel.isVisible &&
+                    !NSApp.windows.contains { $0.identifier == AboutWindowController.windowIdentifier && $0.isVisible }
+                }, "real Esc key event closes the About panel when firstResponder === window")
+            }
+
+            controller.show(openAuthorURL: {})
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            let cancelPanel = NSApp.windows.first { $0.identifier == AboutWindowController.windowIdentifier && $0.isVisible }
+            cancelPanel?.cancelOperation(nil)
+            check(waitOnRunLoop {
+                !NSApp.windows.contains { $0.identifier == AboutWindowController.windowIdentifier && $0.isVisible }
+            }, "cancelOperation(nil) also closes the About panel")
         }
     }
 
@@ -2864,6 +3336,76 @@ private final class LayoutHost {
         guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
         view.cacheDisplay(in: view.bounds, to: image)
         return image
+    }
+
+    func snapshotBitmap() -> NSBitmapImageRep? {
+        settle()
+        return renderedHost()
+    }
+
+    func pixelColor(at point: CGPoint, in image: NSBitmapImageRep) -> NSColor? {
+        Self.pixelColor(at: point, in: image, bounds: bounds)
+    }
+
+    func isPaperColor(in region: CGRect, of image: NSBitmapImageRep) -> Bool {
+        Self.isPaperColor(in: region, of: image, bounds: bounds)
+    }
+
+    static func pixelColor(at point: CGPoint, in image: NSBitmapImageRep, bounds: CGRect) -> NSColor? {
+        let sx = CGFloat(image.pixelsWide) / bounds.width
+        let sy = CGFloat(image.pixelsHigh) / bounds.height
+        let x = min(image.pixelsWide - 1, max(0, Int((point.x * sx).rounded(.down))))
+        let y = min(image.pixelsHigh - 1, max(0, Int((point.y * sy).rounded(.down))))
+        return image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)
+    }
+
+    static func isPaperColor(in region: CGRect, of image: NSBitmapImageRep, bounds: CGRect) -> Bool {
+        let sx = CGFloat(image.pixelsWide) / bounds.width
+        let sy = CGFloat(image.pixelsHigh) / bounds.height
+        let left = max(0, Int(ceil(region.minX * sx)))
+        let right = min(image.pixelsWide, Int(floor(region.maxX * sx)))
+        let top = max(0, Int(ceil(region.minY * sy)))
+        let bottom = min(image.pixelsHigh, Int(floor(region.maxY * sy)))
+        guard left < right, top < bottom else { return false }
+        let stepX = max(1, (right - left) / 16)
+        let stepY = max(1, (bottom - top) / 8)
+        for y in stride(from: top, to: bottom, by: stepY) {
+            for x in stride(from: left, to: right, by: stepX) {
+                guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      color.redComponent > 0.99,
+                      color.greenComponent > 0.99,
+                      color.blueComponent > 0.99 else {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    static func exteriorChanges(
+        between before: NSBitmapImageRep,
+        and after: NSBitmapImageRep,
+        around frame: CGRect,
+        bounds: CGRect
+    ) -> Int {
+        let sx = CGFloat(before.pixelsWide) / bounds.width
+        let sy = CGFloat(before.pixelsHigh) / bounds.height
+        let region = frame.insetBy(dx: -7, dy: -7)
+        var changes = 0
+        for y in max(0, Int(region.minY * sy))..<min(before.pixelsHigh, Int(region.maxY * sy)) {
+            for x in max(0, Int(region.minX * sx))..<min(before.pixelsWide, Int(region.maxX * sx)) {
+                let point = CGPoint(x: (CGFloat(x) + 0.5) / sx, y: (CGFloat(y) + 0.5) / sy)
+                guard !frame.insetBy(dx: -0.6, dy: -0.6).contains(point),
+                      let a = before.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      let b = after.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if max(abs(a.redComponent - b.redComponent),
+                       abs(a.greenComponent - b.greenComponent),
+                       abs(a.blueComponent - b.blueComponent)) > 0.05 {
+                    changes += 1
+                }
+            }
+        }
+        return changes
     }
 
     func savedAudioInkOffset(toggle: CGRect, label: CGRect) -> CGFloat? {

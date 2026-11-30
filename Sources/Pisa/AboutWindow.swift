@@ -1,20 +1,81 @@
 import AppKit
 import SwiftUI
 
+private final class AboutPanel: NSPanel {
+    override func cancelOperation(_ sender: Any?) {
+        close()
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if isPlainEscape(event) {
+            close()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if isPlainEscape(event) {
+            close()
+            return
+        }
+        if isPlainTab(event) {
+            if event.modifierFlags.contains(.shift) {
+                selectPreviousKeyView(nil)
+            } else {
+                selectNextKeyView(nil)
+            }
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    private func isPlainEscape(_ event: NSEvent) -> Bool {
+        event.type == .keyDown &&
+            event.keyCode == 53 &&
+            event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+    }
+
+    private func isPlainTab(_ event: NSEvent) -> Bool {
+        event.type == .keyDown &&
+            event.keyCode == 48 &&
+            event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+    }
+}
+
 @MainActor
 final class AboutWindowController: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
+    static let windowIdentifier = NSUserInterfaceItemIdentifier("pisa-about")
 
-    func show(textScale: CGFloat) {
+    private var window: AboutPanel?
+    private var hosting: NSHostingView<AnyView>?
+    private var anchoredTopLeft: NSPoint?
+    private var isSyncingSize = false
+    var onClose: (() -> Void)?
+
+    func show(openAuthorURL: (() -> Void)? = nil, previewAuthorHovered: Bool = false) {
         if let window {
+            hosting?.rootView = AnyView(
+                makeRoot(for: window, openAuthorURL: openAuthorURL, previewAuthorHovered: previewAuthorHovered)
+            )
+            syncWindowSize()
             window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            clearInitialFocus(in: window)
             return
         }
 
-        let window = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView],
-                             backing: .buffered, defer: false)
+        let window = AboutPanel(
+            contentRect: .zero,
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.identifier = Self.windowIdentifier
         window.title = typographicText("О программе Pisa")
         window.appearance = NSAppearance(named: .aqua)
+        window.backgroundColor = NSColor(Color.paper)
+        window.isOpaque = true
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -22,90 +83,244 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
         window.hidesOnDeactivate = false
         window.delegate = self
 
-        let hosting = NSHostingView(rootView: AboutView()
-            .environment(\.appTextScale, textScale)
-            .onExitCommand { [weak window] in window?.close() })
+        let hosting = NSHostingView(
+            rootView: AnyView(makeRoot(for: window, openAuthorURL: openAuthorURL, previewAuthorHovered: previewAuthorHovered))
+        )
+        hosting.sizingOptions = [.intrinsicContentSize]
+        hosting.safeAreaRegions = []
         window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
         window.setContentSize(hosting.fittingSize)
         window.center()
+
         self.window = window
+        self.hosting = hosting
+        self.anchoredTopLeft = NSPoint(x: window.frame.minX, y: window.frame.maxY)
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        clearInitialFocus(in: window)
+    }
+
+    func close() {
+        window?.close()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard !isSyncingSize, let window else { return }
+        anchoredTopLeft = NSPoint(x: window.frame.minX, y: window.frame.maxY)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard !isSyncingSize, let window, let anchor = anchoredTopLeft else { return }
+        let frame = window.frame
+        if abs(frame.minX - anchor.x) > 0.5 || abs(frame.maxY - anchor.y) > 0.5 {
+            isSyncingSize = true
+            defer { isSyncingSize = false }
+            window.setFrameOrigin(NSPoint(x: anchor.x, y: anchor.y - frame.height))
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard window != nil else { return }
         window = nil
+        hosting = nil
+        anchoredTopLeft = nil
+        onClose?()
+    }
+
+    private func makeRoot(
+        for window: NSWindow,
+        openAuthorURL: (() -> Void)?,
+        previewAuthorHovered: Bool
+    ) -> some View {
+        AboutWindowRoot(
+            openAuthorURL: openAuthorURL,
+            previewAuthorHovered: previewAuthorHovered,
+            onTextSizeChange: { [weak self] in
+                self?.syncWindowSize()
+            }
+        )
+        .onExitCommand { [weak window] in window?.close() }
+    }
+
+    private func clearInitialFocus(in window: NSWindow) {
+        window.makeFirstResponder(nil)
+        DispatchQueue.main.async { [weak window] in
+            window?.makeFirstResponder(nil)
+        }
+    }
+
+    private func syncWindowSize() {
+        guard let window, let hosting else { return }
+        isSyncingSize = true
+        defer { isSyncingSize = false }
+        hosting.invalidateIntrinsicContentSize()
+        hosting.layoutSubtreeIfNeeded()
+        let fitting = hosting.fittingSize
+        guard fitting.width > 0, fitting.height > 0 else { return }
+        let anchor = anchoredTopLeft ?? NSPoint(x: window.frame.minX, y: window.frame.maxY)
+        var newFrame = window.frameRect(forContentRect: NSRect(origin: .zero, size: fitting))
+        newFrame.origin = NSPoint(x: anchor.x, y: anchor.y - newFrame.height)
+        if abs(window.frame.width - newFrame.width) > 0.5 ||
+            abs(window.frame.height - newFrame.height) > 0.5 ||
+            abs(window.frame.minX - newFrame.minX) > 0.5 ||
+            abs(window.frame.maxY - anchor.y) > 0.5 {
+            window.setFrame(newFrame, display: true)
+        }
+        anchoredTopLeft = NSPoint(x: window.frame.minX, y: window.frame.maxY)
     }
 }
 
-private struct AboutView: View {
+struct AboutWindowRoot: View {
+    @AppStorage("appTextSize") private var textSize = AppTextSize.normal
+    var version: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    var build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    var openAuthorURL: (() -> Void)? = nil
+    var previewAuthorHovered: Bool = false
+    var onTextSizeChange: (() -> Void)? = nil
+
+    var body: some View {
+        AboutView(
+            version: version,
+            build: build,
+            openAuthorURL: openAuthorURL,
+            previewAuthorHovered: previewAuthorHovered
+        )
+            .environment(\.appTextScale, AppTextSize.factor(for: textSize))
+            .environment(\.locale, Locale(identifier: "ru_RU"))
+            .preferredColorScheme(.light)
+            .focusEffectDisabled()
+            .onChange(of: textSize) { _, _ in
+                DispatchQueue.main.async {
+                    onTextSizeChange?()
+                }
+            }
+    }
+}
+
+struct AboutView: View {
+    static let defaultWidth: CGFloat = 380
+
     @Environment(\.openURL) private var openURL
-    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+    @State private var authorHovered = false
+
+    private let version: String
+    private let build: String
+    private let openAuthorURL: (() -> Void)?
+    private let previewAuthorHovered: Bool
+
+    init(
+        version: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+        build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+        openAuthorURL: (() -> Void)? = nil,
+        previewAuthorHovered: Bool = false
+    ) {
+        self.version = version
+        self.build = build
+        self.openAuthorURL = openAuthorURL
+        self.previewAuthorHovered = previewAuthorHovered
+    }
+
+    private var versionTitle: String {
+        build.isEmpty ? "Версия \(version)" : "Версия \(version) (\(build))"
+    }
 
     var body: some View {
         VStack(spacing: PisaDesign.Spacing.none) {
             identity
-            authorLink
-                .padding(.horizontal, PisaDesign.Spacing.sheetInset)
+                .padding(.top, PisaDesign.Spacing.page)
+                .padding(.horizontal, PisaDesign.Spacing.section)
+            authorCard
+                .padding(.top, PisaDesign.Spacing.section)
+                .padding(.horizontal, PisaDesign.Spacing.section)
+            footer
+                .padding(.top, PisaDesign.Spacing.content)
+                .padding(.horizontal, PisaDesign.Spacing.section)
                 .padding(.bottom, PisaDesign.Spacing.section)
-            screenText("For us by us\u{00a0}💚")
-                .textStyle(PisaDesign.Typography.detailMedium)
-                .foregroundStyle(Color.moss)
-                .padding(.vertical, PisaDesign.Spacing.content)
-                .frame(maxWidth: .infinity)
-                .background(Color.brandAccent.opacity(0.08))
         }
-        .frame(width: 360)
-        .fixedSize()
+        .frame(width: Self.defaultWidth)
+        .fixedSize(horizontal: false, vertical: true)
         .popupCanvas()
+        .background(Color.paper.ignoresSafeArea())
+        .ignoresSafeArea(.container, edges: .top)
     }
 
     private var identity: some View {
         VStack(spacing: PisaDesign.Spacing.related) {
-            AnimatedBrandMark(size: 108)
-                .shadow(color: Color.ink.opacity(0.13), radius: 12, y: 5)
-                .accessibilityHidden(true)
-            VStack(spacing: PisaDesign.Spacing.compact) {
-                SectionHeading("Pisa", style: .page)
-                    .accessibilityAddTraits(.isHeader)
-                SupportingText("Версия \(version) (\(build))", style: PisaDesign.Typography.footnote)
+            VStack(spacing: PisaDesign.Spacing.inline) {
+                AnimatedBrandMark(size: 96)
+                    .accessibilityHidden(true)
+                    .measuredForInterfaceTest(.aboutBrandMark)
+                VStack(spacing: PisaDesign.Spacing.compact) {
+                    SectionHeading("Pisa", style: .page)
+                        .accessibilityAddTraits(.isHeader)
+                        .measuredForInterfaceTest(.aboutHeading)
+                    SupportingText("Запись и расшифровка встреч на Mac", style: PisaDesign.Typography.detail)
+                        .measuredForInterfaceTest(.aboutTagline)
+                }
             }
+            SettingsStatusPill(title: versionTitle, tone: .neutral)
+                .measuredForInterfaceTest(.aboutVersionPill)
         }
         .multilineTextAlignment(.center)
-        .padding(.top, PisaDesign.Spacing.page)
-        .padding(.bottom, PisaDesign.Spacing.section)
         .frame(maxWidth: .infinity)
-        .background {
-            LinearGradient(colors: [Color.brandAccent.opacity(0.12), .clear],
-                           startPoint: .top, endPoint: .bottom)
-                .accessibilityHidden(true)
-        }
     }
 
-    private var authorLink: some View {
-        Button {
-            openURL(URL(string: "https://t.me/docomoz")!)
+    private var authorCard: some View {
+        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.surfaceRadius)
+        let isHovered = authorHovered || previewAuthorHovered
+        return Button {
+            if let openAuthorURL {
+                openAuthorURL()
+            } else {
+                openURL(URL(string: "https://t.me/docomoz")!)
+            }
         } label: {
             HStack(spacing: PisaDesign.Spacing.related) {
-                VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                    screenText("Максим Берёзкин").textStyle(PisaDesign.Typography.detailStrong)
+                Image(systemName: "paperplane.fill")
+                    .font(PisaDesign.Typography.Icon.regular)
+                    .foregroundStyle(Color.moss)
+                    .frame(width: PisaDesign.Metrics.regularHeight, height: PisaDesign.Metrics.regularHeight)
+                    .background(Color.paper, in: Circle())
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
+                    screenText("Максим Берёзкин")
+                        .textStyle(PisaDesign.Typography.detailStrong)
+                        .foregroundStyle(Color.ink)
                     screenText(verbatim: "t.me/docomoz")
-                        .textStyle(PisaDesign.Typography.caption)
-                        .foregroundStyle(Color.moss)
+                        .textStyle(PisaDesign.Typography.footnote)
+                        .foregroundStyle(Color.mutedInk)
                 }
                 Spacer(minLength: PisaDesign.Spacing.none)
                 Image(systemName: "arrow.up.right")
-                    .font(PisaDesign.Typography.Icon.regular)
-                    .foregroundStyle(Color.moss)
+                    .font(PisaDesign.Typography.Icon.small)
+                    .foregroundStyle(isHovered ? Color.moss : Color.mutedInk)
                     .accessibilityHidden(true)
             }
             .padding(.horizontal, PisaDesign.Spacing.content)
             .padding(.vertical, PisaDesign.Spacing.related)
-            .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
+            .background(isHovered ? PisaDesign.Colors.secondaryAction : PisaDesign.Colors.secondary, in: shape)
+            .contentShape(shape)
         }
-        .shapeAwarePlainButton()
+        .onHover { authorHovered = $0 }
+        .measuredForInterfaceTest(.aboutAuthorCard)
+        .shapeAwarePlainButton(shape)
         .accessibilityRemoveTraits(.isButton)
         .accessibilityAddTraits(.isLink)
+        .accessibilityIdentifier("about-author-link")
+    }
+
+    private var footer: some View {
+        HStack(spacing: PisaDesign.Spacing.compact) {
+            screenText("For us by us")
+                .textStyle(PisaDesign.Typography.footnote)
+                .foregroundStyle(Color.mutedInk)
+            Image(systemName: "heart.fill")
+                .font(PisaDesign.Typography.Icon.small)
+                .foregroundStyle(Color.brandAccent)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+        .measuredForInterfaceTest(.aboutFooter)
     }
 }

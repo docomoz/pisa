@@ -36,7 +36,7 @@ struct PisaApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 screenButton("О программе Pisa") {
-                    delegate.showAboutWindow(textScale: AppTextSize.factor(for: textSize))
+                    delegate.showAboutWindow()
                 }
                 screenButton("Проверить обновления…") { updates.check() }
                     .disabled(!updates.canCheck)
@@ -121,7 +121,11 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
     private var pendingURLs: [URL] = []
 
     private var mainWindow: NSWindow? {
-        NSApp.windows.first { $0.canBecomeMain && $0.identifier != SettingsWindowController.windowIdentifier }
+        NSApp.windows.first {
+            $0.canBecomeMain &&
+                $0.identifier != SettingsWindowController.windowIdentifier &&
+                $0.identifier != AboutWindowController.windowIdentifier
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -153,8 +157,7 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
             self?.focusMainWindow()
         }
         state.onOpenAbout = { [weak self] in
-            let stored = UserDefaults.standard.object(forKey: "appTextSize") as? Int ?? AppTextSize.normal
-            self?.showAboutWindow(textScale: AppTextSize.factor(for: stored))
+            self?.showAboutWindow()
         }
         deliverURLs()
         if statusController == nil { statusController = StatusBarController(state: state, openMain: openMain) }
@@ -173,7 +176,7 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         }
     }
     func showStatusMenu() { statusController?.showMenu() }
-    func showAboutWindow(textScale: CGFloat) { aboutWindow.show(textScale: textScale) }
+    func showAboutWindow() { aboutWindow.show() }
     func applicationDidFinishLaunching(_ notification: Notification) {
         quitShortcutMonitor = QuitShortcut.install { QuitShortcut.terminate(NSApp) }
         AppUpdates.shared.start()
