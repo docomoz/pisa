@@ -1568,4 +1568,55 @@ final class RecognitionContextTests: XCTestCase {
         XCTAssertNil(RecognitionContext.previousSameSpeakerTail(before: otherSpeaker, in: [first, otherSpeaker], maxGap: 5.0))
     }
 
+    func testSameTurnEstablishedInitialismRepairsSubsequentCyrillicMisrecognition() throws {
+        let vocabulary = "CLTV"
+        let spoken = SpokenVocabulary(vocabulary)
+        let original = "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и это Сила ТВ распространяется дальше локацией на разные сценарии. В частности, на travel как механизм вовлечения клиентской базы внутрь экосистемы."
+        let target = segment(10, 22, original)
+        let independent = "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и эта CLTV распространяется дальше локацией на разные сценарии, в частности на тревел как механизм вовлечения клиентской базы внутрь экосистемы."
+        let candidate = "в целом во всех экосистемах единое, что есть некая CLTV клиента и эта CLTV распространяется дальше о локации на разные сценарии. В частности, на travel как механизм вовлечения клиентской базы внутрь экосистемы."
+        let expected = "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и эта CLTV распространяется дальше локацией на разные сценарии. В частности, на travel как механизм вовлечения клиентской базы внутрь экосистемы."
+
+        let retry = try XCTUnwrap(RecognitionContext(segments: [target]).plan(
+            for: target, independent: independent, vocabulary: vocabulary, spokenVocabulary: spoken))
+        XCTAssertTrue(retry.established.contains("CLTV"))
+        XCTAssertEqual(
+            RecognitionContext.revisedText(original: original, candidate: candidate,
+                corroboration: independent, retry: retry, vocabulary: vocabulary),
+            expected
+        )
+        let anchoredExpected = "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и это CLTV распространяется дальше локацией на разные сценарии. В частности, на travel как механизм вовлечения клиентской базы внутрь экосистемы."
+        XCTAssertEqual(
+            RecognitionContext.revisedAnchoredDictionaryText(original: original, candidate: candidate,
+                corroboration: independent, retry: retry, vocabulary: vocabulary),
+            anchoredExpected
+        )
+
+        // When both primary and independent missed the second occurrence while the first appeared earlier in the turn:
+        let bothMissedIndependent = "в целом во всех экосистемах едины что есть некая CLTV клиента и это сила тв распространяется дальше локацией на разные сценарии"
+        let nearMissRetry = try XCTUnwrap(RecognitionContext(segments: [target]).plan(
+            for: target, independent: bothMissedIndependent, vocabulary: vocabulary, spokenVocabulary: spoken))
+        XCTAssertTrue(nearMissRetry.glossaryNearMissTerms.contains("CLTV"))
+        let spans = nearMissRetry.targetSpans(in: original, corroboration: bothMissedIndependent)
+        XCTAssertTrue(spans.contains { original[$0] == "Сила ТВ" })
+        let acousticCandidate = original.replacingOccurrences(of: "Сила ТВ", with: "CLTV")
+        XCTAssertEqual(
+            RecognitionContext.revisedText(original: original, candidate: acousticCandidate,
+                corroboration: bothMissedIndependent, retry: nearMissRetry, vocabulary: vocabulary,
+                candidateIsAcoustic: true),
+            anchoredExpected
+        )
+        XCTAssertNil(
+            RecognitionContext.revisedText(original: original, candidate: acousticCandidate,
+                corroboration: bothMissedIndependent, retry: nearMissRetry, vocabulary: vocabulary,
+                candidateIsAcoustic: false)
+        )
+
+        // Negative control: when CLTV is NOT established in the turn or context, Сила ТВ must not trigger glossaryNearMissTerms.
+        let unestablished = segment(30, 35, "Сегодня канал Сила ТВ купил права на трансляцию матча.")
+        let unestablishedPlan = RecognitionContext(segments: [unestablished]).plan(
+            for: unestablished, independent: unestablished.text, vocabulary: vocabulary, spokenVocabulary: spoken)
+        XCTAssertTrue(unestablishedPlan?.glossaryNearMissTerms.isEmpty ?? true)
+    }
+
 }

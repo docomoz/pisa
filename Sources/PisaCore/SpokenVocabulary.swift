@@ -54,6 +54,36 @@ struct SpokenVocabulary {
         "ним", "ней", "них", "его", "ему", "она", "они", "оно", "мой", "наш",
         "ваш", "уже", "еще"
     ]
+    private static let cyrillicConsonantLetterNames: [Character: String] = [
+        "б": "бэ", "в": "вэ", "г": "гэ", "д": "дэ", "ж": "жэ", "з": "зэ",
+        "к": "ка", "л": "эл", "м": "эм", "н": "эн", "п": "пэ", "р": "эр",
+        "с": "эс", "т": "тэ", "ф": "эф", "х": "ха", "ц": "цэ", "ч": "чэ",
+        "ш": "ша", "щ": "ща"
+    ]
+    private static let nonInitialismCyrillicContractions: Set<String> = [
+        "мм", "ммм", "см", "дм", "км", "кг", "мг", "мл", "гг", "вв", "др", "пр",
+        "тыс", "млн", "млрд", "трлн", "руб", "коп", "чел", "экз", "стр", "рис",
+        "табл", "обл", "им", "ул", "кв", "пл", "корп"
+    ]
+    private static let plainWordRegex = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+"#)
+
+    static func expandSpokenCyrillicInitialisms(in text: String, excluding explicitTerms: Set<String> = [],
+                                                allowSingleToken: Bool = false) -> String {
+        let matches = plainWordRegex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text))
+        guard allowSingleToken || matches.count >= 2 else { return text }
+        var result = text
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: result) else { continue }
+            let lower = result[range].lowercased()
+            guard (2...4).contains(lower.count),
+                  !explicitTerms.contains(lower),
+                  !nonInitialismCyrillicContractions.contains(lower),
+                  lower.allSatisfy({ cyrillicConsonantLetterNames[$0] != nil }) else { continue }
+            let expanded = lower.compactMap { cyrillicConsonantLetterNames[$0] }.joined()
+            result.replaceSubrange(range, with: expanded)
+        }
+        return result
+    }
 
     init(_ vocabulary: String, pronunciations: String = "") {
         self.vocabulary = vocabulary
@@ -243,7 +273,7 @@ struct SpokenVocabulary {
                     continue
                 }
                 let candidateIndices = candidateEntries(for: source, soundKey: soundKey)
-                let matches = candidateIndices.compactMap { entryIndex -> String? in
+                let matches = candidateIndices.compactMap { entryIndex -> (replacement: String, isDirect: Bool)? in
                     let entry = entries[entryIndex]
                     guard let match = matched(source, entry: entry, soundKey: soundKey) else { return nil }
                     // Vowel folding makes both «это» and «это её» match ETA.
@@ -296,15 +326,18 @@ struct SpokenVocabulary {
                             }
                         }
                     }
-                    return match.prefix + entry.term + match.suffix
+                    return (replacement: match.prefix + entry.term + match.suffix, isDirect: match.prefix.isEmpty)
                 }
+                let replacementTexts = matches.map(\.replacement)
                 // Exact letter names beat an alternative pronunciation with
                 // the same sounds, e.g. CNB vs the reduced conjunction in C&B.
-                if let spelled, matches.contains(spelled) {
+                if let spelled, replacementTexts.contains(spelled) {
                     found = (range, spelled, count)
                     break
                 }
-                if Set(matches).count == 1, let replacement = matches.first {
+                let directReplacements = matches.filter(\.isDirect).map(\.replacement)
+                let chosenPool = directReplacements.isEmpty ? replacementTexts : directReplacements
+                if Set(chosenPool).count == 1, let replacement = chosenPool.first {
                     found = (range, replacement, count); break
                 }
             }
@@ -810,9 +843,17 @@ struct SpokenVocabulary {
     private func candidateEntries(for source: String, soundKey: (String) -> String) -> [Int] {
         var variants = [source]
         let loweredSource = source.lowercased()
-        if loweredSource.hasPrefix("с"), source.count > 6 { variants.append(String(source.dropFirst())) }
-        if hasIYEntry, source.count > 6, ["ци", "цы"].contains(String(loweredSource.prefix(2))) {
+        if !source.contains(where: \.isWhitespace), loweredSource.hasPrefix("с"), source.count > 6 {
+            variants.append(String(source.dropFirst()))
+        }
+        if hasIYEntry, !source.contains(where: \.isWhitespace), source.count > 6, ["ци", "цы"].contains(String(loweredSource.prefix(2))) {
             variants.append("ай" + source.dropFirst(2))
+        }
+        if hasInitialismEntry {
+            let expanded = Self.expandSpokenCyrillicInitialisms(in: source, excluding: explicitTerms)
+            if expanded != source {
+                variants.append(expanded)
+            }
         }
         var seen: Set<Int> = []
         var result: [Int] = []
@@ -857,12 +898,21 @@ struct SpokenVocabulary {
         var variants = [(source, "")]
         // A preposition sometimes sticks to a following foreign name. Only
         // split с when a complete dictionary pronunciation follows it.
-        if source.lowercased().hasPrefix("с"), source.count > 6 { variants.append((String(source.dropFirst()), "с ")) }
+        if !source.contains(where: \.isWhitespace), source.lowercased().hasPrefix("с"), source.count > 6 {
+            variants.append((String(source.dropFirst()), "с "))
+        }
         // A fused с + English I/Y can be written as ци/цы by ASR. The complete
         // remaining name must still match; ordinary цикл/циклон do not qualify.
-        if ["I", "Y"].contains(Self.parts(entry.term).first?.uppercased() ?? ""),
+        if !source.contains(where: \.isWhitespace),
+           ["I", "Y"].contains(Self.parts(entry.term).first?.uppercased() ?? ""),
            source.count > 6, ["ци", "цы"].contains(String(source.lowercased().prefix(2))) {
             variants.append(("ай" + source.dropFirst(2), "с "))
+        }
+        if entry.initialism, entry.term.count >= 3 {
+            let expanded = Self.expandSpokenCyrillicInitialisms(in: source, excluding: explicitTerms)
+            if expanded != source {
+                variants.append((expanded, ""))
+            }
         }
         for (variant, prefix) in variants {
             // The spelling pass already handled exact numeric initials.

@@ -820,4 +820,47 @@ final class RussianRecognitionTests: XCTestCase {
             original: source.replacingOccurrences(of: "картки", with: "Картки"), heard: heard, vocabulary: "KPI"))
     }
 
+    func testGeneralDictionaryRepairReplacesRepeatedAcronymMisrecognitionAndHomophonousModifier() {
+        let original = "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и это Сила ТВ распространяется дальше локацией на разные сценарии."
+        let corroboration = "в целом во всех экосистемах едины что есть некая си эл ти ви клиента и эта си эл ти ви распространяется дальше локацией на разные сценарии"
+        let dictionaryCorroboration = SpokenVocabulary("CLTV").apply(to: corroboration)
+        let candidate = "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и эта CLTV распространяется дальше локацией на разные сценарии."
+        let expected = "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и эта CLTV распространяется дальше локацией на разные сценарии."
+        XCTAssertEqual(
+            revisedText(original: original, candidate: candidate, corroboration: corroboration,
+                hypothesis: candidate, vocabulary: "CLTV", usesCyrillicHints: false,
+                dictionaryCorroboration: dictionaryCorroboration),
+            expected
+        )
+
+        let sameModifier = "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и это CLTV распространяется дальше локацией на разные сценарии."
+        XCTAssertEqual(
+            RussianRecognition.generalDictionaryRepair(original: original, candidate: sameModifier,
+                hypothesis: sameModifier, vocabulary: "CLTV"),
+            sameModifier
+        )
+
+        let twoErrors = "В целом, во всех экосистемах едины, что есть некое SLT клиента, и это Сила ТВ распространяется дальше локацией на разные сценарии."
+        XCTAssertEqual(
+            RussianRecognition.generalDictionaryRepair(original: twoErrors, candidate: candidate,
+                hypothesis: candidate, vocabulary: "CLTV"),
+            expected
+        )
+
+        // Negative controls: personal names, unrelated phrases, and quoted literals stay untouched.
+        for badSource in [
+            "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и это Вики распространяется дальше локацией на разные сценарии.",
+            "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и это Петя Петров распространяется дальше локацией на разные сценарии.",
+            "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и это Настя Дёмина распространяется дальше локацией на разные сценарии.",
+            "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и это Джон Смит распространяется дальше локацией на разные сценарии.",
+            "В целом, во всех экосистемах едины, что есть некая CLTV клиента, и это «Сила ТВ» распространяется дальше локацией на разные сценарии."
+        ] {
+            XCTAssertNil(
+                RussianRecognition.generalDictionaryRepair(original: badSource, candidate: candidate,
+                    hypothesis: candidate, vocabulary: "CLTV"),
+                badSource
+            )
+        }
+    }
+
 }

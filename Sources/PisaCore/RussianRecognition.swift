@@ -969,7 +969,7 @@ enum RussianRecognition {
                         for start in minStart...i {
                             for end in (i + hitWidth)...min(maxEnd, start + 4) {
                                 let left = evidence[start - 1].key, right = evidence[end].key
-                                let sourceMatches = anchorMatches(source, left: left, right: right, maximum: 3)
+                                let sourceMatches = anchorMatches(source, left: left, right: right, maximum: start < i ? 4 : 3)
                                 guard sourceMatches.count == 1, let old = sourceMatches.first else { continue }
                                 let oldRange = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
                                 let heardRange = evidence[start].range.lowerBound..<evidence[end - 1].range.upperBound
@@ -1104,6 +1104,39 @@ enum RussianRecognition {
         guard !proposals.isEmpty else { return nil }
         return applyRepairs(original: original, proposals: proposals,
                             matching: repairProposals(in: hypothesis), vocabulary: vocabulary)
+    }
+
+    private static let homophonousGenderModifierGroups: [Set<String>] = [
+        ["это", "эта"],
+        ["некое", "некая"],
+        ["наше", "наша"],
+        ["ваше", "ваша"]
+    ]
+
+    static func areHomophonousGenderModifiers(_ a: String, _ b: String) -> Bool {
+        let la = a.lowercased().replacingOccurrences(of: "ё", with: "е")
+        let lb = b.lowercased().replacingOccurrences(of: "ё", with: "е")
+        return la != lb && homophonousGenderModifierGroups.contains { $0.contains(la) && $0.contains(lb) }
+    }
+
+    static func isPhoneticTermMisrecognition(_ oldText: String, of term: String) -> Bool {
+        let expanded = SpokenVocabulary.expandSpokenCyrillicInitialisms(in: oldText, allowSingleToken: true)
+        let isASCII = term.unicodeScalars.allSatisfy {
+            (65...90).contains($0.value) || (97...122).contains($0.value) || $0.value == 32 || $0.value == 45
+        }
+        if isASCII {
+            if SpokenVocabulary.crossScriptPhoneticMatch(latin: term, cyrillic: expanded, allowApproximation: true) {
+                return true
+            }
+            let trimmed = oldText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if AbbreviationFamilies.isBase(term), isLatinAcronym(trimmed),
+               trimmed.count >= 2, abs(trimmed.count - term.count) <= 1,
+               distance(trimmed.lowercased(), term.lowercased()) <= 2,
+               Set(trimmed.lowercased()).intersection(Set(term.lowercased())).count >= min(trimmed.count, term.count) - 1 {
+                return true
+            }
+        }
+        return false
     }
 
     static func generalDictionaryRepair(original: String, candidate: String, hypothesis: String, vocabulary: String) -> String? {
@@ -1280,48 +1313,78 @@ enum RussianRecognition {
             for width in 1...2 where index + width < retry.count {
                 let span = index..<(index + width)
                 var preposition: String?
+                var genderModifier: String?
                 if width == 2 {
                     let separator = candidate[retry[index].range.upperBound..<retry[index + 1].range.lowerBound]
-                    if separator.allSatisfy(\.isWhitespace), !separator.isEmpty,
-                       ["по", "с", "к", "в", "у"].contains(retry[index].key) {
-                        preposition = retry[index].key
+                    if separator.allSatisfy(\.isWhitespace), !separator.isEmpty {
+                        if ["по", "с", "к", "в", "у"].contains(retry[index].key) {
+                            preposition = retry[index].key
+                        } else if ["это", "эта", "некое", "некая", "наше", "наша", "ваше", "ваша"].contains(retry[index].key) {
+                            genderModifier = retry[index].key
+                        } else {
+                            continue
+                        }
                     } else if separator != "'" && separator != "’" && separator != "-" { continue }
                 }
                 let replacementRange = retry[index].range.lowerBound..<retry[span.upperBound - 1].range.upperBound
                 let replacement = String(candidate[replacementRange])
-                let termText = preposition == nil ? replacement : retry[index + 1].text
+                let termText = (preposition != nil || genderModifier != nil) ? retry[index + 1].text : replacement
                 let matchingTerms = terms.filter { matchesTerm($0, termText) }
                 guard matchingTerms.count == 1, normalizer.apply(to: replacement) == replacement else { continue }
                 let numeric = RecognitionVocabulary.numericForms(for: matchingTerms[0]) != nil
                 if width == 2, candidate[retry[index].range.upperBound..<retry[index + 1].range.lowerBound] == "-",
                    words(matchingTerms[0]).count != 2 { continue }
+                let maxSourceWidth = genderModifier != nil ? 4 : 3
                 let left = retry[index - 1].key, right = retry[span.upperBound].key
                 let evidenceMatches = matches(evidence, left: left, right: right, maximum: 3)
-                let sourceMatches = matches(source, left: left, right: right, maximum: 3)
+                let sourceMatches = matches(source, left: left, right: right, maximum: maxSourceWidth)
                 guard matches(retry, left: left, right: right, maximum: 3) == [span],
                       evidenceMatches.count == 1, let heard = evidenceMatches.first,
                       sourceMatches.count == 1, let old = sourceMatches.first else { continue }
                 let heardRange = evidence[heard.lowerBound].range.lowerBound..<evidence[heard.upperBound - 1].range.upperBound
                 guard hypothesis[heardRange] == replacement else { continue }
                 let oldRange = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
-                guard original[oldRange] != replacement,
-                      !numeric || !old.allSatisfy({ TranscriptTerms.isCommonRussianWord(source[$0].key) }),
-                      preposition.map({ prefix in
-                          guard old.count == 1 else { return false }
-                          let normalized = source[old.lowerBound].key.replacingOccurrences(of: "а", with: "о")
-                          return normalized.hasPrefix(prefix)
-                      }) ?? true,
-                      old.allSatisfy({ i in
-                          let token = source[i]
-                          let isName = token.text.first?.isUppercase == true && token.text.dropFirst().allSatisfy(\.isLowercase)
-                          let nearbyName = old.count == 1 && token.text.count >= 5 && isCyrillic(words(termText).joined())
-                              && editDistance(token.key, words(termText).joined()) <= 2
-                          return isCyrillic(token.key) && !protected.contains(token.key)
-                              && (!isName || nearbyName)
-                              && !inProtectedPhrase(i)
-                              && !terms.contains(where: { matchesTerm($0, token.text) })
-                      }),
-                      safeContext(original, source, old, originalLiterals),
+                guard original[oldRange] != replacement else { continue }
+                if let mod = genderModifier {
+                    guard old.count >= 2,
+                          areHomophonousGenderModifiers(source[old.lowerBound].key, mod),
+                          !inProtectedPhrase(old.lowerBound) else { continue }
+                    let oldTermIndices = (old.lowerBound + 1)..<old.upperBound
+                    let oldTermRange = source[old.lowerBound + 1].range.lowerBound..<source[old.upperBound - 1].range.upperBound
+                    guard !numeric || !oldTermIndices.allSatisfy({ TranscriptTerms.isCommonRussianWord(source[$0].key) }),
+                          oldTermIndices.allSatisfy({ i in
+                              let token = source[i]
+                              return (isCyrillic(token.key) || isLatinAcronym(token.text))
+                                  && !protected.contains(token.key)
+                                  && !TranscriptTerms.isKnownEntityForm(token.key)
+                                  && !TranscriptTerms.hasRussianSurnameEnding(token.key)
+                                  && !inProtectedPhrase(i)
+                                  && !terms.contains(where: { matchesTerm($0, token.text) })
+                          }),
+                          isPhoneticTermMisrecognition(String(original[oldTermRange]), of: matchingTerms[0]) else { continue }
+                } else {
+                    guard !numeric || !old.allSatisfy({ TranscriptTerms.isCommonRussianWord(source[$0].key) }),
+                          preposition.map({ prefix in
+                              guard old.count == 1 else { return false }
+                              let normalized = source[old.lowerBound].key.replacingOccurrences(of: "а", with: "о")
+                              return normalized.hasPrefix(prefix)
+                          }) ?? true,
+                          old.allSatisfy({ i in
+                              let token = source[i]
+                              let isName = token.text.first?.isUppercase == true && token.text.dropFirst().allSatisfy(\.isLowercase)
+                              let nearbyName = old.count == 1 && token.text.count >= 5 && isCyrillic(words(termText).joined())
+                                  && editDistance(token.key, words(termText).joined()) <= 2
+                              let phoneticNonEntity = !TranscriptTerms.isKnownEntityForm(token.key)
+                                  && !TranscriptTerms.hasRussianSurnameEnding(token.key)
+                                  && old.allSatisfy({ !TranscriptTerms.isKnownEntityForm(source[$0].key) && !TranscriptTerms.hasRussianSurnameEnding(source[$0].key) })
+                                  && isPhoneticTermMisrecognition(String(original[oldRange]), of: matchingTerms[0])
+                              return isCyrillic(token.key) && !protected.contains(token.key)
+                                  && (!isName || nearbyName || phoneticNonEntity)
+                                  && !inProtectedPhrase(i)
+                                  && !terms.contains(where: { matchesTerm($0, token.text) })
+                          }) else { continue }
+                }
+                guard safeContext(original, source, old, originalLiterals),
                       safeContext(candidate, retry, span, candidateLiterals),
                       safeContext(hypothesis, evidence, heard, evidenceLiterals),
                       boundaries(original, source, old) == boundaries(candidate, retry, span),
@@ -1329,10 +1392,18 @@ enum RussianRecognition {
                 edits.append((oldRange, replacement))
             }
         }
-        guard edits.count == 1, let edit = edits.first else { return nil }
+        var uniqueEdits: [(Range<String.Index>, String)] = []
+        for edit in edits where !uniqueEdits.contains(where: { $0.0 == edit.0 && $0.1 == edit.1 }) {
+            uniqueEdits.append(edit)
+        }
+        guard (1...3).contains(uniqueEdits.count) else { return nil }
+        let ordered = uniqueEdits.sorted { $0.0.lowerBound < $1.0.lowerBound }
+        guard zip(ordered, ordered.dropFirst()).allSatisfy({ $0.0.upperBound <= $1.0.lowerBound }) else { return nil }
         var revised = original
-        revised.replaceSubrange(edit.0, with: edit.1)
-        return revised
+        for (range, replacement) in ordered.reversed() {
+            revised.replaceSubrange(range, with: replacement)
+        }
+        return revised == original ? nil : revised
     }
 
     private static func phoneticDictionaryRepair(original: String, candidate: String, hypothesis: String, vocabulary: String) -> String? {

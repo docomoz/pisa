@@ -3440,12 +3440,21 @@ actor Transcriber {
                         "independent": evidence?.text ?? "", "hints": retry.hints, "kind": kind, "candidate": candidate])
                 }
                 let raw = evidence?.text
-                let revised = RecognitionContext.revisedText(original: source, candidate: candidate,
-                    corroboration: raw, retry: retry, vocabulary: vocabulary)
-                if let revised { return revised }
+                if let revised = RecognitionContext.revisedText(original: source, candidate: candidate,
+                    corroboration: raw, retry: retry, vocabulary: vocabulary) {
+                    return revised
+                }
                 guard let raw else { return nil }
                 let canonical = (raw == acoustic?.text ? acousticNormalized : nil) ?? spokenVocabulary.apply(to: raw)
-                return canonical == raw ? nil : RecognitionContext.revisedText(original: source, candidate: candidate,
+                if canonical != raw, let revised = RecognitionContext.revisedText(original: source, candidate: candidate,
+                    corroboration: canonical, retry: retry, vocabulary: vocabulary) {
+                    return revised
+                }
+                if let revised = RecognitionContext.revisedAnchoredDictionaryText(original: source, candidate: candidate,
+                    corroboration: raw, retry: retry, vocabulary: vocabulary) {
+                    return revised
+                }
+                return canonical == raw ? nil : RecognitionContext.revisedAnchoredDictionaryText(original: source, candidate: candidate,
                     corroboration: canonical, retry: retry, vocabulary: vocabulary)
             }
             func focused(_ samples: [Float], evidence: RecognitionAcousticResult?, retry: RecognitionContext.Retry,

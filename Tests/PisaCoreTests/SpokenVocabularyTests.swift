@@ -631,4 +631,21 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertEqual(wiki.apply(to: "Обновили документацию в вики перед релизом."), "Обновили документацию в Wiki перед релизом.")
     }
 
+    func testMultiWordSpokenCyrillicInitialismsNormalizeToDictionaryInitialismsAndPreserveStandaloneTV() {
+        let cltv = SpokenVocabulary("CLTV, LTV")
+        XCTAssertEqual(cltv.apply(to: "Есть некая Сил ТВ клиента."), "Есть некая CLTV клиента.")
+        XCTAssertEqual(cltv.apply(to: "Есть некая Си Эл ТВ клиента."), "Есть некая CLTV клиента.")
+        XCTAssertEqual(cltv.apply(to: "Есть некая си эл тв клиента."), "Есть некая CLTV клиента.")
+        XCTAssertEqual(cltv.apply(to: "Смотрим Эл ТВ клиента."), "Смотрим LTV клиента.")
+        XCTAssertEqual(cltv.apply(to: "Смотрим эл тв клиента."), "Смотрим LTV клиента.")
+        XCTAssertEqual(cltv.apply(to: "Есть некая сиэлтиви клиента."), "Есть некая CLTV клиента.")
+        XCTAssertEqual(SpokenVocabulary("LTV").apply(to: "связано сэлтиви клиента"), "связано с LTV клиента")
+
+        // Negative controls: ordinary word + ТВ, standalone ТВ, metric abbreviations, and explicit ТВ.
+        XCTAssertEqual(cltv.apply(to: "канал Сила ТВ купил права"), "канал Сила ТВ купил права")
+        XCTAssertEqual(SpokenVocabulary("TV, CLTV").apply(to: "смотрим ТВ вечером"), "смотрим ТВ вечером")
+        XCTAssertEqual(cltv.apply(to: "отступ 15 мм и 20 см"), "отступ 15 мм и 20 см")
+        XCTAssertEqual(SpokenVocabulary("CLTV, ТВ").apply(to: "Есть некая Сил ТВ клиента."), "Есть некая Сил ТВ клиента.")
+    }
+
 }

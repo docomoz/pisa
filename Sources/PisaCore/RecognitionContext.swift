@@ -11,7 +11,7 @@ struct RecognitionContext {
         let hints: String
         let context: String
         fileprivate let terms: [String]
-        fileprivate let established: Set<String>
+        let established: Set<String>
         fileprivate let phoneticTerms: Set<String>
         fileprivate let neighbors: Neighbors
         fileprivate let endingSites: [String: String]
@@ -86,6 +86,7 @@ struct RecognitionContext {
             let canBeSharedName: Bool
             let hasNumericForms: Bool
             let isNearMissEligible: Bool
+            let requiresEstablishmentForNearMiss: Bool
             let consonantSkeleton: String
             let establishAnyOf: [String]
             let establishAllOf: [String]
@@ -113,13 +114,27 @@ struct RecognitionContext {
             let latinInit = RecognitionContext.isLatinInitialism(term)
             let sharedName = RecognitionContext.canBeSharedName(term)
             let numeric = RecognitionVocabulary.numericForms(for: term) != nil
-            let nearEligible = RecognitionContext.isGlossaryNearMissEligible(term)
-            let skel = nearEligible ? RecognitionContext.consonantSkeleton(term) : ""
+            let nearEligible: Bool
+            let requiresEstabForNearMiss: Bool
+            let skel: String
+            if latinInit && term.count >= 3 {
+                let initSkel = RecognitionContext.spokenInitialismSkeleton(term)
+                nearEligible = initSkel.count >= 4
+                requiresEstabForNearMiss = nearEligible
+                skel = nearEligible ? initSkel : ""
+            } else {
+                let baseEligible = RecognitionContext.isGlossaryNearMissEligible(term)
+                let baseSkel = baseEligible ? RecognitionContext.consonantSkeleton(term) : ""
+                nearEligible = baseEligible && baseSkel.count >= 4
+                requiresEstabForNearMiss = false
+                skel = nearEligible ? baseSkel : ""
+            }
             let pre = RecognitionVocabulary.establishPrecheckKeys(for: term)
             return Entry(
                 term: term, wordCount: wc, hintForms: hint, isLatinInitialism: latinInit,
                 canBeSharedName: sharedName, hasNumericForms: numeric,
-                isNearMissEligible: nearEligible && skel.count >= 4,
+                isNearMissEligible: nearEligible,
+                requiresEstablishmentForNearMiss: requiresEstabForNearMiss,
                 consonantSkeleton: skel,
                 establishAnyOf: pre?.anyOf ?? [],
                 establishAllOf: pre?.allOf ?? [],
@@ -824,8 +839,9 @@ struct RecognitionContext {
         }
         let surrounding = (Array(earlier.prefix(40)) + Array(later.prefix(40))).filter { $0.segment.id != target.id }
         let entityContext = surrounding.filter { distance($0.segment) <= 120 }
-        var exactMentions = Set<String>()
-        for turn in surrounding { exactMentions.formUnion(turn.exactMentionsSet) }
+        var surroundingMentions = Set<String>()
+        for turn in surrounding { surroundingMentions.formUnion(turn.exactMentionsSet) }
+        let establishedMentions = surroundingMentions.union(words.map(\.text))
         let baseLexicon = Self.preparedLexicon(for: vocabulary)
         let extraEntries: [PreparedLexicon.Entry]
         if extraTerms.isEmpty {
@@ -852,6 +868,7 @@ struct RecognitionContext {
         }
         func isEstablished(_ entry: PreparedLexicon.Entry) -> Bool {
             entityContext.contains { $0.establishes(entry) }
+                || (entry.mightEstablish(inFolded: sourceFolded) && Self.establishesTerm(entry.term, in: source))
         }
         // Agreement can hide a shared name error after a prompt-free primary
         // decode. Only a unique, anchored near-miss of an explicitly listed,
@@ -918,12 +935,22 @@ struct RecognitionContext {
                         let twc = max(1, min(3, entry.wordCount))
                         let widthAllowed = twc == 1 ? (width == 1 || width == 2) : (width == 1 || width == twc)
                         guard widthAllowed else { continue }
+                        if entry.requiresEstablishmentForNearMiss {
+                            guard isEstablished(entry),
+                                  !span.contains(where: {
+                                      TranscriptTerms.isKnownEntityForm(targetWords[$0].key)
+                                          || TranscriptTerms.hasRussianSurnameEnding(targetWords[$0].key)
+                                  }),
+                                  (Self.phoneticDistance(spanText, entry.term, term: entry.term) ?? Int.max) <= 2 else { continue }
+                        } else {
+                            guard !RecognitionVocabulary.contains(entry.term, in: source, foldedText: sourceFolded) else { continue }
+                        }
                         let termSkel = entry.consonantSkeleton
                         guard skeletons.contains(where: { skel in
                             skel.first == termSkel.first
                                 && SpokenVocabulary.distance(skel, termSkel) <= (min(skel.count, termSkel.count) >= 6 ? 2 : 1)
                         }) else { continue }
-                        guard !RecognitionVocabulary.contains(entry.term, in: source, foldedText: sourceFolded),
+                        guard !span.contains(where: { Self.isTermForm(targetWords[$0].text, of: entry.term) }),
                               !Self.isTermForm(spanText, of: entry.term) else { continue }
                         if anchorCache == nil {
                             if let (left, right) = Self.anchors(around: span, in: targetWords),
@@ -979,13 +1006,13 @@ struct RecognitionContext {
                 }.sorted { $0.1 < $1.1 }
             }
             let endingSite = entry.isLatinInitialism ? words.first {
-                Self.endingStem($0.text) == term && ($0.text == term + "М" || exactMentions.contains(term))
+                Self.endingStem($0.text) == term && ($0.text == term + "М" || surroundingMentions.contains(term))
             } : nil
             if let endingSite { endingSites[endingSite.text] = term }
             let numericConflict = established && entry.hasNumericForms && words.contains { token in
                 forms.contains { Self.numericEndingConflict(token.text, form: $0, term: term) }
             }
-            let phoneticBoundary = entry.isLatinInitialism && exactMentions.contains(term)
+            let phoneticBoundary = entry.isLatinInitialism && establishedMentions.contains(term)
                 && !Self.phoneticBoundarySites(in: source, corroboration: acoustic, term: term).isEmpty
             let compatible = near.filter { form, score in
                 score == 0 || established || (entry.hasNumericForms && words.contains { Self.isBareNumericStem($0.text, form: form, term: term) }
@@ -1009,7 +1036,7 @@ struct RecognitionContext {
         let endingTerms = Set(endingSites.values).intersection(focused.map(\.term))
         var competingEndings = Set<String>()
         if !endingTerms.isEmpty {
-            endingSites = endingSites.filter { endingTerms.contains($0.value) && exactMentions.contains($0.value) }
+            endingSites = endingSites.filter { endingTerms.contains($0.value) && surroundingMentions.contains($0.value) }
             competingEndings = Self.initialismSpellings(surrounding.map { $0.segment.text } + baseLexicon.rawTerms + extraEntries.map(\.term))
         }
         let decodingTerms = Self.preparedLexicon(for: spokenVocabulary.decodingVocabulary).termSet
@@ -1018,7 +1045,7 @@ struct RecognitionContext {
         })
         return Retry(hints: hints, context: context, terms: focused.map(\.term),
                      established: Set(focused.filter(\.established).map(\.term)),
-                     phoneticTerms: Set(focused.map(\.term)).intersection(exactMentions), neighbors: neighbors,
+                     phoneticTerms: Set(focused.map(\.term)).intersection(establishedMentions), neighbors: neighbors,
                      endingSites: endingSites, competingEndings: competingEndings,
                      sharedNameTerms: Set(sharedNames.keys).intersection(focused.map(\.term)),
                      glossaryNearMissTerms: Set(sharedNearMisses.keys).intersection(focused.map(\.term)),
@@ -1087,6 +1114,12 @@ struct RecognitionContext {
         return result
     }
 
+    private static func spokenInitialismSkeleton(_ term: String) -> String {
+        guard isLatinInitialism(term), term.count >= 3 else { return "" }
+        let spoken = term.compactMap { initialismSounds[$0] }.joined()
+        return consonantSkeleton(spoken)
+    }
+
     private static func nearMissSkeletons(for text: String) -> [String] {
         var candidates = [text]
         let lower = text.lowercased().replacingOccurrences(of: "ё", with: "е")
@@ -1096,17 +1129,23 @@ struct RecognitionContext {
         var seen: Set<String> = []
         var skeletons: [String] = []
         for candidate in candidates {
-            let skel = consonantSkeleton(candidate)
-            if skel.count >= 4, seen.insert(skel).inserted {
-                skeletons.append(skel)
+            for form in [candidate, SpokenVocabulary.expandSpokenCyrillicInitialisms(in: candidate, allowSingleToken: true)] {
+                let skel = consonantSkeleton(form)
+                if skel.count >= 4, seen.insert(skel).inserted {
+                    skeletons.append(skel)
+                }
             }
         }
         return skeletons
     }
 
     private static func isGlossaryNearMissMatch(_ text: String, term: String) -> Bool {
-        let termSkeleton = consonantSkeleton(term)
+        let latinInit = isLatinInitialism(term)
+        let termSkeleton = latinInit ? spokenInitialismSkeleton(term) : consonantSkeleton(term)
         guard termSkeleton.count >= 4 else { return false }
+        if latinInit, (phoneticDistance(text, term, term: term) ?? Int.max) > 2 {
+            return false
+        }
         for skel in nearMissSkeletons(for: text) {
             guard skel.first == termSkeleton.first else { continue }
             let maxDist = min(skel.count, termSkeleton.count) >= 6 ? 2 : 1
@@ -1117,7 +1156,8 @@ struct RecognitionContext {
 
     private static func sharedGlossaryNearMissSpan(in original: String, source: [Token], corroboration: String,
                                                    acoustic: [Token], term: String) -> Range<Int>? {
-        guard isGlossaryNearMissEligible(term) else { return nil }
+        let latinInit = isLatinInitialism(term)
+        guard isGlossaryNearMissEligible(term) || (latinInit && spokenInitialismSkeleton(term).count >= 4) else { return nil }
         let termWordCount = max(1, min(3, tokens(term).count))
         let widths = termWordCount == 1 ? [1, 2] : [1, termWordCount]
         var found: [Range<Int>] = []
@@ -1144,6 +1184,13 @@ struct RecognitionContext {
                     guard span.contains(where: {
                         !TranscriptTerms.isCommonRussianWord(source[$0].key)
                             && !AbbreviationFamilies.isRussianFunctionWord(source[$0].key)
+                    }) else { continue }
+                }
+                if latinInit {
+                    guard !span.contains(where: {
+                        isTermForm(source[$0].text, of: term)
+                            || TranscriptTerms.isKnownEntityForm(source[$0].key)
+                            || TranscriptTerms.hasRussianSurnameEnding(source[$0].key)
                     }) else { continue }
                 }
                 guard isGlossaryNearMissMatch(spanText, term: term),
@@ -1214,9 +1261,25 @@ struct RecognitionContext {
                               let (left, right) = anchors(around: span, in: acoustic),
                               matches(in: acoustic, left: left, right: right) == [span] else { continue }
                         let aligned = matches(in: source, left: left, right: right)
-                        guard aligned.count == 1, let old = aligned.first,
-                              !isTermForm(String(original[range(in: source, old)]), of: term) else { continue }
-                        choices[old] = min(choices[old] ?? Int.max, 1)
+                        if aligned.count == 1, let old = aligned.first {
+                            if !isTermForm(String(original[range(in: source, old)]), of: term) {
+                                choices[old] = min(choices[old] ?? Int.max, 1)
+                            }
+                        } else if aligned.isEmpty, start > 0 {
+                            let modSpan = (start - 1)..<end
+                            if safe(modSpan, in: acoustic, text: corroboration),
+                               let (mLeft, mRight) = anchors(around: modSpan, in: acoustic),
+                               matches(in: acoustic, left: mLeft, right: mRight) == [modSpan] {
+                                let mAligned = matches(in: source, left: mLeft, right: mRight, maximumWidth: 4)
+                                if mAligned.count == 1, let mOld = mAligned.first, mOld.count >= 2,
+                                   RussianRecognition.areHomophonousGenderModifiers(source[mOld.lowerBound].key, acoustic[start - 1].key) {
+                                    let tailOld = (mOld.lowerBound + 1)..<mOld.upperBound
+                                    if !isTermForm(String(original[range(in: source, tailOld)]), of: term) {
+                                        choices[mOld] = min(choices[mOld] ?? Int.max, 1)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1257,11 +1320,23 @@ struct RecognitionContext {
                 }
                 let contraction = exactTerm == nil && candidateIsAcoustic && span.count == 1
                     ? contractedNumericForm(candidateForm, lexicon: lexicon) : nil
-                guard let term = exactTerm ?? contraction?.term, retry.terms.contains(term) else { continue }
+                let modTerm: String?
+                if exactTerm == nil && contraction == nil && span.count == 2,
+                   ["это", "эта", "некое", "некая", "наше", "наша", "ваше", "ваша"].contains(decoded[start].key) {
+                    let gap = candidate[decoded[start].range.upperBound..<decoded[start + 1].range.lowerBound]
+                    if !gap.isEmpty, gap.allSatisfy({ $0.isWhitespace && !$0.isNewline }) {
+                        modTerm = retry.terms.first { isTermForm(decoded[start + 1].text, of: $0) }
+                    } else {
+                        modTerm = nil
+                    }
+                } else {
+                    modTerm = nil
+                }
+                guard let term = exactTerm ?? contraction?.term ?? modTerm, retry.terms.contains(term) else { continue }
                 let proposed = contraction?.form ?? candidateForm
                 guard let (left, right) = anchors(around: span, in: decoded),
                       matches(in: decoded, left: left, right: right) == [span] else { continue }
-                let matchesInSource = matches(in: source, left: left, right: right)
+                let matchesInSource = matches(in: source, left: left, right: right, maximumWidth: modTerm != nil ? 4 : 3)
                 guard uniqueBoundaryAnchor(left: left, right: right, in: source),
                       uniqueBoundaryAnchor(left: left, right: right, in: decoded),
                       uniqueBoundaryAnchor(left: left, right: right, in: evidence),
@@ -1316,7 +1391,25 @@ struct RecognitionContext {
                     return String(text[range(in: words, match)])
                 }
                 let replacement: String?
-                if termWithLeadingWord(proposed, term: term, atStart: left.isEmpty), let heard,
+                if let modTerm {
+                    guard old.count >= 2,
+                          RussianRecognition.areHomophonousGenderModifiers(source[old.lowerBound].key, decoded[start].key),
+                          let heard else { continue }
+                    let heardTokens = tokens(heard)
+                    guard heardTokens.count == 2,
+                          heardTokens[0].key == decoded[start].key,
+                          isTermForm(heardTokens[1].text, of: modTerm),
+                          equivalentForm(heardTokens[1].text, decoded[start + 1].text, term: modTerm) else { continue }
+                    let oldTail = (old.lowerBound + 1)..<old.upperBound
+                    let oldTailText = String(original[range(in: source, oldTail)])
+                    guard !oldTail.contains(where: {
+                              TranscriptTerms.isKnownEntityForm(source[$0].key)
+                                  || TranscriptTerms.hasRussianSurnameEnding(source[$0].key)
+                          }),
+                          (phoneticDistance(oldTailText, decoded[start + 1].text, term: modTerm).map { $0 <= 3 } ?? false)
+                              || RussianRecognition.isPhoneticTermMisrecognition(oldTailText, of: modTerm) else { continue }
+                    replacement = proposed
+                } else if termWithLeadingWord(proposed, term: term, atStart: left.isEmpty), let heard,
                    termWithLeadingWord(heard, term: term, atStart: left.isEmpty),
                    RussianRecognition.words(heard) == RussianRecognition.words(proposed),
                    closeLeadingTermEdit(previous: previous, proposed: proposed, term: term) {
@@ -1370,19 +1463,33 @@ struct RecognitionContext {
         let source = tokens(original), proposed = tokens(candidate), evidence = tokens(acoustic)
         guard isMostlyRussian(source), isMostlyRussian(proposed) else { return nil }
         let lexicon = terms(in: vocabulary)
-        func pairs(_ words: [Token], text: String, span: Range<Int>, before: Bool) -> Set<String> {
+        func anchorWordKey(_ key: String) -> String {
+            switch key {
+            case "эта": return "это"
+            case "некое": return "некая"
+            case "наше": return "наша"
+            case "ваше": return "ваша"
+            default: return key
+            }
+        }
+        func pairs(_ words: [Token], text: String, span: Range<Int>, before: Bool, stoppingAt term: String) -> Set<String> {
             guard words.count >= 2 else { return [] }
-            let lower = before ? max(0, span.lowerBound - 7) : span.upperBound
-            let upper = before ? span.lowerBound - 2 : min(words.count - 2, span.upperBound + 5)
-            guard lower <= upper else { return [] }
-            return Set((lower...upper).compactMap { index in
+            var result: Set<String> = []
+            let indices = before
+                ? Array(stride(from: span.lowerBound - 2, through: max(0, span.lowerBound - 7), by: -1))
+                : Array(stride(from: span.upperBound, through: min(words.count - 2, span.upperBound + 5), by: 1))
+            for index in indices {
+                if isTermForm(words[index].text, of: term) || isTermForm(words[index + 1].text, of: term) {
+                    break
+                }
                 let separator = text[words[index].range.upperBound..<words[index + 1].range.lowerBound]
-                guard !separator.isEmpty, separator.allSatisfy({ $0.isWhitespace && !$0.isNewline }) else { return nil }
-                let keys = [words[index].key, words[index + 1].key]
+                guard !separator.isEmpty, separator.allSatisfy({ $0.isWhitespace && !$0.isNewline }) else { continue }
+                let keys = [anchorWordKey(words[index].key), anchorWordKey(words[index + 1].key)]
                 // Uniqueness belongs to the complete bounded alignment below;
                 // an ordinary pair can repeat elsewhere in a long utterance.
-                return keys.joined(separator: " ")
-            })
+                result.insert(keys.joined(separator: " "))
+            }
+            return result
         }
         var revisions: [String] = []
         for start in proposed.indices {
@@ -1391,15 +1498,30 @@ struct RecognitionContext {
                 let proposedRange = range(in: proposed, span)
                 let phrase = String(candidate[proposedRange])
                 guard phrase.allSatisfy({ $0.isLetter || $0.isNumber || $0.isWhitespace || ",-'’".contains($0) }),
-                      span.allSatisfy({ safe($0..<($0 + 1), in: proposed, text: candidate) }),
-                      let numeric = retry.terms.first(where: { RecognitionVocabulary.numericForms(for: $0) != nil
-                          && isTermForm(proposed[span.upperBound - 1].text, of: $0) }),
-                      retry.established.contains(numeric) else { continue }
-                var replacing: Set<String> = [numeric]
+                      span.allSatisfy({ safe($0..<($0 + 1), in: proposed, text: candidate) }) else { continue }
+                let targetTerm: String?
+                if width == 1 {
+                    targetTerm = retry.terms.first(where: {
+                        retry.established.contains($0)
+                            && (RecognitionVocabulary.numericForms(for: $0) != nil
+                                || (isLatinInitialism($0) && $0.count >= 3)
+                                || $0.filter(\.isLetter).count >= 5)
+                            && isTermForm(proposed[span.upperBound - 1].text, of: $0)
+                    })
+                } else {
+                    targetTerm = retry.terms.first(where: {
+                        retry.established.contains($0)
+                            && RecognitionVocabulary.numericForms(for: $0) != nil
+                            && isTermForm(proposed[span.upperBound - 1].text, of: $0)
+                    })
+                }
+                guard let targetTerm else { continue }
+                let isNumericTerm = RecognitionVocabulary.numericForms(for: targetTerm) != nil
+                var replacing: Set<String> = [targetTerm]
                 var leadingTerm: String?
                 if width == 3 {
                     guard boundaryPrepositions.contains(proposed[start + 1].key),
-                          let firstTerm = lexicon.first(where: { $0 != numeric && isTermForm(proposed[start].text, of: $0) }) else { continue }
+                          let firstTerm = lexicon.first(where: { $0 != targetTerm && isTermForm(proposed[start].text, of: $0) }) else { continue }
                     replacing.insert(firstTerm)
                     leadingTerm = firstTerm
                 }
@@ -1416,18 +1538,24 @@ struct RecognitionContext {
                           evidence[index + 1].key.count <= 3,
                           !boundaryPrepositions.contains(evidence[index + 1].key), !markers.contains(evidence[index + 1].key),
                           let distance = phoneticDistance(String(acoustic[range(in: evidence, index..<(index + 2))]),
-                              String(candidate[range(in: proposed, start..<(start + 2))]), term: numeric), distance <= 1 else { return nil }
+                              String(candidate[range(in: proposed, start..<(start + 2))]), term: targetTerm), distance <= 1 else { return nil }
                     return (index, true)
                 }
-                guard observed.count == 1, let observation = observed.first else { continue }
-                let heardStart = observation.start
-                let heardSpan = heardStart..<(heardStart + width)
-                guard heardSpan.allSatisfy({ safe($0..<($0 + 1), in: evidence, text: acoustic) }) else { continue }
-                let left = pairs(proposed, text: candidate, span: span, before: true)
-                    .intersection(pairs(evidence, text: acoustic, span: heardSpan, before: true))
-                let right = pairs(proposed, text: candidate, span: span, before: false)
-                    .intersection(pairs(evidence, text: acoustic, span: heardSpan, before: false))
-                guard !left.isEmpty, !right.isEmpty else { continue }
+                let proposedLeft = pairs(proposed, text: candidate, span: span, before: true, stoppingAt: targetTerm)
+                let proposedRight = pairs(proposed, text: candidate, span: span, before: false, stoppingAt: targetTerm)
+                let anchoredObservations = observed.compactMap { observation -> (observation: (start: Int, boundaryVaries: Bool), left: Set<String>, right: Set<String>)? in
+                    let heardStart = observation.start
+                    let heardSpan = heardStart..<(heardStart + width)
+                    guard heardSpan.allSatisfy({ safe($0..<($0 + 1), in: evidence, text: acoustic) }) else { return nil }
+                    let left = proposedLeft.intersection(pairs(evidence, text: acoustic, span: heardSpan, before: true, stoppingAt: targetTerm))
+                    let right = proposedRight.intersection(pairs(evidence, text: acoustic, span: heardSpan, before: false, stoppingAt: targetTerm))
+                    guard !left.isEmpty, !right.isEmpty else { return nil }
+                    return (observation, left, right)
+                }
+                guard anchoredObservations.count == 1, let matched = anchoredObservations.first else { continue }
+                let observation = matched.observation
+                let left = matched.left
+                let right = matched.right
                 var matches: [Range<Int>] = []
                 for oldStart in source.indices {
                     for oldWidth in 1...3 where oldStart + oldWidth <= source.count {
@@ -1436,13 +1564,16 @@ struct RecognitionContext {
                         guard safe(old, in: source, text: original), previous != phrase,
                               !RecognitionConsensus.isNumberWord(source[oldStart].key),
                               !source[old].contains(where: { $0.text.first?.isNumber == true }),
+                              (isNumericTerm || !source[old].contains(where: {
+                                  TranscriptTerms.isKnownEntityForm($0.key) || TranscriptTerms.hasRussianSurnameEnding($0.key)
+                              })),
                               !(width == 3 && source[old].contains(where: {
                                   boundaryPrepositions.contains($0.key) && $0.key != proposed[start + 1].key
                               })),
-                              !left.isDisjoint(with: pairs(source, text: original, span: old, before: true)),
-                              !right.isDisjoint(with: pairs(source, text: original, span: old, before: false)),
+                              !left.isDisjoint(with: pairs(source, text: original, span: old, before: true, stoppingAt: targetTerm)),
+                              !right.isDisjoint(with: pairs(source, text: original, span: old, before: false, stoppingAt: targetTerm)),
                               !lexicon.contains(where: { !replacing.contains($0) && RecognitionVocabulary.contains($0, in: previous) }),
-                              let distance = phoneticDistance(previous, phrase, term: numeric), distance <= (width == 1 ? 3 : 1) else { continue }
+                              let distance = phoneticDistance(previous, phrase, term: targetTerm), distance <= (width == 1 ? 3 : 1) else { continue }
                         if observation.boundaryVaries {
                             guard oldWidth == 2, distance == 0,
                                   original[source[oldStart].range.upperBound..<source[oldStart + 1].range.lowerBound]
@@ -2233,11 +2364,17 @@ struct RecognitionContext {
             if word == term, let numerals = RecognitionVocabulary.numericForms(for: term) {
                 return numerals.map { $0 + term.drop(while: \.isNumber) }
             }
-            let latin = word.applyingTransform(.toLatin, reverse: false) ?? String(word)
+            let wordString = String(word)
+            let latin = word.applyingTransform(.toLatin, reverse: false) ?? wordString
+            var options = [wordString]
             if word == word.uppercased(), (2...6).contains(latin.count), latin.allSatisfy({ initialismSounds[$0] != nil }) {
-                return [String(word), latin.compactMap { initialismSounds[$0] }.joined()]
+                options.append(latin.compactMap { initialismSounds[$0] }.joined())
             }
-            return [String(word)]
+            let expanded = SpokenVocabulary.expandSpokenCyrillicInitialisms(in: wordString, allowSingleToken: true)
+            if expanded != wordString {
+                options.append(expanded)
+            }
+            return options
         }
         let alternatives = pronunciations.reduce([""]) { accumulated, next in
             accumulated.flatMap { prefix in next.map { prefix + $0 } }
@@ -2306,9 +2443,12 @@ struct RecognitionContext {
     }
 
     private static func phoneticScore(_ first: String, _ second: String, term: String, allowOmittedNumeral: Bool = true) -> Int? {
-        guard !hintForms(for: term).isEmpty, tokens(first).count == 1 else { return nil }
+        let tokenCount = tokens(first).count
+        let maxTokens = isLatinInitialism(term) ? 2 : 1
+        guard !hintForms(for: term).isEmpty, (1...maxTokens).contains(tokenCount) else { return nil }
         let numeral = RecognitionVocabulary.numericForms(for: term) != nil
         if numeral {
+            guard tokenCount == 1 else { return nil }
             let normalized = first.lowercased().replacingOccurrences(of: "ё", with: "е")
             let ending = second.split(separator: "'").dropFirst().first.map(String.init)
             let acronym = String(term.drop(while: \.isNumber)).lowercased()
