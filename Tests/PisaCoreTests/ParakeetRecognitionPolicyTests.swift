@@ -324,4 +324,36 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
         XCTAssertNotEqual(originalCustom, try inputs(custom))
     }
 
+    func testSlavicBareKIntrusionMatchesSharedAlphabetFormsAndPreservesRussianDiminutivesAndLoanwords() {
+        for (intrusion, replacement) in [
+            ("картки", "карт"),
+            ("картки", "карты"),
+            ("картки", "карточки"),
+            ("картка", "карта"),
+            ("лампки", "лампы"),
+            ("лампки", "лампочки"),
+            ("лентки", "ленты")
+        ] {
+            XCTAssertTrue(ParakeetRecognitionPolicy.isSlavicBareKIntrusion(intrusion, russianReplacement: replacement),
+                          "\(intrusion) -> \(replacement)")
+        }
+        for (source, replacement) in [
+            ("слайдик", "слайд"),
+            ("слайдика", "слайда"),
+            ("файлик", "файл"),
+            ("чатик", "чат"),
+            ("книжки", "книги"),
+            ("папки", "папы"),
+            ("метки", "меты"),
+            ("кнопки", "кноп"),
+            ("админки", "админы"),
+            ("флешки", "флеши"),
+            ("таски", "тасы"),
+            ("картки", "планы")
+        ] {
+            XCTAssertFalse(ParakeetRecognitionPolicy.isSlavicBareKIntrusion(source, russianReplacement: replacement),
+                           "\(source) -> \(replacement)")
+        }
+    }
+
 }

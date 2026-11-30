@@ -431,4 +431,94 @@ final class RecognitionConsensusTests: XCTestCase {
         )
     }
 
+    func testResolveLocalDisagreementsHandlesExistentialNetGenitiveAndSlavicBareKWithoutBreakingDiminutives() {
+        let vocab = SpokenVocabulary("KPI")
+        let source = "Сделала развороты для всех, у кого есть карты KPI, у кого нет картки KPI, даты выплаты."
+        let rawGiga = "А-а, сделала развороты для всех, у кого есть карты KPI, у кого нет карт KIPI, даты выплаты."
+        let canonicalGiga = vocab.apply(to: rawGiga)
+        let resolved = RecognitionConsensus.resolveLocalDisagreements(
+            original: source, corroboration: canonicalGiga, vocabulary: "KPI")
+        XCTAssertEqual(resolved.text, "Сделала развороты для всех, у кого есть карты KPI, у кого нет карт KPI, даты выплаты.")
+        XCTAssertTrue(resolved.fullyResolved)
+        XCTAssertEqual(resolved.localEdits, 1)
+
+        // Reverse direction retains valid Russian form without edits.
+        let retained = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Сделала развороты для всех, у кого есть карты KPI, у кого нет карт KPI, даты выплаты.",
+            corroboration: source, vocabulary: "KPI")
+        XCTAssertEqual(retained.text, "Сделала развороты для всех, у кого есть карты KPI, у кого нет карт KPI, даты выплаты.")
+        XCTAssertTrue(retained.fullyResolved)
+        XCTAssertEqual(retained.localEdits, 0)
+
+        // Existential "нет" governs genitive on attested Russian noun forms (including zero-ending genitive plural).
+        for (wrong, correct) in [
+            ("У кого нет карта KPI, даты выплаты.", "У кого нет карт KPI, даты выплаты."),
+            ("У нас пока нет задача в плане.", "У нас пока нет задачи в плане."),
+            ("Пока нет новой задача в плане.", "Пока нет новой задачи в плане.")
+        ] {
+            let res = RecognitionConsensus.resolveLocalDisagreements(original: wrong, corroboration: correct, vocabulary: "KPI")
+            XCTAssertEqual(res.text, correct, wrong)
+            XCTAssertEqual(res.localEdits, 1, wrong)
+        }
+
+        // Negative controls: singular vs plural genitive ("нет карт" vs "нет карты"), comma after "нет,",
+        // quoting verbs ("сказали нет проекту"), sentence-initial "Нет я ..." without existential marker,
+        // multi-error non-Russian turns, and Russian diminutives ("слайдик" / "слайдика") stay untouched.
+        for (orig, alt) in [
+            ("У кого нет карт KPI, даты выплаты.", "У кого нет карты KPI, даты выплаты."),
+            ("Нет, карты уже готовы к показу.", "Нет, карт уже готовы к показу."),
+            ("Коллеги сказали нет проекту вчера.", "Коллеги сказали нет проекта вчера."),
+            ("Нет я работу закончу сегодня.", "Нет я работы закончу сегодня."),
+            ("Мы гатовы паказаць картки сегодня.", "Мы готовы показать карты сегодня."),
+            ("Я хочу ещё один слайдик показать, коллеги.", "Я хочу ещё один слайд показать, коллеги."),
+            ("У меня пока нет слайдика для показа.", "У меня пока нет слайда для показа.")
+        ] {
+            let res = RecognitionConsensus.resolveLocalDisagreements(original: orig, corroboration: alt, vocabulary: "KPI")
+            XCTAssertEqual(res.text, orig, orig)
+            XCTAssertEqual(res.localEdits, 0, orig)
+        }
+
+        let blockedBareK = RecognitionConsensus.resolveLocalDisagreements(
+            original: source, corroboration: canonicalGiga, vocabulary: "KPI", allowSlavicBareK: false)
+        XCTAssertEqual(blockedBareK.text, source)
+        XCTAssertEqual(blockedBareK.localEdits, 0)
+        XCTAssertFalse(blockedBareK.fullyResolved)
+    }
+
+    func testConsensusRepairsWordAdjacentToGlossaryInitialismAcrossHesitationAndPhoneticSpelling() {
+        let original = "Сделала развороты для всех, у кого есть карты KPI, у кого нет картки KPI, даты выплаты."
+        let expected = "Сделала развороты для всех, у кого есть карты KPI, у кого нет карт KPI, даты выплаты."
+        let spoken = SpokenVocabulary("KPI")
+
+        for rawCorroboration in [
+            "А-а, сделала развороты для всех, у кого есть карты KPI, у кого нет карт KIPI, даты выплаты.",
+            "А-а, сделала развороты для всех, у кого есть карты KII, у кого нет карт KiPI, даты выплаты.",
+            "А-а, сделала развороты для всех, у кого есть карты KII, у кого нет карт KI, даты выплаты.",
+            "А-а, сделала развороты для всех, у кого есть карты кипиай, у кого нет карт кипиай, даты выплаты."
+        ] {
+            let canonical = spoken.apply(to: rawCorroboration)
+            let hypothesis = spoken.promptHypothesis(canonical)
+            XCTAssertTrue(RussianRecognition.canRevise(
+                original: original, corroboration: rawCorroboration, hypothesis: hypothesis,
+                vocabulary: "KPI", dictionaryCorroboration: canonical), rawCorroboration)
+            XCTAssertEqual(RussianRecognition.revisedText(
+                original: original, candidate: expected, corroboration: rawCorroboration,
+                hypothesis: hypothesis, vocabulary: "KPI", usesCyrillicHints: false,
+                dictionaryCorroboration: canonical, rawCandidate: expected), expected, rawCorroboration)
+        }
+
+        // Negative controls: disagreement between Qwen and GigaAM or explicit glossary protection rejects edit.
+        let disagreeingQwen = "Сделала развороты для всех, у кого есть карты KPI, у кого нет карточек KPI, даты выплаты."
+        let rawGiga = "А-а, сделала развороты для всех, у кого есть карты KPI, у кого нет карт KIPI, даты выплаты."
+        XCTAssertNil(RussianRecognition.revisedText(
+            original: original, candidate: disagreeingQwen, corroboration: rawGiga,
+            hypothesis: spoken.promptHypothesis(spoken.apply(to: rawGiga)),
+            vocabulary: "KPI", usesCyrillicHints: false,
+            dictionaryCorroboration: spoken.apply(to: rawGiga), rawCandidate: disagreeingQwen))
+        XCTAssertNil(RussianRecognition.revisedText(
+            original: original, candidate: expected, corroboration: rawGiga,
+            hypothesis: expected, vocabulary: "KPI, картки", usesCyrillicHints: false,
+            dictionaryCorroboration: expected, rawCandidate: expected))
+    }
+
 }

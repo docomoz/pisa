@@ -799,4 +799,25 @@ final class RussianRecognitionTests: XCTestCase {
         }
     }
 
+    func testSharedAlphabetSlavicIntrusionNextToInitialismRecoversWithRussianRereadAndPreservesUkrainian() throws {
+        let source = "Сделала развороты для всех, у кого есть карты KPI, у кого нет картки KPI, даты выплаты."
+        let heard = "А-а, сделала развороты для всех, у кого есть карты KPI, у кого нет карт KIPI, даты выплаты."
+        let unpromptedReread = "сделала развороты для всех, у кого есть карты КПА и у кого нет карт КПА, даты выплаты."
+        let expected = "Сделала развороты для всех, у кого есть карты KPI, у кого нет карт KPI, даты выплаты."
+
+        let repair = try XCTUnwrap(RussianRecognition.sharedAlphabetSpelling(original: source, heard: heard, vocabulary: "KPI"))
+        XCTAssertEqual(repair.confirmedText(language: "Russian", reread: unpromptedReread), expected)
+
+        for nonRussian in ["Ukrainian", "Belarusian", "Polish", nil] {
+            XCTAssertNil(repair.confirmedText(language: nonRussian, reread: unpromptedReread))
+        }
+        XCTAssertNil(repair.confirmedText(language: "Russian",
+            reread: "сделала развороты для всех, у кого есть карты КПА и у кого нет картки КПА, даты выплаты."))
+        XCTAssertNil(RussianRecognition.sharedAlphabetSpelling(original: source, heard: heard, vocabulary: "KPI, картки"))
+        XCTAssertNil(RussianRecognition.sharedAlphabetSpelling(
+            original: source.replacingOccurrences(of: "картки", with: "«картки»"), heard: heard, vocabulary: "KPI"))
+        XCTAssertNil(RussianRecognition.sharedAlphabetSpelling(
+            original: source.replacingOccurrences(of: "картки", with: "Картки"), heard: heard, vocabulary: "KPI"))
+    }
+
 }

@@ -347,163 +347,231 @@ enum RecognitionConsensus {
     /// island-anchored phrase repair branch (1..6 common Russian words with
     /// compatible consonant contour), and the cross-script repair branch
     /// using only `original` and `corroboration`.
-    static func hasRepairableDisagreement(original: String, corroboration: String, vocabulary: String) -> Bool {
+    static func hasRepairableDisagreement(original: String, corroboration: String, vocabulary: String,
+                                          dictionaryCorroboration: String? = nil) -> Bool {
         guard MeetingSpeechText.accepts(original), MeetingSpeechText.accepts(corroboration) else { return false }
-        let source = tokens(original), evidence = tokens(corroboration)
-        let first = source.map(\.key), heard = evidence.map(\.key)
+        let source = tokens(original), rawEvidence = tokens(corroboration)
+        let first = source.map(\.key), rawHeard = rawEvidence.map(\.key)
         guard first.filter(isRussian).count * 2 > first.count,
-              heard.filter(isRussian).count * 2 > heard.count else { return false }
+              rawHeard.filter(isRussian).count * 2 > rawHeard.count else { return false }
         let protected = protectedWords(in: first, vocabulary: vocabulary)
-        if first == heard {
-            return !crossScriptSites(original: original, corroboration: corroboration, source: source, evidence: evidence,
-                                     first: first, heard: heard, protected: protected, vocabulary: vocabulary,
+        if first == rawHeard {
+            return !crossScriptSites(original: original, corroboration: corroboration, source: source, evidence: rawEvidence,
+                                     first: first, heard: rawHeard, protected: protected, vocabulary: vocabulary,
                                      includeInterior: false).isEmpty
         }
-        let originalLiterals = TranscriptOrthography.literalRanges(in: original)
-        let evidenceLiterals = TranscriptOrthography.literalRanges(in: corroboration)
-        func intersects(_ range: Range<String.Index>, in text: String, literals: [NSRange]) -> Bool {
-            guard !literals.isEmpty else { return false }
-            let span = NSRange(range, in: text)
-            return literals.contains { NSIntersectionRange($0, span).length > 0 }
-        }
+        let evidence = consensusEvidenceTokens(corroboration, firstSourceWord: first.first)
+        let heard = evidence.map(\.key)
+        if heard.filter(isRussian).count * 2 > heard.count {
+            let originalLiterals = TranscriptOrthography.literalRanges(in: original)
+            let evidenceLiterals = TranscriptOrthography.literalRanges(in: corroboration)
+            func intersects(_ range: Range<String.Index>, in text: String, literals: [NSRange]) -> Bool {
+                guard !literals.isEmpty else { return false }
+                let span = NSRange(range, in: text)
+                return literals.contains { NSIntersectionRange($0, span).length > 0 }
+            }
 
-        // Branch 1: bounded local edit (0..4 words) between unique anchors
-        // (covers both `comparison == heard` and `comparison == checked`).
-        var heardPositions: [String: [Int]] = [:]
-        heardPositions.reserveCapacity(heard.count)
-        for (i, w) in heard.enumerated() { heardPositions[w, default: []].append(i) }
-        if first.count >= 3, heard.count >= 2 {
-            for leftIdx in 0..<(first.count - 1) {
-                let left = first[leftIdx]
-                guard let hLefts = heardPositions[left] else { continue }
-                let maxRight = min(first.count - 1, leftIdx + 5)
-                for rightIdx in (leftIdx + 1)...maxRight {
-                    let right = first[rightIdx]
-                    guard let hRights = heardPositions[right] else { continue }
-                    // Find anchored matches (0..4 words) in `heard` directly via indexed positions.
-                    var heardMatch: Range<Int>?
-                    var heardMatchCount = 0
-                    for hL in hLefts {
-                        let start = hL + 1
-                        let limit = min(heard.count - 1, start + 4)
-                        for hR in hRights where hR >= start && hR <= limit {
-                            heardMatchCount += 1
+            func hasBoundedLocalDisagreement(in corrText: String, tokens corrTokens: [Token],
+                                             keys corrKeys: [String], literals corrLiterals: [NSRange],
+                                             requireRawCorroboration: Bool) -> Bool {
+                guard first.count >= 3, corrKeys.count >= 2 else { return false }
+                var positions: [String: [Int]] = [:]
+                positions.reserveCapacity(corrKeys.count)
+                for (i, w) in corrKeys.enumerated() { positions[w, default: []].append(i) }
+                for leftIdx in 0..<(first.count - 1) {
+                    let left = first[leftIdx]
+                    guard let hLefts = positions[left] else { continue }
+                    let maxRight = min(first.count - 1, leftIdx + 5)
+                    for rightIdx in (leftIdx + 1)...maxRight {
+                        let right = first[rightIdx]
+                        guard let hRights = positions[right] else { continue }
+                        var heardMatch: Range<Int>?
+                        var heardMatchCount = 0
+                        for hL in hLefts {
+                            let start = hL + 1
+                            let limit = min(corrKeys.count - 1, start + 4)
+                            for hR in hRights where hR >= start && hR <= limit {
+                                heardMatchCount += 1
+                                if heardMatchCount > 1 { break }
+                                heardMatch = start..<hR
+                            }
                             if heardMatchCount > 1 { break }
-                            heardMatch = start..<hR
                         }
-                        if heardMatchCount > 1 { break }
+                        guard heardMatchCount == 1, let new = heardMatch else { continue }
+                        let old = (leftIdx + 1)..<rightIdx
+                        guard !first[old].elementsEqual(corrKeys[new]),
+                              canChange(first, range: old, protected: protected),
+                              corrKeys[new].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) }),
+                              anchors(in: first, left: left, right: right) == [old],
+                              corrTokens[new.upperBound].rawIndex - corrTokens[new.lowerBound - 1].rawIndex == new.count + 1 else { continue }
+                        if requireRawCorroboration, !new.isEmpty,
+                           !heard.indices.contains(where: { heard[$0...].starts(with: corrKeys[new]) }) {
+                            continue
+                        }
+                        let sourceRange = source[leftIdx].range.upperBound..<source[rightIdx].range.lowerBound
+                        let evidenceRange = corrTokens[new.lowerBound - 1].range.upperBound..<corrTokens[new.upperBound].range.lowerBound
+                        guard !intersects(sourceRange, in: original, literals: originalLiterals),
+                              !intersects(evidenceRange, in: corrText, literals: corrLiterals),
+                              boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
+                        return true
                     }
-                    guard heardMatchCount == 1, let new = heardMatch else { continue }
-                    let old = (leftIdx + 1)..<rightIdx
-                    guard !first[old].elementsEqual(heard[new]),
-                          canChange(first, range: old, protected: protected),
-                          heard[new].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) }),
-                          anchors(in: first, left: left, right: right) == [old] else { continue }
-                    let sourceRange = source[leftIdx].range.upperBound..<source[rightIdx].range.lowerBound
-                    let evidenceRange = evidence[new.lowerBound - 1].range.upperBound..<evidence[new.upperBound].range.lowerBound
-                    guard !intersects(sourceRange, in: original, literals: originalLiterals),
-                          !intersects(evidenceRange, in: corroboration, literals: evidenceLiterals),
-                          boundaryMarks(original[sourceRange]) == boundaryMarks(corroboration[evidenceRange]) else { continue }
-                    return true
+                }
+                return false
+            }
+
+            // Branch 1: bounded local edit (0..4 words) between unique anchors
+            // (covers both `comparison == heard` and `comparison == checked`).
+            if hasBoundedLocalDisagreement(in: corroboration, tokens: evidence, keys: heard,
+                                           literals: evidenceLiterals, requireRawCorroboration: false) {
+                return true
+            }
+            if let dictCorr = dictionaryCorroboration, dictCorr != corroboration, MeetingSpeechText.accepts(dictCorr) {
+                let dictEvidence = consensusEvidenceTokens(dictCorr, firstSourceWord: first.first)
+                let dictHeard = dictEvidence.map(\.key)
+                if dictHeard != first, dictHeard.filter(isRussian).count * 2 > dictHeard.count {
+                    let dictLiterals = TranscriptOrthography.literalRanges(in: dictCorr)
+                    if hasBoundedLocalDisagreement(in: dictCorr, tokens: dictEvidence, keys: dictHeard,
+                                                   literals: dictLiterals, requireRawCorroboration: true) {
+                        return true
+                    }
                 }
             }
-        }
+            if hasBridgedAcronymDisagreement(original: original, corroboration: corroboration, source: source,
+                                             evidence: evidence, first: first, heard: heard, protected: protected,
+                                             originalLiterals: originalLiterals, evidenceLiterals: evidenceLiterals) {
+                return true
+            }
 
-        // Branch 2: island-anchored phrase repair (1..6 words between unique islands).
-        if first.count >= 6, heard.count >= 6 {
-            let diff = heard.difference(from: first)
-            let removed = Set(diff.removals.compactMap { if case .remove(let i, _, _) = $0 { return i }; return nil })
-            let inserted = Set(diff.insertions.compactMap { if case .insert(let i, _, _) = $0 { return i }; return nil })
-            let paired = Array(zip(first.indices.filter { !removed.contains($0) },
-                                   heard.indices.filter { !inserted.contains($0) }))
-            if paired.count >= 2 {
-                for (left, right) in zip(paired, paired.dropFirst()) {
-                    let old = (left.0 + 1)..<right.0
-                    let new = (left.1 + 1)..<right.1
-                    guard (1...6).contains(old.count), (1...6).contains(new.count),
-                          canChange(first, range: old, protected: protected),
-                          !first[old].contains(where: isNumberWord),
-                          heard[new].allSatisfy({
-                              isReplaceable($0) && !affirmations.contains($0) && !isNumberWord($0)
-                                  && (TranscriptTerms.isCommonRussianWord($0) || AbbreviationFamilies.isRussianFunctionWord($0))
-                          }),
-                          islandSoundsCompatible(Array(first[old]), Array(heard[new])) else { continue }
-                    let leftWord = first[left.0], rightWord = first[right.0]
-                    func islandAnchors(in words: [String]) -> [Range<Int>] {
-                        words.indices.filter { words[$0] == leftWord }.flatMap { index in
-                            let start = index + 1
-                            return words.indices.dropFirst(start).prefix(7).compactMap { end in
-                                words[end] == rightWord ? start..<end : nil
+            // Branch 2: island-anchored phrase repair (1..6 words between unique islands).
+            if first.count >= 6, heard.count >= 6 {
+                let diff = heard.difference(from: first)
+                let removed = Set(diff.removals.compactMap { if case .remove(let i, _, _) = $0 { return i }; return nil })
+                let inserted = Set(diff.insertions.compactMap { if case .insert(let i, _, _) = $0 { return i }; return nil })
+                let paired = Array(zip(first.indices.filter { !removed.contains($0) },
+                                       heard.indices.filter { !inserted.contains($0) }))
+                if paired.count >= 2 {
+                    for (left, right) in zip(paired, paired.dropFirst()) {
+                        let old = (left.0 + 1)..<right.0
+                        let new = (left.1 + 1)..<right.1
+                        guard (1...6).contains(old.count), (1...6).contains(new.count),
+                              canChange(first, range: old, protected: protected),
+                              !first[old].contains(where: isNumberWord),
+                              heard[new].allSatisfy({
+                                  isReplaceable($0) && !affirmations.contains($0) && !isNumberWord($0)
+                                      && (TranscriptTerms.isCommonRussianWord($0) || AbbreviationFamilies.isRussianFunctionWord($0))
+                              }),
+                              evidence[right.1].rawIndex - evidence[left.1].rawIndex == right.1 - left.1,
+                              islandSoundsCompatible(Array(first[old]), Array(heard[new])) else { continue }
+                        let leftWord = first[left.0], rightWord = first[right.0]
+                        func islandAnchors(in words: [String]) -> [Range<Int>] {
+                            words.indices.filter { words[$0] == leftWord }.flatMap { index in
+                                let start = index + 1
+                                return words.indices.dropFirst(start).prefix(7).compactMap { end in
+                                    words[end] == rightWord ? start..<end : nil
+                                }
                             }
                         }
+                        guard islandAnchors(in: first) == [old],
+                              islandAnchors(in: heard) == [new] else { continue }
+                        let sourceRange = source[left.0].range.upperBound..<source[right.0].range.lowerBound
+                        let evidenceRange = evidence[left.1].range.upperBound..<evidence[right.1].range.lowerBound
+                        guard !intersects(sourceRange, in: original, literals: originalLiterals),
+                              !intersects(evidenceRange, in: corroboration, literals: evidenceLiterals),
+                              boundaryMarks(original[sourceRange]) == boundaryMarks(corroboration[evidenceRange]) else { continue }
+                        return true
                     }
-                    guard islandAnchors(in: first) == [old],
-                          islandAnchors(in: heard) == [new] else { continue }
-                    let sourceRange = source[left.0].range.upperBound..<source[right.0].range.lowerBound
-                    let evidenceRange = evidence[left.1].range.upperBound..<evidence[right.1].range.lowerBound
-                    guard !intersects(sourceRange, in: original, literals: originalLiterals),
-                          !intersects(evidenceRange, in: corroboration, literals: evidenceLiterals),
-                          boundaryMarks(original[sourceRange]) == boundaryMarks(corroboration[evidenceRange]) else { continue }
-                    return true
                 }
             }
         }
-        return !crossScriptSites(original: original, corroboration: corroboration, source: source, evidence: evidence,
-                                 first: first, heard: heard, protected: protected, vocabulary: vocabulary,
+        return !crossScriptSites(original: original, corroboration: corroboration, source: source, evidence: rawEvidence,
+                                 first: first, heard: rawHeard, protected: protected, vocabulary: vocabulary,
                                  includeInterior: true).isEmpty
     }
 
     static func revisedText(original: String, candidate: String, corroboration: String,
-                            vocabulary: String, allowShortTurn: Bool = false, expandedAudio: Bool = false) -> String? {
+                            vocabulary: String, allowShortTurn: Bool = false, expandedAudio: Bool = false,
+                            dictionaryCorroboration: String? = nil) -> String? {
         guard [original, candidate, corroboration].allSatisfy(MeetingSpeechText.accepts) else { return nil }
-        let source = tokens(original), retry = tokens(candidate), evidence = tokens(corroboration)
-        let first = source.map(\.key), checked = retry.map(\.key), heard = evidence.map(\.key)
-        guard [first, heard].allSatisfy({ $0.filter(isRussian).count * 2 > $0.count }) else { return nil }
+        let source = tokens(original), retry = tokens(candidate), rawEvidence = tokens(corroboration)
+        let first = source.map(\.key), checked = retry.map(\.key), rawHeard = rawEvidence.map(\.key)
+        guard [first, rawHeard].allSatisfy({ $0.filter(isRussian).count * 2 > $0.count }) else { return nil }
         let checkedRussian = checked.filter(isRussian).count
         let checkedIsMostlyRussian = checkedRussian * 2 > checked.count
         guard checkedIsMostlyRussian || (checkedRussian >= 3 && checkedRussian * 2 == checked.count) else { return nil }
-        guard !expandedAudio || (first.count == checked.count && first.count == heard.count) else { return nil }
+        guard !expandedAudio || (first.count == checked.count && first.count == rawHeard.count) else { return nil }
 
         let protected = protectedWords(in: first, vocabulary: vocabulary)
-        if !checkedIsMostlyRussian || first == heard {
+        if !checkedIsMostlyRussian || first == rawHeard {
             return revisedCrossScriptLatinSpan(original: original, candidate: candidate, corroboration: corroboration,
-                source: source, retry: retry, evidence: evidence, first: first, checked: checked, heard: heard,
+                source: source, retry: retry, evidence: rawEvidence, first: first, checked: checked, heard: rawHeard,
                 protected: protected, vocabulary: vocabulary)
         }
-        // Either output can propose the local edit. Both must agree at the
-        // same anchors, even if one differs elsewhere on a glossary spelling.
-        for comparison in [heard, checked] where comparison != first {
-            let (old, proposal) = differingWords(first, comparison)
-            guard old.lowerBound > 0, old.upperBound < first.count, old.count <= 4, proposal.count <= 4,
-                  canChange(first, range: old, protected: protected) else { continue }
-            let left = first[old.lowerBound - 1], right = first[old.upperBound]
-            let independent = anchors(in: heard, left: left, right: right)
-            let confirmed = anchors(in: checked, left: left, right: right)
-            guard anchors(in: first, left: left, right: right) == [old],
-                  independent.count == 1, let new = independent.first,
-                  confirmed.count == 1, let position = confirmed.first,
-                  heard[new].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) }),
-                  checked[position].elementsEqual(heard[new]) else { continue }
-            let sourceRange = source[old.lowerBound - 1].range.upperBound..<source[old.upperBound].range.lowerBound
-            let evidenceRange = evidence[new.lowerBound - 1].range.upperBound..<evidence[new.upperBound].range.lowerBound
-            let candidateRange = retry[position.lowerBound - 1].range.upperBound..<retry[position.upperBound].range.lowerBound
-            guard !intersectsLiteral(sourceRange, in: original),
-                  !intersectsLiteral(candidateRange, in: candidate),
-                  !intersectsLiteral(evidenceRange, in: corroboration) else { continue }
-            // Include the word separators, so a split can remove a stale hyphen.
-            // Avoid moving a sentence or opening quote across an anchor.
-            guard boundaryMarks(original[sourceRange]) == boundaryMarks(corroboration[evidenceRange]) else { continue }
-            return String(original[..<sourceRange.lowerBound]) + corroboration[evidenceRange] + original[sourceRange.upperBound...]
-        }
+        let evidence = expandedAudio ? rawEvidence : consensusEvidenceTokens(corroboration, firstSourceWord: first.first)
+        let heard = evidence.map(\.key)
+        if heard.filter(isRussian).count * 2 > heard.count {
+            func boundedLocalRevision(in corrText: String, tokens corrTokens: [Token],
+                                      keys corrKeys: [String], requireRawCorroboration: Bool) -> String? {
+                // Either output can propose the local edit. Both must agree at the
+                // same anchors, even if one differs elsewhere on a glossary spelling.
+                for comparison in [corrKeys, checked] where comparison != first {
+                    let (old, proposal) = differingWords(first, comparison)
+                    guard old.lowerBound > 0, old.upperBound < first.count, old.count <= 4, proposal.count <= 4,
+                          canChange(first, range: old, protected: protected) else { continue }
+                    let left = first[old.lowerBound - 1], right = first[old.upperBound]
+                    let independent = anchors(in: corrKeys, left: left, right: right)
+                    let confirmed = anchors(in: checked, left: left, right: right)
+                    guard anchors(in: first, left: left, right: right) == [old],
+                          independent.count == 1, let new = independent.first,
+                          confirmed.count == 1, let position = confirmed.first,
+                          corrKeys[new].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) }),
+                          checked[position].elementsEqual(corrKeys[new]),
+                          corrTokens[new.upperBound].rawIndex - corrTokens[new.lowerBound - 1].rawIndex == new.count + 1 else { continue }
+                    if requireRawCorroboration, !new.isEmpty,
+                       !heard.indices.contains(where: { heard[$0...].starts(with: corrKeys[new]) }) {
+                        continue
+                    }
+                    let sourceRange = source[old.lowerBound - 1].range.upperBound..<source[old.upperBound].range.lowerBound
+                    let evidenceRange = corrTokens[new.lowerBound - 1].range.upperBound..<corrTokens[new.upperBound].range.lowerBound
+                    let candidateRange = retry[position.lowerBound - 1].range.upperBound..<retry[position.upperBound].range.lowerBound
+                    guard !intersectsLiteral(sourceRange, in: original),
+                          !intersectsLiteral(candidateRange, in: candidate),
+                          !intersectsLiteral(evidenceRange, in: corrText) else { continue }
+                    // Include the word separators, so a split can remove a stale hyphen.
+                    // Avoid moving a sentence or opening quote across an anchor.
+                    guard boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
+                    return String(original[..<sourceRange.lowerBound]) + corrText[evidenceRange] + original[sourceRange.upperBound...]
+                }
+                return nil
+            }
 
-        // Island-anchored phrase repair: align via matching agreement islands
-        // and allow up to 6-word coherent phrase repairs when Qwen + GigaAM
-        // independently agree verbatim between unique islands and consonant
-        // contour stays compatible with the primary acoustic signal.
-        if let islandRevised = islandAnchoredPhraseRepair(original: original, candidate: candidate,
-                corroboration: corroboration, source: source, retry: retry, evidence: evidence,
-                first: first, checked: checked, heard: heard, protected: protected) {
-            return islandRevised
+            if let revised = boundedLocalRevision(in: corroboration, tokens: evidence, keys: heard, requireRawCorroboration: false) {
+                return revised
+            }
+            if !expandedAudio, let dictCorr = dictionaryCorroboration, dictCorr != corroboration, MeetingSpeechText.accepts(dictCorr) {
+                let dictEvidence = consensusEvidenceTokens(dictCorr, firstSourceWord: first.first)
+                let dictHeard = dictEvidence.map(\.key)
+                if dictHeard != first, dictHeard.filter(isRussian).count * 2 > dictHeard.count,
+                   let revised = boundedLocalRevision(in: dictCorr, tokens: dictEvidence, keys: dictHeard, requireRawCorroboration: true) {
+                    return revised
+                }
+            }
+            if !expandedAudio,
+               let bridged = revisedBridgedAcronymSpan(original: original, candidate: candidate, corroboration: corroboration,
+                                                       source: source, retry: retry, evidence: evidence,
+                                                       first: first, checked: checked, heard: heard, protected: protected) {
+                return bridged
+            }
+
+            // Island-anchored phrase repair: align via matching agreement islands
+            // and allow up to 6-word coherent phrase repairs when Qwen + GigaAM
+            // independently agree verbatim between unique islands and consonant
+            // contour stays compatible with the primary acoustic signal.
+            if !expandedAudio,
+               let islandRevised = islandAnchoredPhraseRepair(original: original, candidate: candidate,
+                    corroboration: corroboration, source: source, retry: retry, evidence: evidence,
+                    first: first, checked: checked, heard: heard, protected: protected) {
+                return islandRevised
+            }
         }
 
         // Cross-script English IT term repair: when Parakeet produces a
@@ -511,26 +579,26 @@ enum RecognitionConsensus {
         // Qwen hears a clean Latin IT term/phrase, and GigaAM independently
         // hears its Cyrillic phonetic match.
         if let crossScript = revisedCrossScriptLatinSpan(original: original, candidate: candidate,
-                corroboration: corroboration, source: source, retry: retry, evidence: evidence,
-                first: first, checked: checked, heard: heard, protected: protected, vocabulary: vocabulary) {
+                corroboration: corroboration, source: source, retry: retry, evidence: rawEvidence,
+                first: first, checked: checked, heard: rawHeard, protected: protected, vocabulary: vocabulary) {
             return crossScript
         }
 
         // Without both anchors, only a complete, independently agreed short
         // Russian turn can replace the original. The caller owns audio bounds.
-        let (old, new) = differingWords(first, heard)
+        let (old, new) = differingWords(first, rawHeard)
         guard allowShortTurn, !original.contains(where: { "\"'«»“”‘’`/\\@".contains($0) }),
-              first.filter(affirmations.contains) == heard.filter(affirmations.contains),
-              (2...6).contains(first.count), (2...6).contains(heard.count),
-              first.allSatisfy(isReplaceable), heard.allSatisfy(isReplaceable),
+              first.filter(affirmations.contains) == rawHeard.filter(affirmations.contains),
+              (2...6).contains(first.count), (2...6).contains(rawHeard.count),
+              first.allSatisfy(isReplaceable), rawHeard.allSatisfy(isReplaceable),
               canChange(first, range: old, protected: protected),
-              soundsCompatible(first, heard), agreesWithShortTurn(retry, keys: checked, candidate: candidate, heard: heard) else { return nil }
+              soundsCompatible(first, rawHeard), agreesWithShortTurn(retry, keys: checked, candidate: candidate, heard: rawHeard) else { return nil }
         // Retain the exact spelling and place of every original glossary
         // occurrence, including words repeated elsewhere in the short turn.
         for range in protected {
             let shift = range.upperBound <= old.lowerBound ? 0 : new.count - old.count
             let originalRange = source[range.lowerBound].range.lowerBound..<source[range.upperBound - 1].range.upperBound
-            let heardRange = evidence[range.lowerBound + shift].range.lowerBound..<evidence[range.upperBound - 1 + shift].range.upperBound
+            let heardRange = rawEvidence[range.lowerBound + shift].range.lowerBound..<rawEvidence[range.upperBound - 1 + shift].range.upperBound
             guard original[originalRange] == corroboration[heardRange] else { return nil }
         }
         let punctuation = CharacterSet(charactersIn: ".!?…")
@@ -545,13 +613,216 @@ enum RecognitionConsensus {
     private struct Token {
         var key: String
         var range: Range<String.Index>
+        var rawIndex: Int = 0
     }
 
     private static func tokens(_ text: String) -> [Token] {
-        wordPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
+        var idx = 0
+        return wordPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
             guard let range = Range($0.range, in: text) else { return nil }
-            return Token(key: text[range].lowercased().replacingOccurrences(of: "ё", with: "е"), range: range)
+            defer { idx += 1 }
+            return Token(key: text[range].lowercased().replacingOccurrences(of: "ё", with: "е"), range: range, rawIndex: idx)
         }
+    }
+
+    private static func consensusEvidenceTokens(_ text: String, firstSourceWord: String?) -> [Token] {
+        let all = tokens(text)
+        guard !all.isEmpty else { return all }
+        let hyphenFillers = hyphenatedVocalizedFiller.matches(in: text, range: NSRange(text.startIndex..., in: text)).map(\.range)
+        let standaloneFillers: Set<String> = ["ээ", "эээ", "эм", "мм", "ммм", "аа", "ааа"]
+        return all.filter { token in
+            if standaloneFillers.contains(token.key) { return false }
+            if !hyphenFillers.isEmpty {
+                let ns = NSRange(token.range, in: text)
+                if hyphenFillers.contains(where: { NSIntersectionRange($0, ns).length > 0 }) { return false }
+            }
+            if token.rawIndex == 0, token.key == "а", firstSourceWord != "а" { return false }
+            return true
+        }
+    }
+
+    private static func compatibleSkippedAnchor(sourceToken: String, sourceKey: String,
+                                                heardToken: String, heardKey: String) -> Bool {
+        if sourceKey == heardKey { return true }
+        guard !isRussian(sourceKey) else { return false }
+        if !isRussian(heardKey) {
+            guard min(sourceKey.count, heardKey.count) >= 2,
+                  sourceKey.first == heardKey.first else { return false }
+            let limit = min(sourceKey.count, heardKey.count) >= 4 ? 2 : 1
+            return SpokenVocabulary.distance(sourceKey, heardKey) <= limit
+        }
+        return SpokenVocabulary.crossScriptPhoneticMatch(latin: sourceToken, cyrillic: heardToken)
+    }
+
+    private static func hasBridgedAcronymDisagreement(
+        original: String, corroboration: String, source: [Token], evidence: [Token],
+        first: [String], heard: [String], protected: [Range<Int>],
+        originalLiterals: [NSRange], evidenceLiterals: [NSRange]
+    ) -> Bool {
+        guard first.count >= 4, heard.count >= 4 else { return false }
+        func intersects(_ range: Range<String.Index>, in text: String, literals: [NSRange]) -> Bool {
+            guard !literals.isEmpty else { return false }
+            let span = NSRange(range, in: text)
+            return literals.contains { NSIntersectionRange($0, span).length > 0 }
+        }
+        // Right-side non-Russian anchor: ... L [old: 1..4 Russian] A R ...
+        for leftIdx in 0..<(first.count - 3) where isRussian(first[leftIdx]) {
+            let maxAcronym = min(first.count - 2, leftIdx + 5)
+            for acronymIdx in (leftIdx + 2)...maxAcronym where !isRussian(first[acronymIdx]) {
+                let rightIdx = acronymIdx + 1
+                guard isRussian(first[rightIdx]) else { continue }
+                let old = (leftIdx + 1)..<acronymIdx
+                let outer = (leftIdx + 1)..<rightIdx
+                guard (1...4).contains(old.count), canChange(first, range: old, protected: protected),
+                      anchors(in: first, left: first[leftIdx], right: first[rightIdx]) == [outer] else { continue }
+                let hMatches = anchors(in: heard, left: first[leftIdx], right: first[rightIdx])
+                guard hMatches.count == 1, let hOuter = hMatches.first, hOuter.count >= 2, hOuter.count <= 5,
+                      evidence[hOuter.upperBound].rawIndex - evidence[hOuter.lowerBound - 1].rawIndex == hOuter.count + 1 else { continue }
+                let hAcronymIdx = hOuter.upperBound - 1
+                let hProposal = hOuter.lowerBound..<hAcronymIdx
+                guard (1...4).contains(hProposal.count),
+                      !first[old].elementsEqual(heard[hProposal]),
+                      heard[hProposal].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) }),
+                      compatibleSkippedAnchor(sourceToken: String(original[source[acronymIdx].range]), sourceKey: first[acronymIdx],
+                                              heardToken: String(corroboration[evidence[hAcronymIdx].range]), heardKey: heard[hAcronymIdx]) else { continue }
+                let sourceRange = source[leftIdx].range.upperBound..<source[acronymIdx].range.lowerBound
+                let evidenceRange = evidence[hOuter.lowerBound - 1].range.upperBound..<evidence[hAcronymIdx].range.lowerBound
+                guard !intersects(sourceRange, in: original, literals: originalLiterals),
+                      !intersects(evidenceRange, in: corroboration, literals: evidenceLiterals),
+                      boundaryMarks(original[sourceRange]) == boundaryMarks(corroboration[evidenceRange]) else { continue }
+                return true
+            }
+        }
+        // Left-side non-Russian anchor: ... L A [old: 1..4 Russian] R ...
+        for leftIdx in 0..<(first.count - 3) where isRussian(first[leftIdx]) {
+            let acronymIdx = leftIdx + 1
+            guard !isRussian(first[acronymIdx]) else { continue }
+            let maxRight = min(first.count - 1, acronymIdx + 5)
+            for rightIdx in (acronymIdx + 2)...maxRight where isRussian(first[rightIdx]) {
+                let old = (acronymIdx + 1)..<rightIdx
+                let outer = acronymIdx..<rightIdx
+                guard (1...4).contains(old.count), canChange(first, range: old, protected: protected),
+                      anchors(in: first, left: first[leftIdx], right: first[rightIdx]) == [outer] else { continue }
+                let hMatches = anchors(in: heard, left: first[leftIdx], right: first[rightIdx])
+                guard hMatches.count == 1, let hOuter = hMatches.first, hOuter.count >= 2, hOuter.count <= 5,
+                      evidence[hOuter.upperBound].rawIndex - evidence[hOuter.lowerBound - 1].rawIndex == hOuter.count + 1 else { continue }
+                let hAcronymIdx = hOuter.lowerBound
+                let hProposal = (hOuter.lowerBound + 1)..<hOuter.upperBound
+                guard (1...4).contains(hProposal.count),
+                      !first[old].elementsEqual(heard[hProposal]),
+                      heard[hProposal].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) }),
+                      compatibleSkippedAnchor(sourceToken: String(original[source[acronymIdx].range]), sourceKey: first[acronymIdx],
+                                              heardToken: String(corroboration[evidence[hAcronymIdx].range]), heardKey: heard[hAcronymIdx]) else { continue }
+                let sourceRange = source[acronymIdx].range.upperBound..<source[rightIdx].range.lowerBound
+                let evidenceRange = evidence[hAcronymIdx].range.upperBound..<evidence[hOuter.upperBound].range.lowerBound
+                guard !intersects(sourceRange, in: original, literals: originalLiterals),
+                      !intersects(evidenceRange, in: corroboration, literals: evidenceLiterals),
+                      boundaryMarks(original[sourceRange]) == boundaryMarks(corroboration[evidenceRange]) else { continue }
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func revisedBridgedAcronymSpan(
+        original: String, candidate: String, corroboration: String,
+        source: [Token], retry: [Token], evidence: [Token],
+        first: [String], checked: [String], heard: [String], protected: [Range<Int>]
+    ) -> String? {
+        guard first.count >= 4, heard.count >= 4, checked.count >= 4 else { return nil }
+        // Right-side non-Russian anchor: ... L [old] A R ...
+        for leftIdx in 0..<(first.count - 3) where isRussian(first[leftIdx]) {
+            let maxAcronym = min(first.count - 2, leftIdx + 5)
+            for acronymIdx in (leftIdx + 2)...maxAcronym where !isRussian(first[acronymIdx]) {
+                let rightIdx = acronymIdx + 1
+                guard isRussian(first[rightIdx]) else { continue }
+                let old = (leftIdx + 1)..<acronymIdx
+                let outer = (leftIdx + 1)..<rightIdx
+                guard (1...4).contains(old.count), canChange(first, range: old, protected: protected),
+                      anchors(in: first, left: first[leftIdx], right: first[rightIdx]) == [outer] else { continue }
+                let hMatches = anchors(in: heard, left: first[leftIdx], right: first[rightIdx])
+                guard hMatches.count == 1, let hOuter = hMatches.first, hOuter.count >= 2, hOuter.count <= 5,
+                      evidence[hOuter.upperBound].rawIndex - evidence[hOuter.lowerBound - 1].rawIndex == hOuter.count + 1 else { continue }
+                let hAcronymIdx = hOuter.upperBound - 1
+                let hProposal = hOuter.lowerBound..<hAcronymIdx
+                guard (1...4).contains(hProposal.count),
+                      !first[old].elementsEqual(heard[hProposal]),
+                      heard[hProposal].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) }),
+                      compatibleSkippedAnchor(sourceToken: String(original[source[acronymIdx].range]), sourceKey: first[acronymIdx],
+                                              heardToken: String(corroboration[evidence[hAcronymIdx].range]), heardKey: heard[hAcronymIdx]) else { continue }
+                let cDirect = anchors(in: checked, left: first[leftIdx], right: first[acronymIdx])
+                let cProposal: Range<Int>?
+                if cDirect.count == 1, let cSpan = cDirect.first, checked[cSpan].elementsEqual(heard[hProposal]) {
+                    cProposal = cSpan
+                } else {
+                    let cOuterMatches = anchors(in: checked, left: first[leftIdx], right: first[rightIdx])
+                    if cOuterMatches.count == 1, let cOuter = cOuterMatches.first, cOuter.count == hProposal.count + 1,
+                       checked[cOuter.dropLast()].elementsEqual(heard[hProposal]),
+                       compatibleSkippedAnchor(sourceToken: String(original[source[acronymIdx].range]), sourceKey: first[acronymIdx],
+                                               heardToken: String(candidate[retry[cOuter.upperBound - 1].range]), heardKey: checked[cOuter.upperBound - 1]) {
+                        cProposal = cOuter.dropLast()
+                    } else {
+                        cProposal = nil
+                    }
+                }
+                guard let cSpan = cProposal else { continue }
+                let sourceRange = source[leftIdx].range.upperBound..<source[acronymIdx].range.lowerBound
+                let evidenceRange = evidence[hOuter.lowerBound - 1].range.upperBound..<evidence[hAcronymIdx].range.lowerBound
+                let candidateRange = retry[cSpan.lowerBound - 1].range.upperBound..<retry[cSpan.upperBound].range.lowerBound
+                guard !intersectsLiteral(sourceRange, in: original),
+                      !intersectsLiteral(evidenceRange, in: corroboration),
+                      !intersectsLiteral(candidateRange, in: candidate),
+                      boundaryMarks(original[sourceRange]) == boundaryMarks(corroboration[evidenceRange]) else { continue }
+                return String(original[..<sourceRange.lowerBound]) + corroboration[evidenceRange] + original[sourceRange.upperBound...]
+            }
+        }
+        // Left-side non-Russian anchor: ... L A [old] R ...
+        for leftIdx in 0..<(first.count - 3) where isRussian(first[leftIdx]) {
+            let acronymIdx = leftIdx + 1
+            guard !isRussian(first[acronymIdx]) else { continue }
+            let maxRight = min(first.count - 1, acronymIdx + 5)
+            for rightIdx in (acronymIdx + 2)...maxRight where isRussian(first[rightIdx]) {
+                let old = (acronymIdx + 1)..<rightIdx
+                let outer = acronymIdx..<rightIdx
+                guard (1...4).contains(old.count), canChange(first, range: old, protected: protected),
+                      anchors(in: first, left: first[leftIdx], right: first[rightIdx]) == [outer] else { continue }
+                let hMatches = anchors(in: heard, left: first[leftIdx], right: first[rightIdx])
+                guard hMatches.count == 1, let hOuter = hMatches.first, hOuter.count >= 2, hOuter.count <= 5,
+                      evidence[hOuter.upperBound].rawIndex - evidence[hOuter.lowerBound - 1].rawIndex == hOuter.count + 1 else { continue }
+                let hAcronymIdx = hOuter.lowerBound
+                let hProposal = (hOuter.lowerBound + 1)..<hOuter.upperBound
+                guard (1...4).contains(hProposal.count),
+                      !first[old].elementsEqual(heard[hProposal]),
+                      heard[hProposal].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) }),
+                      compatibleSkippedAnchor(sourceToken: String(original[source[acronymIdx].range]), sourceKey: first[acronymIdx],
+                                              heardToken: String(corroboration[evidence[hAcronymIdx].range]), heardKey: heard[hAcronymIdx]) else { continue }
+                let cDirect = anchors(in: checked, left: first[acronymIdx], right: first[rightIdx])
+                let cProposal: Range<Int>?
+                if cDirect.count == 1, let cSpan = cDirect.first, checked[cSpan].elementsEqual(heard[hProposal]) {
+                    cProposal = cSpan
+                } else {
+                    let cOuterMatches = anchors(in: checked, left: first[leftIdx], right: first[rightIdx])
+                    if cOuterMatches.count == 1, let cOuter = cOuterMatches.first, cOuter.count == hProposal.count + 1,
+                       checked[cOuter.dropFirst()].elementsEqual(heard[hProposal]),
+                       compatibleSkippedAnchor(sourceToken: String(original[source[acronymIdx].range]), sourceKey: first[acronymIdx],
+                                               heardToken: String(candidate[retry[cOuter.lowerBound].range]), heardKey: checked[cOuter.lowerBound]) {
+                        cProposal = cOuter.dropFirst()
+                    } else {
+                        cProposal = nil
+                    }
+                }
+                guard let cSpan = cProposal else { continue }
+                let sourceRange = source[acronymIdx].range.upperBound..<source[rightIdx].range.lowerBound
+                let evidenceRange = evidence[hAcronymIdx].range.upperBound..<evidence[hOuter.upperBound].range.lowerBound
+                let candidateRange = retry[cSpan.lowerBound - 1].range.upperBound..<retry[cSpan.upperBound].range.lowerBound
+                guard !intersectsLiteral(sourceRange, in: original),
+                      !intersectsLiteral(evidenceRange, in: corroboration),
+                      !intersectsLiteral(candidateRange, in: candidate),
+                      boundaryMarks(original[sourceRange]) == boundaryMarks(corroboration[evidenceRange]) else { continue }
+                return String(original[..<sourceRange.lowerBound]) + corroboration[evidenceRange] + original[sourceRange.upperBound...]
+            }
+        }
+        return nil
     }
 
     private static func isRussian(_ word: String) -> Bool {
@@ -716,6 +987,7 @@ enum RecognitionConsensus {
                       isReplaceable($0) && !affirmations.contains($0) && !isNumberWord($0)
                           && (TranscriptTerms.isCommonRussianWord($0) || AbbreviationFamilies.isRussianFunctionWord($0))
                   }),
+                  evidence[right.1].rawIndex - evidence[left.1].rawIndex == right.1 - left.1,
                   islandSoundsCompatible(Array(first[old]), Array(heard[new])) else { continue }
             let leftWord = first[left.0], rightWord = first[right.0]
             func islandAnchors(in words: [String]) -> [Range<Int>] {
@@ -780,11 +1052,41 @@ enum RecognitionConsensus {
         "спросу", "износу", "отбою"
     ]
 
+    private static let speechQuotingVerbs: Set<String> = [
+        "сказать", "сказал", "сказала", "сказали", "скажи", "скажите", "скажу", "скажем",
+        "говорить", "говорил", "говорила", "говорили", "говорим", "говорю",
+        "ответить", "ответил", "ответила", "ответили", "отвечу", "ответим"
+    ]
+
+    private static func isZeroEndingGenitivePlural(_ word: String) -> Bool {
+        word.count >= 3 && TranscriptTerms.isCommonRussianWord(word)
+            && TranscriptTerms.isCommonRussianWord(word + "а")
+            && (TranscriptTerms.isCommonRussianWord(word + "ой") || TranscriptTerms.isCommonRussianWord(word + "ей"))
+            && !TranscriptTerms.isCommonRussianWord(word + "ом")
+            && !TranscriptTerms.isCommonRussianWord(word + "ем")
+    }
+
+    private static func isFeminineFirstDeclensionNominative(_ word: String) -> Bool {
+        guard word.count >= 4, word.hasSuffix("а") || word.hasSuffix("я") else { return false }
+        let stem = String(word.dropLast())
+        return (TranscriptTerms.isCommonRussianWord(stem + "ой") || TranscriptTerms.isCommonRussianWord(stem + "ей"))
+            && !TranscriptTerms.isCommonRussianWord(stem + "ом")
+            && !TranscriptTerms.isCommonRussianWord(stem + "ем")
+    }
+
+    private static let existentialNetMarkers: Set<String> = [
+        "пока", "больше", "еще", "уже", "вообще", "совсем", "сейчас", "теперь",
+        "тоже", "просто", "точно", "здесь", "тут", "там", "давно", "сегодня"
+    ]
+
     private static func matchesCase(_ word: String, caseName: String) -> Bool {
         switch caseName {
         case "gen":
+            let hasGenitiveEnding = ((word.hasSuffix("а") || word.hasSuffix("я")) && !isFeminineFirstDeclensionNominative(word))
+                || ["ы", "и", "ов", "ев", "ей", "ого", "его", "ой", "ых", "их"].contains { word.hasSuffix($0) }
             return partitiveGenitiveForms.contains(word)
-                || ["а", "я", "ы", "и", "ов", "ев", "ей", "ого", "его", "ой", "ых", "их"].contains { word.hasSuffix($0) }
+                || hasGenitiveEnding
+                || isZeroEndingGenitivePlural(word)
         case "dat":
             return ["у", "ю", "е", "и", "ам", "ям", "ому", "ему", "ой", "ей", "ым", "им"].contains { word.hasSuffix($0) }
         case "ins":
@@ -794,6 +1096,33 @@ enum RecognitionConsensus {
         default:
             return false
         }
+    }
+
+    private static func governedExistentialNet(before index: Int, in words: [String],
+                                               original: String, source: [Token]) -> Bool {
+        func isHorizontalGap(_ i: Int) -> Bool {
+            let g = original[source[i].range.upperBound..<source[i + 1].range.lowerBound]
+            return !g.isEmpty && g.allSatisfy { $0.isWhitespace && !$0.isNewline }
+        }
+        for netIdx in [index - 1, index - 2] where netIdx >= 0 && words[netIdx] == "нет" {
+            if netIdx == index - 2 {
+                let mid = words[index - 1]
+                guard mid.count >= 4,
+                      ["ого", "его", "ой", "ей", "ых", "их"].contains(where: { mid.hasSuffix($0) }),
+                      matchesCase(mid, caseName: "gen") else { continue }
+            }
+            guard (netIdx..<index).allSatisfy(isHorizontalGap) else { continue }
+            let hasUContext = netIdx >= 2 && words[netIdx - 2] == "у"
+                && isHorizontalGap(netIdx - 2) && isHorizontalGap(netIdx - 1)
+            let hasMarkerContext = netIdx >= 1 && existentialNetMarkers.contains(words[netIdx - 1])
+                && isHorizontalGap(netIdx - 1)
+            guard hasUContext || hasMarkerContext else { continue }
+            if netIdx > 0, isHorizontalGap(netIdx - 1), speechQuotingVerbs.contains(words[netIdx - 1]) {
+                continue
+            }
+            return true
+        }
+        return false
     }
 
     private static func governedCase(before index: Int, in words: [String]) -> String? {
@@ -906,7 +1235,8 @@ enum RecognitionConsensus {
     /// Russian preposition-case inflections, valid-vs-garbled endings, and
     /// unambiguous spellings of particles and conjunctions.
     static func resolveLocalDisagreements(original: String, corroboration: String,
-                                          vocabulary: String) -> LocalDisagreementResolution {
+                                          vocabulary: String,
+                                          allowSlavicBareK: Bool = true) -> LocalDisagreementResolution {
         guard MeetingSpeechText.accepts(original), MeetingSpeechText.accepts(corroboration) else {
             return LocalDisagreementResolution(text: original, fullyResolved: false, localEdits: 0)
         }
@@ -1060,11 +1390,45 @@ enum RecognitionConsensus {
                         continue
                     }
                 }
-                if oldValid != newValid, SpokenVocabulary.distance(oldWord, newWord) <= 1 {
-                    if newValid {
-                        edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                if oldValid, newValid,
+                   original[oldRange].first?.isUppercase == false, cleanedCorroboration[newRange].first?.isUppercase == false,
+                   !protectedEvidence.contains(where: { $0.overlaps(new) }),
+                   governedExistentialNet(before: old.lowerBound, in: first, original: original, source: source),
+                   governedExistentialNet(before: new.lowerBound, in: heard, original: cleanedCorroboration, source: evidence) {
+                    let oldFits = matchesCase(oldWord, caseName: "gen")
+                    let newFits = matchesCase(newWord, caseName: "gen")
+                    if oldFits != newFits {
+                        if newFits {
+                            edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                        }
+                        continue
                     }
-                    continue
+                }
+                if oldValid != newValid {
+                    let otherRussian = first.enumerated()
+                        .filter { $0.offset != old.lowerBound && isRussian($0.element) }
+                        .map(\.element)
+                    let attestedOtherRussian = otherRussian.filter {
+                        TranscriptTerms.isCommonRussianWord($0)
+                            || AbbreviationFamilies.isRussianFunctionWord($0)
+                            || TranscriptTerms.isKnownEntityForm($0)
+                    }.count
+                    let hasAttestedRussianContext = otherRussian.count >= 3
+                        && attestedOtherRussian * 5 >= otherRussian.count * 4
+                    let slavicBareK = allowSlavicBareK
+                        && hasAttestedRussianContext
+                        && original[oldRange].first?.isUppercase == false
+                        && cleanedCorroboration[newRange].first?.isUppercase == false
+                        && !protectedEvidence.contains(where: { $0.overlaps(new) })
+                        && (newValid
+                            ? ParakeetRecognitionPolicy.isSlavicBareKIntrusion(oldWord, russianReplacement: newWord)
+                            : ParakeetRecognitionPolicy.isSlavicBareKIntrusion(newWord, russianReplacement: oldWord))
+                    if SpokenVocabulary.distance(oldWord, newWord) <= 1 || slavicBareK {
+                        if newValid {
+                            edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                        }
+                        continue
+                    }
                 }
                 // -ть vs -ться before a clear direct accusative object (e.g. "сделать задачу" vs "сделаться задачу").
                 let oldIsPlainInf = oldWord.hasSuffix("ть") && newWord == oldWord + "ся"

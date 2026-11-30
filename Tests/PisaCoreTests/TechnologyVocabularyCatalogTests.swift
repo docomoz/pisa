@@ -38,8 +38,8 @@ final class TechnologyVocabularyCatalogTests: XCTestCase {
     }
 
     func testRecognizedProfessionalInitialismsUseTheirUsualLatinSpelling() {
-        let source = "Сверили КПИ и оу кей ар на квартал. Посчитали эн пи эс и ЭБИТДА. Согласовали АПИ и эс ди кей для си ар эм. ПО и НДС обсудили в РФ."
-        let expected = "Сверили KPI и OKR на квартал. Посчитали NPS и EBITDA. Согласовали API и SDK для CRM. ПО и НДС обсудили в РФ."
+        let source = "Сверили КПИ, кипиай, ки пи ай, KIPI, KiPI и оу кей ар на квартал. Посчитали эн пи эс и ЭБИТДА. Согласовали АПИ и эс ди кей для си ар эм. ПО и НДС обсудили в РФ."
+        let expected = "Сверили KPI, KPI, KPI, KPI, KPI и OKR на квартал. Посчитали NPS и EBITDA. Согласовали API и SDK для CRM. ПО и НДС обсудили в РФ."
         XCTAssertEqual(vocabulary.apply(to: source), expected)
     }
 

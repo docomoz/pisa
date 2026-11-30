@@ -579,12 +579,38 @@ enum RussianRecognition {
         return edits.isEmpty ? nil : LocalScriptRepair(original: original, edits: edits)
     }
 
+    private static func stripSharedAlphabetHesitations(_ text: String, firstSourceWord: String?) -> String {
+        let stripped = vocalizedHesitation.stringByReplacingMatches(
+            in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
+        let toks = tokens(in: stripped)
+        guard let first = toks.first else { return stripped }
+        let standaloneFillers: Set<String> = ["ээ", "эээ", "эм", "мм", "ммм", "аа", "ааа"]
+        if standaloneFillers.contains(first.key) || (first.key == "а" && firstSourceWord != "а") {
+            let afterFirst = stripped[first.range.upperBound...]
+            if let nextLetter = afterFirst.firstIndex(where: { $0.isLetter || $0.isNumber }) {
+                let between = stripped[first.range.upperBound..<nextLetter]
+                if between.allSatisfy({ $0 == "," || ($0.isWhitespace && !$0.isNewline) }) {
+                    return String(stripped[nextLetter...])
+                }
+            }
+        }
+        return stripped
+    }
+
+    private static func isASCIIInitialism(_ text: String) -> Bool {
+        (2...6).contains(text.count) && text.utf8.allSatisfy { (65...90).contains($0) }
+    }
+
     /// When the recognizers disagree elsewhere in a mixed turn, recover a
     /// damaged phrase between words occurring just once in each audio reading.
     private static func anchoredCyrillicSpelling(original: String, heard: String, vocabulary: String,
                                                  sharedAlphabet: Bool = false) -> CyrillicSpellingRepair? {
-        let source = tokens(in: original), evidence = tokens(in: heard)
-        guard !ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(heard) else { return nil }
+        let source = tokens(in: original)
+        let cleanedHeard = sharedAlphabet
+            ? stripSharedAlphabetHesitations(heard, firstSourceWord: source.first?.key)
+            : heard
+        let evidence = tokens(in: cleanedHeard)
+        guard !ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(cleanedHeard) else { return nil }
         if sharedAlphabet {
             guard source.count >= 7, abs(source.count - evidence.count) <= 3 else { return nil }
         } else {
@@ -603,25 +629,50 @@ enum RussianRecognition {
         let protected = TranscriptOrthography.literalRanges(in: original)
             + TranscriptOrthography.glossaryRanges(in: original, vocabulary: vocabulary, range: NSRange(original.startIndex..., in: original))
         var repairs: [CyrillicSpellingRepair] = []
+        let sourceKeys = source.map(\.key), evidenceKeys = evidence.map(\.key)
         for (left, right) in zip(anchors, anchors.dropFirst()) {
             let old = (left.source + 1)..<right.source, new = (left.heard + 1)..<right.heard
+            if sharedAlphabet, old.count == 2, new.count == 2, left.source >= 1, left.heard >= 1,
+               isASCIIInitialism(source[old.lowerBound + 1].text) {
+                let spelling = source[old.lowerBound].key, candidate = evidence[new.lowerBound].key
+                let leftPair = [sourceKeys[left.source - 1], sourceKeys[left.source]]
+                let wordRange = source[old.lowerBound].range
+                if source[old.lowerBound].text.allSatisfy(\.isLowercase),
+                   evidence[new.lowerBound].text.allSatisfy(\.isLowercase),
+                   ParakeetRecognitionPolicy.isSlavicBareKIntrusion(spelling, russianReplacement: candidate),
+                   leftPair.allSatisfy({ TranscriptTerms.isCommonRussianWord($0) || AbbreviationFamilies.isRussianFunctionWord($0) }),
+                   evidenceKeys[left.heard - 1] == leftPair[0],
+                   sourceKeys.indices.filter({ sourceKeys[$0...].starts(with: leftPair) }).count == 1,
+                   evidenceKeys.indices.filter({ evidenceKeys[$0...].starts(with: leftPair) }).count == 1,
+                   isSpellingRepairContext(original[source[left.source - 1].range.upperBound..<source[old.lowerBound + 1].range.lowerBound]),
+                   isSpellingRepairContext(cleanedHeard[evidence[left.heard - 1].range.upperBound..<evidence[new.lowerBound + 1].range.lowerBound]),
+                   !protected.contains(where: { NSIntersectionRange($0, NSRange(wordRange, in: original)).length > 0 }) {
+                    var result = original
+                    result.replaceSubrange(wordRange, with: cleanedHeard[evidence[new.lowerBound].range])
+                    let phrase = leftPair + [candidate]
+                    repairs.append(CyrillicSpellingRepair(text: result, confirmedByRepetition: false, confirmation: .anchoredPhrase(phrase)))
+                    continue
+                }
+            }
             guard (1...4).contains(old.count), (1...5).contains(new.count),
                   source[old].allSatisfy({ $0.text.allSatisfy(\.isLowercase) && $0.key.unicodeScalars.allSatisfy { (0x400...0x52F).contains($0.value) } }),
                   evidence[new].allSatisfy({ $0.text.allSatisfy(\.isLowercase) && TranscriptTerms.isCommonRussianWord($0.key) }) else { continue }
             if sharedAlphabet {
                 let spelling = source[old.lowerBound].key, candidate = evidence[new.lowerBound].key
-                guard old.count == 1, new.count == 1, (2...3).contains(spelling.count), (2...4).contains(candidate.count),
-                      isCyrillic(spelling), !TranscriptTerms.isCommonRussianWord(spelling),
-                      !Set(spelling).isDisjoint(with: candidate), distance(spelling, candidate) <= 2 else { continue }
+                let shortWord = (2...3).contains(spelling.count) && (2...4).contains(candidate.count)
+                    && isCyrillic(spelling) && !TranscriptTerms.isCommonRussianWord(spelling)
+                    && !Set(spelling).isDisjoint(with: candidate) && distance(spelling, candidate) <= 2
+                let slavicBareK = ParakeetRecognitionPolicy.isSlavicBareKIntrusion(spelling, russianReplacement: candidate)
+                guard old.count == 1, new.count == 1, shortWord || slavicBareK else { continue }
             } else {
                 guard source[old].contains(where: { ParakeetRecognitionPolicy.hasDistinctCyrillicLetters($0.key) }) else { continue }
             }
             let range = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
             let originalContext = original[source[left.source].range.upperBound..<source[right.source].range.lowerBound]
-            let acousticContext = heard[evidence[left.heard].range.upperBound..<evidence[right.heard].range.lowerBound]
+            let acousticContext = cleanedHeard[evidence[left.heard].range.upperBound..<evidence[right.heard].range.lowerBound]
             guard isSpellingRepairContext(originalContext), isSpellingRepairContext(acousticContext),
                   !protected.contains(where: { NSIntersectionRange($0, NSRange(range, in: original)).length > 0 }) else { continue }
-            let replacement = heard[evidence[new.lowerBound].range.lowerBound..<evidence[new.upperBound - 1].range.upperBound]
+            let replacement = cleanedHeard[evidence[new.lowerBound].range.lowerBound..<evidence[new.upperBound - 1].range.upperBound]
             var result = original
             result.replaceSubrange(range, with: replacement)
             let phrase = evidence[left.heard...right.heard].map(\.key)
@@ -646,19 +697,26 @@ enum RussianRecognition {
     }
 
     private static func exactSharedAlphabetSpelling(original: String, heard: String, vocabulary: String) -> CyrillicSpellingRepair? {
-        let source = tokens(in: original), independent = tokens(in: heard)
+        let source = tokens(in: original)
+        let cleanedHeard = stripSharedAlphabetHesitations(heard, firstSourceWord: source.first?.key)
+        let independent = tokens(in: cleanedHeard)
         guard source.count >= 3, source.count == independent.count else { return nil }
         let changed = source.indices.filter { source[$0].key != independent[$0].key }
         guard changed.count == 1, let i = changed.first, i > 0, i + 1 < source.count else { return nil }
         let token = source[i], replacement = independent[i]
         let closeForm = token.key.count >= 4 && replacement.key.count >= 4 && withinOneEdit(token.key, replacement.key)
+        let slavicBareK = ParakeetRecognitionPolicy.isSlavicBareKIntrusion(token.key, russianReplacement: replacement.key)
         let shortFunctionWord = (2...3).contains(token.key.count) && AbbreviationFamilies.isRussianFunctionWord(replacement.key)
             && token.key.last == replacement.key.last && distance(token.key, replacement.key) <= 2
-        guard closeForm || shortFunctionWord,
+        let validNeighbors = [source[i - 1], source[i + 1]].allSatisfy { TranscriptTerms.isCommonRussianWord($0.key) }
+            || (slavicBareK
+                && (TranscriptTerms.isCommonRussianWord(source[i - 1].key) || AbbreviationFamilies.isRussianFunctionWord(source[i - 1].key))
+                && (TranscriptTerms.isCommonRussianWord(source[i + 1].key) || isASCIIInitialism(source[i + 1].text)))
+        guard closeForm || slavicBareK || shortFunctionWord,
               token.text.allSatisfy(\.isLowercase), replacement.text.allSatisfy(\.isLowercase),
               isCyrillic(token.key), isCyrillic(replacement.key),
               !TranscriptTerms.isCommonRussianWord(token.key), TranscriptTerms.isCommonRussianWord(replacement.key),
-              [source[i - 1], source[i + 1]].allSatisfy({ TranscriptTerms.isCommonRussianWord($0.key) }),
+              validNeighbors,
               original[source[i - 1].range.upperBound..<token.range.lowerBound].allSatisfy(\.isWhitespace),
               original[token.range.upperBound..<source[i + 1].range.lowerBound].allSatisfy(\.isWhitespace) else { return nil }
         let tokenRange = NSRange(token.range, in: original)
@@ -841,7 +899,9 @@ enum RussianRecognition {
             return true
         }
         // Path 6: RecognitionConsensus.revisedText (anchored 0..4 word edit or island-anchored phrase repair).
-        return RecognitionConsensus.hasRepairableDisagreement(original: original, corroboration: corroboration, vocabulary: vocabulary)
+        return RecognitionConsensus.hasRepairableDisagreement(
+            original: original, corroboration: corroboration, vocabulary: vocabulary,
+            dictionaryCorroboration: canonical)
     }
 
     private static func hasGlossaryAnchoredCandidate(original: String, canonical: String,
@@ -1013,8 +1073,9 @@ enum RussianRecognition {
         if acoustic != original { return acoustic }
         guard accepts(candidate: candidate, original: original, vocabulary: vocabulary),
               preservesCorroboratedPhrases(candidate: candidate, original: original, corroboration: corroboration) else { return nil }
+        let canonical = dictionaryCorroboration ?? cachedNormalizer(for: vocabulary).apply(to: corroboration)
         return RecognitionConsensus.revisedText(original: original, candidate: rawCandidate ?? candidate,
-            corroboration: corroboration, vocabulary: vocabulary)
+            corroboration: corroboration, vocabulary: vocabulary, dictionaryCorroboration: canonical)
     }
 
     private static func preservesCorroboratedPhrases(candidate: String, original: String, corroboration: String) -> Bool {

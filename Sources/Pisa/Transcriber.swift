@@ -4160,6 +4160,7 @@ actor Transcriber {
         // copied into the prompt. Expanded sound is accepted only on agreement.
         let shortRussian = isRussian && (0.35..<2).contains(duration)
             && (2...6).contains(RussianRecognition.words(text).count)
+        var allowLocalSlavicBareK = true
         if shortRussian || (isRussian && duration >= 2) {
             acoustic = acoustic ?? acousticRecognition(samples, using: russian, session: model)
             if duration <= 30, let heard = acoustic?.text,
@@ -4188,8 +4189,15 @@ actor Transcriber {
                         "language": checked.language ?? "", "candidate": confirmed ?? ""])
                 }
                 // A forced or prompted reread cannot resolve a disagreement
-                // about the language of this same word.
-                return RecognizedSpeech(text: confirmed.map { spokenVocabulary.apply(to: $0) } ?? text, acoustic: acoustic)
+                // about the language of this same word; only when Qwen already
+                // heard Russian unprompted may downstream consensus proceed.
+                if let confirmed {
+                    return RecognizedSpeech(text: spokenVocabulary.apply(to: confirmed), acoustic: acoustic)
+                }
+                if checked.language?.lowercased() != "russian" {
+                    return RecognizedSpeech(text: text, acoustic: acoustic)
+                }
+                allowLocalSlavicBareK = false
             }
         }
         if shortRussian, let russian, let independent = acoustic?.text,
@@ -4244,7 +4252,8 @@ actor Transcriber {
             // Resolve unambiguous grammar, spelling and vocalized hesitations
             // strictly from already-heard forms before invoking Qwen3-ASR.
             let localResolution = RecognitionConsensus.resolveLocalDisagreements(
-                original: text, corroboration: canonical, vocabulary: vocabulary)
+                original: text, corroboration: canonical, vocabulary: vocabulary,
+                allowSlavicBareK: allowLocalSlavicBareK)
             if localResolution.localEdits > 0 {
                 text = localResolution.text
                 performanceDiagnostics?["localGrammarEdits", default: 0] += Double(localResolution.localEdits)

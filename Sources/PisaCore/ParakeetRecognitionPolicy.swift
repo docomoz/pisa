@@ -10,6 +10,45 @@ enum ParakeetRecognitionPolicy {
         text.rangeOfCharacter(from: distinctCyrillicLetters) != nil
     }
 
+    private static let slavicBareKSuffixes = [
+        "ками", "ках", "кам", "кой", "кою", "ка", "ки", "ку", "ке"
+    ]
+    private static let russianNounAndDiminutiveEndings: Set<String> = [
+        "", "а", "ы", "и", "е", "у", "ой", "ою", "ам", "ами", "ах",
+        "я", "ю", "ей", "ею", "ям", "ями", "ях",
+        "очка", "очки", "очку", "очке", "очкой", "очек", "очкам", "очками", "очках",
+        "ечка", "ечки", "ечку", "ечке", "ечкой", "ечек", "ечкам", "ечками", "ечках"
+    ]
+
+    /// Detects shared-alphabet West/East Slavic bare-`-к-` noun forms (such as
+    /// Ukrainian/Belarusian «картки» for Russian «карт» / «карты» / «карточки»)
+    /// where Russian morphology requires either the base stem (`карта`) or a
+    /// fleeting vowel before `-к-` (`карточка`) and lacks `stem + ка`.
+    static func isSlavicBareKIntrusion(_ word: String, russianReplacement replacement: String) -> Bool {
+        let source = word.lowercased().replacingOccurrences(of: "ё", with: "е")
+        let target = replacement.lowercased().replacingOccurrences(of: "ё", with: "е")
+        guard source != target, abs(source.count - target.count) <= 3,
+              source.unicodeScalars.allSatisfy({ (0x0430...0x044f).contains($0.value) }),
+              target.unicodeScalars.allSatisfy({ (0x0430...0x044f).contains($0.value) }),
+              !TranscriptTerms.isCommonRussianWord(source),
+              !TranscriptTerms.isKnownEntityForm(source),
+              TranscriptTerms.isCommonRussianWord(target) else { return false }
+        for suffix in slavicBareKSuffixes where source.hasSuffix(suffix) {
+            let stem = String(source.dropLast(suffix.count))
+            guard stem.count >= 4, let last = stem.last,
+                  "бвгджзклмнпрстфхцчшщ".contains(last),
+                  !TranscriptTerms.isCommonRussianWord(stem + "ка") else { continue }
+            let hasHardParadigm = TranscriptTerms.isCommonRussianWord(stem + "а")
+                && TranscriptTerms.isCommonRussianWord(stem + "очка")
+            let hasSoftParadigm = TranscriptTerms.isCommonRussianWord(stem + "я")
+                && TranscriptTerms.isCommonRussianWord(stem + "ечка")
+            guard (hasHardParadigm || hasSoftParadigm), target.hasPrefix(stem),
+                  russianNounAndDiminutiveEndings.contains(String(target.dropFirst(stem.count))) else { continue }
+            return true
+        }
+        return false
+    }
+
     static func hasRussianTextEvidence(_ text: String) -> Bool {
         let lower = text.lowercased()
         // Distinct Ukrainian/Belarusian letters are positive evidence against
