@@ -99,9 +99,10 @@ enum EchoRegressionTests {
         let isolatedAlignment = try await EchoAlignment.estimate(microphone: AVAudioFile(forReading: isolatedURL),
             reference: AVAudioFile(forReading: playbackURL), offset: 0, referenceOffset: 0) { _, _ in }
         try check(isolatedAlignment.points.isEmpty, "One weak match must not align unrelated speech")
+        let jump = 25 * 16_000
         var recording = [Float](repeating: 0, count: frames)
         for t in recording.indices {
-            let index = t < 25 * 16000 ? t - 800 : t + 15360
+            let index = t < jump ? t - 800 : t + 15360
             for (tap, gain): (Int, Float) in [(0, 0.5), (137, 0.16), (423, -0.07)] where index - tap >= 0 && index - tap < playback.count {
                 recording[t] += playback[index - tap] * gain
             }
@@ -122,6 +123,12 @@ enum EchoRegressionTests {
             print("ECHO_CLOCK_JUMP", seconds, "suppression_db", erle)
             try check(erle > 12, "Echo survived clock alignment at \(seconds)s")
         }
+        let recoveryStart = jump + 16_000 / 5
+        let recovery = try AcousticEcho.frame(cleanFile, at: Int64(recoveryStart), count: 16_000)
+        let recoveryRaw = Array(recording[recoveryStart..<(recoveryStart + recovery.count)])
+        let recoveryERLE = 10 * log10(max(1e-12, energy(recoveryRaw)) / max(1e-12, energy(recovery)))
+        print("ECHO_CLOCK_JUMP_RECOVERY", "suppression_db", recoveryERLE)
+        try check(recoveryERLE > 12, "Echo survived in the first second after the clock jump")
         print("ECHO_ALIGNMENT_TEST_OK samples", cleanFile.length, "initial_delay", mapping.delay(at: 10), "after_jump", mapping.delay(at: 35))
         let near = noise(16000 * 5)
         for gain: Float in [1, 0.1, 0.03] {
@@ -138,6 +145,20 @@ enum EchoRegressionTests {
             let retained = dot / max(1e-12, power)
             print("ECHO_ACTUAL_NEAR_PRESERVATION", "gain", gain, "retained", retained)
             if gain == 1 { try check(retained > 0.45, "Near-end signal was suppressed around the clock jump") }
+            if gain == 0.1 {
+                try check(retained > 0.35, "Quiet near-end signal was suppressed around the clock jump")
+                let center = jump - begin
+                let window = (center - 3_200)..<(center + 3_200)
+                var boundaryDot = 0.0, boundaryPower = 0.0
+                for i in window {
+                    let expected = Double(near[i] * gain)
+                    boundaryDot += Double(output[i]) * expected
+                    boundaryPower += expected * expected
+                }
+                let boundaryRetained = boundaryDot / max(1e-12, boundaryPower)
+                print("ECHO_TRANSITION_NEAR_PRESERVATION", "retained", boundaryRetained)
+                try check(boundaryRetained > 0.35, "Quiet near-end signal was suppressed in the transition window")
+            }
         }
     }
 }

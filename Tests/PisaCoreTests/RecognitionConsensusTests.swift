@@ -3,6 +3,104 @@ import XCTest
 @testable import PisaCore
 
 final class RecognitionConsensusTests: XCTestCase {
+    func testCorroboratedRussianTurnAlignsCuratedTechnologySpellingsAtBothEndsAndInside() {
+        let candidate = "Мы подняли Docker для нового сервиса, затем сверили данные в ClickHouse и закончили перенос на Kubernetes."
+        let heard = "мы подняли докер для нового сервиса затем сверили данные в кликхаусе и закончили перенос на кубернетес"
+        XCTAssertEqual(RecognitionConsensus.corroboratedRussianTurn(original: "Check the plan.", candidate: candidate,
+            corroboration: heard), candidate)
+        XCTAssertNil(RecognitionConsensus.corroboratedRussianTurn(original: "Check the plan.", candidate: candidate,
+            corroboration: heard.replacingOccurrences(of: "докер", with: "доклад")))
+    }
+
+    func testLocalConsensusRetainsWrittenTechnologyNextToCorroboratedEdits() {
+        let original = "Мы запустили сервис в Docker поочереди после встречи."
+        let candidate = "Мы запустили сервис в Docker по очереди после встречи."
+        let heard = "мы запустили сервис в докере по очереди после встречи"
+        XCTAssertEqual(RecognitionConsensus.revisedSplitText(original: original, candidate: candidate,
+            corroboration: heard, vocabulary: ""), candidate)
+
+        let before = "Мы сегодня проверили ClickHouse поднагрузкой перед общим созвоном."
+        let expected = "Мы сегодня проверили ClickHouse под нагрузкой перед общим созвоном."
+        XCTAssertEqual(RussianRecognition.revisedText(original: before, candidate: expected,
+            corroboration: "мы сегодня проверили кликхаус под нагрузкой перед общим созвоном",
+            hypothesis: "", vocabulary: "ClickHouse", usesCyrillicHints: false, rawCandidate: expected), expected)
+
+        let resolution = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Мы завершили перенос на Kubernetes перед релизом.",
+            corroboration: "мы завершили перенос на кубернетес перед релизом", vocabulary: "")
+        XCTAssertEqual(resolution.text, "Мы завершили перенос на Kubernetes перед релизом.")
+        XCTAssertTrue(resolution.fullyResolved)
+        XCTAssertEqual(resolution.localEdits, 0)
+    }
+
+    func testLocalConsensusUsesWrittenTechnologyForIndependentlyHeardCyrillicTerms() {
+        for (original, spoken, written) in [
+            ("Сегодня команда запустила докер для нового сервиса.", "докер", "Docker"),
+            ("Сегодня команда сверила данные в кликхаусе перед выпуском отчёта.", "кликхаусе", "ClickHouse"),
+            ("Сегодня команда проверила перенос на кубернетес перед новым релизом.", "кубернетес", "Kubernetes"),
+        ] {
+            let candidate = original.replacingOccurrences(of: spoken, with: written)
+            XCTAssertEqual(RecognitionConsensus.revisedText(original: original, candidate: candidate,
+                corroboration: original.lowercased(), vocabulary: ""), candidate)
+        }
+    }
+
+    func testCyrillicHomonymsDoNotBecomeTechnologySpellings() {
+        for word in ["редис", "мир", "докер", "панель", "клиенты", "Вике"] {
+            let speech = "Сегодня мы в разговоре упомянули слово \(word) и вернулись к обсуждению нашей встречи."
+            XCTAssertEqual(RecognitionConsensus.corroboratedRussianTurn(original: "Check the plan.", candidate: speech,
+                corroboration: speech.lowercased()), speech)
+            XCTAssertNil(RecognitionConsensus.revisedText(original: speech, candidate: speech,
+                corroboration: speech.lowercased(), vocabulary: "Redis, Miro, Docker, PNL, YClients, Wiki"))
+        }
+        XCTAssertNil(RecognitionConsensus.corroboratedRussianTurn(original: "Check the plan.",
+            candidate: "Мы встретили Docker возле порта и вместе пошли за покупками перед обедом.",
+            corroboration: "мы встретили докера возле порта и вместе пошли за покупками перед обедом"))
+    }
+
+    func testSplitConsensusUsesAnIndependentlyAgreedFlexionOnEitherSide() {
+        for (original, agreed) in [
+            ("Мы решили команде поочереди проверить заявки.", "Мы решили командой по очереди проверить заявки."),
+            ("Мы собрали поочереди команду перед созвоном.", "Мы собрали по очереди команды перед созвоном."),
+        ] {
+            XCTAssertEqual(RecognitionConsensus.revisedSplitText(original: original, candidate: agreed,
+                corroboration: agreed.lowercased(), vocabulary: ""), agreed, original)
+        }
+    }
+
+    func testSplitConsensusKeepsYoInAnAdjacentFlexion() {
+        let original = "Завтра приведём поочереди примеры для нового отчёта."
+        let candidate = "Завтра приведёт по очереди примеры для нового отчёта."
+        XCTAssertEqual(RecognitionConsensus.revisedSplitText(original: original, candidate: candidate,
+            corroboration: candidate.lowercased(), vocabulary: ""), candidate)
+
+        let withoutYo = candidate.replacingOccurrences(of: "приведёт", with: "приведет")
+        XCTAssertNil(RecognitionConsensus.revisedSplitText(original: original, candidate: withoutYo,
+            corroboration: withoutYo.lowercased(), vocabulary: ""))
+    }
+
+    func testLocalWordRepairIncludesTheFlexionWithoutCopyingDistantDisagreement() {
+        let original = "Утром мы готовим для команде выгрзку перед общим созвоном."
+        let candidate = "Сегодня мы готовим для команды выгрузку перед общим созвоном."
+        let heard = "Вчера мы готовим для команды выгрузку перед общим созвоном."
+        XCTAssertTrue(RussianRecognition.canRevise(original: original, corroboration: heard, hypothesis: heard, vocabulary: ""))
+        XCTAssertEqual(RussianRecognition.revisedText(original: original, candidate: candidate, corroboration: heard,
+            hypothesis: heard, vocabulary: "", usesCyrillicHints: false, rawCandidate: candidate),
+            "Утром мы готовим для команды выгрузку перед общим созвоном.")
+
+        for replacement in ["для команде выгрузку", "для команды не выгрузку", "для команды 24", "для команды отчёт"] {
+            XCTAssertNil(RecognitionConsensus.revisedText(original: original, candidate: candidate,
+                corroboration: heard.replacingOccurrences(of: "для команды выгрузку", with: replacement), vocabulary: ""))
+        }
+        for (old, new) in [
+            ("делаем", "не делаем"), ("готовим", "неготовим"), ("двадцати", "двадцать"),
+            ("адресом", "адресат"), ("Мариной", "Марине"), ("такой", "такое")
+        ] {
+            XCTAssertFalse(RecognitionConsensus.isFlexionAnchor(old, new), "\(old) / \(new)")
+        }
+        XCTAssertTrue(RecognitionConsensus.isFlexionAnchor("делаем", "делает"))
+    }
+
     func testLocalSplitRepairsTolerateUnrelatedDisagreementsAndPreserveTheRest() {
         let original = "Да слушай, после часа начинается со звоны с HR'ами. Вообще да в Алазию."
         let independent = "Да слушай, после часа начинаются созвоны с эчами. Вообще, да, вылазию."

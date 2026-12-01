@@ -1550,6 +1550,56 @@ final class RecognitionContextTests: XCTestCase {
         }
     }
 
+    func testTechnicalTermAndAdjacentFlexionRequireTheSameIndependentReading() throws {
+        let vocabulary = "ClickHouse"
+        let source = "Сегодня мы выгрузили настройки команде Кликхаузе для нового отчёта."
+        let expected = "Сегодня мы выгрузили настройки команды ClickHouse для нового отчёта."
+        let independent = "сегодня мы выгрузили настройки команды кликхаусе для нового отчёта"
+        let target = segment(20, 26, source)
+        let retry = try XCTUnwrap(RecognitionContext(segments: [target]).plan(for: target,
+            independent: independent, vocabulary: vocabulary, spokenVocabulary: SpokenVocabulary(vocabulary)))
+        XCTAssertEqual(RecognitionContext.revisedText(original: source, candidate: expected, corroboration: independent,
+            retry: retry, vocabulary: vocabulary), expected)
+        for unsupported in [
+            independent.replacingOccurrences(of: "команды", with: "команде"),
+            independent.replacingOccurrences(of: "кликхаусе", with: "кликбейте"),
+            independent.replacingOccurrences(of: "кликхаусе", with: "«кликхаусе»")
+        ] {
+            XCTAssertNil(RecognitionContext.revisedText(original: source, candidate: expected, corroboration: unsupported,
+                retry: retry, vocabulary: vocabulary), unsupported)
+        }
+        XCTAssertNil(RecognitionContext.revisedText(original: source, candidate: expected, corroboration: independent,
+            retry: retry, vocabulary: vocabulary, candidateIsAcoustic: false))
+        XCTAssertNil(RecognitionContext.revisedText(original: source.replacingOccurrences(of: "команде", with: "плане"),
+            candidate: expected.replacingOccurrences(of: "команды", with: "планы"),
+            corroboration: independent.replacingOccurrences(of: "команды", with: "планы"),
+            retry: retry, vocabulary: vocabulary))
+        XCTAssertNil(RecognitionContext.revisedText(original: source.replacingOccurrences(of: "команде", with: "задаче"),
+            candidate: expected, corroboration: independent,
+            retry: retry, vocabulary: vocabulary))
+    }
+
+    func testTechnicalTermRepairKeepsYoInAnAdjacentFlexion() throws {
+        let vocabulary = "ClickHouse"
+        let original = "Сегодня в отчёте приведём Кликхаузе как пример новой системы."
+        let candidate = "Сегодня в отчёте приведёт ClickHouse как пример новой системы."
+        let independent = "сегодня в отчёте приведёт кликхаусе как пример новой системы"
+        let target = segment(20, 26, original)
+        let context = RecognitionContext(segments: [target])
+        let spoken = SpokenVocabulary(vocabulary)
+        let retry = try XCTUnwrap(context.plan(for: target,
+            independent: independent, vocabulary: vocabulary, spokenVocabulary: spoken))
+        XCTAssertEqual(RecognitionContext.revisedText(original: original, candidate: candidate,
+            corroboration: independent, retry: retry, vocabulary: vocabulary), candidate)
+
+        let withoutYo = candidate.replacingOccurrences(of: "приведёт", with: "приведет")
+        let heardWithoutYo = independent.replacingOccurrences(of: "приведёт", with: "приведет")
+        let retryWithoutYo = try XCTUnwrap(context.plan(for: target,
+            independent: heardWithoutYo, vocabulary: vocabulary, spokenVocabulary: spoken))
+        XCTAssertNil(RecognitionContext.revisedText(original: original, candidate: withoutYo,
+            corroboration: heardWithoutYo, retry: retryWithoutYo, vocabulary: vocabulary))
+    }
+
     func testPreviousSameSpeakerTailProvidesShortContinuityWithinFiveSeconds() {
         var first = segment(10, 18, "Сегодня мы разобрали все критические задачи и решили перенести запуск новой версии сервиса на следующий четверг.")
         first.embedding = [1, 0, 0]

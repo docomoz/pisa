@@ -3,6 +3,30 @@ import Foundation
 /// Prepared once per user vocabulary. Built-in terms are matched locally and
 /// never saved as extra preference entries.
 struct SpokenVocabulary {
+    static func mergingSpeakerNames(vocabulary: String, speakerNames: [String]) -> String {
+        func key(_ value: String) -> String {
+            value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                .replacingOccurrences(of: "ё", with: "е")
+        }
+        let existing = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        var known = Set(existing.map(key))
+        let generic: Set<String> = ["я", "вы", "собеседник", "спикер", "участник", "speaker", "host", "guest",
+                                    "да", "нет", "ок", "окей", "угу", "ага", "неизвестный", "unknown"]
+        let accepted = speakerNames.compactMap { raw -> String? in
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let folded = key(name)
+            let label = folded.replacingOccurrences(of: #"\s+\d+$"#, with: "", options: .regularExpression)
+            let words = folded.split(whereSeparator: { !$0.isLetter }).map(String.init)
+            guard !name.isEmpty, name.count <= 40, !generic.contains(label),
+                  words.allSatisfy({ !generic.contains($0) }),
+                  name.filter(\.isLetter).count >= 3, !name.allSatisfy(\.isNumber),
+                  name.range(of: #"^\p{L}\.?$"#, options: .regularExpression) == nil else { return nil }
+            return known.insert(folded).inserted ? name : nil
+        }
+        return (existing + accepted).joined(separator: ", ")
+    }
+
     private struct Entry {
         var term: String
         var keys: Set<String>

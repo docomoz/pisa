@@ -2,6 +2,16 @@ import XCTest
 @testable import PisaCore
 
 final class SpokenVocabularyTests: XCTestCase {
+    func testMergingSpeakerNamesFiltersLabelsAndPreservesExplicitSpellings() {
+        XCTAssertEqual(SpokenVocabulary.mergingSpeakerNames(vocabulary: "Термин", speakerNames: [
+            "Анжела", "Алёна", "Илья Петров", "Я", "Собеседник 2", "Speaker 1", "М.", "123"
+        ]), "Термин, Анжела, Алёна, Илья Петров")
+        XCTAssertEqual(SpokenVocabulary.mergingSpeakerNames(vocabulary: "Артем, АЛЁНА", speakerNames: ["Артём", "Алёна"]), "Артем, АЛЁНА")
+        XCTAssertEqual(SpokenVocabulary.mergingSpeakerNames(vocabulary: "", speakerNames: [
+            "Да", "Ну", "Ок", "Окей", "Угу", "Ага", "Неизвестный", "unknown", "Ян"
+        ]), "")
+    }
+
     func testCyrillicNameRequiresUnpromptedSpeechAndAnAnchoredVerifierSpelling() throws {
         let dictionary = SpokenVocabulary("Бронегис, Геопэй")
         let source = "На следующей встрече обсудим бронегис и геопий. Проверим Бронегис в четверг."

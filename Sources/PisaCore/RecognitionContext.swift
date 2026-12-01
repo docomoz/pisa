@@ -1336,8 +1336,13 @@ struct RecognitionContext {
                 let proposed = contraction?.form ?? candidateForm
                 guard let (left, right) = anchors(around: span, in: decoded),
                       matches(in: decoded, left: left, right: right) == [span] else { continue }
-                let matchesInSource = matches(in: source, left: left, right: right, maximumWidth: modTerm != nil ? 4 : 3)
-                guard uniqueBoundaryAnchor(left: left, right: right, in: source),
+                let maximumWidth = modTerm != nil ? 4 : 3
+                let exactSource = matches(in: source, left: left, right: right, maximumWidth: maximumWidth)
+                let needsFlexion = exactSource.isEmpty && candidateIsAcoustic
+                let matchesInSource = needsFlexion
+                    ? matches(in: source, left: left, right: right, maximumWidth: maximumWidth, allowingAdjacentFlexion: true)
+                    : exactSource
+                guard uniqueBoundaryAnchor(left: left, right: right, in: source, allowingFlexion: needsFlexion),
                       uniqueBoundaryAnchor(left: left, right: right, in: decoded),
                       uniqueBoundaryAnchor(left: left, right: right, in: evidence),
                       matchesInSource.count == 1, let old = matchesInSource.first,
@@ -1362,6 +1367,18 @@ struct RecognitionContext {
                     guard matchesInEvidence.count == 1, let heardSpan = matchesInEvidence.first,
                           safe(heardSpan, in: evidence, text: text) else { return nil }
                     return String(text[range(in: evidence, heardSpan)])
+                }
+                let technologyConfirmed: Bool
+                if candidateIsAcoustic, span.count == 1, proposed == candidateForm, old.count == 1,
+                   let corroboration, let acoustic, corroboration == acoustic,
+                   let heardSpan = matchesInEvidence.first, heard != nil,
+                   !TranscriptTerms.isKnownEntityForm(source[old.lowerBound].key),
+                   !TranscriptTerms.isCommonRussianWord(source[old.lowerBound].key),
+                   isGlossaryNearMissMatch(previous, term: term) {
+                    technologyConfirmed = RecognitionConsensus.confirmsTechnologySpelling(
+                        proposed, at: range(in: evidence, heardSpan), in: acoustic)
+                } else {
+                    technologyConfirmed = false
                 }
                 let literalSafeEnding = ordinaryNumericSpan(sourceRange, in: original)
                     && ordinaryNumericSpan(candidateRange, in: candidate)
@@ -1419,11 +1436,23 @@ struct RecognitionContext {
                         term: term, established: retry.established.contains(term), candidateIsAcoustic: candidateIsAcoustic,
                         phoneticBoundaryEstablished: retry.phoneticTerms.contains(term), boundaryEvidence: confirmations,
                         complementaryNumericEnding: complementaryEnding,
-                        glossaryNearMiss: retry.glossaryNearMissTerms.contains(term))
+                        glossaryNearMiss: retry.glossaryNearMissTerms.contains(term),
+                        technologyConfirmed: technologyConfirmed)
                 }
-                guard let replacement else { continue }
-                if !edits.contains(where: { $0.0 == sourceRange && $0.1 == replacement }) {
-                    edits.append((sourceRange, replacement))
+                guard var replacement else { continue }
+                var editRange = sourceRange
+                if needsFlexion {
+                    guard let heard, heard.lowercased() == proposed.lowercased() || technologyConfirmed,
+                          !source[old].contains(where: { RecognitionConsensus.isSensitiveAtCut($0.key) }),
+                          let acoustic, corroboration == acoustic, matchesInEvidence.count == 1, let heardSpan = matchesInEvidence.first,
+                          let flexion = agreedAdjacentFlexion(original: original, source: source, old: old,
+                              candidate: candidate, decoded: decoded, span: span,
+                              acoustic: acoustic, evidence: evidence, heard: heardSpan, lexicon: lexicon) else { continue }
+                    editRange = flexion.range
+                    replacement = flexion.before + replacement + flexion.after
+                }
+                if !edits.contains(where: { $0.0 == editRange && $0.1 == replacement }) {
+                    edits.append((editRange, replacement))
                 }
             }
         }
@@ -1748,11 +1777,16 @@ struct RecognitionContext {
         }
     }
 
-    private static func uniqueBoundaryAnchor(left: [String], right: [String], in words: [Token]) -> Bool {
+    private static func uniqueBoundaryAnchor(left: [String], right: [String], in words: [Token],
+                                             allowingFlexion: Bool = false) -> Bool {
         guard left.count <= 1 || right.count <= 1 else { return true }
         let anchor = left.count <= 1 ? right : left
         let keys = words.map(\.key)
-        return anchor.count == 3 && keys.indices.filter { keys[$0...].starts(with: anchor) }.count == 1
+        return anchor.count == 3 && keys.indices.filter { start in
+            keys[start...].starts(with: anchor) { word, expected in
+                word == expected || (allowingFlexion && RecognitionConsensus.isFlexionAnchor(word, expected))
+            }
+        }.count == 1
     }
 
     /// At a cut, require three independently heard words to the right and
@@ -2083,11 +2117,13 @@ struct RecognitionContext {
     private static func supportedEdit(previous: String, proposed: String, heard: String?, term: String,
                                       established: Bool, candidateIsAcoustic: Bool,
                                       phoneticBoundaryEstablished: Bool, boundaryEvidence: [String],
-                                      complementaryNumericEnding: Bool, glossaryNearMiss: Bool = false) -> String? {
+                                      complementaryNumericEnding: Bool, glossaryNearMiss: Bool = false,
+                                      technologyConfirmed: Bool = false) -> String? {
         if isTermForm(proposed, of: term) {
             let canonical = RecognitionVocabulary.numericForms(for: term) != nil
                 ? RecognitionVocabulary.apply(to: proposed, vocabulary: term) : proposed
             guard let heard else { return nil }
+            if technologyConfirmed { return canonical }
             if isTermForm(heard, of: term) {
                 return equivalentForm(heard, canonical, term: term) || complementaryNumericEnding ? canonical : nil
             }
@@ -2215,17 +2251,59 @@ struct RecognitionContext {
         return (left, right)
     }
 
-    private static func matches(in words: [Token], left: [String], right: [String], maximumWidth: Int = 3) -> [Range<Int>] {
+    private static func matches(in words: [Token], left: [String], right: [String], maximumWidth: Int = 3,
+                                allowingAdjacentFlexion: Bool = false) -> [Range<Int>] {
         let keys = words.map(\.key)
+        func differences(_ span: ArraySlice<String>, from anchor: [String], adjacent: Int) -> Int? {
+            var changed = 0
+            for (index, pair) in zip(span, anchor).enumerated() where pair.0 != pair.1 {
+                guard allowingAdjacentFlexion, index == adjacent,
+                      RecognitionConsensus.isFlexionAnchor(pair.0, pair.1) else { return nil }
+                changed += 1
+            }
+            return changed
+        }
         return words.indices.flatMap { start -> [Range<Int>] in
             guard start >= left.count, (!left.isEmpty || start == 0),
-                  keys[(start - left.count)..<start].elementsEqual(left) else { return [] }
+                  let leftChanges = differences(keys[(start - left.count)..<start], from: left, adjacent: left.count - 1) else { return [] }
             return (start + 1...min(start + maximumWidth, keys.count)).compactMap { end in
                 guard end + right.count <= keys.count, (!right.isEmpty || end == keys.count),
-                      keys[end..<(end + right.count)].elementsEqual(right) else { return nil }
+                      let rightChanges = differences(keys[end..<(end + right.count)], from: right, adjacent: 0),
+                      leftChanges + rightChanges <= 1 else { return nil }
                 return start..<end
             }
         }
+    }
+
+    private static func agreedAdjacentFlexion(original: String, source: [Token], old: Range<Int>,
+                                             candidate: String, decoded: [Token], span: Range<Int>,
+                                             acoustic: String, evidence: [Token], heard: Range<Int>,
+                                             lexicon: [String]) -> (range: Range<String.Index>, before: String, after: String)? {
+        for before in [true, false] {
+            let a = before ? old.lowerBound - 1 : old.upperBound
+            let b = before ? span.lowerBound - 1 : span.upperBound
+            let c = before ? heard.lowerBound - 1 : heard.upperBound
+            guard source.indices.contains(a), decoded.indices.contains(b), evidence.indices.contains(c),
+                  RecognitionConsensus.isFlexionAnchor(source[a].text, decoded[b].text),
+                  decoded[b].text == evidence[c].text,
+                  RecognitionConsensus.preservesYo(from: source[a].text, in: decoded[b].text),
+                  preservesTerms(source, a..<(a + 1), text: original, lexicon: lexicon),
+                  preservesTerms(decoded, b..<(b + 1), text: candidate, lexicon: lexicon),
+                  preservesTerms(evidence, c..<(c + 1), text: acoustic, lexicon: lexicon) else { continue }
+            let oldSpan = before ? a..<old.upperBound : old.lowerBound..<(a + 1)
+            let newSpan = before ? b..<span.upperBound : span.lowerBound..<(b + 1)
+            let heardSpan = before ? c..<heard.upperBound : heard.lowerBound..<(c + 1)
+            guard safe(oldSpan, in: source, text: original), safe(newSpan, in: decoded, text: candidate),
+                  safe(heardSpan, in: evidence, text: acoustic) else { continue }
+            let replaced = range(in: source, old)
+            let gap = before ? source[a].range.upperBound..<replaced.lowerBound : replaced.upperBound..<source[a].range.lowerBound
+            guard !original[gap].isEmpty,
+                  original[gap].allSatisfy({ $0.isWhitespace && !$0.isNewline }) else { continue }
+            return (range(in: source, oldSpan),
+                    before ? decoded[b].text + original[gap] : "",
+                    before ? "" : original[gap] + decoded[b].text)
+        }
+        return nil
     }
 
     private static func range(in words: [Token], _ span: Range<Int>) -> Range<String.Index> {
