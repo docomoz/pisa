@@ -43,7 +43,7 @@ enum InterfaceLayoutElement: Hashable {
     case savedVoiceTransferSearch, savedVoiceTransferTarget(UUID), savedVoiceTransferCreateNew
     case voiceMergeCandidate(UUID)
     case voiceAllMatching, voiceRememberSample, voicePreviewSample, voiceSuggestion(String)
-    case aboutBrandMark, aboutHeading, aboutTagline, aboutVersionPill, aboutAuthorCard, aboutFooter
+    case aboutBrandMark, aboutHeading, aboutTagline, aboutVersionPill, aboutSeparator, aboutFooter, aboutAuthorCard
 }
 
 private struct InterfaceFrames: PreferenceKey {
@@ -1927,18 +1927,15 @@ private final class LayoutSuite {
         }
 
         let expectedSecondary = NSColor(PisaDesign.Colors.secondary).usingColorSpace(.sRGB)
-        scenario = "about view, 80%"
-        let fitting80 = aboutFittingSize(scale: 0.8)
-        equal(fitting80.width, AboutView.defaultWidth, "about window fitting width stays 380 pt at 80%")
-        var fittingHeights: [CGFloat] = [fitting80.height]
+        var fittingHeights: [CGFloat] = []
         var fittingSize100: CGSize?
         var cardFrame100: CGRect?
 
-        for scale: CGFloat in [1.0, 1.2] {
+        for scale: CGFloat in [0.8, 1.0, 1.2] {
             let percent = Int((scale * 100).rounded())
             scenario = "about view, \(percent)%"
             let fitting = aboutFittingSize(scale: scale)
-            equal(fitting.width, AboutView.defaultWidth, "about window fitting width stays 380 pt at \(percent)%")
+            equal(fitting.width, AboutView.defaultWidth, "about window fitting width stays 360 pt at \(percent)%")
             fittingHeights.append(fitting.height)
 
             var authorClicks = 0
@@ -1951,12 +1948,12 @@ private final class LayoutSuite {
             host.blur()
 
             guard let measured = frames(
-                [.aboutBrandMark, .aboutHeading, .aboutTagline, .aboutVersionPill, .aboutAuthorCard, .aboutFooter],
+                [.aboutBrandMark, .aboutHeading, .aboutTagline, .aboutVersionPill, .aboutSeparator, .aboutFooter, .aboutAuthorCard],
                 in: host
             ) else { continue }
 
-            let (brandMark, heading, tagline, versionPill, authorCard, footer) = (
-                measured[0], measured[1], measured[2], measured[3], measured[4], measured[5]
+            let (brandMark, heading, tagline, versionPill, separator, footer, authorCard) = (
+                measured[0], measured[1], measured[2], measured[3], measured[4], measured[5], measured[6]
             )
             if abs(scale - 1.0) < 0.01 {
                 fittingSize100 = fitting
@@ -1967,8 +1964,9 @@ private final class LayoutSuite {
             check(brandMark.maxY <= heading.minY + 0.5 &&
                   heading.maxY <= tagline.minY + 0.5 &&
                   tagline.maxY <= versionPill.minY + 0.5 &&
-                  versionPill.maxY <= authorCard.minY + 0.5 &&
-                  authorCard.maxY <= footer.minY + 0.5,
+                  versionPill.maxY <= separator.minY + 0.5 &&
+                  separator.maxY <= footer.minY + 0.5 &&
+                  footer.maxY <= authorCard.minY + 0.5,
                   "about elements appear strictly top-to-bottom without overlaps at \(percent)%")
 
             let expectedMidX = AboutView.defaultWidth / 2
@@ -1977,21 +1975,27 @@ private final class LayoutSuite {
                 ("heading", heading),
                 ("tagline", tagline),
                 ("versionPill", versionPill),
+                ("separator", separator),
                 ("footer", footer),
+                ("authorLink", authorCard),
             ] {
                 check(abs(frame.midX - expectedMidX) <= 1.0,
                       "\(name) is horizontally centered (actual \(frame.midX), expected \(expectedMidX) pt) at \(percent)%")
             }
 
+            equal(brandMark.width, 88, "brand mark width is 88 pt at \(percent)%")
+            equal(brandMark.height, 88, "brand mark height is 88 pt at \(percent)%")
             equal(brandMark.minY, PisaDesign.Spacing.page, "top spacing above brand mark matches spacing.page at \(percent)%")
             equal(heading.minY - brandMark.maxY, PisaDesign.Spacing.inline, "brand mark to heading gap is spacing.inline at \(percent)%")
             equal(tagline.minY - heading.maxY, PisaDesign.Spacing.compact, "heading to tagline gap is spacing.compact at \(percent)%")
             equal(versionPill.minY - tagline.maxY, PisaDesign.Spacing.related, "tagline to version pill gap is spacing.related at \(percent)%")
-            equal(authorCard.minY - versionPill.maxY, PisaDesign.Spacing.section, "version pill to author card gap is spacing.section at \(percent)%")
-            equal(authorCard.minX, PisaDesign.Spacing.section, "author card has 24 pt left margin at \(percent)%")
-            equal(host.bounds.width - authorCard.maxX, PisaDesign.Spacing.section, "author card has 24 pt right margin at \(percent)%")
-            equal(footer.minY - authorCard.maxY, PisaDesign.Spacing.content, "author card to footer gap is spacing.content at \(percent)%")
-            equal(host.bounds.height - footer.maxY, PisaDesign.Spacing.section, "footer has 24 pt bottom margin at \(percent)%")
+            equal(separator.minY - versionPill.maxY, PisaDesign.Spacing.section, "version pill to separator gap is spacing.section at \(percent)%")
+            equal(separator.height, 1, "separator thickness is 1 pt at \(percent)%")
+            equal(separator.minX, PisaDesign.Spacing.section, "separator has 24 pt left margin at \(percent)%")
+            equal(host.bounds.width - separator.maxX, PisaDesign.Spacing.section, "separator has 24 pt right margin at \(percent)%")
+            equal(footer.minY - separator.maxY, PisaDesign.Spacing.content, "separator to footer gap is spacing.content at \(percent)%")
+            equal(authorCard.minY - footer.maxY, PisaDesign.Spacing.hairline, "footer to author link gap is spacing.hairline at \(percent)%")
+            equal(host.bounds.height - authorCard.maxY, PisaDesign.Spacing.content, "author link has 16 pt bottom margin at \(percent)%")
 
             equal(heading.height, singleLineHeight(SectionHeading("Pisa", style: .page), scale: scale),
                   "heading stays on a single line without wrapping at \(percent)%")
@@ -2004,8 +2008,23 @@ private final class LayoutSuite {
                 Image(systemName: "heart.fill").font(PisaDesign.Typography.Icon.small)
             }, scale: scale),
                   "footer stays on a single line without wrapping at \(percent)%")
-            check(tagline.width <= host.bounds.width - 2 * PisaDesign.Spacing.section + 0.5,
+            equal(authorCard.height, singleLineHeight(HStack(spacing: PisaDesign.Spacing.compact) {
+                screenText("Максим Берёзкин").textStyle(PisaDesign.Typography.footnote)
+                screenText(verbatim: "·").textStyle(PisaDesign.Typography.footnote)
+                screenText(verbatim: "t.me/docomoz").textStyle(PisaDesign.Typography.footnote)
+                Image(systemName: "arrow.up.right").font(PisaDesign.Typography.Icon.disclosure)
+            }
+            .padding(.horizontal, PisaDesign.Spacing.inline)
+            .padding(.vertical, PisaDesign.Spacing.compact), scale: scale),
+                  "author link stays on a single line without wrapping at \(percent)%")
+
+            let maxContentWidth = host.bounds.width - 2 * PisaDesign.Spacing.section + 0.5
+            check(tagline.width <= maxContentWidth,
                   "tagline fits within horizontal margins without clipping at \(percent)%")
+            check(footer.width <= maxContentWidth,
+                  "footer fits within horizontal margins without clipping at \(percent)%")
+            check(authorCard.width <= maxContentWidth,
+                  "author link fits within horizontal margins without clipping at \(percent)%")
 
             if let bitmap = host.snapshotBitmap() {
                 let topStrip = CGRect(
@@ -2017,9 +2036,21 @@ private final class LayoutSuite {
                 let topMargin = CGRect(x: 2, y: 2, width: PisaDesign.Spacing.section - 4, height: brandMark.maxY)
                 let bottomStrip = CGRect(
                     x: PisaDesign.Spacing.section,
-                    y: footer.maxY + 2,
+                    y: authorCard.maxY + 2,
                     width: host.bounds.width - 2 * PisaDesign.Spacing.section,
-                    height: max(2, host.bounds.height - footer.maxY - 4)
+                    height: max(2, host.bounds.height - authorCard.maxY - 4)
+                )
+                let restingLeft = CGRect(
+                    x: PisaDesign.Spacing.section,
+                    y: authorCard.minY,
+                    width: max(4, authorCard.minX - PisaDesign.Spacing.section - 2),
+                    height: authorCard.height
+                )
+                let restingRight = CGRect(
+                    x: authorCard.maxX + 2,
+                    y: authorCard.minY,
+                    width: max(4, host.bounds.width - PisaDesign.Spacing.section - authorCard.maxX - 2),
+                    height: authorCard.height
                 )
                 check(host.isPaperColor(in: topStrip, of: bitmap),
                       "top area uses pure paper background without green gradient at \(percent)%")
@@ -2027,24 +2058,24 @@ private final class LayoutSuite {
                       "top side margins use pure paper background without gradient at \(percent)%")
                 check(host.isPaperColor(in: bottomStrip, of: bitmap),
                       "bottom area uses pure paper background without green footer banner at \(percent)%")
+                check(host.isPaperColor(in: restingLeft, of: bitmap) &&
+                      host.isPaperColor(in: restingRight, of: bitmap),
+                      "resting colophon sides use pure paper background without full-width card at \(percent)%")
 
-                if let expectedSecondary,
-                   let cardColor = host.pixelColor(at: CGPoint(x: authorCard.midX, y: authorCard.minY + 6), in: bitmap) {
-                    check(cardColor.blueComponent > cardColor.redComponent &&
-                          cardColor.redComponent < 0.98 &&
-                          abs(cardColor.redComponent - expectedSecondary.redComponent) < 0.02 &&
-                          abs(cardColor.greenComponent - expectedSecondary.greenComponent) < 0.02 &&
-                          abs(cardColor.blueComponent - expectedSecondary.blueComponent) < 0.02,
-                          "author card background matches slate PisaDesign.Colors.secondary at \(percent)%")
+                if let restingCapsule = host.pixelColor(at: CGPoint(x: authorCard.minX + 4, y: authorCard.midY), in: bitmap) {
+                    check(restingCapsule.redComponent > 0.99 &&
+                          restingCapsule.greenComponent > 0.99 &&
+                          restingCapsule.blueComponent > 0.99,
+                          "author link has transparent Color.paper background in resting state at \(percent)%")
                 } else {
-                    check(false, "author card background pixel was readable at \(percent)%")
+                    check(false, "author link resting background pixel was readable at \(percent)%")
                 }
             } else {
                 check(false, "rendered bitmap was available at \(percent)%")
             }
 
             host.click(authorCard.center)
-            check(authorClicks == 1, "clicking author card invokes openAuthorURL at \(percent)%")
+            check(authorClicks == 1, "clicking author link invokes openAuthorURL at \(percent)%")
         }
 
         check(fittingHeights.count == 3 && fittingHeights[0] < fittingHeights[1] && fittingHeights[1] < fittingHeights[2],
@@ -2054,7 +2085,7 @@ private final class LayoutSuite {
         let noBuildFitting = aboutFittingSize(scale: 1.0, build: "")
         let noBuildHost = LayoutHost(AboutView(version: "0.4.6", build: ""), size: noBuildFitting, scale: 1.0)
         defer { noBuildHost.close() }
-        check(frames([.aboutVersionPill, .aboutAuthorCard], in: noBuildHost) != nil,
+        check(frames([.aboutVersionPill, .aboutSeparator, .aboutFooter, .aboutAuthorCard], in: noBuildHost) != nil,
               "about view renders version pill cleanly when build string is empty")
 
         let defaults = UserDefaults.standard
@@ -2132,7 +2163,7 @@ private final class LayoutSuite {
               "About panel clears initial button focus on open")
 
         if let aboutWindow {
-            equal(aboutWindow.frame.width, AboutView.defaultWidth, "About panel keeps 380 pt width")
+            equal(aboutWindow.frame.width, AboutView.defaultWidth, "About panel keeps 360 pt width")
             if let fittingSize100 {
                 equal(aboutWindow.frame.height, fittingSize100.height,
                       "About panel opens at exact fitting height without safeArea top jump")
@@ -2153,7 +2184,7 @@ private final class LayoutSuite {
             check(abs(frame120.width - AboutView.defaultWidth) <= 0.5 &&
                   abs(frame120.minX - initialFrame.minX) <= 0.5 &&
                   abs(frame120.maxY - initialFrame.maxY) <= 0.5,
-                  "live resize to 120% preserves width=380, minX, and top edge maxY")
+                  "live resize to 120% preserves width=360, minX, and top edge maxY")
             try captureAboutWindow("about-window-large", window: aboutWindow)
 
             defaults.set(80, forKey: "appTextSize")
@@ -2163,7 +2194,7 @@ private final class LayoutSuite {
             check(abs(frame80.width - AboutView.defaultWidth) <= 0.5 &&
                   abs(frame80.minX - initialFrame.minX) <= 0.5 &&
                   abs(frame80.maxY - initialFrame.maxY) <= 0.5,
-                  "live resize to 80% preserves width=380, minX, and top edge maxY")
+                  "live resize to 80% preserves width=360, minX, and top edge maxY")
             try captureAboutWindow("about-window-small", window: aboutWindow)
 
             defaults.set(AppTextSize.normal, forKey: "appTextSize")
@@ -2173,16 +2204,44 @@ private final class LayoutSuite {
             check(abs(restoredFrame.width - AboutView.defaultWidth) <= 0.5 &&
                   abs(restoredFrame.minX - initialFrame.minX) <= 0.5 &&
                   abs(restoredFrame.maxY - initialFrame.maxY) <= 0.5,
-                  "live resize back to 100% preserves width=380, minX, and top edge maxY")
+                  "live resize back to 100% preserves width=360, minX, and top edge maxY")
 
             controller.show(openAuthorURL: { controllerClicks += 1 }, previewAuthorHovered: true)
             RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+            if let cardFrame100, let contentView = aboutWindow.contentView,
+               let hoveredContent = captureContentBitmap(of: contentView) {
+                let titlebarOffset = max(0, contentView.bounds.height - (fittingSize100?.height ?? aboutFittingSize(scale: 1.0).height))
+                let hoveredFrame = cardFrame100.offsetBy(dx: 0, dy: titlebarOffset)
+                let hoveredLeft = CGRect(
+                    x: PisaDesign.Spacing.section,
+                    y: hoveredFrame.minY,
+                    width: max(4, hoveredFrame.minX - PisaDesign.Spacing.section - 2),
+                    height: hoveredFrame.height
+                )
+                check(LayoutHost.isPaperColor(in: hoveredLeft, of: hoveredContent, bounds: contentView.bounds),
+                      "hovering author link keeps surrounding area pure Color.paper")
+                if let expectedSecondary,
+                   let capsuleColor = LayoutHost.pixelColor(
+                       at: CGPoint(x: hoveredFrame.minX + 4, y: hoveredFrame.midY),
+                       in: hoveredContent,
+                       bounds: contentView.bounds
+                   ) {
+                    check(capsuleColor.blueComponent > capsuleColor.redComponent &&
+                          capsuleColor.redComponent < 0.98 &&
+                          abs(capsuleColor.redComponent - expectedSecondary.redComponent) < 0.02 &&
+                          abs(capsuleColor.greenComponent - expectedSecondary.greenComponent) < 0.02 &&
+                          abs(capsuleColor.blueComponent - expectedSecondary.blueComponent) < 0.02,
+                          "hovering author link paints slate PisaDesign.Colors.secondary capsule")
+                } else {
+                    check(false, "hovered author link capsule pixel was readable")
+                }
+            }
             try captureAboutWindow("about-window-hovered", window: aboutWindow)
 
             controller.show(openAuthorURL: { controllerClicks += 1 })
             RunLoop.main.run(until: Date().addingTimeInterval(0.03))
             clickAuthorCard(in: aboutWindow)
-            check(controllerClicks == 1, "clicking author card in AboutWindowController invokes openAuthorURL")
+            check(controllerClicks == 1, "clicking author link in AboutWindowController invokes openAuthorURL")
 
             var updatedClicks = 0
             controller.show(openAuthorURL: { updatedClicks += 1 })
@@ -2198,19 +2257,21 @@ private final class LayoutSuite {
                   "About panel firstResponder is window before Tab")
             if let cardFrame100, let contentView = aboutWindow.contentView,
                let neutralContent = captureContentBitmap(of: contentView) {
-                let samplePoint = CGPoint(x: cardFrame100.midX, y: cardFrame100.minY + 6)
+                let titlebarOffset = max(0, contentView.bounds.height - (fittingSize100?.height ?? aboutFittingSize(scale: 1.0).height))
+                let contentCardFrame = cardFrame100.offsetBy(dx: 0, dy: titlebarOffset)
+                let samplePoint = CGPoint(x: contentCardFrame.minX + 4, y: contentCardFrame.midY)
                 let neutralInside = LayoutHost.pixelColor(at: samplePoint, in: neutralContent, bounds: contentView.bounds)
                 sendKey("\t", keyCode: 48, to: aboutWindow)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.03))
                 check(aboutWindow.firstResponder !== aboutWindow,
-                      "Tab moves keyboard focus from window into AboutPanel author card")
+                      "Tab moves keyboard focus from window into AboutPanel author link")
                 if let focusedContent = captureContentBitmap(of: contentView) {
                     check(LayoutHost.exteriorChanges(
                         between: neutralContent,
                         and: focusedContent,
-                        around: cardFrame100,
+                        around: contentCardFrame,
                         bounds: contentView.bounds
-                    ) == 0, "Tab focus on AboutPanel paints no outer focus ring outside author card")
+                    ) == 0, "Tab focus on AboutPanel paints no outer focus ring outside author link")
                     if let neutralInside,
                        let focusedInside = LayoutHost.pixelColor(at: samplePoint, in: focusedContent, bounds: contentView.bounds) {
                         let delta = abs(neutralInside.redComponent - focusedInside.redComponent)
@@ -2218,7 +2279,7 @@ private final class LayoutSuite {
                             + abs(neutralInside.blueComponent - focusedInside.blueComponent)
                         check(delta > 0.02, "Tab focus on AboutPanel applies interior fill highlight (delta=\(delta))")
                     } else {
-                        check(false, "AboutPanel author card interior focus pixels were readable")
+                        check(false, "AboutPanel author link interior focus pixels were readable")
                     }
                 } else {
                     check(false, "AboutPanel focused bitmap was captured after Tab")
@@ -2232,13 +2293,13 @@ private final class LayoutSuite {
                 sendKey("\u{19}", keyCode: 48, modifiers: .shift, to: aboutWindow)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.03))
                 check(aboutWindow.firstResponder !== aboutWindow,
-                      "Shift+Tab moves keyboard focus from window into AboutPanel author card")
+                      "Shift+Tab moves keyboard focus from window into AboutPanel author link")
 
                 sendKey("\u{1b}", keyCode: 53, to: aboutWindow)
                 check(waitOnRunLoop {
                     !aboutWindow.isVisible &&
                     !NSApp.windows.contains { $0.identifier == AboutWindowController.windowIdentifier && $0.isVisible }
-                }, "real Esc key event closes the About panel after focus moves to author card")
+                }, "real Esc key event closes the About panel after focus moves to author link")
             }
 
             controller.show(openAuthorURL: { controllerClicks += 1 })

@@ -223,7 +223,7 @@ struct AboutWindowRoot: View {
 }
 
 struct AboutView: View {
-    static let defaultWidth: CGFloat = 380
+    static let defaultWidth: CGFloat = 360
 
     @Environment(\.openURL) private var openURL
     @State private var authorHovered = false
@@ -249,18 +249,22 @@ struct AboutView: View {
         build.isEmpty ? "Версия \(version)" : "Версия \(version) (\(build))"
     }
 
+    private var effectiveAuthorHovered: Bool {
+        authorHovered || previewAuthorHovered
+    }
+
     var body: some View {
         VStack(spacing: PisaDesign.Spacing.none) {
             identity
                 .padding(.top, PisaDesign.Spacing.page)
                 .padding(.horizontal, PisaDesign.Spacing.section)
-            authorCard
+            separator
                 .padding(.top, PisaDesign.Spacing.section)
                 .padding(.horizontal, PisaDesign.Spacing.section)
-            footer
+            colophon
                 .padding(.top, PisaDesign.Spacing.content)
                 .padding(.horizontal, PisaDesign.Spacing.section)
-                .padding(.bottom, PisaDesign.Spacing.section)
+                .padding(.bottom, PisaDesign.Spacing.content)
         }
         .frame(width: Self.defaultWidth)
         .fixedSize(horizontal: false, vertical: true)
@@ -272,7 +276,7 @@ struct AboutView: View {
     private var identity: some View {
         VStack(spacing: PisaDesign.Spacing.related) {
             VStack(spacing: PisaDesign.Spacing.inline) {
-                AnimatedBrandMark(size: 96)
+                AnimatedBrandMark(size: 88)
                     .accessibilityHidden(true)
                     .measuredForInterfaceTest(.aboutBrandMark)
                 VStack(spacing: PisaDesign.Spacing.compact) {
@@ -290,9 +294,23 @@ struct AboutView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var authorCard: some View {
-        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.surfaceRadius)
-        let isHovered = authorHovered || previewAuthorHovered
+    private var separator: some View {
+        Rectangle()
+            .fill(PisaDesign.Colors.separator)
+            .frame(height: 1)
+            .accessibilityHidden(true)
+            .measuredForInterfaceTest(.aboutSeparator)
+    }
+
+    private var colophon: some View {
+        VStack(spacing: PisaDesign.Spacing.hairline) {
+            footer
+            authorLink
+        }
+    }
+
+    private var authorLink: some View {
+        let shape = Capsule()
         return Button {
             if let openAuthorURL {
                 openAuthorURL()
@@ -300,30 +318,25 @@ struct AboutView: View {
                 openURL(URL(string: "https://t.me/docomoz")!)
             }
         } label: {
-            HStack(spacing: PisaDesign.Spacing.related) {
-                Image(systemName: "paperplane.fill")
-                    .font(PisaDesign.Typography.Icon.regular)
-                    .foregroundStyle(Color.moss)
-                    .frame(width: PisaDesign.Metrics.regularHeight, height: PisaDesign.Metrics.regularHeight)
-                    .background(Color.paper, in: Circle())
+            HStack(spacing: PisaDesign.Spacing.compact) {
+                screenText("Максим Берёзкин")
+                    .textStyle(PisaDesign.Typography.footnote)
+                    .foregroundStyle(effectiveAuthorHovered ? Color.ink : Color.mutedInk)
+                screenText(verbatim: "·")
+                    .textStyle(PisaDesign.Typography.footnote)
+                    .foregroundStyle(Color.disabledInk)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
-                    screenText("Максим Берёзкин")
-                        .textStyle(PisaDesign.Typography.detailStrong)
-                        .foregroundStyle(Color.ink)
-                    screenText(verbatim: "t.me/docomoz")
-                        .textStyle(PisaDesign.Typography.footnote)
-                        .foregroundStyle(Color.mutedInk)
-                }
-                Spacer(minLength: PisaDesign.Spacing.none)
+                screenText(verbatim: "t.me/docomoz")
+                    .textStyle(PisaDesign.Typography.footnote)
+                    .foregroundStyle(effectiveAuthorHovered ? Color.moss : Color.mutedInk)
                 Image(systemName: "arrow.up.right")
-                    .font(PisaDesign.Typography.Icon.small)
-                    .foregroundStyle(isHovered ? Color.moss : Color.mutedInk)
+                    .font(PisaDesign.Typography.Icon.disclosure)
+                    .foregroundStyle(effectiveAuthorHovered ? Color.moss : Color.disabledInk)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, PisaDesign.Spacing.content)
-            .padding(.vertical, PisaDesign.Spacing.related)
-            .background(isHovered ? PisaDesign.Colors.secondaryAction : PisaDesign.Colors.secondary, in: shape)
+            .padding(.horizontal, PisaDesign.Spacing.inline)
+            .padding(.vertical, PisaDesign.Spacing.compact)
+            .background(effectiveAuthorHovered ? PisaDesign.Colors.secondary : Color.clear, in: shape)
             .contentShape(shape)
         }
         .onHover { authorHovered = $0 }
