@@ -444,9 +444,11 @@ struct MeetingView: View {
             if showsTranscriptTools {
                 transcriptTools(showsDetailsButton: showsDetailsButton)
             } else {
-                transcriptStatus(hasAudio: hasAudio, interruptedProgress: interruptedProgress)
-                    .measuredForInterfaceTest(.meetingStatus)
-                    .padding(.bottom, PisaDesign.Spacing.related)
+                if showsTranscriptStatus {
+                    transcriptStatus(hasAudio: hasAudio, interruptedProgress: interruptedProgress)
+                        .measuredForInterfaceTest(.meetingStatus)
+                        .padding(.bottom, PisaDesign.Spacing.related)
+                }
                 if !showsAutomaticPlayer && !audioSources.isEmpty {
                     SavedAudioPlayer(sources: audioSources, isInline: true)
                         .padding(.bottom, PisaDesign.Spacing.related)
@@ -454,6 +456,13 @@ struct MeetingView: View {
             }
             if showsAutomaticPlayer && !audioSources.isEmpty {
                 SavedAudioPlayer(sources: audioSources)
+            }
+            if isRecording {
+                Rectangle()
+                    .fill(PisaDesign.Colors.separator)
+                    .frame(height: 1)
+                    .accessibilityHidden(true)
+                    .measuredForInterfaceTest(.recordingHeaderSeparator)
             }
             if meeting.segments.isEmpty {
                 VStack(spacing: PisaDesign.Spacing.section) {

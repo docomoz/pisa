@@ -369,6 +369,7 @@ enum InterfaceLayoutTests {
             }
             if runMainWindow {
                 try suite.checkActiveRecordingFolder(state: AppState(rootURL: root.appendingPathComponent("active-folder")))
+                try suite.checkRecordingHeaderSeparator(state: AppState(rootURL: root.appendingPathComponent("recording-header-separator")))
                 try suite.checkScreens(state: state, mainWindowOnly: !runAll)
             }
 
@@ -732,6 +733,128 @@ private final class LayoutSuite {
             try saveScreenshot("active-recording-folder-\(width)-\(Int(scale * 100))", in: host)
             state.openFolder(folder)
             check(state.filtered.map(\.id) == [meeting.id], "the active recording appears in the destination folder")
+        }
+    }
+
+    func checkRecordingHeaderSeparator(state: AppState) throws {
+        var meeting = Meeting(title: "Созвон", source: "Системный звук")
+        state.modelSetup.phase = .ready
+        state.preferences.summaryOnboardingAcknowledged = true
+        state.update(meeting)
+
+        for (size, scale) in [(CGSize(width: 980, height: 660), 1.2), (CGSize(width: 1200, height: 800), 1.0)] {
+            scenario = "recording header idle \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+            meeting.status = .recorded
+            meeting.segments = []
+            state.processingID = nil
+            state.liveStatus = ""
+            state.livePaused = false
+            state.update(meeting)
+            state.beginRecordingSession(meeting, automatic: false)
+
+            let host = LayoutHost(MainView().environmentObject(state), size: size, scale: scale)
+            defer { host.close() }
+            host.settle()
+
+            if let title = checkMeetingHeader(in: host, titleGap: 16),
+               let measured = frames([.recordingHeaderSeparator, .meetingContent], in: host) {
+                let (separator, content) = (measured[0], measured[1])
+                equal(separator.height, 1, "recording header separator is 1 pt tall")
+                equal(separator.minX, title.minX, "recording header separator aligns with the title left edge")
+                equal(separator.maxX, content.maxX, "recording header separator reaches the content right edge")
+                equal(separator.minY - title.maxY, PisaDesign.Spacing.content,
+                      "recording header separator sits one content gap below the title")
+                check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
+                      "recording header separator is visible below the title")
+            }
+            try saveScreenshot("recording-header-idle-\(Int(size.width))-\(Int(scale * 100))", in: host)
+
+            scenario = "recording header waiting \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+            meeting.status = .processing
+            state.update(meeting)
+            state.processingID = meeting.id
+            state.liveStatus = "Готовлю черновик"
+            state.livePaused = false
+            host.settle()
+
+            if let title = checkMeetingHeader(in: host, titleGap: 8),
+               let measured = frames([.meetingStatus, .recordingHeaderSeparator, .meetingContent], in: host) {
+                let (status, separator, content) = (measured[0], measured[1], measured[2])
+                equal(separator.height, 1, "recording header separator keeps 1 pt height while waiting")
+                equal(separator.minX, title.minX, "recording header separator aligns with the title left edge while waiting")
+                equal(separator.maxX, content.maxX, "recording header separator reaches the content right edge while waiting")
+                equal(separator.minY - status.maxY, PisaDesign.Spacing.related,
+                      "recording header separator sits one related gap below live status")
+                check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
+                      "recording header separator is visible below live status")
+            }
+            try saveScreenshot("recording-header-waiting-\(Int(size.width))-\(Int(scale * 100))", in: host)
+
+            scenario = "recording header paused \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+            state.livePaused = true
+            host.settle()
+
+            if let measured = frames([.meetingStatus, .recordingHeaderSeparator], in: host) {
+                let (status, separator) = (measured[0], measured[1])
+                equal(separator.minY - status.maxY, PisaDesign.Spacing.related,
+                      "recording header separator sits one related gap below paused status")
+                check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
+                      "recording header separator is visible while transcription is paused")
+            }
+            try saveScreenshot("recording-header-paused-\(Int(size.width))-\(Int(scale * 100))", in: host)
+
+            scenario = "recording header live \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+            state.livePaused = false
+            meeting.segments = (0..<18).map { index in
+                TranscriptSegment(
+                    start: TimeInterval(index * 12),
+                    end: TimeInterval(index * 12 + 9),
+                    speaker: index.isMultiple(of: 2) ? "Я" : "Собеседник",
+                    text: "Проверяем закреплённую шапку записи и читаемость реплики №\(index + 1) при живой расшифровке и прокрутке длинного разговора."
+                )
+            }
+            state.update(meeting)
+            host.settle()
+
+            if let measured = frames([.meetingStatus, .recordingHeaderSeparator, .transcriptScroll], in: host) {
+                let (status, separator, scroll) = (measured[0], measured[1], measured[2])
+                equal(separator.minY - status.maxY, PisaDesign.Spacing.related,
+                      "recording header separator sits one related gap below live status with segments")
+                equal(scroll.minY, separator.maxY,
+                      "transcript scroll starts directly below the recording header separator")
+                check(host.frames[.transcriptTopFade] == nil,
+                      "top fade stays hidden before scrolling during recording")
+                check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
+                      "recording header separator is visible above live transcript")
+                try saveScreenshot("recording-header-live-\(Int(size.width))-\(Int(scale * 100))", in: host)
+
+                check(host.scroll(containing: scroll.center, by: 140), "live transcript scrolls during recording")
+                if let fade = frames([.transcriptTopFade], in: host)?.first {
+                    equal(fade.minY, separator.maxY,
+                          "transcript top fade sits directly below the recording header separator")
+                    check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
+                          "scrolled transcript top fade keeps the recording header separator visible")
+                }
+                try saveScreenshot("recording-header-scrolled-\(Int(size.width))-\(Int(scale * 100))", in: host)
+            }
+
+            scenario = "recording header hidden outside recording \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+            state.recording = false
+            state.processingID = nil
+            state.liveStatus = ""
+            meeting.status = .ready
+            state.update(meeting)
+            host.settle()
+            check(host.frames[.recordingHeaderSeparator] == nil,
+                  "non-recording state hides the recording header separator")
+
+            var completed = meeting
+            completed.id = UUID()
+            state.update(completed)
+            state.select(completed.id)
+            host.settle()
+            check(host.frames[.recordingHeaderSeparator] == nil && host.frames[.transcriptHeading] != nil,
+                  "completed meeting hides the recording header separator")
         }
     }
 
