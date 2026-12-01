@@ -173,7 +173,7 @@ def synthetic_corpus(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", type=pathlib.Path, default=pathlib.Path("build/Build/Products/Release/Pisa.app/Contents/MacOS/Pisa"))
+    parser.add_argument("--app", type=pathlib.Path, default=pathlib.Path("build/Build/Products/Release/PisaTests.app/Contents/MacOS/PisaTests"))
     parser.add_argument("--corpus", type=pathlib.Path)
     parser.add_argument("--save-corpus", type=pathlib.Path)
     parser.add_argument("--output", type=pathlib.Path, required=True)

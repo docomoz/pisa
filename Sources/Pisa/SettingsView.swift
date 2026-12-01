@@ -16,7 +16,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     static let windowIdentifier = NSUserInterfaceItemIdentifier("pisa-settings")
     static let defaultSize = NSSize(width: 960, height: 660)
     static let minSize = NSSize(width: 860, height: 560)
+#if PISA_TESTS
     static var headlessTestMode = false
+#endif
 
     private var window: SettingsWindow?
     private weak var state: AppState?
@@ -30,12 +32,17 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
         if let window {
             if !state.showingSettings { state.showingSettings = true }
+#if PISA_TESTS
             if Self.headlessTestMode {
                 window.orderBack(nil)
             } else {
                 window.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
             }
+#else
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+#endif
             return
         }
 
@@ -62,6 +69,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.setContentSize(Self.defaultSize)
         self.window = window
         if !state.showingSettings { state.showingSettings = true }
+#if PISA_TESTS
         if Self.headlessTestMode {
             window.setFrameOrigin(NSPoint(x: -32_000, y: -32_000))
             window.alphaValue = 0
@@ -73,6 +81,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
+#else
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+#endif
         DispatchQueue.main.async { [weak window] in
             window?.makeFirstResponder(nil)
         }
@@ -96,12 +109,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 private final class SettingsWindow: NSWindow {
     weak var escapeCoordinator: SettingsEscapeCoordinator?
 
+#if PISA_TESTS
     override var canBecomeKey: Bool { SettingsWindowController.headlessTestMode || super.canBecomeKey }
     override var canBecomeMain: Bool { SettingsWindowController.headlessTestMode || super.canBecomeMain }
     override var isKeyWindow: Bool { SettingsWindowController.headlessTestMode ? true : super.isKeyWindow }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         SettingsWindowController.headlessTestMode ? frameRect : super.constrainFrameRect(frameRect, to: screen)
     }
+#endif
 
     override func cancelOperation(_ sender: Any?) {
         guard attachedSheet == nil, !(firstResponder is NSTextView) else { return }

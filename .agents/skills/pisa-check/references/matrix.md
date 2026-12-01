@@ -42,7 +42,7 @@ focus/blur при неизменной геометрии. Открытые/за
 а не неизменный контракт размеров продукта: сверяй актуальные minSize.
 
 Изолированный тихий preview допустим при текущей обработке, если не открывает
-пользовательский контейнер и не мешает ей. Аппаратный захват, звук и тяжёлый ASR
+пользовательский контейнер и не мешает ей. Все `--*-self-test`, `--*-preview`, `--*-pipeline-test`, `--*-regression-test` и `--model-download-smoke-test` запускаются из тестового таргета `PisaTests.app` (`./scripts/build.sh --tests-only --skip-pretest`, `Tests/PisaTests/TestLauncher.swift`): релизный `Pisa.app` больше не содержит тестового кода и CLI-флагов самопроверки. Аппаратный захват, звук и тяжёлый ASR
 могут быть заблокированы отдельно. Ни одна строка не разрешает прерывать запись.
 Идентификаторы H в последнем столбце раскрыты в history.md; они не требуют
 перечитывать архив при каждом запуске.
@@ -74,7 +74,7 @@ focus/blur при неизменной геометрии. Открытые/за
 | KEY-03 D/T | ⌘+/− меняет размер текста, reset работает, control/window сохраняют доступность; titlebar double-click zoom и restore | V с typing focus и без. H398,417; `841ff59`,`fab7fa0` |
 | REC-01 D/T | Idle→recording/live→saved finalizing→ready, batch→queued→processing/cancel→resume; status точный, прогресс проценты/этапы где известны | A LiveTranscriptionScheduleTests + V fixture transitions, не запись окружающего звука. H67,80–85,95,118,186–190,375–376 |
 | REC-02 D/T | Во время live компактная панель, спокойный статус; до готовности скрыты лишние controls/search, Share draft недоступен; old transcript dim при rerun | V 980×660. `615e51c`,`ea387b7`,`46338cf`; H67,88,187,190 |
-| REC-03 D/T | Отменить queued item, очередь/иконка sidebar обновились; resume стартует с checkpoint, reprocess с нуля; cancel не удаляет аудио | A `--queue-self-test`, schedule tests + V. Команду и её isolation сверить в Launcher перед запуском |
+| REC-03 D/T | Отменить queued item, очередь/иконка sidebar обновились; resume стартует с checkpoint, reprocess с нуля; cancel не удаляет аудио | A `--queue-self-test` (`PisaTests.app`), schedule tests + V. Команду и её isolation сверить в `Tests/PisaTests/TestLauncher.swift` перед запуском |
 | REC-04 D/T | Снимок растущей CAF использует опубликованные frames/offsets; Float32/Int16; failed partial copy убран | A `CaptureWindowTests` в `PisaCoreTests` (`swift test`) и Core timeline tests. Микрофон не открывает |
 | REC-05 W/T | Live draft появляется до stop, pause/recover/tail не теряет/не повторяет короткое «да», stale completion не двигает cursor; models reuse/free | A/M `--live-pipeline-test` с готовой fixture; LiveTranscriptionScheduleTests. docs/verification |
 | REC-06 W/X | Настоящий звонок: обе tracks, mute, headset/device switch, reconnect/end/sleep, manual before call; отсутствующий buffer ≠ silence | V/M real devices только согласованный сценарий, wave/count/logs/audio references. docs/verification backlog, Core detector/meter tests |

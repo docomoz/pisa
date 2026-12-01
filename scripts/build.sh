@@ -5,6 +5,12 @@ cd "$(dirname "$0")/.."
 skip_pretest=0
 changed_from=""
 app_only=0
+tests_only=0
+with_tests=0
+
+usage() {
+  print "Использование: $0 [--skip-pretest | --changed-from COMMIT] [--app-only] [--tests-only | --with-tests]"
+}
 
 while (( $# > 0 )); do
   case "$1" in
@@ -14,7 +20,7 @@ while (( $# > 0 )); do
       ;;
     --changed-from)
       if (( $# < 2 )); then
-        print -u2 "Использование: $0 [--skip-pretest | --changed-from COMMIT] [--app-only]"
+        usage >&2
         exit 2
       fi
       changed_from="$2"
@@ -24,8 +30,16 @@ while (( $# > 0 )); do
       app_only=1
       shift
       ;;
+    --tests-only)
+      tests_only=1
+      shift
+      ;;
+    --with-tests)
+      with_tests=1
+      shift
+      ;;
     -h|--help)
-      print "Использование: $0 [--skip-pretest | --changed-from COMMIT] [--app-only]"
+      usage
       exit 0
       ;;
     *)
@@ -37,6 +51,11 @@ done
 
 if (( skip_pretest )) && [[ -n "$changed_from" ]]; then
   print -u2 "Параметры --skip-pretest и --changed-from нельзя использовать одновременно"
+  exit 2
+fi
+
+if (( tests_only && with_tests )); then
+  print -u2 "Параметры --tests-only и --with-tests нельзя использовать одновременно"
   exit 2
 fi
 
@@ -70,9 +89,37 @@ for patch in mlx-audio-fft.patch mlx-audio-qwen-prefill.patch mlx-audio-qwen-enc
 done
 cp dependencies.resolved.json Vendor/mlx-audio-swift/Package.resolved
 xcodegen generate
-xcodebuild -project Pisa.xcodeproj -scheme Pisa -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
-./scripts/package.sh
-if (( ! app_only )); then
-  ./scripts/make-dmg.sh
+build_and_sign_tests() {
+  xcodebuild -project Pisa.xcodeproj -scheme PisaTests -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
+  local tests_bundle="$PWD/build/Build/Products/Release/PisaTests.app"
+  mkdir -p "$tests_bundle/Contents/Helpers"
+  cp build/Build/Products/Release/pisa-mcp "$tests_bundle/Contents/Helpers/pisa-mcp"
+
+  local sparkle="$tests_bundle/Contents/Frameworks/Sparkle.framework/Versions/B"
+  codesign --force --sign - "$sparkle/XPCServices/Installer.xpc"
+  codesign --force --sign - --preserve-metadata=entitlements "$sparkle/XPCServices/Downloader.xpc"
+  codesign --force --sign - "$sparkle/Autoupdate"
+  codesign --force --sign - "$sparkle/Updater.app"
+  codesign --force --sign - "$tests_bundle/Contents/Frameworks/Sparkle.framework"
+
+  find "$tests_bundle/Contents/Frameworks" -maxdepth 1 -name '*.dylib' -print0 | while IFS= read -r -d '' library; do
+    codesign --force --sign - "$library"
+  done
+  codesign --force --sign - "$tests_bundle/Contents/Helpers/pisa-mcp"
+  codesign --force --sign - "$tests_bundle"
+  codesign --verify --deep --strict "$tests_bundle"
+}
+
+if (( ! tests_only )); then
+  xcodebuild -project Pisa.xcodeproj -scheme Pisa -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
+  ./scripts/package.sh
+  if (( ! app_only )); then
+    ./scripts/make-dmg.sh
+  fi
+  printf '%s\n' "Готово: $PWD/build/Build/Products/Release/Pisa.app"
 fi
-printf '%s\n' "Готово: $PWD/build/Build/Products/Release/Pisa.app"
+
+if (( tests_only || with_tests )); then
+  build_and_sign_tests
+  printf '%s\n' "Готово: $PWD/build/Build/Products/Release/PisaTests.app"
+fi

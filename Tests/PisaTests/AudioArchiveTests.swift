@@ -124,8 +124,7 @@ enum AudioArchiveTests {
         let sample = try JSONDecoder().decode([Float].self, from: FileHandle.standardInput.readDataToEndOfFile())
         try check(!sample.isEmpty && sample.count <= 480_000, "Missing speech fixture")
         let state = AppState(rootURL: root.appendingPathComponent("Recognition"))
-        let userModels = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Pisa/Models")
+        let userModels = TestSupportPaths.applicationSupportPisa().appendingPathComponent("Models")
         let models = state.library.root.appendingPathComponent("Models")
         try FileManager.default.createSymbolicLink(at: models, withDestinationURL: userModels)
         state.modelSetup.phase = .ready

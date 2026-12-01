@@ -1,0 +1,106 @@
+import SwiftUI
+
+// Attach passive measurements only when a test host supplies the named space.
+enum InterfaceLayoutElement: Hashable {
+    case welcomeContent, welcomeTitle, welcomeDescription, welcomeAction
+    case mainToolbar, mainToolbarLeading, mainToolbarActions, meetingMetadata, meetingTitle, meetingContent, meetingStatus, audioToggle, waveform
+    case recognitionFooterLabel, recognitionFooterIcon, updateFooterLink, updateFooterIcon
+    case transcriptionStatusHeading, transcriptionStatusAction, transcriptionStoppingAction
+    case transcriptionProgressCaption, transcriptionProgressRow
+    case savedAudioTranscriptionAction(String)
+    case audioToggleLabel
+    case transcriptSearch, librarySearch, firstMeetingAction, detailsButton
+    case transcriptHeading, transcriptFragmentCount, transcriptScroll, transcriptTopFade, transcriptBottomFade
+    case reviewDisclosure(UUID), reviewReason(UUID), reviewDetails(UUID)
+    case sidebarRecording(UUID), sidebarTranscriptionStatus(UUID, String)
+    case sidebarRecordingFolder(UUID)
+    case sidebarFolders, sidebarAllRecordings, sidebarTrash, sidebarTrashLabel, sidebarSectionHeading, sidebarOtherFoldersHeading
+    case sidebarRecordingsScroll, sidebarTopFade, sidebarBottomFade
+    case setupStatus, setupAction
+    case microphoneLabel, systemAudioLabel, microphoneWarning, systemAudioWarning
+    case settingsSidebar, settingsTab(String), settingsTabLabel(String), settingsTabCount(String), settingsContent(String)
+    case settingsPanelHeading, settingsTextScalePicker, settingsTextScaleOption(Int), settingsMicrophonePermission, settingsSystemAudioPermission
+    case settingsModelHeading, settingsModelAction, settingsModelDownloadSize
+    case settingsModelFolder, settingsModelPath, settingsModelChooseFolder
+    case settingsStorageAge, settingsStorageAction
+    case settingsCheckbox(SettingsCheckbox), settingsCheckboxDetails(SettingsCheckbox)
+    case settingsRecordingDisclosure, settingsRecordingDetails
+    case exportPath, exportChooseFolder, exportUnavailableNotice, exportCloudNotice
+    case mcpAccessNotice, mcpDisabledBanner, mcpCopyAndEnable, mcpCopyConfiguration, mcpCopyFeedback
+    case dictionarySearch, dictionaryEntry, dictionaryAdd, dictionaryResult, dictionaryEdit, dictionaryRow(Int)
+    case dictionaryListToggle, dictionaryListEditor, dictionaryListSave, dictionaryUndo, dictionaryDelete(Int)
+    case termSearch, termFind, termReplacement, termApply, termAdd, termUndo
+    case termCandidate(String), termSuggestion(String)
+    case renameField, folderName, voiceName, voiceSample(UUID), savedVoiceSearch, savedVoiceName
+    case folderIcon(String), folderSave
+    case savedVoiceHeading, savedVoiceRow(UUID), savedVoiceSamplePlay(UUID), savedVoiceDetail
+    case savedVoiceBatchMergeToggle, savedVoiceRenameButton, savedVoiceQuickMergeButton
+    case savedVoiceQualityBadge(UUID), savedVoiceTransferSample(UUID)
+    case savedVoiceTransferSearch, savedVoiceTransferTarget(UUID), savedVoiceTransferCreateNew
+    case voiceMergeCandidate(UUID)
+    case voiceAllMatching, voiceRememberSample, voicePreviewSample, voiceSuggestion(String)
+    case aboutBrandMark, aboutHeading, aboutTagline, aboutVersionPill, aboutSeparator, aboutFooter, aboutAuthorCard
+}
+
+#if PISA_TESTS
+struct InterfaceFrames: PreferenceKey {
+    static var defaultValue: [InterfaceLayoutElement: CGRect] { [:] }
+    static func reduce(value: inout [InterfaceLayoutElement: CGRect], nextValue: () -> [InterfaceLayoutElement: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { first, _ in first })
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var measuresInterfaceLayout = false
+    // Only the website renderer supplies this; ordinary meetings keep their normal order.
+    @Entry var websiteScreenshotParticipantOrder: [String]? = nil
+}
+
+extension View {
+    func measuredForInterfaceTest(_ element: InterfaceLayoutElement) -> some View {
+        modifier(InterfaceMeasurement(element: element))
+    }
+
+    func scrollEdgeFade(_ color: Color,
+                        topElement: InterfaceLayoutElement,
+                        bottomElement: InterfaceLayoutElement) -> some View {
+        scrollEdgeFade(color,
+                       topModifier: InterfaceMeasurement(element: topElement),
+                       bottomModifier: InterfaceMeasurement(element: bottomElement))
+    }
+}
+
+private struct InterfaceMeasurement: ViewModifier {
+    @Environment(\.measuresInterfaceLayout) private var enabled
+    let element: InterfaceLayoutElement
+
+    func body(content: Content) -> some View {
+        content.background {
+            if enabled {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: InterfaceFrames.self,
+                                           value: [element: geometry.frame(in: .named("interface-layout-test"))])
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+    }
+}
+#else
+extension EnvironmentValues {
+    var websiteScreenshotParticipantOrder: [String]? { nil }
+}
+
+extension View {
+    func measuredForInterfaceTest(_ element: InterfaceLayoutElement) -> Self {
+        self
+    }
+
+    func scrollEdgeFade(_ color: Color,
+                        topElement: InterfaceLayoutElement,
+                        bottomElement: InterfaceLayoutElement) -> some View {
+        scrollEdgeFade(color, topModifier: EmptyModifier(), bottomModifier: EmptyModifier())
+    }
+}
+#endif

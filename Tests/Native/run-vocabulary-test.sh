@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-app_binary="${1:-$root/build/Build/Products/Release/Pisa.app/Contents/MacOS/Pisa}"
+app_binary="${1:-$root/build/Build/Products/Release/PisaTests.app/Contents/MacOS/PisaTests}"
 fixture_dir="$(mktemp -d -t pisa-vocabulary)"
 trap 'rm -rf "$fixture_dir"' EXIT
 

@@ -14,7 +14,7 @@ enum RecognitionMeetingPreview {
     static func run() throws {
         let request = try JSONDecoder().decode(Request.self, from: FileHandle.standardInput.readDataToEndOfFile())
         guard request.meetingID != nil || request.title?.isEmpty == false else { throw PisaError.message("Select one meeting") }
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa")
+        let root = TestSupportPaths.applicationSupportPisa()
         let library = try MeetingLibrary(root: root)
         // A bounded preview by ID must not read unrelated recordings.
         let matches = try request.meetingID.map { [try library.read($0)] }

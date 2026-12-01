@@ -7,7 +7,7 @@ import Accelerate
 enum EchoDiagnostics {
     static func run() async throws {
         if CommandLine.arguments.contains("--asr-preview") { try await transcriptionPreview(); return }
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa")
+        let root = TestSupportPaths.applicationSupportPisa()
         let library = try MeetingLibrary(root: root)
         let meetings = try library.all().sorted { $0.date < $1.date }
         for m in meetings {
@@ -39,7 +39,7 @@ enum EchoDiagnostics {
         }
     }
     private static func transcriptionPreview() async throws {
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa")
+        let root = TestSupportPaths.applicationSupportPisa()
         let library = try MeetingLibrary(root: root)
         let preferences = try library.preferences()
         let locations = try RecognitionModelLocations(preferences: preferences, models: root.appendingPathComponent("Models"))

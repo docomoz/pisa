@@ -197,12 +197,33 @@ def prerequisite(check: Check, repo: Path, capabilities: Capabilities) -> tuple[
     return ("BLOCKED", "; ".join(reasons)) if reasons else None
 
 
+def command_environment() -> dict[str, str]:
+    env = dict(os.environ)
+    xcode_developer = Path("/Applications/Xcode.app/Contents/Developer")
+    if platform.system() == "Darwin" and "DEVELOPER_DIR" not in env and xcode_developer.is_dir():
+        try:
+            probe = subprocess.run(
+                ["xcrun", "--sdk", "macosx", "--show-sdk-platform-path"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+            if probe.returncode != 0:
+                env["DEVELOPER_DIR"] = str(xcode_developer)
+        except (OSError, subprocess.TimeoutExpired):
+            env["DEVELOPER_DIR"] = str(xcode_developer)
+    return env
+
+
 def run_command(check: Check, repo: Path, logs: Path, timeout: float) -> Execution:
     started = time.monotonic()
     with (logs / "stdout.log").open("wb") as stdout, (logs / "stderr.log").open("wb") as stderr:
         try:
-            process = subprocess.Popen(check.command, cwd=repo, stdin=subprocess.DEVNULL,
-                                       stdout=stdout, stderr=stderr, start_new_session=True)
+            process = subprocess.Popen(check.command, cwd=repo, env=command_environment(),
+                                       stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+                                       start_new_session=True)
         except OSError as error:
             stderr.write(f"Cannot start check: {error}\n".encode())
             return Execution(None, time.monotonic() - started, unavailable=True)

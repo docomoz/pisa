@@ -9,7 +9,7 @@ enum AudioPipelineTests {
     @MainActor static func runVocabulary() async throws {
         let payload = try JSONDecoder().decode([String: [Float]].self, from: FileHandle.standardInput.readDataToEndOfFile())
         guard let speech = payload["speech"], !speech.isEmpty else { throw PisaError.message("Missing vocabulary speech fixture") }
-        let libraryRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa")
+        let libraryRoot = TestSupportPaths.applicationSupportPisa()
         let library = try MeetingLibrary(root: libraryRoot)
         let preferences = try library.preferences()
         let locations = try RecognitionModelLocations(preferences: preferences, models: libraryRoot.appendingPathComponent("Models"))
@@ -77,7 +77,7 @@ enum AudioPipelineTests {
     @MainActor static func runSpeech() async throws {
         let payload = try JSONDecoder().decode([String: [Float]].self, from: FileHandle.standardInput.readDataToEndOfFile())
         guard let far = payload["far"], let other = payload["other"] else { throw PisaError.message("Missing synthetic voices") }
-        let libraryRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa")
+        let libraryRoot = TestSupportPaths.applicationSupportPisa()
         let library = try MeetingLibrary(root: libraryRoot)
         let preferences = try library.preferences()
         let locations = try RecognitionModelLocations(preferences: preferences, models: libraryRoot.appendingPathComponent("Models"))

@@ -469,8 +469,12 @@ final class AppState: ObservableObject {
         if !modelSetup.installedUsingCustomVerifier { preferences.modelBookmark = nil; preferences.modelDisplayPath = nil }
         savePreferences()
     }
+#if PISA_TESTS
     var mcpPathOverride: String?
     var mcpPath: String { mcpPathOverride ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
+#else
+    var mcpPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
+#endif
     init(rootURL: URL? = nil, launchAtLogin: LaunchAtLogin? = nil) {
         self.launchAtLogin = launchAtLogin ?? LaunchAtLogin()
         let root = rootURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa", isDirectory: true)
@@ -1846,9 +1850,12 @@ final class AppState: ObservableObject {
         modelSetup.check(presentWhenNeeded: false)
         objectWillChange.send()
     }
+#if PISA_TESTS
     var pickExportFolder: (() -> URL?)?
+#endif
     func chooseExportFolder() {
         let url: URL?
+#if PISA_TESTS
         if let pickExportFolder {
             url = pickExportFolder()
         } else {
@@ -1856,6 +1863,11 @@ final class AppState: ObservableObject {
             panel.message = "Папка для Markdown. Если это Dropbox или iCloud, тексты будут синхронизироваться их приложением"
             url = panel.runModal() == .OK ? panel.url : nil
         }
+#else
+        let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
+        panel.message = "Папка для Markdown. Если это Dropbox или iCloud, тексты будут синхронизироваться их приложением"
+        url = panel.runModal() == .OK ? panel.url : nil
+#endif
         guard let url else { return }
         do { try setExportFolder(url) }
         catch { message = error.localizedDescription }

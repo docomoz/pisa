@@ -2,7 +2,9 @@ import SwiftUI
 import AppKit
 
 struct LibrarySidebar: View {
+#if PISA_TESTS
     @MainActor static var interfaceTestBodyObserver: (() -> Void)?
+#endif
     @EnvironmentObject var state: AppState
     @Environment(\.appTextScale) private var textScale
     let dateReference: Date
@@ -20,7 +22,9 @@ struct LibrarySidebar: View {
     private static let folderViewport = "folder-sidebar"
     @FocusState private var recordingsFocused: Bool
     var body: some View {
+#if PISA_TESTS
         let _ = Self.interfaceTestBodyObserver?()
+#endif
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
             ScrollView { VStack(spacing: PisaDesign.Spacing.hairline) {
                 scope("Все записи", icon: "tray", selected: !state.showingTrash && state.folderFilter == nil && !state.unfiledOnly) { state.openFolder() }

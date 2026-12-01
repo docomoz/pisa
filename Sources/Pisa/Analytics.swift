@@ -20,10 +20,11 @@ enum Analytics {
     private static var mcpTimer: Timer?
 
     private static var isPreview: Bool {
+#if PISA_TESTS
+        true
+#else
         ProcessInfo.processInfo.environment["PISA_DISABLE_ANALYTICS"] == "1"
-            || CommandLine.arguments.contains(where: { $0.hasPrefix("--") })
-            || Bundle.main.object(forInfoDictionaryKey: "PisaInterfacePreview") as? Bool == true
-            || Bundle.main.object(forInfoDictionaryKey: "PisaSourceLinkPreview") as? Bool == true
+#endif
     }
     private static var allowed: Bool { !isPreview && !previouslyDisabled }
     static func startMCPTracking(root: URL) {

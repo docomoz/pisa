@@ -87,7 +87,7 @@ enum RecognitionQualityTests {
 
     @MainActor static func run() async throws {
         let data = FileHandle.standardInput.readDataToEndOfFile()
-        let userRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa")
+        let userRoot = TestSupportPaths.applicationSupportPisa()
         let preferencesURL = userRoot.appendingPathComponent("preferences.json")
         let preferences = FileManager.default.fileExists(atPath: preferencesURL.path)
             ? try JSONDecoder().decode(Preferences.self, from: Data(contentsOf: preferencesURL)) : Preferences()

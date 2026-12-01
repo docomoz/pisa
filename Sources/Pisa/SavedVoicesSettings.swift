@@ -2,7 +2,9 @@ import SwiftUI
 import AppKit
 
 struct SavedVoicesSettings: View {
+#if PISA_TESTS
     @MainActor static var interfaceTestTransferObserver: ((UUID) -> Void)?
+#endif
     @EnvironmentObject private var state: AppState
     @Environment(\.appTextScale) private var textScale
     let dateReference: Date
@@ -787,7 +789,9 @@ struct SavedVoicesSettings: View {
                     confirmingDeleteExampleID = nil
                     showsTransferKeyboardFocus = PopupKeyboardNavigation.openedWithKeyboard
                     transferPopoverExampleID = example.id
+#if PISA_TESTS
                     Self.interfaceTestTransferObserver?(example.id)
+#endif
                 } else if transferPopoverExampleID == example.id {
                     transferPopoverExampleID = nil
                 }

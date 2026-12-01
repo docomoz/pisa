@@ -39,7 +39,7 @@ bash Tests/Native/run-quit-shortcut-test.sh
 
 ## Одна окончательная нативная сборка
 
-`./scripts/build.sh` — существующий путь Pretest + Release + упаковка + DMG. Для точечной проверки приложения без DMG и полного прогона используй `./scripts/build.sh --app-only --skip-pretest` (или `--changed-from <commit>`). Он изменяет проект через XcodeGen, подготавливает/патчит Vendor, копирует `dependencies.resolved.json`, может устанавливать runtime. Поэтому его нельзя без проверки запускать поверх параллельной незавершённой работы.
+`./scripts/build.sh` — существующий путь Pretest + Release + упаковка + DMG для релизного `Pisa.app`. Для точечной проверки приложения без DMG и полного прогона используй `./scripts/build.sh --app-only --skip-pretest` (или `--changed-from <commit>`). Для сборки тестового таргета `PisaTests.app` (содержит все `--*-self-test`, `--*-preview`, проверки макета и распознавания; релизный `Pisa.app` больше не содержит тестового кода и CLI-флагов самопроверки) используй `./scripts/build.sh --tests-only --skip-pretest`, а для одновременной сборки обоих таргетов — `./scripts/build.sh --with-tests`. Скрипт изменяет проект через XcodeGen, подготавливает/патчит Vendor, копирует `dependencies.resolved.json`, может устанавливать runtime. Поэтому его нельзя без проверки запускать поверх параллельной незавершённой работы.
 
 Подготовь отдельный каталог исходников для сборки. Выбери и запиши один вариант:
 коммит либо снимок текущего дерева с явно включёнными dirty-файлами и подмодулями.
@@ -70,16 +70,16 @@ Metal-ресурсы, модели/словари и лицензии. Утве
 
 ## Изолированные native self-tests
 
-Запускай только после сверки существующих обработчиков в `Launcher.swift`.
+Релизный `Pisa.app` больше не содержит тестового кода и CLI-флагов самопроверки (`--*-self-test`, `--*-preview`, `--recognition-quality-test` и т.п.). Перед запуском собери `PisaTests.app` (`./scripts/build.sh --tests-only --skip-pretest` или `--with-tests`), задай `tests_app="$PWD/build/Build/Products/Release/PisaTests.app"` и сверь обработчики в `Tests/PisaTests/TestLauncher.swift`.
 Следующие входы используют временные тестовые данные в исследованной версии:
 
 ```sh
-"$audit_app/Contents/MacOS/Pisa" --library-self-test
-"$audit_app/Contents/MacOS/Pisa" --model-setup-self-test
-"$audit_app/Contents/MacOS/Pisa" --voice-profiles-self-test
-"$audit_app/Contents/MacOS/Pisa" --queue-self-test
-"$audit_app/Contents/MacOS/Pisa" --source-link-self-test
-"$audit_app/Contents/MacOS/Pisa" --term-review-self-test
+"$tests_app/Contents/MacOS/PisaTests" --library-self-test
+"$tests_app/Contents/MacOS/PisaTests" --model-setup-self-test
+"$tests_app/Contents/MacOS/PisaTests" --voice-profiles-self-test
+"$tests_app/Contents/MacOS/PisaTests" --queue-self-test
+"$tests_app/Contents/MacOS/PisaTests" --source-link-self-test
+"$tests_app/Contents/MacOS/PisaTests" --term-review-self-test
 ```
 
 `--source-link-self-test` может инициировать воспроизведение синтетического аудио:
@@ -100,8 +100,8 @@ Metal-ресурсы, модели/словари и лицензии. Утве
 # Только при правке общих контролов и токенов (Appearance, DesignComponents, AppTypography, ScreenTypography, SettingsSectionPicker):
 bash Tests/Native/run-interface-controls-test.sh [--render DIR] [--scale 100|110|120]
 
-# Точечный прогон и offscreen-рендеры конкретного экрана (для списка сценариев: --list-scenarios):
-bash Tests/Native/run-interface-layout-test.sh --scenario <имя> --screenshots <каталог> "$audit_app"
+# Точечный прогон и offscreen-рендеры конкретного экрана (для списка сценариев: --list-scenarios; по умолчанию использует build/Build/Products/Release/PisaTests.app):
+bash Tests/Native/run-interface-layout-test.sh --scenario <имя> --screenshots <каталог> "$tests_app"
 ```
 
 Обе команды работают с вымышленными данными. Первая проверяет общие контролы и клавиатурный фокус в 3 ортогональных конфигурациях (`100%/regular`, `110%/regular`, `120%/large`), вторая измеряет выбранный сценарий (или весь набор без `--scenario` при полном аудите) и сохраняет offscreen-снимки. Код 77 означает отсутствие графической сессии.
@@ -111,8 +111,8 @@ bash Tests/Native/run-interface-layout-test.sh --scenario <имя> --screenshots
 ## Распознавание и устройства
 
 ```sh
-bash Tests/Native/run-vocabulary-test.sh "$audit_app/Contents/MacOS/Pisa"
-python3 Tests/Native/run-recognition-quality-test.py --app "$audit_app/Contents/MacOS/Pisa" --output "$audit_run/recognition.jsonl"
+bash Tests/Native/run-vocabulary-test.sh "$tests_app/Contents/MacOS/PisaTests"
+python3 Tests/Native/run-recognition-quality-test.py --app "$tests_app/Contents/MacOS/PisaTests" --output "$audit_run/recognition.jsonl"
 ```
 
 Задай абсолютный `audit_run`, создай его до команды. Нужны установленные модели

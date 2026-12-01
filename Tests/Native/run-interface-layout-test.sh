@@ -3,7 +3,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 
 usage() {
-  printf '%s\n' 'Usage: run-interface-layout-test.sh [--scenario NAME] [--screenshots DIR] [--list-scenarios] [path/to/Pisa.app]' >&2
+  printf '%s\n' 'Usage: run-interface-layout-test.sh [--scenario NAME] [--screenshots DIR] [--list-scenarios] [path/to/PisaTests.app]' >&2
 }
 
 scenario=""
@@ -46,8 +46,14 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-app="${app:-$root/build/Build/Products/Release/Pisa.app}"
-binary="$app/Contents/MacOS/Pisa"
+app="${app:-$root/build/Build/Products/Release/PisaTests.app}"
+bundle_name="$(basename "$app" .app)"
+binary="$app/Contents/MacOS/$bundle_name"
+if [[ ! -x "$binary" && -x "$app/Contents/MacOS/PisaTests" ]]; then
+  binary="$app/Contents/MacOS/PisaTests"
+elif [[ ! -x "$binary" && -x "$app/Contents/MacOS/Pisa" ]]; then
+  binary="$app/Contents/MacOS/Pisa"
+fi
 
 if (( list_scenarios )); then
   if [[ -x "$binary" ]] && LC_ALL=C grep -Faq -- '--list-layout-scenarios' "$binary"; then
@@ -76,12 +82,12 @@ if (( list_scenarios )); then
 fi
 
 if [[ ! -x "$binary" ]]; then
-  printf 'Build Pisa first, then pass the app bundle to this test: %s\n' "$app" >&2
+  printf 'Build PisaTests first (./scripts/build.sh --tests-only --skip-pretest), then pass PisaTests.app to this test: %s\n' "$app" >&2
   exit 2
 fi
-# An older app ignores an unknown argument and opens the normal library.
+# The release Pisa.app does not include tests; an older binary would ignore an unknown argument.
 if ! LC_ALL=C grep -Faq -- '--interface-layout-self-test' "$binary"; then
-  printf 'This build does not contain the interface layout tests: %s\n' "$app" >&2
+  printf 'This build does not contain the interface layout tests (build PisaTests with ./scripts/build.sh --tests-only --skip-pretest): %s\n' "$app" >&2
   exit 2
 fi
 
@@ -92,7 +98,8 @@ fi
 stage_dir=""
 if [[ -n "$screenshots" ]]; then
   mkdir -p "$screenshots"
-  if [[ "$(uname -s)" == Darwin ]]; then
+  screenshots="$(cd "$screenshots" && pwd)"
+  if [[ "$(uname -s)" == Darwin ]] && codesign -d --entitlements :- "$app" 2>/dev/null | grep -q 'com.apple.security.app-sandbox'; then
     container_tmp="$HOME/Library/Containers/com.docomoz.pisa/Data/tmp"
     mkdir -p "$container_tmp"
     stage_dir="$(mktemp -d "$container_tmp/pisa-layout-renders.XXXXXX")"

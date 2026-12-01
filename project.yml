@@ -90,6 +90,71 @@ targets:
         INFOPLIST_FILE: Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: Resources/Pisa.entitlements
         COMBINE_HIDPI_IMAGES: YES
+  PisaTests:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/Pisa
+        excludes: [Launcher.swift]
+      - path: Sources/PisaCore
+        excludes: [Resources]
+      - Tests/PisaTests
+      - path: Sources/PisaCore/Resources/PisaYoWords.deflate
+        buildPhase: resources
+      - path: Sources/PisaCore/Resources/PisaEntityForms.deflate
+        buildPhase: resources
+      - path: Sources/PisaCore/Resources/PisaCommonForms.deflate
+        buildPhase: resources
+      - path: Sources/PisaCore/Resources/PisaYoWords-LICENSE.txt
+        buildPhase: resources
+      - path: Resources/silero_vad.onnx
+        buildPhase: resources
+      - path: Resources/Silero-LICENSE
+        buildPhase: resources
+      - path: Sources/PisaCore/Resources/cmudict.dict
+        buildPhase: resources
+      - path: Sources/PisaCore/Resources/CMUdict-LICENSE
+        buildPhase: resources
+      - path: scripts/models.json
+        buildPhase: resources
+      - path: scripts/title-model.json
+        buildPhase: resources
+      - path: Resources/BrandMark.json
+        buildPhase: resources
+      - path: Resources/PisaPlain.icns
+        buildPhase: resources
+    dependencies:
+      - framework: Vendor/WebRTCAEC/libPisyaAEC.a
+        embed: false
+      - sdk: libc++.tbd
+      - sdk: CoreFoundation.framework
+      - framework: Vendor/Sherpa/lib/libsherpa-onnx-c-api.dylib
+        embed: true
+        codeSign: true
+      - framework: Vendor/Sherpa/lib/libonnxruntime.dylib
+        embed: true
+        codeSign: true
+      - package: MLXAudio
+        product: MLXAudioSTT
+      - package: MLXAudio
+        product: MLXAudioCore
+      - package: MLXLanguage
+        product: MLXLLM
+      - package: MLXLanguage
+        product: MLXLMCommon
+      - package: Sparkle
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: Resources/Bridge.h
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/Vendor/Sherpa/lib $(SRCROOT)/Vendor/WebRTCAEC
+        HEADER_SEARCH_PATHS: $(SRCROOT)/Vendor/Sherpa/include $(SRCROOT)/Vendor/WebRTCAEC/include
+        GCC_PREPROCESSOR_DEFINITIONS: $(inherited) FLOATING_POINT USE_KISS_FFT EXPORT=
+        LD_RUNPATH_SEARCH_PATHS: $(inherited) @executable_path/../Frameworks
+        PRODUCT_BUNDLE_IDENTIFIER: com.docomoz.pisa.tests
+        PRODUCT_NAME: PisaTests
+        INFOPLIST_FILE: Resources/Info.plist
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: PISA_TESTS
+        COMBINE_HIDPI_IMAGES: YES
   PisaMCP:
     type: tool
     platform: macOS
@@ -107,4 +172,9 @@ schemes:
     build:
       targets:
         Pisa: all
+        PisaMCP: all
+  PisaTests:
+    build:
+      targets:
+        PisaTests: all
         PisaMCP: all

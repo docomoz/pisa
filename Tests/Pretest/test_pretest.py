@@ -198,6 +198,31 @@ class PretestRunnerTests(unittest.TestCase):
         self.assertEqual(imported.returncode, 0, imported.stderr)
         self.assertEqual(imported.stdout, "")
 
+    def test_command_environment_sets_xcode_developer_dir_when_xcrun_fails_on_darwin(self):
+        base_env = {"PATH": "/usr/bin:/bin"}
+        original_is_dir = Path.is_dir
+        def fake_is_dir(path_obj):
+            if str(path_obj) == "/Applications/Xcode.app/Contents/Developer":
+                return True
+            return original_is_dir(path_obj)
+
+        with patch.dict(pretest.os.environ, base_env, clear=True), \
+             patch.object(pretest.platform, "system", return_value="Darwin"), \
+             patch.object(Path, "is_dir", fake_is_dir):
+            with patch.object(pretest.subprocess, "run", return_value=Mock(returncode=1)):
+                env = pretest.command_environment()
+                self.assertEqual(env["DEVELOPER_DIR"], "/Applications/Xcode.app/Contents/Developer")
+            with patch.object(pretest.subprocess, "run", return_value=Mock(returncode=0)):
+                env = pretest.command_environment()
+                self.assertNotIn("DEVELOPER_DIR", env)
+        with patch.dict(pretest.os.environ, {"DEVELOPER_DIR": "/custom/Developer"}, clear=True), \
+             patch.object(pretest.platform, "system", return_value="Darwin"), \
+             patch.object(Path, "is_dir", fake_is_dir), \
+             patch.object(pretest.subprocess, "run") as run_mock:
+            env = pretest.command_environment()
+            self.assertEqual(env["DEVELOPER_DIR"], "/custom/Developer")
+            run_mock.assert_not_called()
+
 
 class ChangedChecksTests(unittest.TestCase):
     def select(self, *changes):
@@ -279,6 +304,63 @@ class ChangedChecksTests(unittest.TestCase):
         self.assertEqual(list(checks), ["diff-check", "pretest-runner", "website"])
         _, migration_checks = self.select(("docs/migration.md", 3, 1))
         self.assertEqual(list(migration_checks), ["diff-check", "website"])
+
+    def test_pisa_tests_change_stays_targeted_without_core_or_website(self):
+        scope, checks = self.select(("Tests/PisaTests/InterfaceLayoutTests.swift", 10, 5))
+        self.assertEqual(scope, "targeted")
+        self.assertEqual(list(checks), ["diff-check"])
+
+
+class DesignSystemCheckerTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+
+    def run_checker(self, *relative_paths):
+        targets = []
+        for rel in relative_paths:
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            targets.append(str(path))
+        return subprocess.run(
+            [sys.executable, str(ROOT / "scripts/check-design-system.py"), *targets],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_rejects_test_preview_diagnostics_and_benchmark_files_in_sources_pisa(self):
+        for name in ("DummyTests.swift", "DummyPreview.swift", "DummyDiagnostics.swift", "DummyBenchmark.swift"):
+            with self.subTest(name=name):
+                rel = f"Sources/Pisa/{name}"
+                (self.root / "Sources/Pisa").mkdir(parents=True, exist_ok=True)
+                (self.root / rel).write_text("enum Dummy {}\n")
+                result = self.run_checker(rel)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Self-tests, previews, diagnostics and benchmarks belong in Tests/PisaTests", result.stderr)
+
+    def test_allows_audio_preview_and_skips_tests_pisa_tests(self):
+        (self.root / "Sources/Pisa").mkdir(parents=True, exist_ok=True)
+        (self.root / "Tests/PisaTests").mkdir(parents=True, exist_ok=True)
+        (self.root / "Sources/Pisa/AudioPreview.swift").write_text("enum AudioPreview {}\n")
+        (self.root / "Tests/PisaTests/InterfaceLayoutTests.swift").write_text("let x = Text(\"ok\").font(.body)\n")
+        result = self.run_checker("Sources/Pisa/AudioPreview.swift", "Tests/PisaTests/InterfaceLayoutTests.swift")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_rejects_test_cli_flags_in_launcher_but_allows_install_models(self):
+        launcher = self.root / "Sources/Pisa/Launcher.swift"
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        for flag in ("--dummy-self-test", "--dummy-preview", "--echo-diagnostics", "--meeting-benchmark"):
+            with self.subTest(flag=flag):
+                launcher.write_text(f'let args = ["{flag}"]\n')
+                result = self.run_checker("Sources/Pisa/Launcher.swift")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Test and preview CLI flags belong in Tests/PisaTests/TestLauncher.swift", result.stderr)
+        launcher.write_text('// --dummy-self-test\nlet args = ["--install-models"]\n')
+        allowed = self.run_checker("Sources/Pisa/Launcher.swift")
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
 
 
 @unittest.skipUnless(shutil.which("git"), "Git is required for source fingerprint tests")

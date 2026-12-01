@@ -49,7 +49,7 @@ enum RecognitionMeetingBenchmark {
               names.allSatisfy({ (request.meeting.audioOffsets[$0] ?? 0).isFinite }) else {
             throw PisaError.message("Invalid full-meeting benchmark request")
         }
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa")
+        let root = TestSupportPaths.applicationSupportPisa()
         let model: URL
         let verifier: URL
         let speakers: URL

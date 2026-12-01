@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 private final class AboutPanel: NSPanel {
+#if PISA_TESTS
     override var canBecomeKey: Bool { AboutWindowController.headlessTestMode ? true : super.canBecomeKey }
     override var canBecomeMain: Bool { AboutWindowController.headlessTestMode ? true : super.canBecomeMain }
     override var isKeyWindow: Bool { AboutWindowController.headlessTestMode ? true : super.isKeyWindow }
@@ -9,6 +10,7 @@ private final class AboutPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         AboutWindowController.headlessTestMode ? frameRect : super.constrainFrameRect(frameRect, to: screen)
     }
+#endif
 
     override func cancelOperation(_ sender: Any?) {
         close()
@@ -54,7 +56,9 @@ private final class AboutPanel: NSPanel {
 @MainActor
 final class AboutWindowController: NSObject, NSWindowDelegate {
     static let windowIdentifier = NSUserInterfaceItemIdentifier("pisa-about")
+#if PISA_TESTS
     static var headlessTestMode = false
+#endif
 
     private var window: AboutPanel?
     private var hosting: NSHostingView<AnyView>?
@@ -68,12 +72,17 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
                 makeRoot(for: window, openAuthorURL: openAuthorURL, previewAuthorHovered: previewAuthorHovered)
             )
             syncWindowSize()
+#if PISA_TESTS
             if Self.headlessTestMode {
                 window.orderBack(nil)
             } else {
                 window.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
             }
+#else
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+#endif
             clearInitialFocus(in: window)
             return
         }
@@ -104,6 +113,7 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
         window.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
         window.setContentSize(hosting.fittingSize)
+#if PISA_TESTS
         if Self.headlessTestMode {
             window.alphaValue = 0
             window.animationBehavior = .none
@@ -112,16 +122,24 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
         } else {
             window.center()
         }
+#else
+        window.center()
+#endif
 
         self.window = window
         self.hosting = hosting
         self.anchoredTopLeft = NSPoint(x: window.frame.minX, y: window.frame.maxY)
+#if PISA_TESTS
         if Self.headlessTestMode {
             window.orderBack(nil)
         } else {
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
         }
+#else
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+#endif
         clearInitialFocus(in: window)
     }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Keep font, leading and tracking together in the shared text styles."""
+import os
 from pathlib import Path
 import re
 import sys
@@ -37,13 +38,37 @@ root = Path(__file__).resolve().parents[1]
 paths = [Path(value) for value in sys.argv[1:]] or sorted((root / 'Sources/Pisa').glob('*.swift'))
 failures = []
 for path in paths:
-    # Definitions live here. Tests and diagnostics contain no product screens.
-    if path.name == 'AppTypography.swift' or path.stem.endswith(('Tests', 'Diagnostics')):
+    parts = Path(os.path.abspath(path)).parts
+    if any(parts[i:i + 2] == ('Tests', 'PisaTests') for i in range(len(parts) - 1)):
         continue
-    source = path.read_text()
+    in_pisa_sources = any(parts[i:i + 2] == ('Sources', 'Pisa') for i in range(len(parts) - 1))
+    if (
+        in_pisa_sources
+        and path.name.endswith(('Tests.swift', 'Diagnostics.swift', 'Benchmark.swift', 'Preview.swift'))
+        and path.name != 'AudioPreview.swift'
+    ):
+        failures.append(
+            f'{path}:1: error: Self-tests, previews, diagnostics and benchmarks belong in Tests/PisaTests, not in the release Pisa target'
+        )
+        continue
+    # Definitions live here.
+    if path.name == 'AppTypography.swift':
+        continue
+    raw_source = path.read_text()
+    if in_pisa_sources and path.name == 'Launcher.swift':
+        for match in re.finditer(
+            r'(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)|(?P<string>"""[\s\S]*?"""|"(?:\\.|[^"\\])*")',
+            raw_source,
+        ):
+            literal = match.group('string')
+            if literal and re.search(r'--[^\s"\']*(?:test|preview|diagnostics|benchmark)', literal, re.IGNORECASE):
+                line = raw_source.count('\n', 0, match.start()) + 1
+                failures.append(
+                    f'{path}:{line}: error: Test and preview CLI flags belong in Tests/PisaTests/TestLauncher.swift, not in Sources/Pisa/Launcher.swift'
+                )
     # Preserve newlines for diagnostics while ignoring strings and comments.
     source = re.sub(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|//[^\n]*|/\*[\s\S]*?\*/',
-                    lambda match: '\n' * match[0].count('\n'), source)
+                    lambda match: '\n' * match[0].count('\n'), raw_source)
     rules = [
         (r'\b(?:NSFont|Font)\s*(?:\(|\.\w+\s*\()|\.appFont\s*\(', 'Use PisaDesign.Typography'),
         (r'\.font\(\s*\.', 'Use a named typography role'),

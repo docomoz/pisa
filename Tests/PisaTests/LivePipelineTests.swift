@@ -16,7 +16,7 @@ public enum LivePipelineTests {
         // Allow the actual synthesized clips to cross the nominal 15 s/25 s
         // boundaries naturally; truncating them would invalidate the test.
         try check(far.count <= rate * 16 && near.count <= rate * 8 && short.count <= rate * 3, "Synthetic voices exceed fixture intervals")
-        let userRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa")
+        let userRoot = TestSupportPaths.applicationSupportPisa()
         let preferencesURL = userRoot.appendingPathComponent("preferences.json")
         let preferences = FileManager.default.fileExists(atPath: preferencesURL.path)
             ? try JSONDecoder().decode(Preferences.self, from: Data(contentsOf: preferencesURL)) : Preferences()

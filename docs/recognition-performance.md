@@ -11,7 +11,7 @@
 
 ## Полная встреча
 
-Нативный маршрут `--recognition-meeting-benchmark` принимает JSON из stdin:
+Нативный маршрут `--recognition-meeting-benchmark` (а также `--recognition-context-replay` и другие тестовые флаги) находится в отдельном таргете `PisaTests` (`./scripts/build.sh --tests-only --skip-pretest`) — релизный `Pisa.app` больше не содержит тестового кода и диагностических CLI-флагов. Бенчмарк принимает JSON из stdin:
 
 ```json
 {
@@ -67,7 +67,7 @@ GigaAM даёт независимое распознавание русской
 суммы двух полных прогонов. Для старых отчётов без сумм он указывает `audio_bytes_verified: false`.
 
 ```sh
-"/path/to/Pisa.app/Contents/MacOS/Pisa" \
+"/path/to/PisaTests.app/Contents/MacOS/PisaTests" \
   --recognition-meeting-benchmark < request.json > before.jsonl
 ```
 

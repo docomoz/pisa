@@ -5,7 +5,7 @@ enum AudioDiagnostics {
     static func run() throws {
         print("microphone_permission", AVCaptureDevice.authorizationStatus(for: .audio).rawValue)
         print("input", AVCaptureDevice.default(for: .audio)?.localizedName ?? "none")
-        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa/Audio")
+        let root = TestSupportPaths.applicationSupportPisa().appendingPathComponent("Audio")
         let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])
             .filter { $0.lastPathComponent.contains("-mic.") }
             .sorted { ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) > ((try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
