@@ -42,7 +42,7 @@ final class UsageAnalyticsTests: XCTestCase {
 
     func testEventsSanitizePrivateValuesAndRestrictParametersToAllowedKeys() {
         let sensitive = "Секретное название встречи /Users/test/meeting.caf"
-        let events: [UsageEvent] = [
+        var events: [UsageEvent] = [
             .appLaunched, .appActivated,
             .recordingStarted(automatic: false), .recordingStarted(automatic: true),
             .recordingSaved(duration: 60, automatic: true), .audioImported(duration: 60),
@@ -56,10 +56,12 @@ final class UsageAnalyticsTests: XCTestCase {
             .modelInstallStarted, .modelInstallCompleted,
             .modelInstallFailed, .modelInstallCancelled,
         ]
-            + PlaybackSpeed.allCases.map(UsageEvent.playbackSpeedChanged)
-            + TrackedFeature.allCases.map(UsageEvent.feature)
-            + TrackedSetting.allCases.flatMap { [UsageEvent.setting($0, enabled: true), UsageEvent.setting($0, enabled: false)] }
-            + [UsageEvent.voiceAssigned(remembered: true, allMatching: false)]
+        events.append(contentsOf: PlaybackSpeed.allCases.map(UsageEvent.playbackSpeedChanged))
+        events.append(contentsOf: TrackedFeature.allCases.map(UsageEvent.feature))
+        events.append(contentsOf: TrackedSetting.allCases.flatMap {
+            [UsageEvent.setting($0, enabled: true), UsageEvent.setting($0, enabled: false)]
+        })
+        events.append(.voiceAssigned(remembered: true, allMatching: false))
 
         let allowedKeys: Set<String> = ["start", "mode", "reprocess", "stage", "speed", "setting", "enabled", "remembered", "all_matching"]
         for event in events {
