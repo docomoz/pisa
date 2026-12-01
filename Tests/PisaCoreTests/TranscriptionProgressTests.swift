@@ -190,3 +190,180 @@ final class InterruptedTranscriptionProgressTests: XCTestCase {
         XCTAssertNil(restored.interruptedTranscriptionProgress)
     }
 }
+
+final class TranscriptionETATests: XCTestCase {
+    func testFormattingCoversSubHourHourStepsInvalidValuesAndTypography() {
+        for invalid in [0.0, -5.0, .nan, .infinity, -.infinity] {
+            XCTAssertNil(TranscriptionETA.format(seconds: invalid))
+        }
+
+        let subMinute = TranscriptionETA.format(seconds: 12)
+        XCTAssertEqual(subMinute?.displayText, "~1\u{00A0}мин")
+        XCTAssertEqual(subMinute?.accessibilityText, "Осталось около 1\u{00A0}мин")
+
+        let threeMinutes = TranscriptionETA.format(seconds: 150)
+        XCTAssertEqual(threeMinutes?.displayText, "~3\u{00A0}мин")
+        XCTAssertEqual(threeMinutes?.accessibilityText, "Осталось около 3\u{00A0}мин")
+
+        let fiftyNine = TranscriptionETA.format(seconds: 3540)
+        XCTAssertEqual(fiftyNine?.displayText, "~59\u{00A0}мин")
+
+        let roundHourBoundary = TranscriptionETA.format(seconds: 3541)
+        XCTAssertEqual(roundHourBoundary?.displayText, "~1\u{00A0}ч")
+        XCTAssertEqual(roundHourBoundary?.accessibilityText, "Осталось около 1\u{00A0}ч")
+
+        let oneHour = TranscriptionETA.format(seconds: 3600)
+        XCTAssertEqual(oneHour?.displayText, "~1\u{00A0}ч")
+        XCTAssertEqual(oneHour?.accessibilityText, "Осталось около 1\u{00A0}ч")
+
+        let oneHourFifteen = TranscriptionETA.format(seconds: 4500)
+        XCTAssertEqual(oneHourFifteen?.displayText, "~1\u{00A0}ч\u{00A0}15\u{00A0}мин")
+        XCTAssertEqual(oneHourFifteen?.accessibilityText, "Осталось около 1\u{00A0}ч\u{00A0}15\u{00A0}мин")
+
+        for eta in [subMinute, threeMinutes, fiftyNine, oneHour, oneHourFifteen].compactMap({ $0 }) {
+            XCTAssertEqual(typographicText(eta.displayText), eta.displayText)
+            XCTAssertEqual(typographicText(eta.accessibilityText), eta.accessibilityText)
+        }
+    }
+
+    func testEstimatorResistsSlowModelLoadStepOnShortAudio() {
+        var estimator = TranscriptionETAEstimator(
+            initialFraction: 0.20,
+            audioDuration: 60,
+            isTurbo: false,
+            isLiveFinish: false,
+            at: 0
+        )
+        let eta = estimator.update(confirmedFraction: 0.22, displayedFraction: 0.22, at: 10.0)
+        XCTAssertNotNil(eta)
+        XCTAssertLessThan(eta?.seconds ?? .infinity, 70, "Bayesian prior prevents 0.02 modelLoad step from exploding ETA")
+        XCTAssertEqual(eta?.displayText, "~1\u{00A0}мин")
+    }
+
+    func testEstimatorAdaptsToActualSpeedAndCapsJumpOnSkippedStage() {
+        var estimator = TranscriptionETAEstimator(
+            initialFraction: 0,
+            audioDuration: 3600,
+            isTurbo: false,
+            isLiveFinish: false,
+            at: 0
+        )
+        let initial = estimator.tick(at: 0)
+        XCTAssertNotNil(initial)
+
+        // Simulate a slower-than-prior device taking 1800s for the full hour (~90s per 0.05).
+        var latest: TranscriptionETA?
+        for step in 1...8 {
+            let t = Double(step) * 90.0
+            let fraction = Double(step) * 0.05
+            latest = estimator.update(confirmedFraction: fraction, displayedFraction: fraction, at: t)
+        }
+        XCTAssertGreaterThan(latest?.seconds ?? 0, 850, "Smoothed ETA should adapt upward toward actual pace")
+
+        // Skipping an empty verification stage jumps confirmed progress to 0.90 in 0.35s.
+        let afterJump = estimator.update(confirmedFraction: 0.90, displayedFraction: 0.90, at: 720.35)
+        XCTAssertLessThan(afterJump?.seconds ?? .infinity, 200, "Large forward jump should cap smoothed remaining immediately")
+    }
+
+    func testEstimatorUsesDeltaFromCheckpointOnResume() {
+        var estimator = TranscriptionETAEstimator(
+            initialFraction: 0.55,
+            audioDuration: 600,
+            isTurbo: false,
+            isLiveFinish: false,
+            at: 0
+        )
+        let atStart = estimator.tick(at: 0)
+        XCTAssertEqual(atStart?.displayText, "~1\u{00A0}мин")
+
+        let eta = estimator.update(confirmedFraction: 0.70, displayedFraction: 0.70, at: 65.0)
+        // delta = 0.70 - 0.55 = 0.15, activeElapsed = 65, prior = 105, remaining = 0.30 -> ~80.75s (> 80s hysteresis)
+        XCTAssertEqual(eta?.seconds ?? 0, 80.75, accuracy: 1.0)
+        XCTAssertEqual(eta?.displayText, "~2\u{00A0}мин")
+    }
+
+    func testEstimatorPauseExcludesThermalWaitAndHidesETA() {
+        var estimator = TranscriptionETAEstimator(
+            initialFraction: 0,
+            audioDuration: 600,
+            isTurbo: false,
+            isLiveFinish: false,
+            at: 0
+        )
+        _ = estimator.update(confirmedFraction: 0.20, displayedFraction: 0.20, at: 20.0)
+        XCTAssertEqual(estimator.activeElapsed, 20.0, accuracy: 1e-9)
+
+        estimator.pause(at: 20.0)
+        XCTAssertNil(estimator.tick(at: 25.0))
+        XCTAssertNil(estimator.tick(at: 320.0))
+        XCTAssertEqual(estimator.activeElapsed, 20.0, accuracy: 1e-9, "Pause duration must not accumulate into activeElapsed")
+
+        estimator.resume(at: 320.0)
+        let resumed = estimator.update(confirmedFraction: 0.25, displayedFraction: 0.25, at: 325.0)
+        XCTAssertEqual(estimator.activeElapsed, 25.0, accuracy: 1e-9)
+        XCTAssertNotNil(resumed)
+        XCTAssertLessThan(resumed?.seconds ?? .infinity, 150)
+    }
+
+    func testEstimatorHysteresisBlocksMinorUpwardMinuteBounce() {
+        var estimator = TranscriptionETAEstimator(
+            initialFraction: 0,
+            audioDuration: 600,
+            isTurbo: false,
+            isLiveFinish: false,
+            at: 0
+        )
+        let initial = estimator.update(confirmedFraction: 0.0, displayedFraction: 0.0, at: 0)
+        XCTAssertEqual(initial?.displayText, "~2\u{00A0}мин")
+
+        // Slight slowdown nudges smoothed remaining just above 120s (<= 120 + 20 = 140s).
+        var bounced: TranscriptionETA?
+        var t = 0.0
+        for _ in 0..<4 {
+            t += 2.0
+            bounced = estimator.update(confirmedFraction: 0.005, displayedFraction: 0.005, at: t)
+        }
+        XCTAssertGreaterThan(estimator.smoothedRemaining ?? 0, 120)
+        XCTAssertLessThanOrEqual(estimator.smoothedRemaining ?? 0, 140)
+        XCTAssertEqual(bounced?.displayText, "~2\u{00A0}мин", "Small fluctuation <= 20s above minute boundary must not bump ~2 мин to ~3 мин")
+
+        // Sustained stall pushing well beyond 140s eventually updates upward.
+        while (estimator.smoothedRemaining ?? 0) <= 145 && t < 120 {
+            t += 5.0
+            bounced = estimator.update(confirmedFraction: 0.005, displayedFraction: 0.005, at: t)
+        }
+        XCTAssertGreaterThan(estimator.smoothedRemaining ?? 0, 140)
+        XCTAssertEqual(bounced?.displayText, "~3\u{00A0}мин")
+
+        // Dropping back below 120s decreases immediately without lag.
+        let dropped = estimator.update(confirmedFraction: 0.20, displayedFraction: 0.20, at: t + 1.0)
+        XCTAssertEqual(dropped?.displayText, "~2\u{00A0}мин")
+    }
+
+    func testEstimatorWithoutKnownDurationAndCompletionThreshold() {
+        var unknown = TranscriptionETAEstimator(
+            initialFraction: 0,
+            audioDuration: nil,
+            isTurbo: false,
+            isLiveFinish: false,
+            at: 0
+        )
+        XCTAssertNil(unknown.tick(at: 0))
+        XCTAssertNil(unknown.update(confirmedFraction: 0.05, displayedFraction: 0.05, at: 1.5))
+
+        var lowDelta = TranscriptionETAEstimator(
+            initialFraction: 0,
+            audioDuration: nil,
+            isTurbo: false,
+            isLiveFinish: false,
+            at: 0
+        )
+        XCTAssertNil(lowDelta.update(confirmedFraction: 0.02, displayedFraction: 0.02, at: 3.0))
+
+        let ready = unknown.update(confirmedFraction: 0.05, displayedFraction: 0.05, at: 3.0)
+        XCTAssertNotNil(ready)
+        XCTAssertEqual(ready?.displayText, "~1\u{00A0}мин")
+
+        XCTAssertNil(unknown.update(confirmedFraction: 0.995, displayedFraction: 0.995, at: 60.0))
+    }
+}

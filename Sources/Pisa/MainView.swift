@@ -628,9 +628,12 @@ struct MeetingView: View {
                 if isSaving || (isTranscribing && !isRecording && !state.livePaused) {
                     let isLive = !isSaving && !state.liveStatus.isEmpty
                     let fraction = isSaving ? nil : isLive ? liveAudioProgress : processingProgress
+                    let remainingETA = (!isSaving && !isStoppingProcessing && state.isProgressActivelyAdvancing && fraction != nil)
+                        ? state.transcriptionETA(for: meeting) : nil
                     TranscriptionProgress(fraction: fraction,
                                           label: isSaving ? "Сохранение записи" : isLive ? "Доля обработанного аудио" : "Ход расшифровки",
                                           caption: transcriptionDetail,
+                                          remainingETA: remainingETA,
                                           roundsDown: isLive,
                                           active: !isSaving && state.isProgressActivelyAdvancing)
                 } else if let interruptedProgress {
@@ -887,6 +890,7 @@ private struct TranscriptionProgress: View {
     let fraction: Double?
     let label: String
     let caption: String?
+    var remainingETA: TranscriptionETA? = nil
     var roundsDown = false
     var active = false
     @Environment(\.locale) private var locale
@@ -895,9 +899,22 @@ private struct TranscriptionProgress: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
             if let caption {
-                SupportingText(caption, style: PisaDesign.Typography.detail)
-                    .accessibilityHidden(caption == label)
-                    .measuredForInterfaceTest(.transcriptionProgressCaption)
+                HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.related) {
+                    SupportingText(caption, style: PisaDesign.Typography.detail)
+                        .accessibilityHidden(caption == label)
+                        .measuredForInterfaceTest(.transcriptionProgressCaptionText)
+                    if let remainingETA {
+                        Spacer(minLength: PisaDesign.Spacing.none)
+                        screenText(remainingETA.displayText)
+                            .textStyle(PisaDesign.Typography.detail)
+                            .monospacedDigit()
+                            .foregroundStyle(Color.mutedInk)
+                            .fixedSize()
+                            .accessibilityLabel(remainingETA.accessibilityText)
+                            .measuredForInterfaceTest(.transcriptionProgressETA)
+                    }
+                }
+                .measuredForInterfaceTest(.transcriptionProgressCaption)
             }
             progressRow
                 .measuredForInterfaceTest(.transcriptionProgressRow)

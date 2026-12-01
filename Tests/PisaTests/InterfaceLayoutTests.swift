@@ -927,7 +927,7 @@ private final class LayoutSuite {
             check(host.frames[.updateFooterLink] == nil, "hide the unavailable update action beside the recognition footer")
             try checkUpdateFooter(state: state, size: size, scale: scale)
 
-            var processingPositions: (heading: CGRect, action: CGRect, progress: CGRect)?
+            var processingPositions: (heading: CGRect, action: CGRect, caption: CGRect, progress: CGRect)?
             for (meeting, firstContent) in [(saved, InterfaceLayoutElement.waveform), (queued, .meetingStatus),
                                             (processing, .meetingStatus), (interrupted, .meetingStatus)] {
                 scenario = "\(meeting.title) \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
@@ -947,15 +947,24 @@ private final class LayoutSuite {
                     }
                 }
                 if meeting.id == processing.id {
-                    processingPositions = checkTranscriptionProgress(in: host)
+                    state.transcriptionRemainingTime = TranscriptionETA.format(seconds: 180)
+                    processingPositions = checkTranscriptionProgress(in: host, expectsETA: true)
                     // Preparing a resumed recording has no known duration yet.
                     // Its caption and bar must not disappear and shift the transcript.
                     state.liveStatus = "Подготавливаю аудио"
                     host.settle()
                     if let preparing = checkTranscriptionProgress(in: host), let processingPositions {
+                        equal(preparing.caption.minY, processingPositions.caption.minY, "preparing keeps the caption in place")
                         equal(preparing.progress.minY, processingPositions.progress.minY, "preparing keeps the progress bar in place")
                     }
                     state.liveStatus = ""
+                    state.phase = "Жду доступа к записи"
+                    host.settle()
+                    if let waiting = checkTranscriptionProgress(in: host), let processingPositions {
+                        equal(waiting.caption.minY, processingPositions.caption.minY, "waiting keeps the caption in place")
+                        equal(waiting.progress.minY, processingPositions.progress.minY, "waiting keeps the progress bar in place")
+                    }
+                    state.phase = "Доля обработанного аудио"
                     if let processingPositions {
                         host.settle()
                         try saveScreenshot("processing-\(Int(size.width))-\(Int(scale * 100))", in: host)
@@ -965,6 +974,7 @@ private final class LayoutSuite {
                         if let stopping = checkTranscriptionProgress(in: host, stopping: true) {
                             check(host.bounds.contains(stopping.action), "stopping button fits in the window")
                             equal(stopping.action.maxX, processingPositions.action.maxX, "stopping button stays right-aligned")
+                            equal(stopping.caption.minY, processingPositions.caption.minY, "stopping keeps the caption in place")
                             equal(stopping.progress.minY, processingPositions.progress.minY, "stopping keeps the progress bar in place")
                         }
                         try saveScreenshot("stopping-\(Int(size.width))-\(Int(scale * 100))", in: host)
@@ -1489,16 +1499,29 @@ private final class LayoutSuite {
         return measured[0]
     }
 
-    private func checkTranscriptionProgress(in host: LayoutHost, stopping: Bool = false) -> (heading: CGRect, action: CGRect, progress: CGRect)? {
+    private func checkTranscriptionProgress(in host: LayoutHost, stopping: Bool = false, expectsETA: Bool = false) -> (heading: CGRect, action: CGRect, caption: CGRect, progress: CGRect)? {
         let actionElement: InterfaceLayoutElement = stopping ? .transcriptionStoppingAction : .transcriptionStatusAction
-        let elements: [InterfaceLayoutElement] = [.transcriptionStatusHeading, actionElement,
-                                                   .transcriptionProgressCaption, .transcriptionProgressRow]
+        var elements: [InterfaceLayoutElement] = [.transcriptionStatusHeading, actionElement,
+                                                  .transcriptionProgressCaption, .transcriptionProgressCaptionText,
+                                                  .transcriptionProgressRow]
+        if expectsETA {
+            elements.append(.transcriptionProgressETA)
+        }
         guard let measured = frames(elements, in: host) else { return nil }
-        let (heading, action, caption, progress) = (measured[0], measured[1], measured[2], measured[3])
+        let (heading, action, caption, captionText, progress) = (measured[0], measured[1], measured[2], measured[3], measured[4])
         equal(caption.minY - max(heading.maxY, action.maxY), 8, "progress group starts below the status and actions")
         equal(progress.minY - caption.maxY, 4, "progress caption sits directly above its bar")
         equal(progress.minX, caption.minX, "progress caption and bar align")
-        return (heading, action, progress)
+        if expectsETA {
+            let eta = measured[5]
+            equal(eta.maxX, progress.maxX, "progress ETA aligns with the right edge of the progress row")
+            check(eta.minX >= captionText.maxX + PisaDesign.Spacing.related - 0.5,
+                  "progress ETA does not overlap the progress caption (eta minX \(eta.minX), caption maxX \(captionText.maxX))")
+            equal(eta.minY, caption.minY, "progress ETA stays on the same line as the caption")
+        } else {
+            check(host.wait { host.frames[.transcriptionProgressETA] == nil }, "progress ETA is hidden")
+        }
+        return (heading, action, caption, progress)
     }
 
     private func checkTranscript(in host: LayoutHost, wide: Bool) {
