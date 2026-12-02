@@ -14,6 +14,27 @@ enum MeetingSpeechText {
     }
 }
 
+struct SkippedDecodableElement: Decodable {}
+
+struct LossyDecodableArray<Element: Decodable>: Decodable {
+    let elements: [Element]
+
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var decoded: [Element] = []
+        while !container.isAtEnd {
+            let indexBefore = container.currentIndex
+            do {
+                decoded.append(try container.decode(Element.self))
+            } catch {
+                _ = try? container.decode(SkippedDecodableElement.self)
+                if container.currentIndex == indexBefore { break }
+            }
+        }
+        self.elements = decoded
+    }
+}
+
 public struct TranscriptSegment: Codable, Identifiable, Equatable, Sendable {
     static let unidentifiedSpeaker = "Собеседники"
 
@@ -38,17 +59,61 @@ public struct TranscriptSegment: Codable, Identifiable, Equatable, Sendable {
     public init(start: Double, end: Double, speaker: String, text: String) {
         self.start = start; self.end = end; self.speaker = speaker; self.text = text
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, start, end, speaker, embedding, embeddingDuration
+        case speakerEvidenceIsMixed, independentRecognitionLanguage, audioFile, text
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.start = try container.decode(Double.self, forKey: .start)
+        self.end = try container.decode(Double.self, forKey: .end)
+        self.speaker = try container.decode(String.self, forKey: .speaker)
+        self.embedding = (try? container.decodeIfPresent([Float].self, forKey: .embedding)) ?? nil
+        self.embeddingDuration = (try? container.decodeIfPresent(Double.self, forKey: .embeddingDuration)) ?? nil
+        self.speakerEvidenceIsMixed = (try? container.decodeIfPresent(Bool.self, forKey: .speakerEvidenceIsMixed)) ?? nil
+        self.independentRecognitionLanguage = (try? container.decodeIfPresent(Bool.self, forKey: .independentRecognitionLanguage)) ?? nil
+        self.audioFile = (try? container.decodeIfPresent(String.self, forKey: .audioFile)) ?? nil
+        self.text = try container.decode(String.self, forKey: .text)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(start, forKey: .start)
+        try container.encode(end, forKey: .end)
+        try container.encode(speaker, forKey: .speaker)
+        try container.encodeIfPresent(embedding, forKey: .embedding)
+        try container.encodeIfPresent(embeddingDuration, forKey: .embeddingDuration)
+        try container.encodeIfPresent(speakerEvidenceIsMixed, forKey: .speakerEvidenceIsMixed)
+        try container.encodeIfPresent(independentRecognitionLanguage, forKey: .independentRecognitionLanguage)
+        try container.encodeIfPresent(audioFile, forKey: .audioFile)
+        try container.encode(text, forKey: .text)
+    }
 }
 public enum MeetingStatus: String, Codable, Sendable { case recorded, processing, ready, failed }
-public enum MeetingTitleOrigin: String, Codable, Sendable { case generated, custom }
+public enum MeetingTitleOrigin: String, Codable, Sendable {
+    case generated, custom
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let rawValue = try container.decode(String.self)
+        self = MeetingTitleOrigin(rawValue: rawValue) ?? .custom
+    }
+}
 enum MeetingAudioArchiveState: String, Codable, Sendable { case waitingForTranscription, pending, complete }
 
 public struct Meeting: Codable, Identifiable, Equatable, Sendable {
+    public static let currentSchemaVersion = 1
+
     public enum InterruptedTranscriptionProgress: Equatable, Sendable {
         case savedAudio(Double)
         case batch(Double)
     }
 
+    public var schemaVersion: Int = Meeting.currentSchemaVersion
     public var id: UUID = UUID()
     public var title: String
     public var date: Date = Date()
@@ -127,6 +192,81 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         return true
     }
     public init(title: String, source: String) { self.title = title; self.source = source }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, id, title, date, source, duration, status, segments
+        case liveCommittedUntil, interruptedBatchProgress, audioArchive
+        case audioFiles, audioOffsets, error, notes, exportedAt, folderID, deletedAt
+        case automaticTitle, titleOrigin
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.date = try container.decode(Date.self, forKey: .date)
+        self.schemaVersion = (try? container.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? Self.currentSchemaVersion
+        self.title = (try? container.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        self.source = (try? container.decodeIfPresent(String.self, forKey: .source)) ?? ""
+        self.duration = (try? container.decodeIfPresent(Double.self, forKey: .duration)) ?? 0
+
+        if container.contains(.segments), (try? container.decodeNil(forKey: .segments)) == false {
+            self.segments = (try? container.decode(LossyDecodableArray<TranscriptSegment>.self, forKey: .segments).elements) ?? []
+        } else {
+            self.segments = []
+        }
+
+        if let rawStatus = try? container.decodeIfPresent(String.self, forKey: .status) {
+            self.status = MeetingStatus(rawValue: rawStatus) ?? (self.segments.isEmpty ? .failed : .ready)
+        } else if container.contains(.status), (try? container.decodeNil(forKey: .status)) == false {
+            self.status = self.segments.isEmpty ? .failed : .ready
+        } else {
+            self.status = .recorded
+        }
+
+        self.liveCommittedUntil = (try? container.decodeIfPresent(Double.self, forKey: .liveCommittedUntil)) ?? nil
+        self.interruptedBatchProgress = (try? container.decodeIfPresent(Double.self, forKey: .interruptedBatchProgress)) ?? nil
+        self.audioArchive = (try? container.decodeIfPresent(MeetingAudioArchiveState.self, forKey: .audioArchive)) ?? nil
+        self.audioFiles = (try? container.decodeIfPresent([String].self, forKey: .audioFiles)) ?? []
+        self.audioOffsets = (try? container.decodeIfPresent([String: Double].self, forKey: .audioOffsets)) ?? [:]
+        self.error = (try? container.decodeIfPresent(String.self, forKey: .error)) ?? nil
+        self.notes = (try? container.decodeIfPresent(String.self, forKey: .notes)) ?? ""
+        self.exportedAt = (try? container.decodeIfPresent(Date.self, forKey: .exportedAt)) ?? nil
+        self.folderID = (try? container.decodeIfPresent(UUID.self, forKey: .folderID)) ?? nil
+        self.deletedAt = (try? container.decodeIfPresent(Date.self, forKey: .deletedAt)) ?? nil
+        self.automaticTitle = (try? container.decodeIfPresent(String.self, forKey: .automaticTitle)) ?? nil
+        if let titleOrigin = try? container.decodeIfPresent(MeetingTitleOrigin.self, forKey: .titleOrigin) {
+            self.titleOrigin = titleOrigin
+        } else if container.contains(.titleOrigin), (try? container.decodeNil(forKey: .titleOrigin)) == false {
+            self.titleOrigin = .custom
+        } else {
+            self.titleOrigin = nil
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(max(schemaVersion, Self.currentSchemaVersion), forKey: .schemaVersion)
+        try container.encode(id, forKey: .id)
+        try container.encode(title, forKey: .title)
+        try container.encode(date, forKey: .date)
+        try container.encode(source, forKey: .source)
+        try container.encode(duration, forKey: .duration)
+        try container.encode(status, forKey: .status)
+        try container.encode(segments, forKey: .segments)
+        try container.encodeIfPresent(liveCommittedUntil, forKey: .liveCommittedUntil)
+        try container.encodeIfPresent(interruptedBatchProgress, forKey: .interruptedBatchProgress)
+        try container.encodeIfPresent(audioArchive, forKey: .audioArchive)
+        try container.encode(audioFiles, forKey: .audioFiles)
+        try container.encode(audioOffsets, forKey: .audioOffsets)
+        try container.encodeIfPresent(error, forKey: .error)
+        try container.encode(notes, forKey: .notes)
+        try container.encodeIfPresent(exportedAt, forKey: .exportedAt)
+        try container.encodeIfPresent(folderID, forKey: .folderID)
+        try container.encodeIfPresent(deletedAt, forKey: .deletedAt)
+        try container.encodeIfPresent(automaticTitle, forKey: .automaticTitle)
+        try container.encodeIfPresent(titleOrigin, forKey: .titleOrigin)
+    }
+
     public var speakers: [String] { Array(Set(segments.map(\.speaker))).sorted() }
     var participantNames: [String] { speakers.filter { $0 != TranscriptSegment.unidentifiedSpeaker } }
     public var searchableText: String { ([title, source, notes] + segments.map { "\($0.speaker) \($0.text)" }).joined(separator: " ") }
@@ -150,6 +290,8 @@ public struct SystemMemoryPolicy: Sendable, Equatable {
     public var mlxTitleCacheLimitBytes: Int { isConstrained ? 32 * 1024 * 1024 : 128 * 1024 * 1024 }
 }
 public struct Preferences: Codable, Sendable {
+    public static let currentSchemaVersion = 1
+    public var schemaVersion: Int = Preferences.currentSchemaVersion
     public var automaticRecording = false
     public var mcpEnabled = true
     public var summaryOnboardingAcknowledged: Bool?
@@ -173,6 +315,51 @@ public struct Preferences: Codable, Sendable {
     }
     public var usesBackgroundTranscription: Bool { usesBackgroundTranscription() }
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, automaticRecording, mcpEnabled, summaryOnboardingAcknowledged
+        case exportBookmark, exportDisplayPath, modelBookmark, modelDisplayPath
+        case parakeetModelBookmark, parakeetModelDisplayPath, vocabulary
+        case storedVocabularyVariants, keepAudio, quietProcessing, backgroundTranscription
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = (try? container.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? Self.currentSchemaVersion
+        self.automaticRecording = try container.decodeIfPresent(Bool.self, forKey: .automaticRecording) ?? false
+        self.mcpEnabled = try container.decodeIfPresent(Bool.self, forKey: .mcpEnabled) ?? true
+        self.summaryOnboardingAcknowledged = (try? container.decodeIfPresent(Bool.self, forKey: .summaryOnboardingAcknowledged)) ?? nil
+        self.exportBookmark = (try? container.decodeIfPresent(Data.self, forKey: .exportBookmark)) ?? nil
+        self.exportDisplayPath = (try? container.decodeIfPresent(String.self, forKey: .exportDisplayPath)) ?? nil
+        self.modelBookmark = (try? container.decodeIfPresent(Data.self, forKey: .modelBookmark)) ?? nil
+        self.modelDisplayPath = (try? container.decodeIfPresent(String.self, forKey: .modelDisplayPath)) ?? nil
+        self.parakeetModelBookmark = (try? container.decodeIfPresent(Data.self, forKey: .parakeetModelBookmark)) ?? nil
+        self.parakeetModelDisplayPath = (try? container.decodeIfPresent(String.self, forKey: .parakeetModelDisplayPath)) ?? nil
+        self.vocabulary = try container.decodeIfPresent(String.self, forKey: .vocabulary) ?? ""
+        self.storedVocabularyVariants = (try? container.decodeIfPresent([String: [String]].self, forKey: .storedVocabularyVariants)) ?? nil
+        self.keepAudio = try container.decodeIfPresent(Bool.self, forKey: .keepAudio) ?? true
+        self.quietProcessing = (try? container.decodeIfPresent(Bool.self, forKey: .quietProcessing)) ?? nil
+        self.backgroundTranscription = (try? container.decodeIfPresent(Bool.self, forKey: .backgroundTranscription)) ?? nil
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(max(schemaVersion, Self.currentSchemaVersion), forKey: .schemaVersion)
+        try container.encode(automaticRecording, forKey: .automaticRecording)
+        try container.encode(mcpEnabled, forKey: .mcpEnabled)
+        try container.encodeIfPresent(summaryOnboardingAcknowledged, forKey: .summaryOnboardingAcknowledged)
+        try container.encodeIfPresent(exportBookmark, forKey: .exportBookmark)
+        try container.encodeIfPresent(exportDisplayPath, forKey: .exportDisplayPath)
+        try container.encodeIfPresent(modelBookmark, forKey: .modelBookmark)
+        try container.encodeIfPresent(modelDisplayPath, forKey: .modelDisplayPath)
+        try container.encodeIfPresent(parakeetModelBookmark, forKey: .parakeetModelBookmark)
+        try container.encodeIfPresent(parakeetModelDisplayPath, forKey: .parakeetModelDisplayPath)
+        try container.encode(vocabulary, forKey: .vocabulary)
+        try container.encodeIfPresent(storedVocabularyVariants, forKey: .storedVocabularyVariants)
+        try container.encode(keepAudio, forKey: .keepAudio)
+        try container.encodeIfPresent(quietProcessing, forKey: .quietProcessing)
+        try container.encodeIfPresent(backgroundTranscription, forKey: .backgroundTranscription)
+    }
 }
 public enum PisaError: LocalizedError {
     case message(String)
@@ -283,12 +470,42 @@ public struct CallDetector: Sendable {
 }
 
 public struct VoiceProfile: Codable, Identifiable, Equatable, Sendable {
+    public static let currentSchemaVersion = 1
+    public var schemaVersion: Int = VoiceProfile.currentSchemaVersion
     public var id: UUID = UUID()
     public var name: String
     public var samples: [[Float]]
     public var model = "titanet-large-v1"
     public var examples: [VoiceExample]?
     public init(name: String, samples: [[Float]]) { self.name = name; self.samples = samples }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, id, name, samples, model, examples
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = (try? container.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? Self.currentSchemaVersion
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.samples = (try? container.decodeIfPresent([[Float]].self, forKey: .samples)) ?? []
+        self.model = (try? container.decodeIfPresent(String.self, forKey: .model)) ?? "titanet-large-v1"
+        if container.contains(.examples), (try? container.decodeNil(forKey: .examples)) == false {
+            self.examples = try? container.decode(LossyDecodableArray<VoiceExample>.self, forKey: .examples).elements
+        } else {
+            self.examples = nil
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(max(schemaVersion, Self.currentSchemaVersion), forKey: .schemaVersion)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(samples, forKey: .samples)
+        try container.encode(model, forKey: .model)
+        try container.encodeIfPresent(examples, forKey: .examples)
+    }
 
     /// The corrected name may resolve an identity conflict on the next audio assessment.
     mutating func requestIdentityRevalidation() {
@@ -525,11 +742,33 @@ public struct AudioMeterTrack: Sendable {
 
 
 public struct MeetingFolder: Codable, Identifiable, Equatable, Sendable {
+    public static let currentSchemaVersion = 1
+    public var schemaVersion: Int = MeetingFolder.currentSchemaVersion
     public var id = UUID()
     public var name: String
     public var symbol: String?
     public var iconName: String { symbol ?? "folder" }
     public init(name: String, symbol: String? = nil) { self.name = name; self.symbol = symbol }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, id, name, symbol
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = (try? container.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? Self.currentSchemaVersion
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.symbol = (try? container.decodeIfPresent(String.self, forKey: .symbol)) ?? nil
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(max(schemaVersion, Self.currentSchemaVersion), forKey: .schemaVersion)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(symbol, forKey: .symbol)
+    }
 }
 public struct VoiceExample: Codable, Identifiable, Equatable, Sendable {
     public enum ExclusionReason: String, Codable, Sendable {
@@ -550,6 +789,36 @@ public struct VoiceExample: Codable, Identifiable, Equatable, Sendable {
     public init(file: String, meetingID: UUID, segmentID: UUID, embedding: [Float]) {
         self.file = file; self.meetingID = meetingID; self.segmentID = segmentID; self.embedding = embedding
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, file, meetingID, segmentID, embedding
+        case embeddingRevision, excludedFromRecognition, exclusionReason
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.file = try container.decode(String.self, forKey: .file)
+        self.meetingID = try container.decode(UUID.self, forKey: .meetingID)
+        self.segmentID = try container.decode(UUID.self, forKey: .segmentID)
+        self.embedding = try container.decode([Float].self, forKey: .embedding)
+        self.embeddingRevision = (try? container.decodeIfPresent(Int.self, forKey: .embeddingRevision)) ?? nil
+        self.excludedFromRecognition = (try? container.decodeIfPresent(Bool.self, forKey: .excludedFromRecognition)) ?? nil
+        self.exclusionReason = (try? container.decodeIfPresent(ExclusionReason.self, forKey: .exclusionReason)) ?? nil
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(file, forKey: .file)
+        try container.encode(meetingID, forKey: .meetingID)
+        try container.encode(segmentID, forKey: .segmentID)
+        try container.encode(embedding, forKey: .embedding)
+        try container.encodeIfPresent(embeddingRevision, forKey: .embeddingRevision)
+        try container.encodeIfPresent(excludedFromRecognition, forKey: .excludedFromRecognition)
+        try container.encodeIfPresent(exclusionReason, forKey: .exclusionReason)
+    }
+
     func withCurrentEmbedding(_ embedding: [Float]) -> Self {
         var updated = self
         updated.embedding = embedding

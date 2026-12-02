@@ -10,11 +10,41 @@ public final class MeetingLibrary: @unchecked Sendable {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
     }
+    public struct LoadReport: Sendable {
+        public let meetings: [Meeting]
+        public let skippedFiles: [String]
+    }
+
+    public func loadAll(includeDeleted: Bool = false) throws -> LoadReport {
+        let urls = try FileManager.default.contentsOfDirectory(at: meetingsDirectory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let decoder = JSONDecoder()
+        var meetings: [Meeting] = []
+        var skippedFiles: [String] = []
+        for url in urls {
+            let data: Data
+            do {
+                data = try Data(contentsOf: url)
+            } catch where Self.fileIsMissing(error) {
+                continue
+            }
+            do {
+                let meeting = try decoder.decode(Meeting.self, from: data)
+                if includeDeleted || meeting.deletedAt == nil {
+                    meetings.append(meeting)
+                }
+            } catch {
+                if Self.isPermissionDenied(error) { throw error }
+                skippedFiles.append(url.lastPathComponent)
+            }
+        }
+        meetings.sort { $0.date > $1.date }
+        return LoadReport(meetings: meetings, skippedFiles: skippedFiles)
+    }
+
     public func all(includeDeleted: Bool = false) throws -> [Meeting] {
-        try FileManager.default.contentsOfDirectory(at: meetingsDirectory, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "json" }.map { try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: $0)) }
-            .filter { includeDeleted || $0.deletedAt == nil }
-            .sorted { $0.date > $1.date }
+        try loadAll(includeDeleted: includeDeleted).meetings
     }
     public func read(_ id: UUID) throws -> Meeting {
         try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: meetingsDirectory.appendingPathComponent(id.uuidString + ".json")))
@@ -63,7 +93,9 @@ public final class MeetingLibrary: @unchecked Sendable {
     public func purgeTrashed(_ id: UUID) throws {
         let meeting = try read(id)
         guard meeting.deletedAt != nil else { throw PisaError.message("Запись не находится в корзине") }
-        let shared = Set(try all(includeDeleted: true).filter { $0.id != id }.flatMap(\.audioFiles))
+        let report = try loadAll(includeDeleted: true)
+        var shared = Set(report.meetings.filter { $0.id != id }.flatMap(\.audioFiles))
+        shared.formUnion(try skippedMeetingAudioFiles(from: report.skippedFiles, excluding: id, candidateNames: Set(meeting.audioFiles)))
         for name in meeting.audioFiles where !shared.contains(name) {
             let url = try audioURL(name)
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
@@ -92,7 +124,7 @@ public final class MeetingLibrary: @unchecked Sendable {
     public func voices() throws -> [VoiceProfile] {
         let url = root.appendingPathComponent("voices.json")
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        return try JSONDecoder().decode([VoiceProfile].self, from: Data(contentsOf: url))
+        return try JSONDecoder().decode(LossyDecodableArray<VoiceProfile>.self, from: Data(contentsOf: url)).elements
     }
     public func saveVoices(_ voices: [VoiceProfile]) throws {
         try JSONEncoder().encode(voices).write(to: root.appendingPathComponent("voices.json"), options: .atomic)
@@ -218,10 +250,17 @@ extension MeetingLibrary {
             throw CocoaError(.fileWriteInvalidFileName, userInfo: [NSURLErrorKey: audioDirectory])
         }
         let requested = names.intersection(latest.audioFiles)
-        var removed = requested.intersection(shared)
+        let candidates = requested.subtracting(shared)
+        var protected = shared
+        if !candidates.isEmpty {
+            let report = try loadAll(includeDeleted: true)
+            protected.formUnion(report.meetings.filter { $0.id != latest.id }.flatMap(\.audioFiles))
+            protected.formUnion(try skippedMeetingAudioFiles(from: report.skippedFiles, excluding: latest.id, candidateNames: candidates))
+        }
+        var removed = requested.intersection(protected)
         var bytes: Int64 = 0
         var failedFiles = 0
-        for name in requested.subtracting(shared) {
+        for name in requested.subtracting(protected) {
             do {
                 let url = try audioURL(name)
                 let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey,
@@ -251,6 +290,35 @@ extension MeetingLibrary {
         return (updated, bytes, failedFiles)
     }
 
+    private func skippedMeetingAudioFiles(
+        from skippedFiles: [String],
+        excluding id: UUID,
+        candidateNames: Set<String>
+    ) throws -> Set<String> {
+        guard !skippedFiles.isEmpty, !candidateNames.isEmpty else { return [] }
+        var protected: Set<String> = []
+        for fileName in skippedFiles {
+            let url = meetingsDirectory.appendingPathComponent(fileName)
+            let data: Data
+            do {
+                data = try Data(contentsOf: url)
+            } catch where Self.fileIsMissing(error) {
+                continue
+            }
+            if data.isEmpty { continue }
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                // Non-empty unparseable JSON may still reference audio files; retain all candidates.
+                return candidateNames
+            }
+            if let rawID = object["id"] as? String, UUID(uuidString: rawID) == id { continue }
+            guard let audioFiles = object["audioFiles"] as? [String] else {
+                return candidateNames
+            }
+            protected.formUnion(audioFiles)
+        }
+        return protected
+    }
+
     private static func allocatedBytes(_ values: URLResourceValues) -> Int64 {
         Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? values.fileSize ?? 0)
     }
@@ -259,6 +327,22 @@ extension MeetingLibrary {
         let error = error as NSError
         return error.domain == NSCocoaErrorDomain &&
             (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError)
+    }
+
+    private static func isPermissionDenied(_ error: Error) -> Bool {
+        var current = error as NSError
+        for _ in 0..<16 {
+            if current.domain == NSCocoaErrorDomain &&
+                [NSFileReadNoPermissionError, NSFileWriteNoPermissionError].contains(current.code) {
+                return true
+            }
+            if current.domain == NSPOSIXErrorDomain && [Int(EACCES), Int(EPERM)].contains(current.code) {
+                return true
+            }
+            guard let underlying = current.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
+            current = underlying
+        }
+        return false
     }
 }
 
