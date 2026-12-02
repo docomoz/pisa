@@ -58,16 +58,29 @@ private func restorePointingCursor(over view: NSView) {
     if view.bounds.intersection(view.visibleRect).contains(point) { NSCursor.pointingHand.set() }
 }
 
+@MainActor
 func nativeActionMenu(items: [NSMenuItem], minimumWidth: CGFloat = 0) -> NSMenu {
     let menu = PointingActionMenu()
     menu.autoenablesItems = false
-    menu.showsStateColumn = items.contains { $0.state != .off }
-    menu.minimumWidth = minimumWidth
+    menu.showsStateColumn = items.contains { $0.state != .off && $0.view == nil }
+    let rowWidth = items.compactMap { ($0.view as? IconActionMenuRowView)?.preferredWidth }.max() ?? 0
+    let targetWidth = max(minimumWidth, rowWidth)
+    if targetWidth > 0 {
+        menu.minimumWidth = targetWidth
+        for item in items {
+            if let row = item.view as? IconActionMenuRowView {
+                row.frame.size.width = targetWidth
+            }
+        }
+    }
     menu.items = items
     return menu
 }
 
+@MainActor
 private final class PointingActionMenu: NSMenu, NSMenuDelegate {
+    private var keyboardMonitor: Any?
+
     init() {
         super.init(title: "")
         delegate = self
@@ -75,7 +88,27 @@ private final class PointingActionMenu: NSMenu, NSMenuDelegate {
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        clearRowHighlights(in: menu)
+        guard menu.items.contains(where: { $0.view is IconActionMenuRowView }) else { return }
+        keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak menu] event in
+            guard self != nil, let menu,
+                  event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+                  [36, 49, 76].contains(event.keyCode),
+                  let item = menu.highlightedItem,
+                  item.isEnabled,
+                  let row = item.view as? IconActionMenuRowView else { return event }
+            row.triggerMenuAction()
+            return nil
+        }
+    }
+
     func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for entry in menu.items {
+            if let row = entry.view as? IconActionMenuRowView {
+                row.menuHighlighted = entry === item && entry.isEnabled
+            }
+        }
         // Keyboard selection must not change the cursor under a stationary mouse.
         if NSApp.currentEvent?.type == .keyDown { return }
         if let item, item.isEnabled, !item.isSeparatorItem {
@@ -86,10 +119,26 @@ private final class PointingActionMenu: NSMenu, NSMenuDelegate {
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        clearRowHighlights(in: menu)
+        if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
+        keyboardMonitor = nil
         if NSCursor.current == NSCursor.pointingHand { NSCursor.arrow.set() }
+    }
+
+    private func clearRowHighlights(in menu: NSMenu) {
+        for entry in menu.items {
+            if let row = entry.view as? IconActionMenuRowView {
+                row.menuHighlighted = false
+            }
+        }
+    }
+
+    deinit {
+        if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
     }
 }
 
+@MainActor
 final class NativeActionMenuItem: NSMenuItem {
     private let perform: () -> Void
 
@@ -101,8 +150,171 @@ final class NativeActionMenuItem: NSMenuItem {
         isEnabled = enabled
     }
 
+    convenience init(_ title: String, icon: NSImage?, selected: Bool = false, enabled: Bool = true, perform: @escaping () -> Void) {
+        self.init(title, enabled: enabled, perform: perform)
+        image = icon
+        state = selected ? .on : .off
+        view = IconActionMenuRowView(title: self.title, icon: icon, selected: selected, enabled: enabled)
+    }
+
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     @objc private func activate() { perform() }
+}
+
+/// A native menu row with a leading icon column and a trailing selection checkmark.
+@MainActor
+final class IconActionMenuRowView: NSView {
+    let iconView = NSImageView()
+    let titleLabel: NSTextField
+    let checkmarkView = NSImageView()
+    let isSelected: Bool
+    let rowEnabled: Bool
+    let preferredWidth: CGFloat
+    private let textHeight: CGFloat
+    var menuHighlighted = false {
+        didSet {
+            guard oldValue != menuHighlighted else { return }
+            applyHighlightColors()
+            needsDisplay = true
+        }
+    }
+
+    private static let iconSlotWidth: CGFloat = PisaDesign.Spacing.content
+    private static let checkmarkSlotWidth: CGFloat = 14
+    private static let maximumNaturalWidth: CGFloat = 320
+
+    init(title: String, icon: NSImage?, selected: Bool, enabled: Bool) {
+        isSelected = selected
+        rowEnabled = enabled
+        titleLabel = NSTextField(labelWithString: title)
+        titleLabel.font = AppTypography.menu
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.usesSingleLineMode = true
+        titleLabel.cell?.truncatesLastVisibleLine = true
+
+        let textSize = (title as NSString).size(withAttributes: [.font: AppTypography.menu])
+        textHeight = ceil(textSize.height)
+        let naturalWidth = ceil(
+            PisaDesign.Spacing.related
+                + Self.iconSlotWidth
+                + PisaDesign.Spacing.inline
+                + textSize.width + 4
+                + PisaDesign.Spacing.related
+                + Self.checkmarkSlotWidth
+                + PisaDesign.Spacing.related
+        )
+        preferredWidth = min(naturalWidth, Self.maximumNaturalWidth)
+        super.init(frame: NSRect(x: 0, y: 0, width: preferredWidth, height: PisaDesign.Spacing.section))
+
+        autoresizingMask = [.width]
+        iconView.image = icon
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.imageAlignment = .alignCenter
+
+        let checkmark = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold))
+        checkmark?.isTemplate = true
+        checkmarkView.image = checkmark
+        checkmarkView.imageScaling = .scaleProportionallyDown
+        checkmarkView.imageAlignment = .alignCenter
+        checkmarkView.isHidden = !selected
+
+        for subview in [iconView, titleLabel, checkmarkView] {
+            subview.setAccessibilityElement(false)
+            addSubview(subview)
+        }
+
+        setAccessibilityElement(true)
+        setAccessibilityRole(.menuItem)
+        setAccessibilityTitle(title)
+        setAccessibilityValue(selected ? "Выбрано" : nil)
+        setAccessibilityEnabled(enabled)
+        applyHighlightColors()
+        layout()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        let inset = PisaDesign.Spacing.related
+        iconView.frame = NSRect(
+            x: inset,
+            y: floor((bounds.height - Self.iconSlotWidth) / 2),
+            width: Self.iconSlotWidth,
+            height: Self.iconSlotWidth
+        )
+        checkmarkView.frame = NSRect(
+            x: bounds.width - inset - Self.checkmarkSlotWidth,
+            y: floor((bounds.height - Self.checkmarkSlotWidth) / 2),
+            width: Self.checkmarkSlotWidth,
+            height: Self.checkmarkSlotWidth
+        )
+        let titleX = iconView.frame.maxX + PisaDesign.Spacing.inline
+        let titleMaxX = checkmarkView.frame.minX - PisaDesign.Spacing.related
+        titleLabel.frame = NSRect(
+            x: titleX,
+            y: floor((bounds.height - textHeight) / 2),
+            width: max(0, titleMaxX - titleX),
+            height: textHeight
+        )
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        super.hitTest(point) == nil ? nil : self
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard bounds.contains(point) else { return }
+        triggerMenuAction()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyHighlightColors()
+        needsDisplay = true
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        triggerMenuAction()
+        return true
+    }
+
+    func triggerMenuAction() {
+        guard let item = enclosingMenuItem, item.isEnabled, let menu = item.menu else { return }
+        let index = menu.index(of: item)
+        guard index >= 0 else { return }
+        var root = menu
+        while let parent = root.supermenu { root = parent }
+        root.cancelTracking()
+        menu.performActionForItem(at: index)
+    }
+
+    private func applyHighlightColors() {
+        let color: NSColor = menuHighlighted
+            ? .selectedMenuItemTextColor
+            : (rowEnabled ? .labelColor : .disabledControlTextColor)
+        titleLabel.textColor = color
+        iconView.contentTintColor = color
+        checkmarkView.contentTintColor = color
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if menuHighlighted {
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(
+                roundedRect: bounds.insetBy(dx: PisaDesign.Spacing.menuItemInset, dy: 0),
+                xRadius: PisaDesign.Metrics.cornerRadius,
+                yRadius: PisaDesign.Metrics.cornerRadius
+            ).fill()
+        }
+    }
 }
 
 struct PopupKeyboardNavigation: ViewModifier {

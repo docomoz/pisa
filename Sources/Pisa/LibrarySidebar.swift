@@ -578,12 +578,9 @@ struct MeetingActionSet {
 
     func folderMenuItems(beforeNewFolder: @escaping () -> Void) -> [NSMenuItem] {
         func folderItem(_ title: String, icon: String, selected: Bool, action: @escaping () -> Void) -> NSMenuItem {
-            let item = NativeActionMenuItem(title, perform: action)
-            item.image = FolderIcon.menuImage(icon)
-            item.state = selected ? .on : .off
-            return item
+            NativeActionMenuItem(title, icon: FolderIcon.menuImage(icon), selected: selected, perform: action)
         }
-        var items: [NSMenuItem] = [folderItem("Без папки", icon: "tray", selected: meeting.folderID == nil) { state.move(meeting, to: nil) }]
+        var items: [NSMenuItem] = [folderItem("Без папки", icon: "doc", selected: meeting.folderID == nil) { state.move(meeting, to: nil) }]
         if !state.folders.isEmpty { items.append(.separator()) }
         items += state.folders.map { folder in
             folderItem(folder.name, icon: folder.iconName, selected: meeting.folderID == folder.id) { state.move(meeting, to: folder.id) }
@@ -645,9 +642,14 @@ enum FolderIcon {
 
     static func menuImage(_ name: String) -> NSImage? {
         if let artwork = drawings[name] {
-            return template(artwork, size: 16)
+            return template(artwork, size: 15)
         }
-        return NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        let configured = symbol.withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: AppTypography.menu.pointSize, weight: .regular)
+        ) ?? symbol
+        configured.isTemplate = true
+        return configured
     }
 
     private static let drawings: [String: CGPath] = [

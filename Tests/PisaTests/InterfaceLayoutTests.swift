@@ -271,6 +271,7 @@ enum InterfaceLayoutTests {
         "about",
         "welcome",
         "main-window",
+        "folder-menu",
         "transcript-review",
         "settings",
         "settings-general",
@@ -335,6 +336,7 @@ enum InterfaceLayoutTests {
             let runAll = tokens.contains("all")
             let runAbout = runAll || tokens.contains("about")
             let runMainWindow = runAll || tokens.contains("welcome") || tokens.contains("main-window")
+            let runFolderMenu = runAll || runMainWindow || tokens.contains("folder-menu")
             let runTranscriptReview = runAll || tokens.contains("transcript-review")
             let runSettingsAll = tokens.contains("settings")
             let runDictionarySearch = runAll || runSettingsAll || tokens.contains("dictionary") || tokens.contains("dictionary-search")
@@ -366,6 +368,9 @@ enum InterfaceLayoutTests {
             }
             if runAbout {
                 try suite.checkAboutWindow()
+            }
+            if runFolderMenu {
+                try suite.checkFolderMenu(state: AppState(rootURL: root.appendingPathComponent("folder-menu")))
             }
             if runMainWindow {
                 try suite.checkActiveRecordingFolder(state: AppState(rootURL: root.appendingPathComponent("active-folder")))
@@ -736,6 +741,242 @@ private final class LayoutSuite {
             check(host.wait { host.frames[.reviewReason(second.id)] == nil && host.frames[.reviewDetails(second.id)] == nil },
                   "editing the transcript removes the obsolete review from the same window")
         }
+    }
+
+    func checkFolderMenu(state: AppState) throws {
+        state.modelSetup.phase = .ready
+        var meeting = Meeting(title: "Команда трансформации — встреча 1", source: "Системный звук")
+        meeting.status = .ready
+        let folders: [(String, String)] = [
+            ("1–1", "person"),
+            ("Встречи", "bubble.left.and.bubble.right"),
+            ("Стратегия", "safari"),
+            ("Цифровой город", "mappin.and.ellipse"),
+            ("Собесы", "person.crop.rectangle"),
+            ("Планёрки", FolderIcon.necktie),
+            ("Обратная связь", FolderIcon.gavel),
+            ("Очень длинное название папки для проверки обрезки перед галочкой", "folder"),
+            ("Командное", "waveform.path.ecg")
+        ]
+        var folderIDs: [String: UUID] = [:]
+        for (name, symbol) in folders {
+            guard let id = state.saveFolder(name, symbol: symbol) else {
+                throw PisaError.message("Не удалось создать папку «\(name)»")
+            }
+            folderIDs[name] = id
+        }
+        guard let teamID = folderIDs["Командное"], let syncsID = folderIDs["Планёрки"] else {
+            throw PisaError.message("Не найдены тестовые папки")
+        }
+        meeting.folderID = teamID
+        state.update(meeting)
+
+        guard let saved = state.meetings.first(where: { $0.id == meeting.id }) else {
+            throw PisaError.message("Тестовая встреча не найдена в состоянии")
+        }
+        let actions = MeetingActionSet(state: state, meeting: saved)
+        guard let sidebarMenu = actions.contextMenuItems.first(where: { $0.title == "Переместить в папку" })?.submenu else {
+            throw PisaError.message("В контекстном меню нет подменю «Переместить в папку»")
+        }
+        let detailsMenu = nativeActionMenu(items: actions.folderMenuItems(beforeNewFolder: {}), minimumWidth: 230)
+
+        scenario = "folder menu geometry"
+        for (menu, label) in [(sidebarMenu, "сайдбар"), (detailsMenu, "карточка встречи")] {
+            check(!menu.showsStateColumn, "\(label): не должно быть левой колонки галочек")
+            let rows = menu.items.compactMap { item -> (NSMenuItem, IconActionMenuRowView)? in
+                guard !item.isSeparatorItem else { return nil }
+                guard let view = item.view as? IconActionMenuRowView else {
+                    check(false, "\(label): у пункта «\(item.title)» отсутствует IconActionMenuRowView")
+                    return nil
+                }
+                return (item, view)
+            }
+            check(rows.count == folders.count + 2, "\(label): все папки плюс «Без папки» и «Новая папка…»")
+            check(menu.items.filter { $0.state == .on }.map(\.title) == ["Командное"], "\(label): state == .on только у «Командное»")
+
+            var expectedIconMinX: CGFloat?
+            var expectedTitleMinX: CGFloat?
+            var expectedCheckMinX: CGFloat?
+            for (item, row) in rows {
+                row.layout()
+                check(item.image?.isTemplate == true, "\(label): «\(item.title)» хранит template-иконку")
+                check(row.iconView.image != nil, "\(label): «\(item.title)» показывает иконку слева")
+                let iconFrame = row.iconView.frame
+                let titleFrame = row.titleLabel.frame
+                let checkFrame = row.checkmarkView.frame
+                check(iconFrame.width > 0 && iconFrame.height > 0, "\(label): «\(item.title)» имеет ненулевую иконку")
+                check(iconFrame.maxX <= titleFrame.minX - PisaDesign.Spacing.inline + 0.5,
+                      "\(label): «\(item.title)» иконка строго слева от заголовка")
+                check(titleFrame.maxX <= checkFrame.minX - PisaDesign.Spacing.related + 0.5,
+                      "\(label): «\(item.title)» заголовок не пересекается с колонкой галочки")
+                if let expectedIconMinX { equal(iconFrame.minX, expectedIconMinX, "\(label): ровная колонка иконок") }
+                else { expectedIconMinX = iconFrame.minX }
+                if let expectedTitleMinX { equal(titleFrame.minX, expectedTitleMinX, "\(label): ровная колонка заголовков") }
+                else { expectedTitleMinX = titleFrame.minX }
+                if let expectedCheckMinX { equal(checkFrame.minX, expectedCheckMinX, "\(label): ровная колонка галочек") }
+                else { expectedCheckMinX = checkFrame.minX }
+
+                let shouldCheck = item.title == "Командное"
+                check(row.checkmarkView.isHidden == !shouldCheck,
+                      "\(label): галочка справа для «\(item.title)» должна быть \(shouldCheck ? "видна" : "скрыта")")
+                if shouldCheck {
+                    check(row.checkmarkView.image != nil, "\(label): изображение галочки справа присутствует")
+                }
+            }
+        }
+
+        if let hovered = detailsMenu.item(withTitle: "Собесы"),
+           let hoveredRow = hovered.view as? IconActionMenuRowView,
+           let teamRow = detailsMenu.item(withTitle: "Командное")?.view as? IconActionMenuRowView {
+            detailsMenu.delegate?.menu?(detailsMenu, willHighlight: hovered)
+            check(hoveredRow.menuHighlighted, "подсветка включается на наведённой строке")
+            check(!teamRow.menuHighlighted, "подсветка снимается с остальных строк")
+            check(hoveredRow.titleLabel.textColor == .selectedMenuItemTextColor, "текст наведённой строки использует selectedMenuItemTextColor")
+            check(hoveredRow.iconView.contentTintColor == .selectedMenuItemTextColor, "иконка наведённой строки использует selectedMenuItemTextColor")
+        } else {
+            check(false, "не найдены тестовые строки «Собесы» и «Командное»")
+        }
+
+        try saveFolderMenuSnapshot(name: "folder-menu-light", appearance: NSAppearance(named: .aqua), actions: actions)
+        try saveFolderMenuSnapshot(name: "folder-menu-dark", appearance: NSAppearance(named: .darkAqua), actions: actions)
+
+        if let syncsRow = sidebarMenu.item(withTitle: "Планёрки")?.view as? IconActionMenuRowView {
+            syncsRow.triggerMenuAction()
+            let updated = state.meetings.first(where: { $0.id == meeting.id })
+            check(updated?.folderID == syncsID, "клик по строке перемещает встречу в выбранную папку")
+        } else {
+            check(false, "не найдена строка «Планёрки» для проверки действия")
+        }
+    }
+
+    private func saveFolderMenuSnapshot(name: String, appearance: NSAppearance?, actions: MeetingActionSet) throws {
+        guard let path = ProcessInfo.processInfo.environment["PISA_LAYOUT_SCREENSHOTS"] else { return }
+        let isDark = appearance?.name == .darkAqua
+
+        final class SnapshotSurfaceView: NSView {
+            let fillColor: NSColor
+            let borderColor: NSColor?
+            let borderWidth: CGFloat
+            let cornerRadius: CGFloat
+
+            init(frame: NSRect, fillColor: NSColor, borderColor: NSColor? = nil, borderWidth: CGFloat = 0, cornerRadius: CGFloat = 0) {
+                self.fillColor = fillColor
+                self.borderColor = borderColor
+                self.borderWidth = borderWidth
+                self.cornerRadius = cornerRadius
+                super.init(frame: frame)
+            }
+
+            required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+            override func draw(_ dirtyRect: NSRect) {
+                let path = cornerRadius > 0
+                    ? NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius)
+                    : NSBezierPath(rect: bounds)
+                fillColor.setFill()
+                path.fill()
+                if let borderColor, borderWidth > 0 {
+                    borderColor.setStroke()
+                    let strokeRect = bounds.insetBy(dx: borderWidth / 2, dy: borderWidth / 2)
+                    let strokePath = cornerRadius > 0
+                        ? NSBezierPath(roundedRect: strokeRect, xRadius: max(0, cornerRadius - borderWidth / 2), yRadius: max(0, cornerRadius - borderWidth / 2))
+                        : NSBezierPath(rect: strokeRect)
+                    strokePath.lineWidth = borderWidth
+                    strokePath.stroke()
+                }
+            }
+        }
+
+        func buildMenuPanel(hoveredTitle: String) -> (NSView, [IconActionMenuRowView]) {
+            let menu = nativeActionMenu(items: actions.folderMenuItems(beforeNewFolder: {}), minimumWidth: 240)
+            if let hovered = menu.item(withTitle: hoveredTitle) {
+                menu.delegate?.menu?(menu, willHighlight: hovered)
+            }
+            let paddingV: CGFloat = 6
+            let sepHeight: CGFloat = 9
+            let width = max(menu.minimumWidth, 240)
+            var totalHeight = paddingV * 2
+            for item in menu.items {
+                totalHeight += item.isSeparatorItem ? sepHeight : (item.view?.frame.height ?? PisaDesign.Spacing.section)
+            }
+
+            let card = SnapshotSurfaceView(
+                frame: NSRect(x: 0, y: 0, width: width, height: totalHeight),
+                fillColor: isDark ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.99, alpha: 1),
+                borderColor: isDark ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 0, alpha: 0.12),
+                borderWidth: 0.5,
+                cornerRadius: PisaDesign.Metrics.surfaceRadius
+            )
+
+            var y = totalHeight - paddingV
+            var panelRows: [IconActionMenuRowView] = []
+            for item in menu.items {
+                if item.isSeparatorItem {
+                    y -= sepHeight
+                    let line = SnapshotSurfaceView(
+                        frame: NSRect(x: PisaDesign.Spacing.related, y: y + floor(sepHeight / 2), width: width - PisaDesign.Spacing.related * 2, height: 1),
+                        fillColor: isDark ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.10)
+                    )
+                    card.addSubview(line)
+                } else if let row = item.view as? IconActionMenuRowView {
+                    let h = row.frame.height
+                    y -= h
+                    item.view = nil
+                    row.translatesAutoresizingMaskIntoConstraints = true
+                    row.frame = NSRect(x: 0, y: y, width: width, height: h)
+                    card.addSubview(row)
+                    row.layout()
+                    panelRows.append(row)
+                }
+            }
+            return (card, panelRows)
+        }
+
+        let (leftPanel, leftRows) = buildMenuPanel(hoveredTitle: "Собесы")
+        let (rightPanel, rightRows) = buildMenuPanel(hoveredTitle: "Командное")
+        let margin: CGFloat = 20
+        let gap: CGFloat = 18
+        let canvasSize = NSSize(
+            width: margin * 2 + leftPanel.frame.width + gap + rightPanel.frame.width,
+            height: margin * 2 + max(leftPanel.frame.height, rightPanel.frame.height)
+        )
+        let canvas = SnapshotSurfaceView(
+            frame: NSRect(origin: .zero, size: canvasSize),
+            fillColor: isDark ? NSColor(white: 0.11, alpha: 1) : NSColor(white: 0.93, alpha: 1)
+        )
+        canvas.appearance = appearance
+        leftPanel.frame.origin = NSPoint(x: margin, y: margin)
+        rightPanel.frame.origin = NSPoint(x: margin + leftPanel.frame.width + gap, y: margin)
+        canvas.addSubview(leftPanel)
+        canvas.addSubview(rightPanel)
+
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: canvasSize), styleMask: .borderless, backing: .buffered, defer: false)
+        window.alphaValue = 0
+        window.animationBehavior = .none
+        window.appearance = appearance
+        window.contentView = canvas
+        window.orderBack(nil)
+        defer { window.close() }
+        canvas.layoutSubtreeIfNeeded()
+        for (panelLabel, panelRows) in [("левая карточка", leftRows), ("правая карточка", rightRows)] {
+            let ys = panelRows.map(\.frame.origin.y)
+            let strictlyDecreasing = zip(ys, ys.dropFirst()).allSatisfy { $0 > $1 }
+            if !strictlyDecreasing {
+                fputs("folder-menu snapshot \(name) \(panelLabel) row ys not strictly decreasing: \(ys)\n", stderr)
+            }
+            check(strictlyDecreasing, "снимок \(name) (\(panelLabel)): у всех строк строго убывающие координаты y")
+        }
+        canvas.displayIfNeeded()
+        guard let rep = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds) else {
+            throw PisaError.message("Не удалось создать растровое представление меню папок")
+        }
+        canvas.cacheDisplay(in: canvas.bounds, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else {
+            throw PisaError.message("Не удалось сохранить PNG меню папок")
+        }
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try data.write(to: directory.appendingPathComponent(name + ".png"), options: .atomic)
     }
 
     func checkActiveRecordingFolder(state: AppState) throws {

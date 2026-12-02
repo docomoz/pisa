@@ -312,9 +312,15 @@ final class InterfacePreview: NSObject {
             }
             let details = nativeActionMenu(items: actions.folderMenuItems(beforeNewFolder: {}))
             for (menu, location) in [(sidebar, "сайдбар"), (details, "детали встречи")] {
-                guard menu.showsStateColumn,
-                      menu.items.filter({ $0.state == .on }).map(\.title) == [title] else {
-                    throw PisaError.message("\(location): нужна галочка только у пункта «\(title)»")
+                let rows = menu.items.filter { !$0.isSeparatorItem }
+                guard !menu.showsStateColumn,
+                      rows.allSatisfy({ ($0.view as? IconActionMenuRowView)?.iconView.image != nil }),
+                      menu.items.filter({ $0.state == .on }).map(\.title) == [title],
+                      rows.filter({ row in
+                          guard let view = row.view as? IconActionMenuRowView else { return false }
+                          return !view.checkmarkView.isHidden && view.checkmarkView.image != nil
+                      }).map(\.title) == [title] else {
+                    throw PisaError.message("\(location): нужна иконка слева у всех строк и галочка справа только у пункта «\(title)»")
                 }
             }
             return (sidebar, details)
