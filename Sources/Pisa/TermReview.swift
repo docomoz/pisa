@@ -551,24 +551,21 @@ struct TermReview: View {
 
     private func occurrenceCard(_ occurrence: TermOccurrence, segment: TranscriptSegment, meeting: Meeting,
                                 showsReplacement: Bool) -> some View {
+        let hasAudio = !meeting.audioFiles.isEmpty
+        let canPlay = hasAudio && !state.recording && !state.demo
         let isPlaying = state.playingSegmentID == segment.id
-        return HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
-            if !meeting.audioFiles.isEmpty {
-                AudioPlayButton(
-                    isPlaying: isPlaying,
-                    size: 30,
-                    help: isPlaying ? "Остановить фрагмент" : "Послушать фрагмент",
-                    accessibility: "\(isPlaying ? "Остановить" : "Послушать") фрагмент \(timecode(segment.start)), \(segment.speaker)"
-                ) {
-                    state.play(segment, in: meeting)
-                }
-                .disabled(state.recording || state.demo)
-            }
+        return TermOccurrenceCard(
+            hasAudio: hasAudio,
+            canPlay: canPlay,
+            isPlaying: isPlaying,
+            help: isPlaying ? "Остановить фрагмент" : "Послушать фрагмент",
+            accessibilityLabel: "\(isPlaying ? "Остановить" : "Послушать") фрагмент \(timecode(segment.start)), \(segment.speaker)",
+            action: { state.play(segment, in: meeting) }
+        ) {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
                 context(occurrence, segment: segment)
                     .textStyle(PisaDesign.Typography.detail)
                     .foregroundStyle(Color.ink)
-                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if showsReplacement, !term.isEmpty {
                     if let preview = TranscriptTerms.replacement(for: occurrence, with: term) {
@@ -593,11 +590,8 @@ struct TermReview: View {
                 .textStyle(PisaDesign.Typography.footnote)
                 .foregroundStyle(Color.mutedInk)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(PisaDesign.Spacing.related)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
+        .measuredForInterfaceTest(.termOccurrence(occurrence.id))
     }
 
     private func context(_ occurrence: TermOccurrence, segment: TranscriptSegment) -> Text {
@@ -711,6 +705,47 @@ struct TermReview: View {
         } catch {
             noticeIsError = true
             notice = error.localizedDescription
+        }
+    }
+}
+
+private struct TermOccurrenceCard<Details: View>: View {
+    let hasAudio: Bool
+    let canPlay: Bool
+    let isPlaying: Bool
+    let help: String
+    let accessibilityLabel: String
+    let action: () -> Void
+    @ViewBuilder let details: () -> Details
+    @State private var hovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+        if hasAudio {
+            Button(action: action) {
+                HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
+                    AudioPlayIndicator(isPlaying: isPlaying, size: 30, isEnabled: canPlay)
+                        .accessibilityHidden(true)
+                    details()
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(PisaDesign.Spacing.related)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(hovered && canPlay ? PisaDesign.Colors.secondaryAction : PisaDesign.Colors.secondary, in: shape)
+                .contentShape(shape)
+            }
+            .onHover { hovered = $0 }
+            .shapeAwarePlainButton(shape)
+            .disabled(!canPlay)
+            .screenHelp(help)
+            .accessibilityLabel(typographicText(accessibilityLabel))
+        } else {
+            details()
+                .textSelection(.enabled)
+                .padding(PisaDesign.Spacing.related)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
         }
     }
 }

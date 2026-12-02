@@ -475,11 +475,20 @@ enum InterfaceLayoutTests {
     }
 
     private static func checkTermReplacement(state: AppState) async throws {
+        defer { state.stopPlayback() }
+        let audioFile = "term-review-fixture.caf"
+        try writeSyntheticAudio(to: state.library.audioURL(audioFile), durationSeconds: 5)
         var meeting = Meeting(title: "Разметка терминов", source: "Тест интерфейса")
         meeting.status = .ready
+        meeting.duration = 1_800
+        meeting.audioFiles = [audioFile]
         meeting.segments = (0..<1_800).map { index in
             TranscriptSegment(start: Double(index), end: Double(index + 1), speaker: "Анна",
                               text: "Обсудили MapKit, LLM и Qwen3-ASR. Нашли резюме на хедхантере.")
+        }
+        let mapKitOccurrences = TranscriptTerms.matches("MapKit", in: meeting.segments)
+        guard let firstOccurrence = mapKitOccurrences.first else {
+            throw PisaError.message("Term review fixture has no MapKit occurrence")
         }
         state.update(meeting)
         state.preferences.vocabulary = TranscriptTerms.adding("Cluster Kubernetes", to: state.preferences.vocabulary)
@@ -488,11 +497,19 @@ enum InterfaceLayoutTests {
         let size = CGSize(width: 940, height: 660)
         let screenshotDirectory = ProcessInfo.processInfo.environment["PISA_TERM_REVIEW_TEST_SCREENSHOTS"]
             .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let layoutScreenshotDirectory = ProcessInfo.processInfo.environment["PISA_LAYOUT_SCREENSHOTS"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
         func capture(_ name: String, in host: LayoutHost) throws {
             guard let screenshotDirectory else { return }
             try FileManager.default.createDirectory(at: screenshotDirectory, withIntermediateDirectories: true)
             host.settle()
             try host.savePNG(to: screenshotDirectory.appendingPathComponent(name + ".png"))
+        }
+        func captureLayout(_ name: String, in host: LayoutHost) throws {
+            guard let layoutScreenshotDirectory else { return }
+            try FileManager.default.createDirectory(at: layoutScreenshotDirectory, withIntermediateDirectories: true)
+            host.settle()
+            try host.savePNG(to: layoutScreenshotDirectory.appendingPathComponent(name + ".png"))
         }
         func click(_ element: InterfaceLayoutElement, relativeTo anchor: InterfaceLayoutElement,
                    placeholder: String, in host: LayoutHost) throws {
@@ -529,6 +546,37 @@ enum InterfaceLayoutTests {
             }
             host.pressReturn()
             try capture("01-selected", in: host)
+            let firstOccurrenceElement = InterfaceLayoutElement.termOccurrence(firstOccurrence.id)
+            guard try await wait(in: host, for: { host.frames[firstOccurrenceElement] != nil }),
+                  let occFrame = host.frames[firstOccurrenceElement],
+                  let anchorFrame = host.frames[.termReplacement],
+                  let replacementField = host.field(in: .zero, placeholder: "Слово") else {
+                throw PisaError.message("Term occurrence card did not render for playback test")
+            }
+            try captureLayout("term-review-selected-100", in: host)
+            let fieldCenter = host.center(of: replacementField)
+            let textPoint = CGPoint(x: fieldCenter.x + (occFrame.minX + 120) - anchorFrame.midX,
+                                    y: fieldCenter.y + (occFrame.minY + 18) - anchorFrame.midY)
+            let bottomRightPoint = CGPoint(x: fieldCenter.x + (occFrame.maxX - 20) - anchorFrame.midX,
+                                           y: fieldCenter.y + (occFrame.maxY - 14) - anchorFrame.midY)
+            host.click(textPoint)
+            guard try await wait(in: host, for: { state.playingSegmentID == firstOccurrence.segmentID }) else {
+                throw PisaError.message("Clicking the occurrence card text did not start playback")
+            }
+            try captureLayout("term-review-playing-100", in: host)
+            host.click(bottomRightPoint)
+            guard try await wait(in: host, for: { state.playingSegmentID == nil }) else {
+                throw PisaError.message("Clicking the occurrence card surface again did not stop playback")
+            }
+            host.click(bottomRightPoint)
+            guard try await wait(in: host, for: { state.playingSegmentID == firstOccurrence.segmentID }) else {
+                throw PisaError.message("Clicking the bottom-right area of the occurrence card did not start playback")
+            }
+            host.click(textPoint)
+            guard try await wait(in: host, for: { state.playingSegmentID == nil }) else {
+                throw PisaError.message("Clicking the occurrence card again did not stop playback")
+            }
+            state.stopPlayback()
             let suggestion = InterfaceLayoutElement.termSuggestion("Cluster Kubernetes")
             guard let replacement = host.field(in: .zero, placeholder: "Слово"),
                   host.type("Kubernetes", into: replacement),
@@ -2742,12 +2790,17 @@ private final class LayoutSuite {
             let goodSample = VoiceExample(file: "sample.caf", meetingID: meeting.id,
                                           segmentID: meeting.segments.first?.id ?? UUID(), embedding: [1, 0])
             voiceWithSample.examples = [goodSample, excludedSample]
+            let voiceSamplesDir = state.library.root.appendingPathComponent("VoiceSamples", isDirectory: true)
+            try FileManager.default.createDirectory(at: voiceSamplesDir, withIntermediateDirectories: true)
+            try writeSyntheticAudio(to: voiceSamplesDir.appendingPathComponent(goodSample.file), durationSeconds: 3)
+            try writeSyntheticAudio(to: voiceSamplesDir.appendingPathComponent(excludedSample.file), durationSeconds: 3)
             let secondVoice = VoiceProfile(name: "Ярослав", samples: [])
             let previousProfiles = state.voiceProfiles
             state.voiceProfiles = [voiceWithSample, secondVoice]
             let host = LayoutHost(SettingsView(initialSection: .voices).environmentObject(state),
                                   size: SettingsWindowController.defaultSize, scale: scale)
             defer {
+                state.stopPlayback()
                 host.close()
                 state.voiceProfiles = previousProfiles
             }
@@ -2763,6 +2816,70 @@ private final class LayoutSuite {
                 try saveScreenshot("saved-voices-master-detail-\(percent)", in: host)
 
                 if percent == 100 {
+                    if let sampleFrames = frames([
+                        .savedVoiceSampleCard(goodSample.id),
+                        .savedVoiceSampleQuote(goodSample.id),
+                        .savedVoiceSampleMeeting(goodSample.id),
+                        .savedVoiceTransferSample(goodSample.id),
+                        .savedVoiceDeleteSample(goodSample.id),
+                    ], in: host) {
+                        let (goodCard, goodQuote, goodMeeting, goodTransfer, goodDelete) = (
+                            sampleFrames[0], sampleFrames[1], sampleFrames[2], sampleFrames[3], sampleFrames[4]
+                        )
+                        let excludedBadge = measured[6]
+                        let emptyBottomRight = CGPoint(x: goodCard.maxX - 16, y: goodCard.maxY - 12)
+
+                        // Clicking empty bottom-right area of sample card toggles playback.
+                        host.click(emptyBottomRight)
+                        check(host.wait { state.playingSegmentID == goodSample.id },
+                              "clicking the bottom-right surface of a saved voice sample card starts playback")
+                        try saveScreenshot("saved-voices-sample-playing-\(percent)", in: host)
+                        host.click(emptyBottomRight)
+                        check(host.wait { state.playingSegmentID == nil },
+                              "clicking the saved voice sample card surface again stops playback")
+
+                        // Clicking the quote text also toggles playback.
+                        host.click(goodQuote.center)
+                        check(host.wait { state.playingSegmentID == goodSample.id },
+                              "clicking the quote text on a saved voice sample card starts playback")
+                        host.click(goodQuote.center)
+                        check(host.wait { state.playingSegmentID == nil },
+                              "clicking the quote text again stops playback")
+
+                        // Clicking the quality badge toggles playback on that card.
+                        host.click(excludedBadge.center)
+                        check(host.wait { state.playingSegmentID == excludedSample.id },
+                              "clicking the quality badge on a saved voice sample card starts playback")
+                        host.click(excludedBadge.center)
+                        check(host.wait { state.playingSegmentID == nil },
+                              "clicking the quality badge again stops playback")
+
+                        // Child buttons do not trigger playback.
+                        host.click(goodMeeting.center)
+                        check(state.sourceReveal?.segmentID == goodSample.segmentID,
+                              "clicking the meeting button selects the source segment")
+                        check(state.playingSegmentID == nil,
+                              "clicking the meeting button inside a sample card does not start playback")
+                        state.sourceReveal = nil
+
+                        var openedTransferFor: UUID?
+                        SavedVoicesSettings.interfaceTestTransferObserver = { openedTransferFor = $0 }
+                        host.click(goodTransfer.center)
+                        check(host.wait { openedTransferFor == goodSample.id },
+                              "clicking Transfer inside a sample card opens the transfer popover")
+                        check(state.playingSegmentID == nil,
+                              "clicking Transfer inside a sample card does not start playback")
+                        host.pressKey("\u{1b}", keyCode: 53)
+                        SavedVoicesSettings.interfaceTestTransferObserver = nil
+
+                        host.click(goodDelete.center)
+                        check(state.playingSegmentID == nil,
+                              "clicking Delete inside a sample card does not start playback")
+                        host.click(goodDelete.center)
+                        check(state.playingSegmentID == nil,
+                              "toggling Delete confirmation closed does not start playback")
+                    }
+
                     // Inline rename without modal sheet.
                     host.click(measured[8].center)
                     check(!host.hasSheet, "renaming a voice happens inline without a modal sheet")
@@ -2900,17 +3017,7 @@ private final class LayoutSuite {
 
     func checkVoiceSample(state: AppState) throws {
         let file = "voice-fixture-mic.caf"
-        let frameCount: AVAudioFrameCount = 144_000
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount),
-              let samples = buffer.floatChannelData?[0] else {
-            throw PisaError.message("Could not create the voice sample fixture")
-        }
-        buffer.frameLength = frameCount
-        samples.initialize(repeating: 0.05, count: Int(frameCount))
-        let writer = try AVAudioFile(forWriting: state.library.audioURL(file), settings: format.settings)
-        try writer.write(from: buffer)
-        writer.close()
+        try writeSyntheticAudio(to: state.library.audioURL(file), durationSeconds: 9)
 
         var meeting = Meeting(title: "Планы на следующую встречу", source: "Тестовое аудио")
         meeting.status = .ready
@@ -2926,9 +3033,13 @@ private final class LayoutSuite {
             state.update(meeting)
             let host = LayoutHost(VoiceManager(meetingID: meeting.id).environmentObject(state),
                                   size: CGSize(width: 940, height: 660), scale: scale)
-            defer { host.close() }
+            defer {
+                state.stopPlayback()
+                host.close()
+            }
             guard let sample = frames([.voiceSample(reply.id)], in: host)?.first else { continue }
             host.click(sample.center)
+            check(host.wait { state.playingSegmentID == reply.id }, "clicking voice fragment card starts playback")
             guard let form = frames([.voiceName, .voiceRememberSample, .voicePreviewSample], in: host) else { continue }
             guard let field = host.field(in: form[0], placeholder: "Имя участника") else {
                 check(false, "voice name field is available")
@@ -2937,6 +3048,31 @@ private final class LayoutSuite {
             try saveScreenshot("voice-sample-checked-\(percent)", in: host)
             let fieldCenter = host.center(of: field)
             // HSplitView reports these frames relative to the right pane.
+            let previewBottomRight = CGPoint(x: fieldCenter.x + (form[2].maxX - 24) - form[0].midX,
+                                             y: fieldCenter.y + (form[2].maxY - 14) - form[0].midY)
+            host.click(previewBottomRight)
+            check(host.wait { state.playingSegmentID != nil && state.playingSegmentID != reply.id },
+                  "clicking the bottom-right area of voice sample preview card starts playback")
+            try saveScreenshot("voice-sample-preview-playing-\(percent)", in: host)
+            host.click(previewBottomRight)
+            check(host.wait { state.playingSegmentID == nil },
+                  "clicking the bottom-right area of voice sample preview card again stops playback")
+
+            let draftName = "Анна Черновик"
+            check(host.type(draftName, into: field), "voice name accepts a draft before toggling fragment playback")
+            let fragmentRight = CGPoint(x: sample.maxX - 20, y: sample.maxY - 12)
+            host.click(fragmentRight)
+            check(host.wait { state.playingSegmentID == reply.id },
+                  "clicking the right-bottom area of voice fragment card starts playback")
+            check(field.stringValue == draftName,
+                  "starting playback on the same voice fragment preserves the entered name draft")
+            host.click(fragmentRight)
+            check(host.wait { state.playingSegmentID == nil },
+                  "clicking a playing voice fragment card again stops playback")
+            check(field.stringValue == draftName,
+                  "stopping playback on the same voice fragment preserves the entered name draft")
+            state.stopPlayback()
+
             let toggle = CGPoint(x: fieldCenter.x + form[1].midX - form[0].midX,
                                   y: fieldCenter.y + form[1].midY - form[0].midY)
             host.click(toggle)
@@ -3639,6 +3775,22 @@ private final class LayoutHost {
         }
         return false
     }
+}
+
+private func writeSyntheticAudio(to url: URL, durationSeconds: Double) throws {
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let sampleRate: Double = 16_000
+    let frameCount = AVAudioFrameCount((durationSeconds * sampleRate).rounded())
+    guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+          let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount),
+          let samples = buffer.floatChannelData?[0] else {
+        throw PisaError.message("Could not create the synthetic audio fixture")
+    }
+    buffer.frameLength = frameCount
+    samples.initialize(repeating: 0.05, count: Int(frameCount))
+    let writer = try AVAudioFile(forWriting: url, settings: format.settings)
+    try writer.write(from: buffer)
+    writer.close()
 }
 
 private extension CGRect {

@@ -1,6 +1,16 @@
 import SwiftUI
 import AppKit
 
+fileprivate enum VoiceControl: Hashable {
+    case row(UUID), play(UUID), meeting(UUID), transfer(UUID), remove(UUID)
+
+    var scrollID: UUID {
+        switch self {
+        case .row(let id), .play(let id), .meeting(let id), .transfer(let id), .remove(let id): id
+        }
+    }
+}
+
 struct SavedVoicesSettings: View {
 #if PISA_TESTS
     @MainActor static var interfaceTestTransferObserver: ((UUID) -> Void)?
@@ -45,16 +55,6 @@ struct SavedVoicesSettings: View {
     init(dateReference: Date = Date(), escapeCoordinator: SettingsEscapeCoordinator? = nil) {
         self.dateReference = dateReference
         self.escapeCoordinator = escapeCoordinator
-    }
-
-    private enum VoiceControl: Hashable {
-        case row(UUID), play(UUID), meeting(UUID), transfer(UUID), remove(UUID)
-
-        var scrollID: UUID {
-            switch self {
-            case .row(let id), .play(let id), .meeting(let id), .transfer(let id), .remove(let id): id
-            }
-        }
     }
 
     private var sortedProfiles: [VoiceProfile] {
@@ -798,188 +798,72 @@ struct SavedVoicesSettings: View {
             }
         )
 
-        return VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-            HStack(alignment: .top, spacing: PisaDesign.Spacing.inline) {
-                voicePlayButton(
-                    isPlaying: playing,
-                    size: 30,
-                    help: playing ? "Остановить образец" : "Послушать образец",
-                    accessibility: "\(playing ? "Остановить" : "Послушать") образец \(number), \(profile.name)"
-                ) {
-                    togglePlayback(example, isPlaying: playing)
+        return SavedVoiceSampleCard(
+            example: example,
+            number: number,
+            profileName: profile.name,
+            isPlaying: playing,
+            isRecording: state.recording,
+            quoteText: quoteText,
+            durationLabel: durationLabel,
+            meetingTitle: meetingTitle,
+            meetingDate: meetingDate,
+            canOpenMeeting: canOpenMeeting,
+            qualityBadge: qualityBadge,
+            otherProfiles: otherProfiles,
+            willRemoveSource: willRemoveSource,
+            isOnlySample: isOnlySample,
+            isConfirmingDelete: confirmingDeleteExampleID == example.id,
+            isTransferPresented: popoverPresented,
+            showsTransferKeyboardFocus: $showsTransferKeyboardFocus,
+            focusedControl: $focusedControl,
+            onTogglePlayback: {
+                togglePlayback(example, isPlaying: playing)
+            },
+            onOpenMeeting: {
+                guard let meeting else { return }
+                state.openFolder()
+                state.search = ""
+                state.select(meeting.id)
+                state.sourceReveal = AppState.SourceReveal(meetingID: meeting.id, segmentID: example.segmentID)
+                state.focusMainWindow()
+            },
+            onToggleConfirmDelete: {
+                transferPopoverExampleID = nil
+                confirmingDeleteExampleID = confirmingDeleteExampleID == example.id ? nil : example.id
+                actionError = nil
+            },
+            onConfirmDelete: {
+                do {
+                    if isOnlySample {
+                        try state.forgetVoice(profile.id)
+                        confirmingDeleteExampleID = nil
+                        syncSelection()
+                        showNotice("Профиль «\(profile.name)» удалён")
+                    } else {
+                        try state.removeVoiceExample(example.id, from: profile.id)
+                        confirmingDeleteExampleID = nil
+                        showNotice("Образец удалён")
+                    }
+                } catch {
+                    actionError = error.localizedDescription
                 }
-                .focused($focusedControl, equals: .play(example.id))
-                .measuredForInterfaceTest(.savedVoiceSamplePlay(example.id))
-
-                VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                    screenText(quoteText)
-                        .textStyle(PisaDesign.Typography.detail)
-                        .foregroundStyle(Color.ink)
-                        .lineLimit(3)
-                        .truncationMode(.tail)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            guard !state.recording else { return }
-                            togglePlayback(example, isPlaying: playing)
-                        }
-                        .pointingHandCursor()
-
-                    if let qualityBadge {
-                        SettingsStatusPill(title: qualityBadge.title, tone: qualityBadge.tone)
-                            .screenHelp(qualityBadge.help)
-                            .measuredForInterfaceTest(.savedVoiceQualityBadge(example.id))
-                    }
-
-                    if let meeting, let meetingTitle {
-                        if canOpenMeeting {
-                            Button {
-                                state.openFolder()
-                                state.search = ""
-                                state.select(meeting.id)
-                                state.sourceReveal = AppState.SourceReveal(meetingID: meeting.id, segmentID: example.segmentID)
-                                state.focusMainWindow()
-                            } label: {
-                                HStack(spacing: PisaDesign.Spacing.compact) {
-                                    screenText(meetingTitle)
-                                        .textStyle(PisaDesign.Typography.footnote)
-                                        .lineLimit(1)
-                                        .truncationMode(.tail)
-                                    Image(systemName: "arrow.up.forward")
-                                        .font(PisaDesign.Typography.Icon.small)
-                                        .accessibilityHidden(true)
-                                }
-                                .foregroundStyle(Color.moss)
-                                .contentShape(Rectangle())
-                            }
-                            .shapeAwarePlainButton()
-                            .focused($focusedControl, equals: .meeting(example.id))
-                            .screenHelp("Открыть реплику во встрече")
-                            .accessibilityLabel(typographicText("Открыть встречу «\(meetingTitle)»"))
-                        } else {
-                            screenText(meetingTitle)
-                                .textStyle(PisaDesign.Typography.footnote)
-                                .foregroundStyle(Color.mutedInk)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                    }
-
-                    if durationLabel != nil || meetingDate != nil {
-                        HStack(spacing: PisaDesign.Spacing.compact) {
-                            if let durationLabel {
-                                screenText(durationLabel)
-                                    .textStyle(PisaDesign.Typography.footnote)
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.mutedInk)
-                                    .fixedSize()
-                            }
-                            if durationLabel != nil && meetingDate != nil {
-                                screenText("·")
-                                    .textStyle(PisaDesign.Typography.footnote)
-                                    .foregroundStyle(Color.mutedInk)
-                                    .fixedSize()
-                            }
-                            if let meetingDate {
-                                screenText(meetingDate)
-                                    .textStyle(PisaDesign.Typography.footnote)
-                                    .foregroundStyle(Color.mutedInk)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: PisaDesign.Spacing.hairline) {
-                    VoiceSampleTransferTrigger(
-                        isPresented: popoverPresented,
-                        help: "Перенести образец к другому голосу",
-                        accessibility: "Перенести образец \(number) к другому голосу"
-                    )
-                    .focused($focusedControl, equals: .transfer(example.id))
-                    .measuredForInterfaceTest(.savedVoiceTransferSample(example.id))
-                    .popover(isPresented: popoverPresented, arrowEdge: .bottom) {
-                        VoiceSampleTransferPopover(
-                            sourceName: profile.name,
-                            otherProfiles: otherProfiles,
-                            willRemoveSourceProfile: willRemoveSource,
-                            showsKeyboardFocus: $showsTransferKeyboardFocus,
-                            onSelectProfile: { target in
-                                transferPopoverExampleID = nil
-                                transferExample(example, from: profile, to: target)
-                            },
-                            onCreateNewProfile: { newName in
-                                transferPopoverExampleID = nil
-                                commitTransferToNewPerson(example, from: profile, newName: newName)
-                            },
-                            onDismiss: {
-                                transferPopoverExampleID = nil
-                            }
-                        )
-                    }
-
-                    Button {
-                        transferPopoverExampleID = nil
-                        confirmingDeleteExampleID = confirmingDeleteExampleID == example.id ? nil : example.id
-                        actionError = nil
-                    } label: {
-                        Image(systemName: "trash")
-                            .font(PisaDesign.Typography.Icon.regular)
-                            .foregroundStyle(confirmingDeleteExampleID == example.id ? Color.recordingRed : Color.mutedInk)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .shapeAwarePlainButton()
-                    .focused($focusedControl, equals: .remove(example.id))
-                    .screenHelp("Удалить образец")
-                    .accessibilityLabel(typographicText("Удалить образец \(number), \(profile.name)"))
-                }
+            },
+            onCancelDelete: {
+                confirmingDeleteExampleID = nil
+            },
+            onSelectTransferProfile: { target in
+                transferPopoverExampleID = nil
+                transferExample(example, from: profile, to: target)
+            },
+            onCreateNewTransferProfile: { newName in
+                transferPopoverExampleID = nil
+                commitTransferToNewPerson(example, from: profile, newName: newName)
+            },
+            onDismissTransfer: {
+                transferPopoverExampleID = nil
             }
-
-            if confirmingDeleteExampleID == example.id {
-                VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                    screenText(
-                        isOnlySample
-                            ? "Это единственный образец — удаление забудет профиль «\(profile.name)». Имена в расшифровках останутся."
-                            : "Удалить этот образец?"
-                    )
-                    .textStyle(PisaDesign.Typography.caption)
-                    .foregroundStyle(Color.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    FlowLayout(
-                        horizontalSpacing: PisaDesign.Spacing.inline,
-                        verticalSpacing: PisaDesign.Spacing.inline
-                    ) {
-                        screenButton(isOnlySample ? "Удалить с профилем" : "Удалить") {
-                            do {
-                                if isOnlySample {
-                                    try state.forgetVoice(profile.id)
-                                    confirmingDeleteExampleID = nil
-                                    syncSelection()
-                                    showNotice("Профиль «\(profile.name)» удалён")
-                                } else {
-                                    try state.removeVoiceExample(example.id, from: profile.id)
-                                    confirmingDeleteExampleID = nil
-                                    showNotice("Образец удалён")
-                                }
-                            } catch {
-                                actionError = error.localizedDescription
-                            }
-                        }
-                        .actionButton(.recording, size: .small)
-
-                        screenButton("Отмена") { confirmingDeleteExampleID = nil }
-                            .actionButton(size: .small)
-                    }
-                }
-            }
-        }
-        .padding(PisaDesign.Spacing.related)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
+        )
     }
 
     // MARK: - Shared Play Button
@@ -1221,6 +1105,218 @@ struct SavedVoicesSettings: View {
         actionError = nil
         statusNotice = (text, targetProfileID)
         statusNoticeID = UUID()
+    }
+}
+
+private struct SavedVoiceSampleCard: View {
+    let example: VoiceExample
+    let number: Int
+    let profileName: String
+    let isPlaying: Bool
+    let isRecording: Bool
+    let quoteText: String
+    let durationLabel: String?
+    let meetingTitle: String?
+    let meetingDate: String?
+    let canOpenMeeting: Bool
+    let qualityBadge: (title: String, tone: SettingsStatusTone, help: String)?
+    let otherProfiles: [VoiceProfile]
+    let willRemoveSource: Bool
+    let isOnlySample: Bool
+    let isConfirmingDelete: Bool
+    @Binding var isTransferPresented: Bool
+    @Binding var showsTransferKeyboardFocus: Bool
+    var focusedControl: FocusState<VoiceControl?>.Binding
+    let onTogglePlayback: () -> Void
+    let onOpenMeeting: () -> Void
+    let onToggleConfirmDelete: () -> Void
+    let onConfirmDelete: () -> Void
+    let onCancelDelete: () -> Void
+    let onSelectTransferProfile: (VoiceProfile) -> Void
+    let onCreateNewTransferProfile: (String) -> Void
+    let onDismissTransfer: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        let cardShape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+        VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
+            HStack(alignment: .top, spacing: PisaDesign.Spacing.inline) {
+                AudioPlayButton(
+                    isPlaying: isPlaying,
+                    size: 30,
+                    help: isPlaying ? "Остановить образец" : "Послушать образец",
+                    accessibility: "\(isPlaying ? "Остановить" : "Послушать") образец \(number), \(profileName)",
+                    action: onTogglePlayback
+                )
+                .disabled(isRecording)
+                .focused(focusedControl, equals: .play(example.id))
+                .measuredForInterfaceTest(.savedVoiceSamplePlay(example.id))
+
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
+                    screenText(quoteText)
+                        .textStyle(PisaDesign.Typography.detail)
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(3)
+                        .truncationMode(.tail)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .allowsHitTesting(false)
+                        .measuredForInterfaceTest(.savedVoiceSampleQuote(example.id))
+
+                    if let qualityBadge {
+                        SettingsStatusPill(title: qualityBadge.title, tone: qualityBadge.tone)
+                            .screenHelp(qualityBadge.help)
+                            .allowsHitTesting(false)
+                            .measuredForInterfaceTest(.savedVoiceQualityBadge(example.id))
+                    }
+
+                    if let meetingTitle {
+                        if canOpenMeeting {
+                            Button(action: onOpenMeeting) {
+                                HStack(spacing: PisaDesign.Spacing.compact) {
+                                    screenText(meetingTitle)
+                                        .textStyle(PisaDesign.Typography.footnote)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Image(systemName: "arrow.up.forward")
+                                        .font(PisaDesign.Typography.Icon.small)
+                                        .accessibilityHidden(true)
+                                }
+                                .foregroundStyle(Color.moss)
+                                .contentShape(Rectangle())
+                            }
+                            .shapeAwarePlainButton()
+                            .focused(focusedControl, equals: .meeting(example.id))
+                            .screenHelp("Открыть реплику во встрече")
+                            .accessibilityLabel(typographicText("Открыть встречу «\(meetingTitle)»"))
+                            .measuredForInterfaceTest(.savedVoiceSampleMeeting(example.id))
+                        } else {
+                            screenText(meetingTitle)
+                                .textStyle(PisaDesign.Typography.footnote)
+                                .foregroundStyle(Color.mutedInk)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .allowsHitTesting(false)
+                        }
+                    }
+
+                    if durationLabel != nil || meetingDate != nil {
+                        HStack(spacing: PisaDesign.Spacing.compact) {
+                            if let durationLabel {
+                                screenText(durationLabel)
+                                    .textStyle(PisaDesign.Typography.footnote)
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.mutedInk)
+                                    .fixedSize()
+                            }
+                            if durationLabel != nil && meetingDate != nil {
+                                screenText("·")
+                                    .textStyle(PisaDesign.Typography.footnote)
+                                    .foregroundStyle(Color.mutedInk)
+                                    .fixedSize()
+                            }
+                            if let meetingDate {
+                                screenText(meetingDate)
+                                    .textStyle(PisaDesign.Typography.footnote)
+                                    .foregroundStyle(Color.mutedInk)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                HStack(spacing: PisaDesign.Spacing.hairline) {
+                    VoiceSampleTransferTrigger(
+                        isPresented: $isTransferPresented,
+                        help: "Перенести образец к другому голосу",
+                        accessibility: "Перенести образец \(number) к другому голосу"
+                    )
+                    .focused(focusedControl, equals: .transfer(example.id))
+                    .measuredForInterfaceTest(.savedVoiceTransferSample(example.id))
+                    .popover(isPresented: $isTransferPresented, arrowEdge: .bottom) {
+                        VoiceSampleTransferPopover(
+                            sourceName: profileName,
+                            otherProfiles: otherProfiles,
+                            willRemoveSourceProfile: willRemoveSource,
+                            showsKeyboardFocus: $showsTransferKeyboardFocus,
+                            onSelectProfile: onSelectTransferProfile,
+                            onCreateNewProfile: onCreateNewTransferProfile,
+                            onDismiss: onDismissTransfer
+                        )
+                    }
+
+                    Button(action: onToggleConfirmDelete) {
+                        Image(systemName: "trash")
+                            .font(PisaDesign.Typography.Icon.regular)
+                            .foregroundStyle(isConfirmingDelete ? Color.recordingRed : Color.mutedInk)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .shapeAwarePlainButton()
+                    .focused(focusedControl, equals: .remove(example.id))
+                    .screenHelp("Удалить образец")
+                    .accessibilityLabel(typographicText("Удалить образец \(number), \(profileName)"))
+                    .measuredForInterfaceTest(.savedVoiceDeleteSample(example.id))
+                }
+            }
+            .padding(PisaDesign.Spacing.related)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                Button(action: onTogglePlayback) {
+                    cardShape
+                        .fill(hovered && !isRecording ? PisaDesign.Colors.secondaryAction : PisaDesign.Colors.secondary)
+                        .contentShape(cardShape)
+                }
+                .buttonStyle(CardTapButtonStyle())
+                .focusable(false)
+                .accessibilityHidden(true)
+                .disabled(isRecording)
+                .screenHelp(isPlaying ? "Остановить образец" : "Послушать образец")
+            }
+            .onHover { hovered = $0 }
+            .measuredForInterfaceTest(.savedVoiceSampleCard(example.id))
+
+            if isConfirmingDelete {
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                    screenText(
+                        isOnlySample
+                            ? "Это единственный образец — удаление забудет профиль «\(profileName)». Имена в расшифровках останутся."
+                            : "Удалить этот образец?"
+                    )
+                    .textStyle(PisaDesign.Typography.caption)
+                    .foregroundStyle(Color.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                    FlowLayout(
+                        horizontalSpacing: PisaDesign.Spacing.inline,
+                        verticalSpacing: PisaDesign.Spacing.inline
+                    ) {
+                        screenButton(isOnlySample ? "Удалить с профилем" : "Удалить", action: onConfirmDelete)
+                            .actionButton(.recording, size: .small)
+
+                        screenButton("Отмена", action: onCancelDelete)
+                            .actionButton(size: .small)
+                    }
+                }
+                .padding(.horizontal, PisaDesign.Spacing.related)
+                .padding(.bottom, PisaDesign.Spacing.related)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+        }
+        .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
+    }
+}
+
+private struct CardTapButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .brightness(configuration.isPressed ? -0.05 : 0)
+            .focusEffectDisabled()
+            .pointingHandCursor()
     }
 }
 
