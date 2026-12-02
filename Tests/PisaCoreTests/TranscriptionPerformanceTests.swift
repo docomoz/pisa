@@ -45,6 +45,61 @@ final class TranscriptionPerformanceTests: XCTestCase {
         XCTAssertEqual(Mode.quiet.batchEmbeddingWorkerCount(activeProcessors: 16), 1)
     }
 
+    func testSystemMemoryPolicyDifferentiatesEightGigabyteAndLargerMacs() {
+        let constrained = SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
+        XCTAssertTrue(constrained.isConstrained)
+        XCTAssertFalse(constrained.defaultBackgroundTranscription)
+        XCTAssertFalse(constrained.keepPrimaryModelResidentInLive)
+        XCTAssertEqual(constrained.mlxSessionCacheLimitBytes, 32 * 1024 * 1024)
+        XCTAssertEqual(constrained.mlxPrimaryCacheLimitBytes, 32 * 1024 * 1024)
+        XCTAssertEqual(constrained.mlxVerifierCacheLimitBytes, 16 * 1024 * 1024)
+        XCTAssertEqual(constrained.mlxTitleCacheLimitBytes, 32 * 1024 * 1024)
+
+        for memoryBytes: UInt64 in [14 * 1024 * 1024 * 1024, 16 * 1024 * 1024 * 1024] {
+            let policy = SystemMemoryPolicy(physicalMemoryBytes: memoryBytes)
+            XCTAssertFalse(policy.isConstrained)
+            XCTAssertTrue(policy.defaultBackgroundTranscription)
+            XCTAssertTrue(policy.keepPrimaryModelResidentInLive)
+            XCTAssertEqual(policy.mlxSessionCacheLimitBytes, 256 * 1024 * 1024)
+            XCTAssertEqual(policy.mlxPrimaryCacheLimitBytes, 64 * 1024 * 1024)
+            XCTAssertEqual(policy.mlxVerifierCacheLimitBytes, 32 * 1024 * 1024)
+            XCTAssertEqual(policy.mlxTitleCacheLimitBytes, 128 * 1024 * 1024)
+        }
+    }
+
+    func testBatchWorkersStaySingleUnderConstrainedMemoryEvenOnManyCores() {
+        typealias Mode = TranscriptionPerformance.Mode
+        for mode in [Mode.quiet, .normal, .turbo] {
+            for processors in [1, 4, 8, 10, 16] {
+                XCTAssertEqual(mode.batchAcousticWorkerCount(activeProcessors: processors, isConstrainedMemory: true), 1)
+                XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: processors, isConstrainedMemory: true), 1)
+            }
+        }
+        XCTAssertEqual(Mode.turbo.batchAcousticWorkerCount(activeProcessors: 10, isConstrainedMemory: false), 3)
+        XCTAssertEqual(Mode.normal.batchAcousticWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 2)
+        XCTAssertEqual(Mode.turbo.batchEmbeddingWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 2)
+    }
+
+    func testPreferencesBackgroundTranscriptionFollowsMemoryPolicyUntilOverridden() {
+        let constrained = SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
+        let standard14 = SystemMemoryPolicy(physicalMemoryBytes: 14 * 1024 * 1024 * 1024)
+        let standard16 = SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+
+        var preferences = Preferences()
+        XCTAssertNil(preferences.backgroundTranscription)
+        XCTAssertFalse(preferences.usesBackgroundTranscription(memoryPolicy: constrained))
+        XCTAssertTrue(preferences.usesBackgroundTranscription(memoryPolicy: standard14))
+        XCTAssertTrue(preferences.usesBackgroundTranscription(memoryPolicy: standard16))
+
+        preferences.backgroundTranscription = true
+        XCTAssertTrue(preferences.usesBackgroundTranscription(memoryPolicy: constrained))
+        XCTAssertTrue(preferences.usesBackgroundTranscription(memoryPolicy: standard16))
+
+        preferences.backgroundTranscription = false
+        XCTAssertFalse(preferences.usesBackgroundTranscription(memoryPolicy: constrained))
+        XCTAssertFalse(preferences.usesBackgroundTranscription(memoryPolicy: standard16))
+    }
+
     func testBatchLimitsKeepSmallCheckpointedTracksInSingleRanges() {
         typealias Limits = TranscriptionPerformance.RecognitionBatchLimits
         let short = Limits(checkpointed: true, totalRanges: 4)

@@ -1,4 +1,5 @@
 import Darwin
+import Dispatch
 import Foundation
 import AVFoundation
 import Synchronization
@@ -22,10 +23,42 @@ actor Transcriber {
         var retry: Retry?
     }
 
+    private final class MemoryPressureMonitor: @unchecked Sendable {
+        private let source: DispatchSourceMemoryPressure
+        private let pendingClear = Atomic<Bool>(false)
+
+        init() {
+            let source = DispatchSource.makeMemoryPressureSource(
+                eventMask: [.warning, .critical],
+                queue: .global(qos: .utility)
+            )
+            self.source = source
+            source.setEventHandler { [weak self] in
+                malloc_zone_pressure_relief(nil, 0)
+                self?.pendingClear.store(true, ordering: .relaxed)
+            }
+            source.resume()
+        }
+
+        func consumePendingClear() -> Bool {
+            pendingClear.exchange(false, ordering: .acquiringAndReleasing)
+        }
+
+        func cancel() {
+            source.cancel()
+        }
+
+        deinit {
+            source.cancel()
+        }
+    }
+
     private var liveModel: ParakeetRecognitionSession?
     private var liveActivity: SpeechDetector?
     private var liveVoices: SpeakerEngine?
     private var liveRussian: RussianSpeechRecognizer?
+    private var liveMemoryPressureMonitor: MemoryPressureMonitor?
+    private var batchMemoryPressureMonitor: MemoryPressureMonitor?
     private var trackReaders: [URL: PreparedTrackReader] = [:]
     private var precomputedPrimary: [AudioFingerprint: String] = [:]
     // A completed decode can legitimately abstain. Cache that outcome as well.
@@ -90,7 +123,16 @@ actor Transcriber {
     }
     func recognitionPerformanceDiagnostics() -> [String: Double] { performanceDiagnostics ?? [:] }
 
+    private func drainMemoryPressureCacheFlush() {
+        let livePending = liveMemoryPressureMonitor?.consumePendingClear() ?? false
+        let batchPending = batchMemoryPressureMonitor?.consumePendingClear() ?? false
+        if livePending || batchPending {
+            Memory.clearCache()
+        }
+    }
+
     private func measureRecognition<T>(_ kind: String, _ body: () throws -> T) rethrows -> T {
+        defer { drainMemoryPressureCacheFlush() }
         guard performanceDiagnostics != nil else { return try body() }
         let began = ProcessInfo.processInfo.systemUptime
         defer {
@@ -147,6 +189,11 @@ actor Transcriber {
     }
 
     private func verificationModel(_ session: ParakeetRecognitionSession) async throws -> Qwen3ASRModel {
+        if SystemMemoryPolicy.current.isConstrained && !session.isVerifierLoaded, let liveRussian {
+            liveRussian.releaseModel()
+            self.liveRussian = nil
+            malloc_zone_pressure_relief(nil, 0)
+        }
         let beforeCount = session.verifierLoadCount, beforeSeconds = session.verifierLoadSeconds
         let beforeFailures = session.verifierLoadFailures
         defer {
@@ -285,15 +332,19 @@ actor Transcriber {
             return final
         }
         let result = try await collector.value
+        drainMemoryPressureCacheFlush()
         try Task.checkCancellation()
         return result
     }
 
     func finishLive() {
+        liveMemoryPressureMonitor?.cancel()
+        liveMemoryPressureMonitor = nil
         liveModel = nil; liveActivity = nil; liveVoices = nil; liveRussian = nil
         recentLanguageSegments = []
         pendingLiveLanguage.reset()
         Memory.clearCache()
+        malloc_zone_pressure_relief(nil, 0)
         if let limit = previousLiveCacheLimit { Memory.cacheLimit = limit; previousLiveCacheLimit = nil }
     }
 
@@ -341,10 +392,35 @@ actor Transcriber {
         // session is created. Its own grant survives across live windows.
         let verifierAccess = verifierDirectory.startAccessingSecurityScopedResource()
         defer { if verifierAccess { verifierDirectory.stopAccessingSecurityScopedResource() } }
+        let memoryPolicy = SystemMemoryPolicy.current
+        let pressureMonitor: MemoryPressureMonitor?
+        let previousBatchPressureMonitor = batchMemoryPressureMonitor
+        if live {
+            if liveMemoryPressureMonitor == nil {
+                liveMemoryPressureMonitor = MemoryPressureMonitor()
+            }
+            pressureMonitor = nil
+        } else {
+            let monitor = MemoryPressureMonitor()
+            batchMemoryPressureMonitor = monitor
+            pressureMonitor = monitor
+        }
+        defer {
+            if let pressureMonitor {
+                pressureMonitor.cancel()
+                batchMemoryPressureMonitor = previousBatchPressureMonitor
+            }
+        }
         let previousCacheLimit = Memory.cacheLimit
         if live && previousLiveCacheLimit == nil { previousLiveCacheLimit = previousCacheLimit }
-        Memory.cacheLimit = 256 * 1024 * 1024
-        defer { if !live { Memory.clearCache(); Memory.cacheLimit = previousCacheLimit } }
+        Memory.cacheLimit = memoryPolicy.mlxSessionCacheLimitBytes
+        defer {
+            if !live {
+                Memory.clearCache()
+                malloc_zone_pressure_relief(nil, 0)
+                Memory.cacheLimit = previousCacheLimit
+            }
+        }
         let recognitionVocabulary = SpokenVocabulary.mergingSpeakerNames(
             vocabulary: context, speakerNames: profiles?.map(\.name) ?? [])
         let checkpoint: BatchTranscriptionCheckpoint?
@@ -494,7 +570,8 @@ actor Transcriber {
             } else {
                 model = try measureRecognition("parakeetLoad") {
                     try ParakeetRecognitionSession(primaryDirectory: modelDirectory, verifierDirectory: verifierDirectory,
-                                                   computeDType: .bfloat16, keepPrimaryResident: true)
+                                                   computeDType: .bfloat16,
+                                                   keepPrimaryResident: memoryPolicy.keepPrimaryModelResidentInLive)
                 }
                 liveModel = model
             }
@@ -2306,6 +2383,12 @@ actor Transcriber {
                 russian?.releaseModel()
                 model.releaseVerifier()
                 model.releasePrimary()
+            } else if memoryPolicy.isConstrained {
+                russian?.releaseModel()
+                liveRussian = nil
+                model.releaseVerifier()
+                Memory.clearCache()
+                malloc_zone_pressure_relief(nil, 0)
             }
         }
         if let checkpoint, let checkpointURL, !checkpoint.firstPassComplete {
@@ -2518,12 +2601,20 @@ actor Transcriber {
         suppliedBounds: [UUID: Range<Double>], repeatFirstPass: Bool) async throws -> [TranscriptSegment] {
         contextDiagnostics = []
         prepareVocabulary(vocabulary)
+        let replayPressureMonitor = MemoryPressureMonitor()
+        let previousBatchPressureMonitor = batchMemoryPressureMonitor
+        batchMemoryPressureMonitor = replayPressureMonitor
+        defer {
+            replayPressureMonitor.cancel()
+            batchMemoryPressureMonitor = previousBatchPressureMonitor
+        }
         let priorLimit = Memory.cacheLimit
-        Memory.cacheLimit = 256 * 1024 * 1024
-        defer { trackReaders.removeAll(); Memory.clearCache(); Memory.cacheLimit = priorLimit }
+        Memory.cacheLimit = SystemMemoryPolicy.current.mlxSessionCacheLimitBytes
+        defer { trackReaders.removeAll(); Memory.clearCache(); malloc_zone_pressure_relief(nil, 0); Memory.cacheLimit = priorLimit }
         let model = try measureRecognition("parakeetLoad") {
             try ParakeetRecognitionSession(primaryDirectory: modelDirectory,
-                verifierDirectory: ParakeetRecognitionPolicy.verifierDirectory(explicit: verifierDirectory, speakerDirectory: speakerDirectory))
+                verifierDirectory: ParakeetRecognitionPolicy.verifierDirectory(explicit: verifierDirectory, speakerDirectory: speakerDirectory),
+                keepPrimaryResident: SystemMemoryPolicy.current.keepPrimaryModelResidentInLive)
         }
         let russian = try measureRecognition("gigaLoad") {
             try RussianSpeechRecognizer(directory: speakerDirectory.deletingLastPathComponent()

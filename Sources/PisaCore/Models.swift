@@ -150,7 +150,10 @@ public struct Preferences: Codable, Sendable {
     public var quietProcessing: Bool? = false
     public var usesQuietProcessing: Bool { quietProcessing ?? true }
     public var backgroundTranscription: Bool?
-    public var usesBackgroundTranscription: Bool { backgroundTranscription ?? true }
+    public func usesBackgroundTranscription(memoryPolicy: SystemMemoryPolicy = .current) -> Bool {
+        backgroundTranscription ?? memoryPolicy.defaultBackgroundTranscription
+    }
+    public var usesBackgroundTranscription: Bool { usesBackgroundTranscription() }
     public init() {}
 }
 public enum PisaError: LocalizedError {

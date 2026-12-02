@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import NaturalLanguage
 import MLX
@@ -24,8 +25,12 @@ actor MeetingTitleModel {
         try Task.checkCancellation()
         await progress("Придумываю название встречи")
         let previousLimit = Memory.cacheLimit
-        Memory.cacheLimit = 128 * 1024 * 1024
-        defer { Memory.clearCache(); Memory.cacheLimit = previousLimit }
+        Memory.cacheLimit = SystemMemoryPolicy.current.mlxTitleCacheLimitBytes
+        defer {
+            Memory.clearCache()
+            malloc_zone_pressure_relief(nil, 0)
+            Memory.cacheLimit = previousLimit
+        }
         return try await infer(segments, directory: root.appendingPathComponent(Self.directoryName), progress: progress)
     }
 

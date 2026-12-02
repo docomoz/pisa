@@ -10,31 +10,85 @@ struct CaptureMeterSample: Sendable {
 }
 struct CaptureResult { var files: [String]; var offsets: [String: Double]; var duration: Double; var warning: String? }
 private enum CaptureTrack { case audio, microphone }
-final class AudioCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+
+private final class MicrophoneOutputRelay: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+    weak var owner: AudioCapture?
+    let session: AVCaptureSession
+
+    init(owner: AudioCapture, session: AVCaptureSession) {
+        self.owner = owner
+        self.session = session
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        owner?.handleMicrophoneSampleBuffer(sampleBuffer, session: session)
+    }
+}
+
+final class AudioCapture: NSObject, @unchecked Sendable {
+    private static let rebindTimeoutSeconds: TimeInterval = 8.0
+    private static let microphoneRetryIntervalMilliseconds = 300
+    private static let systemAudioRetryIntervalMilliseconds = 250
+
     private var systemAudio: SystemAudioTap?
+    private var systemAudioGeneration: UInt64 = 0
+    private var systemAudioRetryWorkItem: DispatchWorkItem?
+    private var systemAudioRetryDeadline: TimeInterval?
+
     private var microphoneSession: AVCaptureSession?
+    private var microphoneRelay: MicrophoneOutputRelay?
+    private var currentMicrophoneUniqueID: String?
     private var microphoneErrorObserver: NSObjectProtocol?
+    private var deviceConnectedObserver: NSObjectProtocol?
+    private var deviceDisconnectedObserver: NSObjectProtocol?
+    private var defaultInputListenerBlock: AudioObjectPropertyListenerBlock?
+    private var microphoneGeneration: UInt64 = 0
+    private var microphoneRetryWorkItem: DispatchWorkItem?
+    private var microphoneRetryDeadline: TimeInterval?
+    private var isCapturing = false
+
     private let sessionQueue = DispatchQueue(label: "com.docomoz.pisa.microphone", qos: .userInitiated)
     private let queue = DispatchQueue(label: "com.docomoz.pisa.audio", qos: .userInitiated)
     private var writers: [CaptureTrack: AVAudioFile] = [:]
+    private var normalizers: [CaptureTrack: AudioBufferNormalizer] = [:]
     private var paths: [CaptureTrack: URL] = [:]
     private var firstTimes: [CaptureTrack: Double] = [:]
     private var started = Date()
     private var writeError: Error?
     private var meters: [CaptureTrack: CaptureMeterSample] = [:]
     var onFailure: ((String) -> Void)?
+
     @MainActor
     func prepare() async throws {
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw CapturePermission.microphone }
     }
+
     func start(folder: URL, id: UUID) async throws {
-        paths = [.audio: folder.appendingPathComponent("\(id.uuidString)-remote.caf"), .microphone: folder.appendingPathComponent("\(id.uuidString)-mic.caf")]
-        writers = [:]; firstTimes = [:]; writeError = nil; meters = [:]
-        started = Date()
+        let targetPaths: [CaptureTrack: URL] = [
+            .audio: folder.appendingPathComponent("\(id.uuidString)-remote.caf"),
+            .microphone: folder.appendingPathComponent("\(id.uuidString)-mic.caf")
+        ]
+        await withCheckedContinuation { continuation in
+            queue.async {
+                self.paths = targetPaths
+                self.writers = [:]
+                self.normalizers = [
+                    .audio: AudioBufferNormalizer(),
+                    .microphone: AudioBufferNormalizer()
+                ]
+                self.firstTimes = [:]
+                self.writeError = nil
+                self.meters = [:]
+                self.started = Date()
+                continuation.resume()
+            }
+        }
+        await setCapturing(true)
         do {
             try await startSystemAudio()
             try await startMicrophone()
         } catch {
+            await setCapturing(false)
             await stopSystemAudio()
             await stopMicrophone()
             // Startup can already have delivered samples; close and remove this failed take.
@@ -42,6 +96,7 @@ final class AudioCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate
                 queue.async {
                     for writer in self.writers.values { writer.close() }
                     self.writers = [:]
+                    self.normalizers = [:]
                     for path in self.paths.values { try? FileManager.default.removeItem(at: path) }
                     continuation.resume()
                 }
@@ -49,12 +104,34 @@ final class AudioCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate
             throw error
         }
     }
+
+    private func setCapturing(_ active: Bool) async {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async {
+                self.isCapturing = active
+                self.systemAudioGeneration &+= 1
+                self.microphoneGeneration &+= 1
+                self.systemAudioRetryWorkItem?.cancel()
+                self.systemAudioRetryWorkItem = nil
+                self.systemAudioRetryDeadline = nil
+                self.microphoneRetryWorkItem?.cancel()
+                self.microphoneRetryWorkItem = nil
+                self.microphoneRetryDeadline = nil
+                continuation.resume()
+            }
+        }
+    }
+
     private func startSystemAudio() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             sessionQueue.async {
                 do {
                     let tap = SystemAudioTap()
-                    try tap.start(queue: self.queue) { [weak self] pcm, time in
+                    try tap.start(queue: self.queue, listenerQueue: self.sessionQueue, onNeedsRestart: { [weak self] in
+                        self?.sessionQueue.async {
+                            self?.restartSystemAudioIfNeeded()
+                        }
+                    }) { [weak self] pcm, time in
                         self?.write(pcm, type: .audio, timestamp: time)
                     }
                     self.systemAudio = tap
@@ -63,61 +140,332 @@ final class AudioCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate
             }
         }
     }
+
     private func stopSystemAudio() async {
         await withCheckedContinuation { continuation in
             sessionQueue.async {
+                self.systemAudioGeneration &+= 1
+                self.systemAudioRetryWorkItem?.cancel()
+                self.systemAudioRetryWorkItem = nil
+                self.systemAudioRetryDeadline = nil
                 self.systemAudio?.stop()
                 self.systemAudio = nil
                 self.queue.async { continuation.resume() }
             }
         }
     }
+
+    private func restartSystemAudioIfNeeded() {
+        guard isCapturing else { return }
+        systemAudioRetryWorkItem?.cancel()
+        systemAudioRetryWorkItem = nil
+        systemAudioGeneration &+= 1
+        let generation = systemAudioGeneration
+
+        systemAudio?.stop()
+        systemAudio = nil
+        queue.async {
+            self.normalizers[.audio]?.reset()
+        }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        if systemAudioRetryDeadline == nil {
+            systemAudioRetryDeadline = now + Self.rebindTimeoutSeconds
+        }
+
+        do {
+            let tap = SystemAudioTap()
+            try tap.start(queue: queue, listenerQueue: sessionQueue, onNeedsRestart: { [weak self] in
+                self?.sessionQueue.async {
+                    self?.restartSystemAudioIfNeeded()
+                }
+            }) { [weak self] pcm, time in
+                self?.write(pcm, type: .audio, timestamp: time)
+            }
+            systemAudio = tap
+            systemAudioRetryDeadline = nil
+        } catch CapturePermission.systemAudio {
+            systemAudioRetryDeadline = nil
+            reportFailure(CapturePermission.systemAudio.localizedDescription, error: CapturePermission.systemAudio)
+        } catch {
+            let remaining = (systemAudioRetryDeadline ?? now) - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else {
+                systemAudioRetryDeadline = nil
+                reportFailure("Системный звук отключился и не восстановился. Запись остановлена, полученное аудио сохранено", error: error)
+                return
+            }
+            let workItem = DispatchWorkItem { [weak self] in
+                guard let self, self.isCapturing, self.systemAudioGeneration == generation else { return }
+                self.restartSystemAudioIfNeeded()
+            }
+            systemAudioRetryWorkItem = workItem
+            sessionQueue.asyncAfter(deadline: .now() + .milliseconds(Self.systemAudioRetryIntervalMilliseconds), execute: workItem)
+        }
+    }
+
     private func startMicrophone() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             sessionQueue.async {
                 do {
-                    guard let device = AVCaptureDevice.default(for: .audio) else { throw PisaError.message("Не найден микрофон. Подключите его и повторите запись") }
-                    let session = AVCaptureSession()
-                    let input = try AVCaptureDeviceInput(device: device)
-                    let output = AVCaptureAudioDataOutput()
-                    output.setSampleBufferDelegate(self, queue: self.queue)
-                    guard session.canAddInput(input), session.canAddOutput(output) else { throw PisaError.message("Не удалось подключить микрофон «\(device.localizedName)»") }
-                    session.beginConfiguration()
-                    session.addInput(input); session.addOutput(output)
-                    session.commitConfiguration()
-                    self.microphoneSession = session
-                    self.microphoneErrorObserver = NotificationCenter.default.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil) { [weak self] notification in
-                        let message = (notification.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription ?? "Микрофон перестал записывать звук"
-                        self?.onFailure?(message)
+                    let coreUID = Self.coreAudioDefaultInputUID()
+                    guard let device = self.targetMicrophoneDevice(coreUID: coreUID, allowDefaultFallback: true) else {
+                        throw PisaError.message("Не найден микрофон. Подключите его и повторите запись")
                     }
-                    session.startRunning()
-                    guard session.isRunning else { throw PisaError.message("Не удалось запустить микрофон «\(device.localizedName)»") }
+                    try self.bindMicrophone(device: device)
+                    self.installMicrophoneObservers()
                     continuation.resume()
-                } catch { continuation.resume(throwing: error) }
+                } catch {
+                    self.removeMicrophoneObservers()
+                    self.teardownMicrophoneSession(resetNormalizer: false)
+                    continuation.resume(throwing: error)
+                }
             }
         }
     }
+
     private func stopMicrophone() async {
         await withCheckedContinuation { continuation in
             sessionQueue.async {
-                if let observer = self.microphoneErrorObserver { NotificationCenter.default.removeObserver(observer) }
-                self.microphoneErrorObserver = nil
-                self.microphoneSession?.stopRunning()
+                self.isCapturing = false
+                self.microphoneGeneration &+= 1
+                self.removeMicrophoneObservers()
+                self.teardownMicrophoneSession(resetNormalizer: true)
                 // Drain queued microphone callbacks before releasing their synchronization clock.
                 self.queue.async {
-                    self.microphoneSession = nil
                     continuation.resume()
                 }
             }
         }
     }
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+
+    private func bindMicrophone(device: AVCaptureDevice) throws {
+        let session = AVCaptureSession()
+        let input = try AVCaptureDeviceInput(device: device)
+        let output = AVCaptureAudioDataOutput()
+        let relay = MicrophoneOutputRelay(owner: self, session: session)
+        output.setSampleBufferDelegate(relay, queue: queue)
+        guard session.canAddInput(input), session.canAddOutput(output) else {
+            throw PisaError.message("Не удалось подключить микрофон «\(device.localizedName)»")
+        }
+        session.beginConfiguration()
+        session.addInput(input)
+        session.addOutput(output)
+        session.commitConfiguration()
+
+        let observer = NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.runtimeErrorNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] notification in
+            let error = notification.userInfo?[AVCaptureSessionErrorKey] as? NSError
+            self?.sessionQueue.async {
+                guard let self, self.isCapturing, self.microphoneSession === session else { return }
+                self.rebindMicrophoneIfNeeded(force: true, triggerError: error)
+            }
+        }
+
+        session.startRunning()
+        guard session.isRunning else {
+            NotificationCenter.default.removeObserver(observer)
+            relay.owner = nil
+            throw PisaError.message("Не удалось запустить микрофон «\(device.localizedName)»")
+        }
+
+        microphoneErrorObserver = observer
+        microphoneSession = session
+        microphoneRelay = relay
+        currentMicrophoneUniqueID = device.uniqueID
+    }
+
+    private func teardownMicrophoneSession(resetNormalizer: Bool) {
+        if let observer = microphoneErrorObserver {
+            NotificationCenter.default.removeObserver(observer)
+            microphoneErrorObserver = nil
+        }
+        microphoneSession?.stopRunning()
+        microphoneRelay?.owner = nil
+        microphoneRelay = nil
+        microphoneSession = nil
+        currentMicrophoneUniqueID = nil
+        if resetNormalizer {
+            queue.async {
+                self.normalizers[.microphone]?.reset()
+            }
+        }
+    }
+
+    private func installMicrophoneObservers() {
+        removeMicrophoneObservers()
+
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self, self.isCapturing else { return }
+            self.rebindMicrophoneIfNeeded(force: false)
+        }
+        if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, sessionQueue, block) == noErr {
+            defaultInputListenerBlock = block
+        }
+
+        deviceDisconnectedObserver = NotificationCenter.default.addObserver(
+            forName: AVCaptureDevice.wasDisconnectedNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] notification in
+            let device = notification.object as? AVCaptureDevice
+            guard device?.hasMediaType(.audio) ?? true else { return }
+            let disconnectedID = device?.uniqueID
+            self?.sessionQueue.async {
+                guard let self, self.isCapturing else { return }
+                let force = disconnectedID != nil && disconnectedID == self.currentMicrophoneUniqueID
+                self.rebindMicrophoneIfNeeded(force: force)
+            }
+        }
+
+        deviceConnectedObserver = NotificationCenter.default.addObserver(
+            forName: AVCaptureDevice.wasConnectedNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] notification in
+            let device = notification.object as? AVCaptureDevice
+            guard device?.hasMediaType(.audio) ?? true else { return }
+            self?.sessionQueue.async {
+                guard let self, self.isCapturing else { return }
+                self.rebindMicrophoneIfNeeded(force: false)
+            }
+        }
+    }
+
+    private func removeMicrophoneObservers() {
+        microphoneRetryWorkItem?.cancel()
+        microphoneRetryWorkItem = nil
+        microphoneRetryDeadline = nil
+
+        if let block = defaultInputListenerBlock {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, sessionQueue, block)
+            defaultInputListenerBlock = nil
+        }
+        if let observer = deviceDisconnectedObserver {
+            NotificationCenter.default.removeObserver(observer)
+            deviceDisconnectedObserver = nil
+        }
+        if let observer = deviceConnectedObserver {
+            NotificationCenter.default.removeObserver(observer)
+            deviceConnectedObserver = nil
+        }
+    }
+
+    private func rebindMicrophoneIfNeeded(force: Bool = false, triggerError: NSError? = nil) {
+        guard isCapturing else { return }
+        let coreUID = Self.coreAudioDefaultInputUID()
+        let defaultDevice = AVCaptureDevice.default(for: .audio)
+        let currentRunning = microphoneSession?.isRunning ?? false
+        let previousID = currentMicrophoneUniqueID
+        if !force,
+           currentRunning,
+           let previousID,
+           (coreUID == nil || coreUID == previousID),
+           defaultDevice?.uniqueID == previousID {
+            return
+        }
+
+        microphoneRetryWorkItem?.cancel()
+        microphoneRetryWorkItem = nil
+        microphoneGeneration &+= 1
+        let generation = microphoneGeneration
+
+        teardownMicrophoneSession(resetNormalizer: true)
+
+        let now = ProcessInfo.processInfo.systemUptime
+        let deadline = microphoneRetryDeadline ?? (now + Self.rebindTimeoutSeconds)
+        microphoneRetryDeadline = deadline
+        let allowDefaultFallback = coreUID == nil || coreUID == previousID || now >= (deadline - 6.5)
+
+        if let device = targetMicrophoneDevice(coreUID: coreUID, allowDefaultFallback: allowDefaultFallback) {
+            do {
+                try bindMicrophone(device: device)
+                microphoneRetryDeadline = nil
+                return
+            } catch {
+                teardownMicrophoneSession(resetNormalizer: true)
+            }
+        }
+
+        let remaining = (microphoneRetryDeadline ?? now) - ProcessInfo.processInfo.systemUptime
+        guard remaining > 0 else {
+            microphoneRetryDeadline = nil
+            reportFailure("Микрофон отключился и не восстановился. Запись остановлена, полученное аудио сохранено", error: triggerError)
+            return
+        }
+
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, self.isCapturing, self.microphoneGeneration == generation else { return }
+            self.rebindMicrophoneIfNeeded(force: true, triggerError: triggerError)
+        }
+        microphoneRetryWorkItem = workItem
+        sessionQueue.asyncAfter(deadline: .now() + .milliseconds(Self.microphoneRetryIntervalMilliseconds), execute: workItem)
+    }
+
+    private func targetMicrophoneDevice(coreUID: String?, allowDefaultFallback: Bool) -> AVCaptureDevice? {
+        if let coreUID,
+           let device = AVCaptureDevice(uniqueID: coreUID),
+           device.hasMediaType(.audio),
+           !device.isSuspended {
+            return device
+        }
+        if allowDefaultFallback,
+           let fallback = AVCaptureDevice.default(for: .audio),
+           !fallback.isSuspended {
+            return fallback
+        }
+        return nil
+    }
+
+    private static func coreAudioDefaultInputUID() -> String? {
+        var deviceID = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceID) == noErr,
+              deviceID != kAudioObjectUnknown else {
+            return nil
+        }
+        var uidRef: Unmanaged<CFString>?
+        var uidSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        var uidAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectGetPropertyData(deviceID, &uidAddress, 0, nil, &uidSize, &uidRef) == noErr,
+              let uid = uidRef?.takeRetainedValue() as String?,
+              !uid.isEmpty else {
+            return nil
+        }
+        return uid
+    }
+
+    fileprivate func handleMicrophoneSampleBuffer(_ sampleBuffer: CMSampleBuffer, session: AVCaptureSession) {
         let time: CMTime
-        if let clock = microphoneSession?.synchronizationClock {
+        if let clock = session.synchronizationClock {
             time = CMSyncConvertTime(sampleBuffer.presentationTimeStamp, from: clock, to: CMClockGetHostTimeClock())
-        } else { time = sampleBuffer.presentationTimeStamp }
+        } else {
+            time = sampleBuffer.presentationTimeStamp
+        }
         write(sampleBuffer, type: .microphone, timestamp: time.seconds)
     }
+
     func meterSnapshot() async -> (CaptureMeterSample, CaptureMeterSample) {
         await withCheckedContinuation { continuation in
             queue.async {
@@ -129,6 +477,7 @@ final class AudioCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate
             }
         }
     }
+
     /// Publish completed writes only; copying is performed elsewhere and never
     /// blocks this queue. Wait for both tracks so AEC never runs ahead of its
     /// reference, including when the system source omits silent buffers.
@@ -146,6 +495,7 @@ final class AudioCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate
             }
         }
     }
+
     private func rms(_ pcm: AVAudioPCMBuffer) -> Float {
         let count = Int(pcm.frameLength)
         guard count > 0 else { return 0 }
@@ -163,13 +513,16 @@ final class AudioCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate
         }
         return Float(sqrt(sum / Double(count * Int(pcm.format.channelCount))))
     }
+
     func stop() async throws -> CaptureResult {
+        await setCapturing(false)
         await stopSystemAudio()
         await stopMicrophone()
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 for writer in self.writers.values { writer.close() }
                 self.writers = [:]
+                self.normalizers = [:]
                 let minimum = self.firstTimes.values.min() ?? 0
                 let files = self.paths.values.filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.lastPathComponent).sorted()
                 var offsets: [String: Double] = [:]
@@ -178,6 +531,19 @@ final class AudioCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate
             }
         }
     }
+
+    private func reportFailure(_ message: String, error: Error? = nil) {
+        queue.async {
+            self.recordWriteFailure(error ?? PisaError.message(message), displayMessage: message)
+        }
+    }
+
+    private func recordWriteFailure(_ error: Error, displayMessage: String? = nil) {
+        guard writeError == nil else { return }
+        writeError = error
+        onFailure?(displayMessage ?? error.localizedDescription)
+    }
+
     private func write(_ sampleBuffer: CMSampleBuffer, type: CaptureTrack, timestamp: Double) {
         guard (type == .audio || type == .microphone), sampleBuffer.isValid, CMSampleBufferDataIsReady(sampleBuffer), let desc = sampleBuffer.formatDescription else { return }
         let format = AVAudioFormat(cmAudioFormatDescription: desc)
@@ -191,58 +557,93 @@ final class AudioCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate
             let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sampleBuffer, bufferListSizeNeededOut: nil, bufferListOut: list, bufferListSize: listSize, blockBufferAllocator: kCFAllocatorDefault, blockBufferMemoryAllocator: kCFAllocatorDefault, flags: UInt32(kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment), blockBufferOut: &block)
             guard status == noErr, let pcm = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: UnsafePointer(list), deallocator: nil) else { return }
             withExtendedLifetime(block) { write(pcm, type: type, timestamp: timestamp) }
-        } catch { if writeError == nil { writeError = error; onFailure?(error.localizedDescription) } }
+        } catch { recordWriteFailure(error) }
     }
+
     private func write(_ pcm: AVAudioPCMBuffer, type: CaptureTrack, timestamp: Double) {
-        guard let path = paths[type] else { return }
-        let format = pcm.format
+        guard writeError == nil, let path = paths[type] else { return }
         do {
             guard timestamp.isFinite else { throw PisaError.message("Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено") }
+            let normalizer: AudioBufferNormalizer
+            if let existing = normalizers[type] {
+                normalizer = existing
+            } else {
+                let created = AudioBufferNormalizer()
+                normalizers[type] = created
+                normalizer = created
+            }
+            guard let normalized = try normalizer.normalize(pcm), normalized.frameLength > 0 else { return }
+            let format = normalized.format
             if writers[type] == nil {
                 writers[type] = try AVAudioFile(forWriting: path, settings: format.settings, commonFormat: format.commonFormat, interleaved: format.isInterleaved)
                 firstTimes[type] = timestamp
             }
             guard let writer = writers[type], let first = firstTimes[type] else { return }
-            let gap = AudioTimeline.adjustment(timestamp: timestamp, firstTimestamp: first, framesWritten: writer.length, sampleRate: format.sampleRate)
             let hostNow = CMClockGetTime(CMClockGetHostTimeClock()).seconds
-            guard timestamp <= hostNow + 5 else { throw PisaError.message("Источник звука передал неверную временную метку. Полученное аудио сохранено") }
-            // System capture can omit silent buffers for a long time.
-            // Fill those gaps; only a microphone dropout ends capture.
-            guard type != .microphone || abs(gap) <= Int64(format.sampleRate * 3) else { throw PisaError.message("Микрофон прервался больше чем на 3 секунды. Запись остановлена, полученное аудио сохранено") }
-            if gap > 0 {
-                let zero = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)!
-                var remaining = gap
-                while remaining > 0 {
-                    let n = AVAudioFrameCount(min(remaining, 4096)); zero.frameLength = n
-                    for buffer in UnsafeMutableAudioBufferListPointer(zero.mutableAudioBufferList) {
-                        if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
-                    }
-                    try writer.write(from: zero); remaining -= Int64(n)
+            let trackKind: AudioTrackKind = type == .microphone ? .microphone : .systemAudio
+            let action = AudioTimeline.action(
+                track: trackKind,
+                timestamp: timestamp,
+                firstTimestamp: first,
+                hostNow: hostNow,
+                framesWritten: writer.length,
+                bufferFrameCount: Int(normalized.frameLength),
+                sampleRate: format.sampleRate
+            )
+            switch action {
+            case .ignore:
+                return
+            case .reject(let message):
+                throw PisaError.message(message)
+            case .write(let leadingSilenceFrames, let skipPrefixFrames):
+                if leadingSilenceFrames > 0 {
+                    try writeSilence(frames: leadingSilenceFrames, format: format, to: writer)
                 }
+                let bufferToWrite: AVAudioPCMBuffer
+                if skipPrefixFrames > 0 {
+                    guard let trimmed = Self.slice(normalized, droppingFirst: skipPrefixFrames) else { return }
+                    bufferToWrite = trimmed
+                } else {
+                    bufferToWrite = normalized
+                }
+                try writer.write(from: bufferToWrite)
+                var meter = meters[type] ?? CaptureMeterSample()
+                meter.peak = max(meter.peak, rms(bufferToWrite))
+                meter.seconds = Double(writer.length) / format.sampleRate
+                meter.lastWrite = ProcessInfo.processInfo.systemUptime
+                meters[type] = meter
             }
-            // Ignore fully duplicated buffers; preserve ordinary sub-10ms clock jitter.
-            if gap <= -Int64(pcm.frameLength) { return }
-            if gap < 0 {
-                let skip = Int(-gap), keep = Int(pcm.frameLength) - skip
-                let trimmed = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(keep))!
-                trimmed.frameLength = AVAudioFrameCount(keep)
-                let bytesPerFrame = Int(format.streamDescription.pointee.mBytesPerFrame)
-                let source = UnsafeMutableAudioBufferListPointer(pcm.mutableAudioBufferList)
-                let destination = UnsafeMutableAudioBufferListPointer(trimmed.mutableAudioBufferList)
-                for channel in source.indices {
-                    if let src = source[channel].mData, let dst = destination[channel].mData {
-                        memcpy(dst, src.advanced(by: skip * bytesPerFrame), keep * bytesPerFrame)
-                    }
-                }
-                try writer.write(from: trimmed)
-            } else { try writer.write(from: pcm) }
-            guard pcm.frameLength > 0 else { return }
-            var meter = meters[type] ?? CaptureMeterSample()
-            meter.peak = max(meter.peak, rms(pcm))
-            meter.seconds = Double(writer.length) / format.sampleRate
-            meter.lastWrite = ProcessInfo.processInfo.systemUptime
-            meters[type] = meter
-        } catch { if writeError == nil { writeError = error; onFailure?(error.localizedDescription) } }
+        } catch { recordWriteFailure(error) }
+    }
+
+    private func writeSilence(frames: Int64, format: AVAudioFormat, to writer: AVAudioFile) throws {
+        guard frames > 0, let zero = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else { return }
+        zero.frameLength = 4096
+        for buffer in UnsafeMutableAudioBufferListPointer(zero.mutableAudioBufferList) {
+            if let data = buffer.mData {
+                memset(data, 0, Int(buffer.mDataByteSize))
+            }
+        }
+        var remaining = frames
+        while remaining > 0 {
+            let count = AVAudioFrameCount(min(remaining, 4096))
+            zero.frameLength = count
+            try writer.write(from: zero)
+            remaining -= Int64(count)
+        }
+    }
+
+    private static func slice(_ buffer: AVAudioPCMBuffer, droppingFirst skip: Int) -> AVAudioPCMBuffer? {
+        let total = Int(buffer.frameLength)
+        let keep = total - skip
+        guard skip >= 0, keep > 0 else { return nil }
+        guard skip > 0 else { return buffer }
+        guard let trimmed = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: AVAudioFrameCount(keep)),
+              let src = buffer.floatChannelData?[0],
+              let dst = trimmed.floatChannelData?[0] else { return nil }
+        trimmed.frameLength = AVAudioFrameCount(keep)
+        dst.update(from: src.advanced(by: skip), count: keep)
+        return trimmed
     }
 }
 

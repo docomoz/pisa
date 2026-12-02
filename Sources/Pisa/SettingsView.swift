@@ -486,7 +486,12 @@ struct SettingsView: View {
                             set: { state.setBackgroundTranscription($0) }
                         ))
                     } details: {
-                        SupportingText("После остановки обрабатывается оставшийся хвост. Пауза распознавания не останавливает запись.", style: PisaDesign.Typography.caption)
+                        SupportingText(
+                            SystemMemoryPolicy.current.isConstrained
+                                ? "На этом Mac 8 ГБ памяти, поэтому во время звонка расшифровка по умолчанию отложена до остановки записи. Пауза распознавания не останавливает запись."
+                                : "После остановки обрабатывается оставшийся хвост. Пауза распознавания не останавливает запись.",
+                            style: PisaDesign.Typography.caption
+                        )
                     }
 
                     settingsCheckboxGroup(.quietProcessing) {

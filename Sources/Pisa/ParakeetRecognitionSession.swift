@@ -46,7 +46,7 @@ final class ParakeetRecognitionSession {
         verifierScopeGranted = granted
         verifierConfigured = SpeechModelFiles.isUsable(at: verifierDirectory, kind: .qwen)
         if !keepPrimaryResident {
-            Memory.cacheLimit = 64 * 1024 * 1024
+            Memory.cacheLimit = SystemMemoryPolicy.current.mlxPrimaryCacheLimitBytes
         }
         if preloadPrimary {
             let began = ProcessInfo.processInfo.systemUptime
@@ -66,6 +66,7 @@ final class ParakeetRecognitionSession {
     deinit {
         loadedPrimary = nil
         loadedVerifier = nil
+        Memory.clearCache()
         if verifierScopeGranted { scopedVerifierDirectory.stopAccessingSecurityScopedResource() }
     }
 
@@ -73,7 +74,7 @@ final class ParakeetRecognitionSession {
         if let loadedPrimary { return loadedPrimary }
         if !keepPrimaryResident {
             if loadedVerifier != nil { releaseVerifier() }
-            Memory.cacheLimit = 64 * 1024 * 1024
+            Memory.cacheLimit = SystemMemoryPolicy.current.mlxPrimaryCacheLimitBytes
         }
         let began = ProcessInfo.processInfo.systemUptime
         let model = try ParakeetModel.fromDirectory(primaryDirectory, computeDType: computeDType)
@@ -105,7 +106,7 @@ final class ParakeetRecognitionSession {
         // and cap MLX Metal allocator cache so unified memory stays within budget.
         if !keepPrimaryResident {
             releasePrimary()
-            Memory.cacheLimit = 32 * 1024 * 1024
+            Memory.cacheLimit = SystemMemoryPolicy.current.mlxVerifierCacheLimitBytes
         }
         let began = ProcessInfo.processInfo.systemUptime
         verifierLoadCount += 1
