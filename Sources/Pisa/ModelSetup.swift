@@ -11,22 +11,51 @@ final class ModelSetup: ObservableObject {
     @Published var upgradeDownloadBytes: Int64?
     @Published private(set) var missingDownloadBytes: Int64?
     private var operation: Task<Void, Never>?
+    private var cleanupTask: Task<Void, Never>?
+    private var didScheduleStartupCleanup = false
     private var generation = UUID()
     private var didCheck = false
     private(set) var installedUsingCustom = false
     private(set) var installedUsingCustomVerifier = false
     private let root: URL
     private let manifestURL: URL?
+    private let titleManifestURL: URL?
     private let customModel: () -> URL?
     private let usesCustomModel: () -> Bool
     private let customVerifier: () -> URL?
     private let usesCustomVerifier: () -> Bool
+    private let allowsAutomaticCleanup: Bool
+    private let canCleanup: () -> Bool
     var busy: Bool { phase == .checking || phase == .downloading }
     var ready: Bool { phase == .ready }
-    init(root: URL, manifestURL: URL? = Bundle.main.url(forResource: "models", withExtension: "json"), customModel: @escaping () -> URL?, usesCustomModel: @escaping () -> Bool,
-         customVerifier: @escaping () -> URL? = { nil }, usesCustomVerifier: @escaping () -> Bool = { false }) {
-        self.root = root; self.manifestURL = manifestURL; self.customModel = customModel; self.usesCustomModel = usesCustomModel
-        self.customVerifier = customVerifier; self.usesCustomVerifier = usesCustomVerifier
+    init(root: URL,
+         manifestURL: URL? = Bundle.main.url(forResource: "models", withExtension: "json"),
+         titleManifestURL: URL? = Bundle.main.url(forResource: "title-model", withExtension: "json"),
+         customModel: @escaping () -> URL?,
+         usesCustomModel: @escaping () -> Bool,
+         customVerifier: @escaping () -> URL? = { nil },
+         usesCustomVerifier: @escaping () -> Bool = { false },
+         allowsAutomaticCleanup: Bool = false,
+         canCleanup: @escaping () -> Bool = { true }) {
+        self.root = root
+        self.manifestURL = manifestURL
+        self.titleManifestURL = titleManifestURL
+        self.customModel = customModel
+        self.usesCustomModel = usesCustomModel
+        self.customVerifier = customVerifier
+        self.usesCustomVerifier = usesCustomVerifier
+        self.allowsAutomaticCleanup = allowsAutomaticCleanup
+        self.canCleanup = canCleanup
+    }
+    static func managedAssets(
+        modelsManifest: URL? = Bundle.main.url(forResource: "models", withExtension: "json"),
+        titleManifest: URL? = Bundle.main.url(forResource: "title-model", withExtension: "json")
+    ) throws -> [ModelAsset] {
+        guard let modelsManifest else { throw ModelInstallError.invalidManifest }
+        let speechAssets = try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: modelsManifest))
+        let titleAssets = try MeetingTitleModel.assets(manifestURL: titleManifest)
+        guard !speechAssets.isEmpty, !titleAssets.isEmpty else { throw ModelInstallError.invalidManifest }
+        return speechAssets + titleAssets
     }
     private func installer(usingCustom: Bool = false, usingCustomVerifier: Bool = false) throws -> ModelInstaller {
         guard let manifestURL else { throw ModelInstallError.invalidManifest }
@@ -80,6 +109,7 @@ final class ModelSetup: ObservableObject {
                     self.upgradeDownloadBytes = bytes
                 }
                 self.phase = !invalidCustom && missing.isEmpty ? .ready : .available
+                self.scheduleObsoleteModelCleanupIfIdle(startupOnly: true)
             case .failure(let error):
                 self.error = error.localizedDescription
                 self.phase = .failed
@@ -89,6 +119,7 @@ final class ModelSetup: ObservableObject {
     }
     func install(onReady: @escaping () -> Void) {
         guard !busy else { return }
+        cleanupTask?.cancel()
         Analytics.modelInstallStarted()
         let installer: ModelInstaller
         let useCustom = usesCustomModel() && customModel().map { Self.customIsUsable($0, kind: .parakeet) } == true
@@ -116,6 +147,7 @@ final class ModelSetup: ObservableObject {
                 if Task.isCancelled { Analytics.modelInstallCancelled(); self.phase = .available; self.progress = nil; return }
                 Analytics.modelInstallCompleted()
                 onReady(); self.phase = .ready; self.progress = nil; self.missingDownloadBytes = 0
+                self.scheduleObsoleteModelCleanupIfIdle(startupOnly: false)
             } catch {
                 guard let self, self.generation == token else { return }
                 if error is CancellationError || Task.isCancelled { Analytics.modelInstallCancelled(); self.phase = .available }
@@ -131,6 +163,30 @@ final class ModelSetup: ObservableObject {
     }
     func cancel() { operation?.cancel() }
     func cancelAndWait() async { operation?.cancel(); await operation?.value }
+    func cancelCleanup() { cleanupTask?.cancel() }
+    func scheduleObsoleteModelCleanupIfIdle(startupOnly: Bool = false) {
+        guard allowsAutomaticCleanup else { return }
+        if startupOnly {
+            guard !didScheduleStartupCleanup else { return }
+        }
+        guard !busy, canCleanup(), cleanupTask == nil else { return }
+        guard let assets = try? Self.managedAssets(modelsManifest: manifestURL, titleManifest: titleManifestURL) else {
+            return
+        }
+        if startupOnly { didScheduleStartupCleanup = true }
+        let managedRoot = root
+        cleanupTask = Task { @MainActor [weak self] in
+            defer { self?.cleanupTask = nil }
+            let worker = Task.detached(priority: .utility) {
+                _ = try? ModelInstaller.pruneObsoleteFiles(in: managedRoot, keeping: assets)
+            }
+            await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+        }
+    }
     func dismiss() { guard !busy else { return }; presented = false }
 }
 

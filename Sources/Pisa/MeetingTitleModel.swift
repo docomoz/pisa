@@ -34,9 +34,9 @@ actor MeetingTitleModel {
         return try await infer(segments, directory: root.appendingPathComponent(Self.directoryName), progress: progress)
     }
 
-    private static func assets() throws -> [ModelAsset] {
-        guard let manifest = Bundle.main.url(forResource: "title-model", withExtension: "json") else { throw ModelInstallError.invalidManifest }
-        return try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: manifest))
+    static func assets(manifestURL: URL? = Bundle.main.url(forResource: "title-model", withExtension: "json")) throws -> [ModelAsset] {
+        guard let manifestURL else { throw ModelInstallError.invalidManifest }
+        return try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: manifestURL))
     }
 
     private static func respond(_ session: ChatSession, to prompt: String) async throws -> String {

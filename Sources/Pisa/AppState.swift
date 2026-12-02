@@ -140,6 +140,7 @@ final class AppState: ObservableObject {
     private let transcriptionPerformance = TranscriptionPerformance(mode: .quiet)
     private var turboActivity: NSObjectProtocol?
     private let titleModel = MeetingTitleModel()
+    private var isGeneratingTitle = false
     private var processingTask: Task<Void, Never>?
     private var liveTask: Task<Void, Never>?
     private var liveStopped = false
@@ -486,8 +487,13 @@ final class AppState: ObservableObject {
         customModel: { [weak self] in self?.modelURL() },
         usesCustomModel: { [weak self] in self?.preferences.parakeetModelBookmark != nil },
         customVerifier: { [weak self] in self?.verifierModelURL() },
-        usesCustomVerifier: { [weak self] in self?.preferences.modelBookmark != nil })
+        usesCustomVerifier: { [weak self] in self?.preferences.modelBookmark != nil },
+        allowsAutomaticCleanup: true,
+        canCleanup: { [weak self] in self?.canPruneManagedModels ?? false })
     private var modelSetupObservation: AnyCancellable?
+    private var canPruneManagedModels: Bool {
+        !demo && !recording && !starting && processingID == nil && !isGeneratingTitle && !modelSetup.busy
+    }
     var modelReady: Bool { modelSetup.ready }
     func modelInstallationCompleted() {
         if !modelSetup.installedUsingCustom { preferences.parakeetModelBookmark = nil; preferences.parakeetModelDisplayPath = nil }
@@ -698,6 +704,7 @@ final class AppState: ObservableObject {
     }
     func startRecording(automatic: Bool = false) async {
         guard !recording, !starting, !demo else { return }
+        modelSetup.cancelCleanup()
         guard !modelSetup.busy, !modelSetup.presented else { modelSetup.presented = true; return }
         stopPlayback()
         starting = true; defer { starting = false }
@@ -1111,6 +1118,7 @@ final class AppState: ObservableObject {
         let id = request.id
         let reprocess = request.reprocess
         guard var m = meetings.first(where: { $0.id == id }), let model = modelURL() else { return }
+        modelSetup.cancelCleanup()
         let checkpointURL = library.batchTranscriptionURL(id)
         let hasInterruptedBatch = m.status == .failed && FileManager.default.fileExists(atPath: checkpointURL.path)
         // A manual retry of an interrupted draft must honor its saved checkpoint.
@@ -1519,6 +1527,8 @@ final class AppState: ObservableObject {
             let snapshot = try library.read(id)
             guard snapshot.deletedAt == nil, snapshot.needsGeneratedTitle else { return }
             liveStatus = ""
+            isGeneratingTitle = true
+            defer { isGeneratingTitle = false }
             let title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models")) { [weak self] description in
                 await self?.updateProcessingProgress(1, description)
             }
