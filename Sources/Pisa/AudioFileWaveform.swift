@@ -1,7 +1,164 @@
 import Accelerate
 import AVFoundation
+import Foundation
 
 enum AudioFileWaveform {
+    struct LoadResult: Sendable {
+        let peaks: [Float]
+        let cached: CachedWaveform?
+    }
+
+    private struct ComputeKey: Hashable, Sendable {
+        let libraryPath: String
+        let meetingID: UUID
+        let durationMilliseconds: Int64
+        let fingerprints: [WaveformSourceFingerprint]
+    }
+
+    private actor ComputeCoordinator {
+        private final class Entry {
+            let task: Task<LoadResult, Never>
+            var waiters: Set<UUID> = []
+
+            init(task: Task<LoadResult, Never>) {
+                self.task = task
+            }
+        }
+
+        private var active: [ComputeKey: Entry] = [:]
+
+        func run(
+            key: ComputeKey,
+            priority: TaskPriority,
+            compute: @escaping @Sendable () -> LoadResult
+        ) async -> LoadResult {
+            let waiterID = UUID()
+            let entry: Entry
+            if let existing = active[key] {
+                entry = existing
+            } else {
+                let task = Task.detached(priority: priority) {
+                    compute()
+                }
+                let created = Entry(task: task)
+                active[key] = created
+                entry = created
+            }
+            entry.waiters.insert(waiterID)
+            let task = entry.task
+            let result = await withTaskCancellationHandler {
+                await task.value
+            } onCancel: {
+                Task { await self.cancelWaiter(waiterID, for: key, entry: entry) }
+            }
+            finishWaiter(waiterID, for: key, entry: entry)
+            return result
+        }
+
+        private func cancelWaiter(_ waiterID: UUID, for key: ComputeKey, entry: Entry) {
+            guard active[key] === entry else { return }
+            entry.waiters.remove(waiterID)
+            if entry.waiters.isEmpty {
+                active.removeValue(forKey: key)
+                entry.task.cancel()
+            }
+        }
+
+        private func finishWaiter(_ waiterID: UUID, for key: ComputeKey, entry: Entry) {
+            guard active[key] === entry else { return }
+            entry.waiters.remove(waiterID)
+            if entry.waiters.isEmpty {
+                active.removeValue(forKey: key)
+            }
+        }
+    }
+
+    private static let coordinator = ComputeCoordinator()
+
+    static func cachedFingerprints(for sources: [RecordingAudioSource]) -> [WaveformSourceFingerprint]? {
+        guard !sources.isEmpty else { return nil }
+        var result: [WaveformSourceFingerprint] = []
+        result.reserveCapacity(sources.count)
+        for source in sources {
+            guard let fingerprint = source.fingerprint else { return nil }
+            result.append(fingerprint)
+        }
+        return result
+    }
+
+    static func resolveFingerprints(for sources: [RecordingAudioSource]) -> [WaveformSourceFingerprint]? {
+        guard !sources.isEmpty else { return nil }
+        var result: [WaveformSourceFingerprint] = []
+        result.reserveCapacity(sources.count)
+        for source in sources {
+            guard let fingerprint = source.fingerprint ?? WaveformSourceFingerprint.make(url: source.url, offset: source.offset) else {
+                return nil
+            }
+            result.append(fingerprint)
+        }
+        return result
+    }
+
+    static func loadCached(
+        meetingID: UUID,
+        sources: [RecordingAudioSource],
+        duration: TimeInterval? = nil,
+        in library: MeetingLibrary
+    ) -> CachedWaveform? {
+        guard let fingerprints = resolveFingerprints(for: sources) else { return nil }
+        return library.cachedWaveform(for: meetingID, sources: fingerprints, duration: duration)
+    }
+
+    static func loadWithCache(
+        meetingID: UUID,
+        from sources: [RecordingAudioSource],
+        duration: TimeInterval,
+        in library: MeetingLibrary,
+        priority: TaskPriority = .utility
+    ) async -> LoadResult {
+        guard !Task.isCancelled, !sources.isEmpty, duration.isFinite, duration > 0 else {
+            return LoadResult(peaks: [], cached: nil)
+        }
+        let resolved = await Task.detached(priority: priority) { () -> ([WaveformSourceFingerprint]?, CachedWaveform?) in
+            guard !Task.isCancelled else { return (nil, nil) }
+            guard let fingerprints = resolveFingerprints(for: sources) else { return (nil, nil) }
+            let cached = library.cachedWaveform(for: meetingID, sources: fingerprints, duration: duration)
+            return (fingerprints, cached)
+        }.value
+        guard !Task.isCancelled else { return LoadResult(peaks: [], cached: nil) }
+        if let cached = resolved.1 {
+            return LoadResult(peaks: cached.peaks, cached: cached)
+        }
+        guard let fingerprints = resolved.0 else {
+            let peaks = await load(from: sources, duration: duration)
+            return LoadResult(peaks: peaks, cached: nil)
+        }
+        let key = ComputeKey(
+            libraryPath: library.root.standardizedFileURL.path,
+            meetingID: meetingID,
+            durationMilliseconds: Int64((duration * 1000).rounded()),
+            fingerprints: fingerprints
+        )
+        let result = await coordinator.run(key: key, priority: priority) {
+            if let cached = library.cachedWaveform(for: meetingID, sources: fingerprints, duration: duration) {
+                return LoadResult(peaks: cached.peaks, cached: cached)
+            }
+            let peaks = (try? readPeaks(from: sources, duration: duration)) ?? []
+            guard !Task.isCancelled else { return LoadResult(peaks: [], cached: nil) }
+            guard peaks.count == CachedWaveform.binCount else {
+                return LoadResult(peaks: peaks, cached: nil)
+            }
+            let record = CachedWaveform(duration: duration, sources: fingerprints, peaks: peaks)
+            guard record.isValid else { return LoadResult(peaks: peaks, cached: nil) }
+            // Re-verify the source files on disk so a concurrent delete or archive cannot leave stale cache behind.
+            let currentFingerprints = sources.compactMap { WaveformSourceFingerprint.make(url: $0.url, offset: $0.offset) }
+            guard currentFingerprints == fingerprints else { return LoadResult(peaks: peaks, cached: nil) }
+            try? library.saveCachedWaveform(record, for: meetingID)
+            return LoadResult(peaks: peaks, cached: record)
+        }
+        return Task.isCancelled ? LoadResult(peaks: [], cached: nil) : result
+    }
+
     static func load(from sources: [RecordingAudioSource], duration: TimeInterval) async -> [Float] {
         guard !Task.isCancelled, !sources.isEmpty, duration.isFinite, duration > 0 else { return [] }
         let worker = Task.detached(priority: .utility) {
@@ -16,7 +173,7 @@ enum AudioFileWaveform {
     }
 
     private static func readPeaks(from sources: [RecordingAudioSource], duration: TimeInterval) throws -> [Float] {
-        var peaks = Array(repeating: Float.zero, count: 256)
+        var peaks = Array(repeating: Float.zero, count: CachedWaveform.binCount)
         var readAudio = false
         for source in sources {
             try Task.checkCancellation()

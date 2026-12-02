@@ -3,8 +3,14 @@ import Combine
 import SwiftUI
 
 struct SavedAudioPlayer: View {
+    private struct PrepareKey: Equatable {
+        let meetingID: UUID
+        let sources: [RecordingAudioSource]
+    }
+
     @EnvironmentObject private var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let meetingID: UUID
     let sources: [RecordingAudioSource]
     var isInline = false
 
@@ -21,6 +27,9 @@ struct SavedAudioPlayer: View {
 
     private var player: AVPlayer { state.savedAudioPlayer }
     private var shownPosition: TimeInterval { dragPosition ?? position }
+    private var displayedPeaks: [Float]? {
+        peaks ?? state.cachedWaveform(for: meetingID, sources: sources)?.peaks
+    }
 
     var body: some View {
         VStack(spacing: PisaDesign.Spacing.none) {
@@ -60,8 +69,8 @@ struct SavedAudioPlayer: View {
                 if !isInline { Divider() }
             }
         }
-        .task(id: sources) { await prepare() }
-        .onDisappear(perform: reset)
+        .task(id: PrepareKey(meetingID: meetingID, sources: sources)) { await prepare() }
+        .onDisappear { reset() }
         .onReceive(player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)) { status in
             isPlaying = item != nil && player.currentItem === item && status != .paused
             if status == .playing, isPlaying, !playbackReported {
@@ -101,11 +110,12 @@ struct SavedAudioPlayer: View {
 
     private var timeline: some View {
         let fraction = duration > 0 ? shownPosition / duration : 0
+        let activePeaks = displayedPeaks
         return GeometryReader { geometry in
             ZStack {
-                if let peaks {
+                if let activePeaks {
                     Canvas { context, size in
-                        Self.drawWaveform(context, size: size, peaks: peaks, fraction: fraction, showsPlayhead: false)
+                        Self.drawWaveform(context, size: size, peaks: activePeaks, fraction: fraction, showsPlayhead: false)
                     }
                     .transition(.asymmetric(insertion: .opacity, removal: .identity))
                 } else {
@@ -117,7 +127,7 @@ struct SavedAudioPlayer: View {
                 }
                 .zIndex(1)
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: peaks != nil)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: activePeaks != nil)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .updating($dragPosition) { value, position, _ in
@@ -226,8 +236,27 @@ struct SavedAudioPlayer: View {
     }
 
     private func prepare() async {
-        reset()
-        let recording = await MeetingAudioExport.preparePlayback(sources)
+        let preloaded = state.cachedWaveform(for: meetingID, sources: sources)
+        reset(initialPeaks: preloaded?.peaks)
+        let meetingID = self.meetingID
+        let sources = self.sources
+        let library = state.library
+
+        async let playbackTask = MeetingAudioExport.preparePlayback(sources)
+        async let diskCachedTask: CachedWaveform? = {
+            if let preloaded { return preloaded }
+            return await Task.detached(priority: .userInitiated) {
+                AudioFileWaveform.loadCached(meetingID: meetingID, sources: sources, in: library)
+            }.value
+        }()
+
+        let diskCached = await diskCachedTask
+        if let diskCached, !Task.isCancelled {
+            peaks = diskCached.peaks
+            state.storeCachedWaveform(diskCached, for: meetingID)
+        }
+
+        let recording = await playbackTask
         guard !Task.isCancelled else { return }
         guard let recording else {
             playbackUnavailable = true
@@ -243,11 +272,29 @@ struct SavedAudioPlayer: View {
                 position = min(duration, max(0, time.seconds))
             }
         }
-        let waveform = await AudioFileWaveform.load(from: recording.sources, duration: recording.duration)
-        if !Task.isCancelled { peaks = waveform }
+
+        if let diskCached,
+           let recordingFingerprints = AudioFileWaveform.cachedFingerprints(for: recording.sources),
+           diskCached.matches(sources: recordingFingerprints, duration: recording.duration) {
+            peaks = diskCached.peaks
+            state.storeCachedWaveform(diskCached, for: meetingID)
+            return
+        }
+
+        let result = await AudioFileWaveform.loadWithCache(
+            meetingID: meetingID,
+            from: recording.sources,
+            duration: recording.duration,
+            in: library
+        )
+        guard !Task.isCancelled else { return }
+        peaks = result.peaks
+        if let saved = result.cached {
+            state.storeCachedWaveform(saved, for: meetingID)
+        }
     }
 
-    private func reset() {
+    private func reset(initialPeaks: [Float]? = nil) {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         if let item, player.currentItem === item {
@@ -260,7 +307,7 @@ struct SavedAudioPlayer: View {
         isPlaying = false
         playbackSpeed = .normal
         playbackReported = false
-        peaks = nil
+        peaks = initialPeaks
         playbackUnavailable = false
     }
 }

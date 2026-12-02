@@ -6,6 +6,7 @@ struct RecordingAudioSource: Hashable, Sendable {
     let offset: TimeInterval
     // The URL stays stable when the archive installs a new file at the same path.
     var fileNumber: UInt64? = nil
+    var fingerprint: WaveformSourceFingerprint? = nil
 }
 
 struct MeetingAudioStatus: Equatable, Sendable {
@@ -105,7 +106,13 @@ enum MeetingAudioExport {
                 }
                 let offset = meeting.audioOffsets[name] ?? 0
                 if offset.isFinite, let url = probe.url, probe.isRegularInDirectory {
-                    playbackSources.append(RecordingAudioSource(url: url, offset: offset, fileNumber: probe.fileNumber))
+                    let fingerprint = WaveformSourceFingerprint.make(url: url, offset: offset)
+                    playbackSources.append(RecordingAudioSource(
+                        url: url,
+                        offset: offset,
+                        fileNumber: probe.fileNumber,
+                        fingerprint: fingerprint
+                    ))
                 }
             }
         }
@@ -129,7 +136,13 @@ enum MeetingAudioExport {
                   let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
                   attributes[.type] as? FileAttributeType == .typeRegular,
                   url.resolvingSymlinksInPath().deletingLastPathComponent() == directory else { return nil }
-            return RecordingAudioSource(url: url, offset: offset, fileNumber: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value)
+            let fingerprint = WaveformSourceFingerprint.make(url: url, offset: offset)
+            return RecordingAudioSource(
+                url: url,
+                offset: offset,
+                fileNumber: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value,
+                fingerprint: fingerprint
+            )
         }
     }
 

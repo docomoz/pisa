@@ -88,6 +88,7 @@ public final class MeetingLibrary: @unchecked Sendable {
         }
         let path = meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json")
         if FileManager.default.fileExists(atPath: path.path) { try FileManager.default.removeItem(at: path) }
+        discardCachedWaveform(meeting.id)
     }
     /// Only trashed meetings may be purged; shared audio remains available to other meetings.
     public func purgeTrashed(_ id: UUID) throws {
@@ -101,6 +102,7 @@ public final class MeetingLibrary: @unchecked Sendable {
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
         }
         try discardBatchTranscription(id)
+        discardCachedWaveform(id)
         do { try FileManager.default.removeItem(at: transcriptReviewURL(id)) }
         catch where Self.fileIsMissing(error) {}
         try FileManager.default.removeItem(at: meetingsDirectory.appendingPathComponent(id.uuidString + ".json"))
@@ -285,7 +287,10 @@ extension MeetingLibrary {
             let removedOriginal = removed.contains { !$0.contains(".clean.") }
             if removedOriginal { updated.interruptedBatchProgress = nil }
             try save(updated)
-            if removedOriginal { try? discardBatchTranscription(updated.id) }
+            if removedOriginal {
+                try? discardBatchTranscription(updated.id)
+                discardCachedWaveform(updated.id)
+            }
         }
         return (updated, bytes, failedFiles)
     }

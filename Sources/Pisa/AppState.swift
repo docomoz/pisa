@@ -123,6 +123,9 @@ final class AppState: ObservableObject {
     private(set) var meetingsGeneration: UInt64 = 0
     private(set) var voiceProfilesGeneration: UInt64 = 0
     private var cachedAudioStatus: [UUID: MeetingAudioStatus] = [:]
+    private var cachedWaveforms: [UUID: CachedWaveform] = [:]
+    private var cachedWaveformOrder: [UUID] = []
+    private static let cachedWaveformLimit = 64
     private var audioGenerations: [UUID: UInt64] = [:]
     private var globalAudioGeneration: UInt64 = 0
     private var audioPrewarmTask: Task<Void, Never>?
@@ -394,7 +397,7 @@ final class AppState: ObservableObject {
         do {
             try library.purgeTrashed(latest.id)
             termReplacementUndo[latest.id] = nil
-            cachedAudioStatus[latest.id] = nil
+            invalidateAudioStatus(for: latest.id)
             audioGenerations[latest.id] = nil
             meetings.removeAll { $0.id == latest.id }
             replaceSearchIndex()
@@ -560,6 +563,8 @@ final class AppState: ObservableObject {
     private func invalidateAudioStatus(for id: UUID) {
         audioGenerations[id, default: 0] &+= 1
         cachedAudioStatus[id] = nil
+        cachedWaveforms[id] = nil
+        cachedWaveformOrder.removeAll { $0 == id }
     }
 
     private func invalidateAllAudioStatuses() {
@@ -567,6 +572,26 @@ final class AppState: ObservableObject {
         audioPrewarmTask = nil
         globalAudioGeneration &+= 1
         cachedAudioStatus.removeAll()
+        cachedWaveforms.removeAll()
+        cachedWaveformOrder.removeAll()
+    }
+
+    func cachedWaveform(for meetingID: UUID, sources: [RecordingAudioSource]) -> CachedWaveform? {
+        guard let cached = cachedWaveforms[meetingID],
+              let fingerprints = AudioFileWaveform.cachedFingerprints(for: sources),
+              cached.matches(sources: fingerprints) else { return nil }
+        return cached
+    }
+
+    func storeCachedWaveform(_ waveform: CachedWaveform, for meetingID: UUID) {
+        guard waveform.isValid else { return }
+        cachedWaveforms[meetingID] = waveform
+        cachedWaveformOrder.removeAll { $0 == meetingID }
+        cachedWaveformOrder.append(meetingID)
+        while cachedWaveformOrder.count > Self.cachedWaveformLimit {
+            let evicted = cachedWaveformOrder.removeFirst()
+            cachedWaveforms.removeValue(forKey: evicted)
+        }
     }
 
     private func prewarmAudioStatus(for meeting: Meeting?) {
@@ -574,19 +599,28 @@ final class AppState: ObservableObject {
         audioPrewarmTask = nil
         guard let meeting, !demo, !meeting.audioFiles.isEmpty, activeMeeting?.id != meeting.id else { return }
         let key = audioStatusKey(for: meeting)
-        if let cached = cachedAudioStatus[meeting.id], cached.key == key {
+        let cachedStatus = cachedAudioStatus[meeting.id]?.key == key ? cachedAudioStatus[meeting.id] : nil
+        if let cachedStatus,
+           cachedStatus.playbackSources.isEmpty || cachedWaveform(for: meeting.id, sources: cachedStatus.playbackSources) != nil {
             return
         }
         let library = self.library
         audioPrewarmTask = Task { @MainActor [weak self] in
-            let status = await Task.detached(priority: .utility) {
-                MeetingAudioExport.audioStatus(for: meeting, in: library, key: key)
+            let prewarmed = await Task.detached(priority: .utility) { () -> (MeetingAudioStatus, CachedWaveform?) in
+                let status = cachedStatus ?? MeetingAudioExport.audioStatus(for: meeting, in: library, key: key)
+                let waveform = status.playbackSources.isEmpty
+                    ? nil
+                    : AudioFileWaveform.loadCached(meetingID: meeting.id, sources: status.playbackSources, in: library)
+                return (status, waveform)
             }.value
             guard !Task.isCancelled, let self,
                   let current = self.meetings.first(where: { $0.id == meeting.id }),
                   self.activeMeeting?.id != meeting.id,
-                  self.audioStatusKey(for: current) == status.key else { return }
-            self.cachedAudioStatus[meeting.id] = status
+                  self.audioStatusKey(for: current) == prewarmed.0.key else { return }
+            self.cachedAudioStatus[meeting.id] = prewarmed.0
+            if let waveform = prewarmed.1 {
+                self.storeCachedWaveform(waveform, for: meeting.id)
+            }
         }
     }
 

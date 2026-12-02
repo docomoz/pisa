@@ -321,7 +321,7 @@ struct MeetingView: View {
                 let showsColumn = showsTranscriptTools && geometry.size.width >= Self.transcriptWidthWithDetails + detailsWidth
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
                     if showsTranscriptTools && !visibleAudioSources.isEmpty {
-                        SavedAudioPlayer(sources: visibleAudioSources, isInline: true)
+                        SavedAudioPlayer(meetingID: meeting.id, sources: visibleAudioSources, isInline: true)
                             .padding(.bottom, PisaDesign.Spacing.related)
                     }
                     HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
@@ -450,12 +450,12 @@ struct MeetingView: View {
                         .padding(.bottom, PisaDesign.Spacing.related)
                 }
                 if !showsAutomaticPlayer && !audioSources.isEmpty {
-                    SavedAudioPlayer(sources: audioSources, isInline: true)
+                    SavedAudioPlayer(meetingID: meeting.id, sources: audioSources, isInline: true)
                         .padding(.bottom, PisaDesign.Spacing.related)
                 }
             }
             if showsAutomaticPlayer && !audioSources.isEmpty {
-                SavedAudioPlayer(sources: audioSources)
+                SavedAudioPlayer(meetingID: meeting.id, sources: audioSources)
             }
             if isRecording {
                 Rectangle()

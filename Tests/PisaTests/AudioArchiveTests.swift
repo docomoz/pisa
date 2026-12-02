@@ -242,6 +242,21 @@ enum AudioArchiveTests {
         let tracks = try await prepared.asset.loadTracks(withMediaType: .audio)
         try check(tracks.count == 2 && prepared.sources == sources, "Archived playback dropped a raw track")
         try check(abs(prepared.duration - meeting.duration) < 1 / sampleRate, "Merged playback changed the track offsets")
+        let firstWaveform = await AudioFileWaveform.loadWithCache(
+            meetingID: meeting.id,
+            from: prepared.sources,
+            duration: prepared.duration,
+            in: library
+        )
+        try check(firstWaveform.peaks.count == CachedWaveform.binCount && firstWaveform.cached != nil,
+                  "Waveform load did not persist cache")
+        let cachedWaveform = AudioFileWaveform.loadCached(
+            meetingID: meeting.id,
+            sources: prepared.sources,
+            duration: prepared.duration,
+            in: library
+        )
+        try check(cachedWaveform?.peaks == firstWaveform.peaks, "Saved waveform cache did not round-trip")
         try await MeetingAudioExport.write(meeting, from: library, to: url)
         let exported = try AVAudioFile(forReading: url)
         let duration = Double(exported.length) / exported.processingFormat.sampleRate
@@ -278,6 +293,13 @@ enum AudioArchiveTests {
         let initialSources = state.playbackSources(for: meeting)
         try check(initialSources == MeetingAudioExport.playbackSources(for: meeting, in: state.library),
                   "Cached playback sources did not match initial tracks")
+        let initialWaveform = await AudioFileWaveform.loadWithCache(
+            meetingID: meeting.id,
+            from: initialSources,
+            duration: meeting.duration,
+            in: state.library
+        )
+        try check(initialWaveform.cached != nil, "Initial waveform was not cached before archive install")
         let deadline = ContinuousClock.now + .seconds(10)
         while try library.read(meeting.id).audioArchive != .complete && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
@@ -291,6 +313,20 @@ enum AudioArchiveTests {
         try check(archivedSources == MeetingAudioExport.playbackSources(for: archived, in: state.library)
                   && archivedSources != initialSources,
                   "Audio cache retained stale file numbers after archive install")
+        try check(AudioFileWaveform.loadCached(meetingID: archived.id, sources: archivedSources, in: state.library) == nil,
+                  "Waveform cache matched stale tracks after archive install")
+        let archivedWaveform = await AudioFileWaveform.loadWithCache(
+            meetingID: archived.id,
+            from: archivedSources,
+            duration: archived.duration,
+            in: state.library
+        )
+        try check(archivedWaveform.cached != nil
+                  && AudioFileWaveform.loadCached(meetingID: archived.id, sources: archivedSources, in: state.library)?.peaks == archivedWaveform.peaks,
+                  "Waveform cache did not save on first load after archive install")
+        if let saved = archivedWaveform.cached {
+            state.storeCachedWaveform(saved, for: archived.id)
+        }
         for name in meeting.audioFiles {
             let url = try library.audioURL(name)
             let track = try AVAudioFile(forReading: url)
@@ -303,6 +339,9 @@ enum AudioArchiveTests {
                       && state.playbackSources(for: afterDelete).isEmpty,
                       "Audio cache retained deleted tracks")
         }
+        try check(!FileManager.default.fileExists(atPath: state.library.waveformCacheURL(archived.id).path)
+                  && state.cachedWaveform(for: archived.id, sources: archivedSources) == nil,
+                  "Deleting audio did not clear cached waveform")
     }
 
     private static func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
