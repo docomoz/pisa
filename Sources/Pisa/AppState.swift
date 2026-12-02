@@ -7,7 +7,9 @@ import OSLog
 
 @MainActor
 final class AppState: ObservableObject {
-    @Published var meetings: [Meeting] = []
+    @Published var meetings: [Meeting] = [] {
+        didSet { meetingsGeneration &+= 1 }
+    }
     @Published var selection: UUID?
     @Published var folders: [MeetingFolder] = []
     @Published var folderFilter: UUID?
@@ -96,7 +98,9 @@ final class AppState: ObservableObject {
     private var etaEstimator: TranscriptionETAEstimator?
     let source = "Системный звук"
     @Published var demo = false
-    @Published var voiceProfiles: [VoiceProfile] = []
+    @Published var voiceProfiles: [VoiceProfile] = [] {
+        didSet { voiceProfilesGeneration &+= 1 }
+    }
     private var voiceAssignmentRequests: [UUID: UUID] = [:]
     let library: MeetingLibrary
     struct SourceReveal: Equatable {
@@ -120,6 +124,12 @@ final class AppState: ObservableObject {
     var segmentAudioPreviews: Set<UUID> = []
     private var audioArchiveTask: Task<Void, Never>?
     private var audioArchiveRetryAfter: [UUID: Date] = [:]
+    private(set) var meetingsGeneration: UInt64 = 0
+    private(set) var voiceProfilesGeneration: UInt64 = 0
+    private var cachedAudioStatus: [UUID: MeetingAudioStatus] = [:]
+    private var audioGenerations: [UUID: UInt64] = [:]
+    private var globalAudioGeneration: UInt64 = 0
+    private var audioPrewarmTask: Task<Void, Never>?
     private static let audioArchiveLog = Logger(subsystem: "com.docomoz.pisa", category: "audio-archive")
     private let capture = AudioCapture()
     let recordingMonitor = RecordingMonitor()
@@ -279,6 +289,7 @@ final class AppState: ObservableObject {
                 notice("Не удалось открыть библиотеку встреч"); return
             }
             demo = false; meetings = actualMeetings
+            invalidateAllAudioStatuses()
             replaceSearchIndex()
         }
         upsert(meeting)
@@ -303,7 +314,13 @@ final class AppState: ObservableObject {
         selectAfterSearch = false
         stopPlayback()
         selection = id
-        if opensMeeting { AppUpdates.shared.checkAutomatically() }
+        if opensMeeting {
+            AppUpdates.shared.checkAutomatically()
+            prewarmAudioStatus(for: selected)
+        } else if id == nil {
+            audioPrewarmTask?.cancel()
+            audioPrewarmTask = nil
+        }
     }
     func openFolder(_ id: UUID? = nil, trash: Bool = false, unfiled: Bool = false) {
         folderFilter = id; showingTrash = trash; unfiledOnly = unfiled
@@ -380,6 +397,8 @@ final class AppState: ObservableObject {
         do {
             try library.purgeTrashed(latest.id)
             termReplacementUndo[latest.id] = nil
+            cachedAudioStatus[latest.id] = nil
+            audioGenerations[latest.id] = nil
             meetings.removeAll { $0.id == latest.id }
             replaceSearchIndex()
             if selection == latest.id { selectFirstMatching() }
@@ -396,6 +415,7 @@ final class AppState: ObservableObject {
         } catch { message = error.localizedDescription }
         do {
             meetings = try library.all(includeDeleted: true)
+            invalidateAllAudioStatuses()
             for index in meetings.indices {
                 if meetings[index].refreshAutomaticTitle() {
                     do { try library.save(meetings[index]) }
@@ -404,6 +424,7 @@ final class AppState: ObservableObject {
             }
             replaceSearchIndex()
             selectFirstMatching()
+            prewarmAudioStatus(for: selected)
         } catch { message = error.localizedDescription }
     }
     @discardableResult
@@ -503,6 +524,7 @@ final class AppState: ObservableObject {
                 try library.save(meetings[index])
             }
             selection = filtered.first?.id
+            prewarmAudioStatus(for: selected)
         } catch { message = error.localizedDescription }
         modelSetupObservation = modelSetup.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         capture.onFailure = { [weak self] error in Task { @MainActor in
@@ -512,11 +534,79 @@ final class AppState: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in Task { @MainActor in self?.pollCall() } }
         runAudioArchive()
     }
-    func hasAudio(_ meeting: Meeting) -> Bool {
-        meeting.audioFiles.contains { name in
-            guard let url = try? library.audioURL(name), FileManager.default.fileExists(atPath: url.path), let file = try? AVAudioFile(forReading: url) else { return false }
-            return file.length > 0
+    func audioGeneration(for id: UUID) -> UInt64 {
+        globalAudioGeneration &+ (audioGenerations[id] ?? 0)
+    }
+
+    private func audioStatusKey(for meeting: Meeting) -> MeetingAudioStatus.Key {
+        MeetingAudioStatus.Key(
+            audioFiles: meeting.audioFiles,
+            audioOffsets: meeting.audioOffsets,
+            audioArchive: meeting.audioArchive,
+            globalGeneration: globalAudioGeneration,
+            meetingGeneration: audioGenerations[meeting.id] ?? 0
+        )
+    }
+
+    private func cachedOrComputeAudioStatus(for meeting: Meeting) -> MeetingAudioStatus {
+        let key = audioStatusKey(for: meeting)
+        if let cached = cachedAudioStatus[meeting.id], cached.key == key {
+            return cached
         }
+        let computed = MeetingAudioExport.audioStatus(for: meeting, in: library, key: key)
+        if activeMeeting?.id != meeting.id {
+            cachedAudioStatus[meeting.id] = computed
+        }
+        return computed
+    }
+
+    private func invalidateAudioStatus(for id: UUID) {
+        audioGenerations[id, default: 0] &+= 1
+        cachedAudioStatus[id] = nil
+    }
+
+    private func invalidateAllAudioStatuses() {
+        audioPrewarmTask?.cancel()
+        audioPrewarmTask = nil
+        globalAudioGeneration &+= 1
+        cachedAudioStatus.removeAll()
+    }
+
+    private func prewarmAudioStatus(for meeting: Meeting?) {
+        audioPrewarmTask?.cancel()
+        audioPrewarmTask = nil
+        guard let meeting, !demo, !meeting.audioFiles.isEmpty, activeMeeting?.id != meeting.id else { return }
+        let key = audioStatusKey(for: meeting)
+        if let cached = cachedAudioStatus[meeting.id], cached.key == key {
+            return
+        }
+        let library = self.library
+        audioPrewarmTask = Task { @MainActor [weak self] in
+            let status = await Task.detached(priority: .utility) {
+                MeetingAudioExport.audioStatus(for: meeting, in: library, key: key)
+            }.value
+            guard !Task.isCancelled, let self,
+                  let current = self.meetings.first(where: { $0.id == meeting.id }),
+                  self.activeMeeting?.id != meeting.id,
+                  self.audioStatusKey(for: current) == status.key else { return }
+            self.cachedAudioStatus[meeting.id] = status
+        }
+    }
+
+    func hasAudio(_ meeting: Meeting) -> Bool {
+        guard !meeting.audioFiles.isEmpty else { return false }
+        if activeMeeting?.id == meeting.id {
+            return MeetingAudioExport.hasAudio(for: meeting, in: library)
+        }
+        return cachedOrComputeAudioStatus(for: meeting).hasAudio
+    }
+
+    func playbackSources(for meeting: Meeting) -> [RecordingAudioSource] {
+        guard !meeting.audioFiles.isEmpty else { return [] }
+        if activeMeeting?.id == meeting.id {
+            return MeetingAudioExport.playbackSources(for: meeting, in: library)
+        }
+        return cachedOrComputeAudioStatus(for: meeting).playbackSources
     }
     func savePreferences() { do { try library.savePreferences(preferences) } catch { message = error.localizedDescription } }
     func setAutomatic(_ enabled: Bool) {
@@ -655,6 +745,7 @@ final class AppState: ObservableObject {
         } catch {
             Analytics.recordingIssue(.start)
             m.status = .failed; m.error = error.localizedDescription
+            invalidateAudioStatus(for: m.id)
             if hasAudio(m) { try? library.save(m); upsert(m) }
             else { try? library.discardEmptyDraft(m) }
             if let permission = error as? CapturePermission {
@@ -666,6 +757,9 @@ final class AppState: ObservableObject {
         }
     }
     func beginRecordingSession(_ meeting: Meeting, automatic: Bool) {
+        audioPrewarmTask?.cancel()
+        audioPrewarmTask = nil
+        invalidateAudioStatus(for: meeting.id)
         activeMeeting = meeting; recording = true; recordingStarted = Date()
         automaticallyStarted = automatic; recordingStartedAutomatically = automatic
         recordingMonitor.reset()
@@ -706,6 +800,10 @@ final class AppState: ObservableObject {
             try? library.save(m); upsert(m); message = error.localizedDescription
         }
         activeMeeting = nil; recordingStarted = nil
+        invalidateAudioStatus(for: id)
+        if selection == id, let current = meetings.first(where: { $0.id == id }) {
+            prewarmAudioStatus(for: current)
+        }
         if processingID == m.id { setTurboEnabled(false) }
     }
     func importAudio() {
@@ -723,6 +821,8 @@ final class AppState: ObservableObject {
                 let name = "\(m.id.uuidString)-import.\(url.pathExtension)"
                 try FileManager.default.copyItem(at: url, to: library.audioURL(name))
                 m.audioFiles = [name]; try library.save(m); upsert(m); selectAfterSearch = false; selection = m.id
+                invalidateAudioStatus(for: m.id)
+                prewarmAudioStatus(for: m)
                 Analytics.audioImported(duration: m.duration)
                 if modelReady { enqueue(m.id) }
             } catch { message = error.localizedDescription }
@@ -1097,6 +1197,8 @@ final class AppState: ObservableObject {
                     }
                 }
                 try library.save(latest); persisted = true; upsert(latest)
+                invalidateAudioStatus(for: id)
+                if selection == id { prewarmAudioStatus(for: latest) }
                 try? library.discardBatchTranscription(id)
                 stopBatchProgressPacer()
                 setTurboEnabled(false)
@@ -1154,8 +1256,10 @@ final class AppState: ObservableObject {
                     try MeetingAudioArchive.install(replacements, for: meeting, in: library)
                     latest.audioArchive = .complete
                     try library.save(latest)
+                    self.invalidateAudioStatus(for: id)
                     self.audioArchiveRetryAfter[id] = nil
                     self.upsert(latest)
+                    if self.selection == id { self.prewarmAudioStatus(for: latest) }
                     return
                 }
             } catch is CancellationError {
@@ -1496,8 +1600,17 @@ final class AppState: ObservableObject {
         } catch { message = "Образец голоса недоступен" }
     }
     func voiceSample(for segmentID: UUID, in meeting: Meeting) -> TranscriptSegment? {
-        guard let candidate = automaticVoiceSample(for: segmentID, in: meeting), let filename = candidate.audioFile,
-              let url = try? library.audioURL(filename), SavedVoiceAudio.isRegularAudio(url, in: library.audioDirectory),
+        guard let sample = meeting.segments.first(where: { $0.id == segmentID }),
+              sample.start.isFinite, sample.end.isFinite, sample.start >= 0, sample.end > sample.start,
+              !sample.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let filename = sample.audioFile ?? meeting.audioFiles.first(where: {
+                  sample.speaker == "Я" ? $0.contains("-mic.") : $0.contains("-remote.")
+              }) ?? meeting.audioFiles.first,
+              meeting.audioFiles.contains(filename) else { return nil }
+        let offset = meeting.audioOffsets[filename] ?? 0
+        guard offset.isFinite, min(sample.end, sample.start + 8) - max(sample.start, offset) >= 2,
+              let url = try? library.audioURL(filename),
+              SavedVoiceAudio.isRegularAudio(url, in: library.audioDirectory),
               let file = try? AVAudioFile(forReading: url) else { return nil }
         let duration = Double(file.length) / file.processingFormat.sampleRate
         return automaticVoiceSample(for: segmentID, in: meeting, audioDurations: [filename: duration])
@@ -1699,6 +1812,7 @@ final class AppState: ObservableObject {
     }
     @discardableResult
     func update(_ value: Meeting) -> Bool {
+        invalidateAudioStatus(for: value.id)
         guard !demo else { upsert(preservingAudioFiles(in: value)); return false }
         do {
             try saveMeetingUpdate(value)
@@ -2130,7 +2244,9 @@ final class AppState: ObservableObject {
             savedAudioPlayer.replaceCurrentItem(with: nil)
         }
         let result = try library.removeAudio(from: meeting, names: names, keepingFiles: shared)
+        invalidateAudioStatus(for: meeting.id)
         if result.meeting != meeting { upsert(result.meeting) }
+        if selection == meeting.id { prewarmAudioStatus(for: result.meeting) }
         return result
     }
     func canExport(_ meeting: Meeting) -> Bool {
@@ -2149,8 +2265,8 @@ final class AppState: ObservableObject {
         }
     }
     func canExportAudio(_ meeting: Meeting) -> Bool {
-        guard !audioExports.contains(meeting.id), canModify(meeting), let sources = try? MeetingAudioExport.sources(for: meeting, in: library) else { return false }
-        return !sources.isEmpty
+        guard !audioExports.contains(meeting.id), canModify(meeting), !meeting.audioFiles.isEmpty else { return false }
+        return cachedOrComputeAudioStatus(for: meeting).hasExportableAudio
     }
     func exportAudio(_ meeting: Meeting) async {
         guard canExportAudio(meeting) else { return }
@@ -2174,10 +2290,12 @@ final class AppState: ObservableObject {
     func showDemo() {
         guard !recording, processingID == nil else { return }
         demo.toggle()
+        invalidateAllAudioStatuses()
         if !demo {
             meetings = (try? library.all(includeDeleted: true)) ?? []
             replaceSearchIndex()
             selectFirstMatching()
+            prewarmAudioStatus(for: selected)
             return
         }
         var m = Meeting(title: "Планы на неделю", source: "Толк"); m.duration = 1842; m.status = .ready

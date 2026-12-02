@@ -20,6 +20,31 @@ public enum VocabularyDictionary {
         public let vocabulary: String
     }
 
+    public struct ListDraftAnalysis: Sendable, Equatable {
+        public let resolvedTerms: [String]
+        public let invalidTerms: [String]
+        public let added: Int
+        public let removed: Int
+        public let duplicates: Int
+        public let hasChanges: Bool
+
+        public init(
+            resolvedTerms: [String],
+            invalidTerms: [String],
+            added: Int,
+            removed: Int,
+            duplicates: Int,
+            hasChanges: Bool
+        ) {
+            self.resolvedTerms = resolvedTerms
+            self.invalidTerms = invalidTerms
+            self.added = added
+            self.removed = removed
+            self.duplicates = duplicates
+            self.hasChanges = hasChanges
+        }
+    }
+
     public struct Removal: Sendable {
         public let vocabulary: String
         private let range: NSRange
@@ -85,7 +110,7 @@ public enum VocabularyDictionary {
         guard !text.isEmpty else { throw Failure.empty }
         guard text.rangeOfCharacter(from: separators) == nil,
               text.rangeOfCharacter(from: .newlines) == nil,
-              TranscriptTerms.adding(text, to: "") != "" else { throw Failure.invalid }
+              isValidCanonicalTerm(TranscriptTerms.dictionaryTerm(text)) else { throw Failure.invalid }
         return text
     }
 
@@ -117,6 +142,8 @@ public enum VocabularyDictionary {
 
     public static func preview(_ input: String, vocabulary: String) -> Batch {
         var current = vocabulary
+        var currentHasContent = !vocabulary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var state = TranscriptTerms.DictionaryAdditions(vocabulary)
         var additions: [String] = []
         var duplicates: [String] = []
         var invalid: [String] = []
@@ -124,18 +151,80 @@ public enum VocabularyDictionary {
         for part in input.components(separatedBy: separators) {
             let text = part.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { emptyCount += 1; continue }
-            guard (try? validatedText(text)) != nil else { invalid.append(text); continue }
-            let updated = TranscriptTerms.adding(text, to: current)
-            if updated == current {
-                duplicates.append(text)
+            let canonical = TranscriptTerms.dictionaryTerm(text)
+            guard isValidCanonicalTerm(canonical) else { invalid.append(text); continue }
+            if let added = state.termToAdd(canonical: canonical) {
+                if !currentHasContent {
+                    current = added
+                    currentHasContent = true
+                } else {
+                    current += (current.hasSuffix("\n") ? "" : "\n") + added
+                }
+                state.record(added)
+                additions.append(added)
             } else {
-                // Read the spelling produced by the shared term rules, including
-                // any future family-aware normalization, instead of duplicating it.
-                if let added = entries(in: updated).last { additions.append(added.text) }
-                current = updated
+                duplicates.append(text)
             }
         }
         return Batch(additions: additions, duplicates: duplicates, invalid: invalid, emptyCount: emptyCount, vocabulary: current)
+    }
+
+    public static func analyzeListDraft(current: [String], draft: String) -> ListDraftAnalysis {
+        let existingExact = Set(current)
+        var resolved: [String] = []
+        var seenState = TranscriptTerms.DictionaryAdditions("")
+        var seenExact: Set<String> = []
+        var invalid: [String] = []
+        var dupes = 0
+
+        for part in draft.components(separatedBy: separators) {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let canonical = TranscriptTerms.dictionaryTerm(trimmed)
+            guard isValidCanonicalTerm(canonical) else {
+                invalid.append(trimmed)
+                continue
+            }
+            if existingExact.contains(trimmed) {
+                let exactKey = trimmed.lowercased()
+                if seenExact.insert(exactKey).inserted {
+                    resolved.append(trimmed)
+                    seenState.record(trimmed)
+                } else {
+                    dupes += 1
+                }
+            } else if let addedTerm = seenState.termToAdd(canonical: canonical) {
+                let exactKey = addedTerm.lowercased()
+                if seenExact.insert(exactKey).inserted {
+                    resolved.append(addedTerm)
+                    seenState.record(addedTerm)
+                } else {
+                    dupes += 1
+                }
+            } else {
+                dupes += 1
+            }
+        }
+
+        let currentSet = Set(current)
+        let nextSet = Set(resolved)
+        let added = nextSet.subtracting(currentSet).count
+        let removed = currentSet.subtracting(nextSet).count
+        let hasChanges = currentSet != nextSet || !invalid.isEmpty
+        return ListDraftAnalysis(
+            resolvedTerms: resolved,
+            invalidTerms: invalid,
+            added: added,
+            removed: removed,
+            duplicates: dupes,
+            hasChanges: hasChanges
+        )
+    }
+
+    private static func isValidCanonicalTerm(_ canonical: String) -> Bool {
+        canonical.contains(where: \.isLetter)
+            && canonical.rangeOfCharacter(from: separators) == nil
+            && canonical.rangeOfCharacter(from: .newlines) == nil
     }
 
     private static func literalKey(_ text: String) -> String {

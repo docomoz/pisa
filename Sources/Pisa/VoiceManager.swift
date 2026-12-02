@@ -26,6 +26,152 @@ private struct SelectableVoiceName: NSViewRepresentable {
     }
 }
 
+@MainActor
+private final class VoiceManagerCache {
+    struct LeftGroup: Identifiable {
+        let id: UUID
+        let speaker: String
+        let replies: [TranscriptSegment]
+        let previews: [TranscriptSegment]
+    }
+
+    struct LeftColumnData {
+        let groups: [LeftGroup]
+        let speakerNames: [String]
+    }
+
+    private struct LeftKey: Equatable {
+        let meetingID: UUID
+        let meetingsGeneration: UInt64
+    }
+
+    private struct SegmentKey: Equatable {
+        let meetingID: UUID
+        let segmentID: UUID
+        let meetingsGeneration: UInt64
+    }
+
+    private struct SampleKey: Equatable {
+        let meetingID: UUID
+        let segmentID: UUID
+        let meetingsGeneration: UInt64
+        let audioGeneration: UInt64
+        let audioFiles: [String]
+        let audioOffsets: [String: Double]
+        let audioArchive: MeetingAudioArchiveState?
+    }
+
+    private var leftKey: LeftKey?
+    private var leftMeetingID: UUID?
+    private var leftSegments: [TranscriptSegment]?
+    private var leftData = LeftColumnData(groups: [], speakerNames: [])
+
+    private var selectedKey: SegmentKey?
+    private var selectedSegment: TranscriptSegment?
+
+    private var sampleKey: SampleKey?
+    private var sampleMeetingID: UUID?
+    private var sampleSegmentID: UUID?
+    private var sampleAudioGeneration: UInt64?
+    private var sampleAudioFiles: [String]?
+    private var sampleAudioOffsets: [String: Double]?
+    private var sampleAudioArchive: MeetingAudioArchiveState?
+    private var sampleSegments: [TranscriptSegment]?
+    private var cachedSample: TranscriptSegment?
+
+    private var savedNamesGeneration: UInt64?
+    private var savedNames: [String] = []
+
+    func leftColumnData(for meeting: Meeting, state: AppState) -> LeftColumnData {
+        let key = LeftKey(meetingID: meeting.id, meetingsGeneration: state.meetingsGeneration)
+        if leftKey == key {
+            return leftData
+        }
+        if leftMeetingID == meeting.id, leftSegments == meeting.segments {
+            leftKey = key
+            return leftData
+        }
+        let grouped = Dictionary(grouping: meeting.segments, by: \.speaker)
+        let anchors = voiceGroupAnchors(in: meeting.segments)
+        let groups = anchors.map { anchor in
+            let replies = grouped[anchor.speaker] ?? []
+            return LeftGroup(
+                id: anchor.id,
+                speaker: anchor.speaker,
+                replies: replies,
+                previews: voiceSamples(for: anchor.speaker, in: replies)
+            )
+        }
+        let data = LeftColumnData(groups: groups, speakerNames: anchors.map(\.speaker))
+        leftKey = key
+        leftMeetingID = meeting.id
+        leftSegments = meeting.segments
+        leftData = data
+        return data
+    }
+
+    func selectedSegment(for segmentID: UUID?, in meeting: Meeting?, state: AppState) -> TranscriptSegment? {
+        guard let meeting, let segmentID else { return nil }
+        let key = SegmentKey(meetingID: meeting.id, segmentID: segmentID, meetingsGeneration: state.meetingsGeneration)
+        if selectedKey == key {
+            return selectedSegment
+        }
+        let found = meeting.segments.first { $0.id == segmentID && $0.speaker != TranscriptSegment.unidentifiedSpeaker }
+        selectedKey = key
+        selectedSegment = found
+        return found
+    }
+
+    func automaticSample(for segmentID: UUID?, in meeting: Meeting?, state: AppState) -> TranscriptSegment? {
+        guard let meeting, let segmentID else { return nil }
+        let audioGeneration = state.audioGeneration(for: meeting.id)
+        let key = SampleKey(
+            meetingID: meeting.id,
+            segmentID: segmentID,
+            meetingsGeneration: state.meetingsGeneration,
+            audioGeneration: audioGeneration,
+            audioFiles: meeting.audioFiles,
+            audioOffsets: meeting.audioOffsets,
+            audioArchive: meeting.audioArchive
+        )
+        if sampleKey == key {
+            return cachedSample
+        }
+        if sampleMeetingID == meeting.id,
+           sampleSegmentID == segmentID,
+           sampleAudioGeneration == audioGeneration,
+           sampleAudioFiles == meeting.audioFiles,
+           sampleAudioOffsets == meeting.audioOffsets,
+           sampleAudioArchive == meeting.audioArchive,
+           sampleSegments == meeting.segments {
+            sampleKey = key
+            return cachedSample
+        }
+        let computed = state.voiceSample(for: segmentID, in: meeting)
+        sampleKey = key
+        sampleMeetingID = meeting.id
+        sampleSegmentID = segmentID
+        sampleAudioGeneration = audioGeneration
+        sampleAudioFiles = meeting.audioFiles
+        sampleAudioOffsets = meeting.audioOffsets
+        sampleAudioArchive = meeting.audioArchive
+        sampleSegments = meeting.segments
+        cachedSample = computed
+        return computed
+    }
+
+    func savedProfileNames(state: AppState) -> [String] {
+        let generation = state.voiceProfilesGeneration
+        if savedNamesGeneration == generation {
+            return savedNames
+        }
+        let names = state.voiceProfiles.map(\.name)
+        savedNamesGeneration = generation
+        savedNames = names
+        return names
+    }
+}
+
 struct VoiceManager: View {
     @EnvironmentObject var state: AppState
     @Environment(\.dismiss) private var dismiss
@@ -43,19 +189,20 @@ struct VoiceManager: View {
     @State private var assignmentError: String?
     @State private var expandedGroups: Set<String> = []
     @State private var samplePreviewID = UUID()
+    @State private var cache = VoiceManagerCache()
     private var meeting: Meeting? { state.meetings.first { $0.id == meetingID } }
     private var sample: TranscriptSegment? {
-        meeting?.segments.first { $0.id == selected && $0.speaker != TranscriptSegment.unidentifiedSpeaker }
+        cache.selectedSegment(for: selected, in: meeting, state: state)
     }
     private var canApplyName: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var automaticName: Bool { isAutomaticSpeakerName(name) }
     private var suggestions: [String] {
         guard suggestionSelection.isOpen else { return [] }
-        return voiceNameSuggestions(query: name, meetingNames: meeting?.segments.map(\.speaker) ?? [], savedNames: state.voiceProfiles.map(\.name))
+        let meetingNames = meeting.map { cache.leftColumnData(for: $0, state: state).speakerNames } ?? []
+        return voiceNameSuggestions(query: name, meetingNames: meetingNames, savedNames: cache.savedProfileNames(state: state))
     }
     private var automaticSample: TranscriptSegment? {
-        guard let meeting, let selected else { return nil }
-        return state.voiceSample(for: selected, in: meeting)
+        cache.automaticSample(for: selected, in: meeting, state: state)
     }
     private func select(_ segment: TranscriptSegment) {
         assignmentError = nil
@@ -171,9 +318,10 @@ struct VoiceManager: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
                 if let meeting {
-                    let groups = Dictionary(grouping: meeting.segments, by: \.speaker)
-                    ForEach(voiceGroupAnchors(in: meeting.segments)) { anchor in
-                        voiceGroup(anchor.speaker, replies: groups[anchor.speaker] ?? [], in: meeting)
+                    let data = cache.leftColumnData(for: meeting, state: state)
+                    let savedNames = cache.savedProfileNames(state: state)
+                    ForEach(data.groups) { group in
+                        voiceGroup(group, savedNames: savedNames, in: meeting)
                     }
                 }
             }
@@ -331,10 +479,12 @@ struct VoiceManager: View {
         }
     }
 
-    private func voiceGroup(_ speaker: String, replies: [TranscriptSegment], in meeting: Meeting) -> some View {
-        let previews = voiceSamples(for: speaker, in: replies)
+    private func voiceGroup(_ group: VoiceManagerCache.LeftGroup, savedNames: [String], in meeting: Meeting) -> some View {
+        let speaker = group.speaker
+        let replies = group.replies
+        let previews = group.previews
         let expanded = expandedGroups.contains(speaker)
-        let isSaved = state.voiceProfiles.contains { $0.name.caseInsensitiveCompare(speaker) == .orderedSame }
+        let isSaved = savedNames.contains { $0.caseInsensitiveCompare(speaker) == .orderedSame }
         return LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
             HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
                 SelectableVoiceName(name: speaker)

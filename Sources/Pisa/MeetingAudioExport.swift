@@ -8,12 +8,117 @@ struct RecordingAudioSource: Hashable, Sendable {
     var fileNumber: UInt64? = nil
 }
 
+struct MeetingAudioStatus: Equatable, Sendable {
+    struct Key: Equatable, Sendable {
+        let audioFiles: [String]
+        let audioOffsets: [String: Double]
+        let audioArchive: MeetingAudioArchiveState?
+        let globalGeneration: UInt64
+        let meetingGeneration: UInt64
+    }
+
+    let key: Key
+    let hasAudio: Bool
+    let hasExportableAudio: Bool
+    let playbackSources: [RecordingAudioSource]
+}
+
 enum MeetingAudioExport {
     static func sources(for meeting: Meeting, in library: MeetingLibrary) throws -> [URL] {
         // Echo cancellation can store an additional copy of the microphone track.
         try meeting.audioFiles.filter { !$0.contains(".clean.") }
             .map { try library.audioURL($0) }
             .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    static func hasAudio(for meeting: Meeting, in library: MeetingLibrary) -> Bool {
+        let files = FileManager.default
+        return meeting.audioFiles.contains { name in
+            guard let url = try? library.audioURL(name),
+                  files.fileExists(atPath: url.path),
+                  let file = try? AVAudioFile(forReading: url) else { return false }
+            return file.length > 0
+        }
+    }
+
+    static func audioStatus(for meeting: Meeting, in library: MeetingLibrary, key: MeetingAudioStatus.Key) -> MeetingAudioStatus {
+        guard !meeting.audioFiles.isEmpty else {
+            return MeetingAudioStatus(key: key, hasAudio: false, hasExportableAudio: false, playbackSources: [])
+        }
+        let files = FileManager.default
+        let directory = library.audioDirectory.resolvingSymlinksInPath()
+        var hasAudio = false
+        var hasExportableAudio = false
+        var hasExportPathError = false
+        var playbackSources: [RecordingAudioSource] = []
+
+        struct FileProbe {
+            let url: URL?
+            let exists: Bool
+            let isRegularInDirectory: Bool
+            let fileNumber: UInt64?
+            let hasFrames: Bool?
+        }
+        var probes: [String: FileProbe] = [:]
+
+        for name in meeting.audioFiles {
+            let isClean = name.contains(".clean.")
+            let probe: FileProbe
+            if let existing = probes[name] {
+                probe = existing
+            } else if let url = try? library.audioURL(name) {
+                let attributes = try? files.attributesOfItem(atPath: url.path)
+                let isRegular = attributes?[.type] as? FileAttributeType == .typeRegular
+                let exists = isRegular || files.fileExists(atPath: url.path)
+                let inDirectory = isRegular && url.resolvingSymlinksInPath().deletingLastPathComponent() == directory
+                let fileNumber = inDirectory ? (attributes?[.systemFileNumber] as? NSNumber)?.uint64Value : nil
+                let hasFrames: Bool? = (!hasAudio && exists)
+                    ? ((try? AVAudioFile(forReading: url))?.length ?? 0) > 0
+                    : nil
+                probe = FileProbe(
+                    url: url,
+                    exists: exists,
+                    isRegularInDirectory: inDirectory,
+                    fileNumber: fileNumber,
+                    hasFrames: hasFrames
+                )
+                probes[name] = probe
+            } else {
+                probe = FileProbe(url: nil, exists: false, isRegularInDirectory: false, fileNumber: nil, hasFrames: nil)
+                probes[name] = probe
+            }
+
+            if !hasAudio {
+                if let known = probe.hasFrames {
+                    if known { hasAudio = true }
+                } else if probe.exists, let url = probe.url,
+                          let file = try? AVAudioFile(forReading: url), file.length > 0 {
+                    hasAudio = true
+                }
+            }
+
+            if !isClean {
+                if probe.url == nil {
+                    hasExportPathError = true
+                } else if probe.exists {
+                    hasExportableAudio = true
+                }
+                let offset = meeting.audioOffsets[name] ?? 0
+                if offset.isFinite, let url = probe.url, probe.isRegularInDirectory {
+                    playbackSources.append(RecordingAudioSource(url: url, offset: offset, fileNumber: probe.fileNumber))
+                }
+            }
+        }
+
+        if hasExportPathError {
+            hasExportableAudio = false
+        }
+        return MeetingAudioStatus(
+            key: key,
+            hasAudio: hasAudio,
+            hasExportableAudio: hasExportableAudio,
+            playbackSources: playbackSources
+        )
     }
 
     static func playbackSources(for meeting: Meeting, in library: MeetingLibrary) -> [RecordingAudioSource] {

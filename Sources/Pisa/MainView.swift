@@ -278,7 +278,7 @@ struct MeetingView: View {
     var body: some View {
         let hasAudio = presentation.allowsSavedAudio && state.hasAudio(meeting)
         let audioSources = presentation.allowsSavedAudio && !state.demo && (showsAutomaticPlayer || hasAudio)
-            ? MeetingAudioExport.playbackSources(for: meeting, in: state.library) : []
+            ? state.playbackSources(for: meeting) : []
         let termReviewInput = self.termReviewInput
         let canToggleAudio = !showsAutomaticPlayer && !audioSources.isEmpty
         let visibleAudioSources = showsAutomaticPlayer || (canToggleAudio && showsSavedAudio) ? audioSources : []

@@ -33,6 +33,7 @@ struct AbbreviationFamilies {
         grouping: derivedEndings.sorted { $0.count > $1.count }, by: \.last
     )
     private static let endingSet = Set(endings)
+    private static let endingsByLastLetter = Dictionary(grouping: endings, by: \.last)
     private static let token = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+(?:['’\-‐‑][\p{L}\p{N}]+)*"#)
     private static let russianFunctionWords: Set<String> = [
         "а", "без", "близ", "будто", "бы", "в", "вблизи", "ввиду", "вдоль",
@@ -50,14 +51,31 @@ struct AbbreviationFamilies {
         let base: String
         let aliases: [String]
     }
-    private let entries: [Entry]
-    private let explicit: [String: String]
+    private var entriesByAliasKey: [String: [Entry]] = [:]
+    private var seenBases: Set<String> = []
+    private var explicit: [String: String] = [:]
 
     init(_ vocabulary: String) {
         let terms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n\r"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        entries = terms.filter(Self.isBase).map { Entry(base: $0, aliases: Self.aliases(for: $0)) }
-        explicit = Dictionary(terms.map { (Self.key($0), $0) }, uniquingKeysWith: { first, _ in first })
+        for term in terms {
+            append(term)
+        }
+    }
+
+    mutating func append(_ term: String) {
+        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let explicitKey = Self.key(trimmed)
+        if explicit[explicitKey] == nil {
+            explicit[explicitKey] = trimmed
+        }
+        if Self.isBase(trimmed), seenBases.insert(trimmed).inserted {
+            let entry = Entry(base: trimmed, aliases: Self.aliases(for: trimmed))
+            for alias in entry.aliases {
+                entriesByAliasKey[Self.key(alias), default: []].append(entry)
+            }
+        }
     }
 
     static func isBase(_ term: String) -> Bool {
@@ -120,9 +138,11 @@ struct AbbreviationFamilies {
             return Form(base: base, ending: ending)
         }
         if isBase(token) { return Form(base: token, ending: "") }
-        for suffix in endings where token.hasSuffix(suffix) {
-            let base = String(token.dropLast(suffix.count))
-            if isBase(base) { return Form(base: base, ending: suffix) }
+        if let last = token.last, let candidates = endingsByLastLetter[last] {
+            for suffix in candidates where token.hasSuffix(suffix) {
+                let base = String(token.dropLast(suffix.count))
+                if isBase(base) { return Form(base: base, ending: suffix) }
+            }
         }
         return nil
     }
@@ -178,10 +198,40 @@ struct AbbreviationFamilies {
         return nil
     }
 
+    private func matchingEntries(for token: String) -> [Entry] {
+        guard !entriesByAliasKey.isEmpty, !token.isEmpty else { return [] }
+        if let separatorIndex = token.firstIndex(where: { Self.apostrophes.contains($0) || Self.hyphens.contains($0) }) {
+            let prefix = String(token[..<separatorIndex])
+            return entriesByAliasKey[Self.key(prefix)] ?? []
+        }
+        var candidates: [Entry] = []
+        if let exact = entriesByAliasKey[Self.key(token)] {
+            candidates.append(contentsOf: exact)
+        }
+        let tokenLower = token.lowercased()
+        if let lowerLast = tokenLower.last, let matchingEndings = Self.endingsByLastLetter[lowerLast] {
+            for suffix in matchingEndings where tokenLower.hasSuffix(suffix) {
+                let prefix = String(token.dropLast(suffix.count))
+                if let matched = entriesByAliasKey[Self.key(prefix)] {
+                    candidates.append(contentsOf: matched)
+                }
+            }
+        }
+        if token.first?.isNumber == true {
+            for latinSuffix in Self.latinEndings.keys where tokenLower.hasSuffix(latinSuffix) {
+                let prefix = String(token.dropLast(latinSuffix.count))
+                if let matched = entriesByAliasKey[Self.key(prefix)] {
+                    candidates.append(contentsOf: matched)
+                }
+            }
+        }
+        return candidates
+    }
+
     func isExplicit(_ token: String) -> Bool { explicit[Self.key(token)] != nil }
 
     func hasKnownBase(_ token: String) -> Bool {
-        entries.contains { Self.parse(token, as: $0.base, aliases: $0.aliases) != nil }
+        matchingEntries(for: token).contains { Self.parse(token, as: $0.base, aliases: $0.aliases) != nil }
     }
 
     func known(_ token: String) -> Form? {
@@ -189,7 +239,7 @@ struct AbbreviationFamilies {
             guard Self.isBase(exact), Self.matchesBaseCasing(token, as: exact) else { return nil }
             return Form(base: exact, ending: "")
         }
-        let matches = entries.compactMap { Self.parse(token, as: $0.base, aliases: $0.aliases) }
+        let matches = matchingEntries(for: token).compactMap { Self.parse(token, as: $0.base, aliases: $0.aliases) }
         guard Set(matches.map { Self.key($0.base) }).count == 1 else { return nil }
         return matches.first
     }

@@ -34,8 +34,17 @@ struct VocabularyDictionaryView: View {
     @State private var keyboardResult: Int?
     @State private var resultsFocused = false
 
-    @State private var catalogCache: VocabularyCatalogCache?
-    @State private var queryCache: VocabularyQueryCache?
+    @State private var cache = ViewCache()
+    @State private var listDraftAnalysis = VocabularyDictionary.ListDraftAnalysis(
+        resolvedTerms: [],
+        invalidTerms: [],
+        added: 0,
+        removed: 0,
+        duplicates: 0,
+        hasChanges: false
+    )
+    @State private var listDraftSnapshot: (vocabulary: String, draft: String)?
+    @State private var listDraftAnalysisTask: Task<Void, Never>?
 
     init(escapeCoordinator: SettingsEscapeCoordinator? = nil) {
         self.escapeCoordinator = escapeCoordinator
@@ -108,54 +117,53 @@ struct VocabularyDictionaryView: View {
         }
     }
 
+    private final class ViewCache {
+        var catalog: VocabularyCatalogCache?
+        var query: VocabularyQueryCache?
+
+        func catalog(for vocabulary: String) -> VocabularyCatalogCache {
+            if let catalog, catalog.vocabulary == vocabulary {
+                return catalog
+            }
+            let fresh = VocabularyCatalogCache(vocabulary: vocabulary)
+            self.catalog = fresh
+            return fresh
+        }
+
+        func query(for catalog: VocabularyCatalogCache, query: String) -> VocabularyQueryCache {
+            if let cached = self.query, cached.vocabulary == catalog.vocabulary, cached.query == query {
+                return cached
+            }
+            let fresh = VocabularyQueryCache(catalog: catalog, query: query)
+            self.query = fresh
+            return fresh
+        }
+    }
+
     private static let batchSeparators = CharacterSet(charactersIn: ",;\r\n")
     static var removalBannerDuration: Duration = .seconds(3)
 
     private var currentCatalog: VocabularyCatalogCache {
-        if let catalogCache, catalogCache.vocabulary == state.preferences.vocabulary {
-            return catalogCache
-        }
-        return VocabularyCatalogCache(vocabulary: state.preferences.vocabulary)
+        cache.catalog(for: state.preferences.vocabulary)
     }
 
     private var currentDerived: VocabularyQueryCache {
-        let catalog = currentCatalog
-        if let queryCache, queryCache.vocabulary == catalog.vocabulary, queryCache.query == query {
-            return queryCache
-        }
-        return VocabularyQueryCache(catalog: catalog, query: query)
-    }
-
-    private func refreshCaches() {
-        let catalog: VocabularyCatalogCache
-        if let existing = catalogCache, existing.vocabulary == state.preferences.vocabulary {
-            catalog = existing
-        } else {
-            catalog = VocabularyCatalogCache(vocabulary: state.preferences.vocabulary)
-            catalogCache = catalog
-        }
-        if queryCache?.vocabulary != catalog.vocabulary || queryCache?.query != query {
-            queryCache = VocabularyQueryCache(catalog: catalog, query: query)
-        }
+        cache.query(for: currentCatalog, query: query)
     }
 
     private var hasFloatingBanner: Bool {
         removal != nil || notice != nil
     }
 
-    private var listDraftSummary: ListDraftDiff {
-        ListDraftDiff(current: currentCatalog.sortedEntries.map(\.entry.text), draft: listDraft)
-    }
-
     var body: some View {
-        let catalog = currentCatalog
-        let derived = currentDerived
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             headerRow
 
             if listMode {
                 listEditorView
             } else {
+                let catalog = currentCatalog
+                let derived = currentDerived
                 tableModeView(catalog: catalog, derived: derived)
             }
         }
@@ -184,12 +192,14 @@ struct VocabularyDictionaryView: View {
             if !Task.isCancelled { removal = nil }
         }
         .onAppear {
-            refreshCaches()
             registerEscapeHandler()
         }
-        .onChange(of: state.preferences.vocabulary) { _, _ in refreshCaches() }
+        .onChange(of: state.preferences.vocabulary) { _, _ in
+            if listMode {
+                scheduleListDraftAnalysis()
+            }
+        }
         .onChange(of: query) { _, _ in
-            refreshCaches()
             if removal != nil { removal = nil }
         }
         .onChange(of: editingEntry?.id) { _, _ in registerEscapeHandler() }
@@ -197,8 +207,15 @@ struct VocabularyDictionaryView: View {
         .onChange(of: listDraft) { _, _ in
             confirmingDiscardList = false
             error = nil
+            if listMode {
+                scheduleListDraftAnalysis()
+            }
         }
-        .onDisappear { escapeCoordinator?.cancelInlineEdit = nil }
+        .onDisappear {
+            escapeCoordinator?.cancelInlineEdit = nil
+            listDraftAnalysisTask?.cancel()
+            listDraftAnalysisTask = nil
+        }
     }
 
     // MARK: - Header
@@ -438,7 +455,7 @@ struct VocabularyDictionaryView: View {
     // MARK: - Text Mode (Bulk Text Editor)
 
     private var listEditorView: some View {
-        let diff = listDraftSummary
+        let diff = listDraftAnalysis
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
             SupportingText(
                 "По одному термину на строку или через запятую. Удобно вставить список целиком или быстро почистить лишнее.",
@@ -507,14 +524,48 @@ struct VocabularyDictionaryView: View {
         removal = nil
         error = nil
         confirmingDiscardList = false
-        listDraft = currentCatalog.sortedEntries
-            .map(\.entry.text)
-            .joined(separator: "\n")
+        let terms = currentCatalog.sortedEntries.map(\.entry.text)
+        let initialDraft = terms.joined(separator: "\n")
+        listDraftAnalysisTask?.cancel()
+        listDraftAnalysisTask = nil
+        listDraft = initialDraft
+        listDraftAnalysis = VocabularyDictionary.analyzeListDraft(current: terms, draft: initialDraft)
+        listDraftSnapshot = (state.preferences.vocabulary, initialDraft)
         listMode = true
     }
 
+    private func scheduleListDraftAnalysis() {
+        let vocabularySnapshot = state.preferences.vocabulary
+        let draftSnapshot = listDraft
+        if let snapshot = listDraftSnapshot,
+           snapshot.vocabulary == vocabularySnapshot,
+           snapshot.draft == draftSnapshot {
+            return
+        }
+        listDraftAnalysisTask?.cancel()
+        let currentTerms = currentCatalog.sortedEntries.map(\.entry.text)
+        listDraftAnalysisTask = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let analysis = await Task.detached(priority: .userInitiated) {
+                VocabularyDictionary.analyzeListDraft(current: currentTerms, draft: draftSnapshot)
+            }.value
+            guard !Task.isCancelled, listMode,
+                  listDraft == draftSnapshot,
+                  state.preferences.vocabulary == vocabularySnapshot else { return }
+            listDraftAnalysis = analysis
+            listDraftSnapshot = (vocabularySnapshot, draftSnapshot)
+        }
+    }
+
     private func requestExitListMode() {
-        if listDraftSummary.hasChanges && !confirmingDiscardList {
+        let currentTerms = currentCatalog.sortedEntries.map(\.entry.text)
+        let diff = VocabularyDictionary.analyzeListDraft(current: currentTerms, draft: listDraft)
+        listDraftAnalysisTask?.cancel()
+        listDraftAnalysisTask = nil
+        listDraftAnalysis = diff
+        listDraftSnapshot = (state.preferences.vocabulary, listDraft)
+        if diff.hasChanges && !confirmingDiscardList {
             confirmingDiscardList = true
             return
         }
@@ -522,13 +573,21 @@ struct VocabularyDictionaryView: View {
     }
 
     private func exitListMode() {
+        listDraftAnalysisTask?.cancel()
+        listDraftAnalysisTask = nil
+        listDraftSnapshot = nil
         listMode = false
         confirmingDiscardList = false
         error = nil
     }
 
     private func saveListDraft() {
-        let diff = listDraftSummary
+        let currentTerms = currentCatalog.sortedEntries.map(\.entry.text)
+        let diff = VocabularyDictionary.analyzeListDraft(current: currentTerms, draft: listDraft)
+        listDraftAnalysisTask?.cancel()
+        listDraftAnalysisTask = nil
+        listDraftAnalysis = diff
+        listDraftSnapshot = (state.preferences.vocabulary, listDraft)
         if !diff.invalidTerms.isEmpty {
             let examples = diff.invalidTerms.prefix(3).map { "«\($0)»" }.joined(separator: ", ")
             let suffix = diff.invalidTerms.count > 3 ? " и ещё \(diff.invalidTerms.count - 3)" : ""
@@ -536,9 +595,10 @@ struct VocabularyDictionaryView: View {
             return
         }
         perform {
-            let previousCount = currentCatalog.sortedEntries.count
+            let previousCount = currentTerms.count
             let nextVocabulary = diff.resolvedTerms.joined(separator: "\n")
             try state.saveVocabulary(nextVocabulary)
+            listDraftSnapshot = nil
             listMode = false
             confirmingDiscardList = false
             removal = nil
@@ -950,68 +1010,7 @@ private struct VocabularyTableRow: View {
     }
 }
 
-private struct ListDraftDiff {
-    let resolvedTerms: [String]
-    let invalidTerms: [String]
-    let added: Int
-    let removed: Int
-    let duplicates: Int
-    let hasChanges: Bool
-
-    private static let separators = CharacterSet(charactersIn: ",;\r\n")
-
-    init(current: [String], draft: String) {
-        let existingExact = Set(current)
-        var resolved: [String] = []
-        var seenCanonical = ""
-        var seenExact: Set<String> = []
-        var invalid: [String] = []
-        var dupes = 0
-
-        for part in draft.components(separatedBy: Self.separators) {
-            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            guard let validated = try? VocabularyDictionary.validatedText(trimmed) else {
-                invalid.append(trimmed)
-                continue
-            }
-            if existingExact.contains(validated) {
-                let key = validated.lowercased()
-                if seenExact.insert(key).inserted {
-                    resolved.append(validated)
-                    seenCanonical = seenCanonical.isEmpty ? validated : seenCanonical + "\n" + validated
-                } else {
-                    dupes += 1
-                }
-            } else {
-                let step = VocabularyDictionary.preview(validated, vocabulary: seenCanonical)
-                if let addedTerm = step.additions.first {
-                    let key = addedTerm.lowercased()
-                    if seenExact.insert(key).inserted {
-                        resolved.append(addedTerm)
-                        seenCanonical = step.vocabulary
-                    } else {
-                        dupes += 1
-                    }
-                } else if !step.duplicates.isEmpty {
-                    dupes += 1
-                } else {
-                    invalid.append(validated)
-                }
-            }
-        }
-
-        resolvedTerms = resolved
-        invalidTerms = invalid
-        duplicates = dupes
-
-        let currentSet = Set(current)
-        let nextSet = Set(resolved)
-        added = nextSet.subtracting(currentSet).count
-        removed = currentSet.subtracting(nextSet).count
-        hasChanges = currentSet != nextSet || !invalid.isEmpty
-    }
-
+private extension VocabularyDictionary.ListDraftAnalysis {
     var summaryText: String {
         if !hasChanges && duplicates == 0 {
             return "Без изменений\u{00a0}· \(dictionaryCountCaption(resolvedTerms.count))"

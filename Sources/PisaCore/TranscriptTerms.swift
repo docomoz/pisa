@@ -633,8 +633,8 @@ public enum TranscriptTerms {
     }
 
     struct DictionaryAdditions {
-        private let families: AbbreviationFamilies
-        private let terms: Set<String>
+        private var families: AbbreviationFamilies
+        private var terms: Set<String>
 
         init(_ vocabulary: String) {
             families = AbbreviationFamilies(vocabulary)
@@ -642,11 +642,21 @@ public enum TranscriptTerms {
         }
 
         func termToAdd(_ term: String) -> String? {
-            let trimmed = dictionaryTerm(term)
-            guard trimmed.contains(where: \.isLetter), trimmed.rangeOfCharacter(from: separators) == nil,
-                  trimmed.rangeOfCharacter(from: .newlines) == nil,
-                  !terms.contains(key(trimmed)), families.known(trimmed) == nil else { return nil }
-            return trimmed
+            termToAdd(canonical: dictionaryTerm(term))
+        }
+
+        func termToAdd(canonical: String) -> String? {
+            guard canonical.contains(where: \.isLetter), canonical.rangeOfCharacter(from: separators) == nil,
+                  canonical.rangeOfCharacter(from: .newlines) == nil,
+                  !terms.contains(key(canonical)), families.known(canonical) == nil else { return nil }
+            return canonical
+        }
+
+        mutating func record(_ term: String) {
+            let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            terms.insert(key(trimmed))
+            families.append(trimmed)
         }
     }
 

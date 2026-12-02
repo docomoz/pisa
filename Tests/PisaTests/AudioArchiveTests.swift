@@ -275,6 +275,9 @@ enum AudioArchiveTests {
         meeting.finishTranscription()
         try library.save(meeting)
         let state = AppState(rootURL: library.root)
+        let initialSources = state.playbackSources(for: meeting)
+        try check(initialSources == MeetingAudioExport.playbackSources(for: meeting, in: state.library),
+                  "Cached playback sources did not match initial tracks")
         let deadline = ContinuousClock.now + .seconds(10)
         while try library.read(meeting.id).audioArchive != .complete && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
@@ -282,11 +285,23 @@ enum AudioArchiveTests {
         let archived = try library.read(meeting.id)
         try check(state.meetings.contains { $0.id == archived.id && $0.audioArchive == .complete },
                   "App did not resume the pending archive after launch")
+        try check(state.hasAudio(archived) && state.canExportAudio(archived),
+                  "Audio cache lost availability after archive install")
+        let archivedSources = state.playbackSources(for: archived)
+        try check(archivedSources == MeetingAudioExport.playbackSources(for: archived, in: state.library)
+                  && archivedSources != initialSources,
+                  "Audio cache retained stale file numbers after archive install")
         for name in meeting.audioFiles {
             let url = try library.audioURL(name)
             let track = try AVAudioFile(forReading: url)
             try check(track.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC,
                       "Startup marked the archive complete without compressing both files")
+        }
+        state.deleteAudio(archived)
+        if let afterDelete = state.meetings.first(where: { $0.id == archived.id }) {
+            try check(!state.hasAudio(afterDelete) && !state.canExportAudio(afterDelete)
+                      && state.playbackSources(for: afterDelete).isEmpty,
+                      "Audio cache retained deleted tracks")
         }
     }
 

@@ -114,4 +114,178 @@ final class VocabularyDictionaryTests: XCTestCase {
         let entry = VocabularyDictionary.entries(in: source)[1]
         XCTAssertThrowsError(try VocabularyDictionary.removing(entry, from: "Cafe\u{0301};API"))
     }
+
+    func testAnalyzeListDraftMatchesReferenceSemanticsAcrossMixedCases() {
+        let cases: [(current: [String], draft: String)] = [
+            (
+                current: ["API", "Семен", "LLM’ки", "2ГИС", "О’Коннор  Атлас", "Удалённый"],
+                draft: """
+                API, api, Семён
+                Семен; LLM'ки
+                LLM
+                LLM'ки
+                2ГИС'а
+                2GIS
+                2гис'е
+                KPI'шки
+                KPI
+                О'Коннор Атлас
+                123
+                ---
+                Северный\u{00a0}Атлас
+                северный атлас
+                """
+            ),
+            (
+                current: ["ПО", "Ёлка", "API"],
+                draft: "по\r\nПО'шка\nпо'шка\nЕлка\nЁлка\n"
+            ),
+            (
+                current: ["2ГИС", "2GIS"],
+                draft: "2ГИС\n2GIS\n2гис'а\n2ГИС'ом"
+            ),
+            (
+                current: ["API", "LLM"],
+                draft: " , ;\r\n "
+            ),
+            (
+                current: ["API", "LLM"],
+                draft: "LLM\nAPI"
+            )
+        ]
+
+        for (index, testCase) in cases.enumerated() {
+            let actual = VocabularyDictionary.analyzeListDraft(current: testCase.current, draft: testCase.draft)
+            let expected = referenceAnalyzeListDraft(current: testCase.current, draft: testCase.draft)
+            XCTAssertEqual(actual, expected, "Mismatch in case \(index)")
+        }
+    }
+
+    func testAnalyzeListDraftNormalizesAbbreviationEndingsAndTracksCounts() {
+        let current = ["API", "Семен", "Удалить"]
+        let draft = """
+        api
+        Семён
+        LLM
+        LLM'ки
+        KPI'шки
+        KPI
+        123
+        """
+        let analysis = VocabularyDictionary.analyzeListDraft(current: current, draft: draft)
+        XCTAssertEqual(analysis.resolvedTerms, ["api", "Семён", "LLM", "KPI"])
+        XCTAssertEqual(analysis.invalidTerms, ["123"])
+        XCTAssertEqual(analysis.added, 4)
+        XCTAssertEqual(analysis.removed, 3)
+        XCTAssertEqual(analysis.duplicates, 2)
+        XCTAssertTrue(analysis.hasChanges)
+    }
+
+    func testAnalyzeListDraftPerformanceFor1500Terms() {
+        let latin = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        let cyrillic = Array("АБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЩЭЮЯ")
+
+        func asciiAcronyms(prefix: String, count: Int) -> [String] {
+            var result: [String] = []
+            result.reserveCapacity(count)
+            outer: for a in latin {
+                for b in latin {
+                    result.append("\(prefix)\(a)\(b)")
+                    if result.count == count { break outer }
+                }
+            }
+            return result
+        }
+
+        func numericAcronyms(digit: Int, count: Int) -> [String] {
+            var result: [String] = []
+            result.reserveCapacity(count)
+            outer: for a in cyrillic {
+                for b in cyrillic {
+                    result.append("\(digit)А\(a)\(b)")
+                    if result.count == count { break outer }
+                }
+            }
+            return result
+        }
+
+        let existing = asciiAcronyms(prefix: "AA", count: 250)
+            + numericAcronyms(digit: 2, count: 250)
+            + (1...250).map { "Северный Атлас \($0)" }
+        let added = asciiAcronyms(prefix: "BA", count: 250)
+            + numericAcronyms(digit: 3, count: 250)
+            + (1...250).map { "Южный Контур \($0)" }
+
+        let draft = (existing + added).joined(separator: "\n")
+        let clock = ContinuousClock()
+        var analysis: VocabularyDictionary.ListDraftAnalysis?
+        let elapsed = clock.measure {
+            analysis = VocabularyDictionary.analyzeListDraft(current: existing, draft: draft)
+        }
+
+        XCTAssertLessThan(elapsed, .milliseconds(250))
+        XCTAssertEqual(analysis?.resolvedTerms.count, 1500)
+        XCTAssertEqual(analysis?.added, 750)
+        XCTAssertEqual(analysis?.removed, 0)
+        XCTAssertEqual(analysis?.duplicates, 0)
+        XCTAssertEqual(analysis?.invalidTerms, [])
+        XCTAssertEqual(analysis?.hasChanges, true)
+    }
+
+    private func referenceAnalyzeListDraft(current: [String], draft: String) -> VocabularyDictionary.ListDraftAnalysis {
+        let separators = CharacterSet(charactersIn: ",;\r\n")
+        let existingExact = Set(current)
+        var resolved: [String] = []
+        var seenCanonical = ""
+        var seenExact: Set<String> = []
+        var invalid: [String] = []
+        var dupes = 0
+
+        for part in draft.components(separatedBy: separators) {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            guard let validated = try? VocabularyDictionary.validatedText(trimmed) else {
+                invalid.append(trimmed)
+                continue
+            }
+            if existingExact.contains(validated) {
+                let key = validated.lowercased()
+                if seenExact.insert(key).inserted {
+                    resolved.append(validated)
+                    seenCanonical = seenCanonical.isEmpty ? validated : seenCanonical + "\n" + validated
+                } else {
+                    dupes += 1
+                }
+            } else {
+                let step = VocabularyDictionary.preview(validated, vocabulary: seenCanonical)
+                if let addedTerm = step.additions.first {
+                    let key = addedTerm.lowercased()
+                    if seenExact.insert(key).inserted {
+                        resolved.append(addedTerm)
+                        seenCanonical = step.vocabulary
+                    } else {
+                        dupes += 1
+                    }
+                } else if !step.duplicates.isEmpty {
+                    dupes += 1
+                } else {
+                    invalid.append(validated)
+                }
+            }
+        }
+
+        let currentSet = Set(current)
+        let nextSet = Set(resolved)
+        let added = nextSet.subtracting(currentSet).count
+        let removed = currentSet.subtracting(nextSet).count
+        let hasChanges = currentSet != nextSet || !invalid.isEmpty
+        return VocabularyDictionary.ListDraftAnalysis(
+            resolvedTerms: resolved,
+            invalidTerms: invalid,
+            added: added,
+            removed: removed,
+            duplicates: dupes,
+            hasChanges: hasChanges
+        )
+    }
 }
