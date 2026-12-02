@@ -116,6 +116,7 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
     private let aboutWindow = AboutWindowController()
     private let settingsWindow = SettingsWindowController()
     private var statusController: StatusBarController?
+    private var dockIconController: DockIconController?
     private var quitShortcutMonitor: Any?
     private var openMain: (() -> Void)?
     private var pendingURLs: [URL] = []
@@ -161,6 +162,7 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         }
         deliverURLs()
         if statusController == nil { statusController = StatusBarController(state: state, openMain: openMain) }
+        if dockIconController == nil { dockIconController = DockIconController(state: state) }
     }
     func focusMainWindow() {
         let hadWindow = mainWindow != nil
@@ -181,7 +183,8 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         quitShortcutMonitor = QuitShortcut.install { QuitShortcut.terminate(NSApp) }
         AppUpdates.shared.start()
         Analytics.appLaunched()
-        if let url = Bundle.main.url(forResource: "PisaPlain", withExtension: "icns") {
+        if dockIconController == nil,
+           let url = Bundle.main.url(forResource: "PisaPlain", withExtension: "icns") {
             NSApp.applicationIconImage = NSImage(contentsOf: url)
         }
         DispatchQueue.main.async {
@@ -191,6 +194,9 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationDidBecomeActive(_ notification: Notification) {
         Analytics.appActivated()
+    }
+    func applicationWillTerminate(_ notification: Notification) {
+        dockIconController?.invalidate()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
