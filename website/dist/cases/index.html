@@ -65,10 +65,19 @@
     <section class="hub-hero wrap" aria-labelledby="hub-title">
       <h1 id="hub-title">Сценарии использования Pisa</h1>
       <p class="lead">Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;Mac, узнаёт коллег по&nbsp;голосу и&nbsp;передаёт контекст вашему ИИ&#8209;агенту по&nbsp;MCP или в&nbsp;Markdown для Obsidian. Выберите сценарий вашей команды.</p>
+      <div class="hub-filters" role="group" aria-label="Фильтр сценариев по категориям">
+        <button class="hub-filter" type="button" data-filter="all" aria-pressed="true">Все <span class="hub-filter-count">16</span></button>
+        <button class="hub-filter" type="button" data-filter="it" aria-pressed="false">IT и разработка <span class="hub-filter-count">1</span></button>
+        <button class="hub-filter" type="button" data-filter="management" aria-pressed="false">Менеджмент <span class="hub-filter-count">3</span></button>
+        <button class="hub-filter" type="button" data-filter="ai" aria-pressed="false">ИИ и база знаний <span class="hub-filter-count">4</span></button>
+        <button class="hub-filter" type="button" data-filter="business" aria-pressed="false">Исследования и бизнес <span class="hub-filter-count">3</span></button>
+        <button class="hub-filter" type="button" data-filter="calls" aria-pressed="false">Программы для звонков <span class="hub-filter-count">5</span></button>
+      </div>
+      <p class="visually-hidden" data-hub-filter-status role="status" aria-live="polite"></p>
     </section>
 
-    <section class="section wrap hub-group" aria-labelledby="cat-0">
-      <h2 id="cat-0">IT и разработка</h2>
+    <section class="section wrap hub-group" data-category="IT и разработка" data-category-id="it" aria-labelledby="cat-heading-it">
+      <h2 id="cat-heading-it">IT и разработка</h2>
       <div class="hub-cards">
         <a class="case-card-link" href="/cases/it-meetings/">
           <span class="case-badge">IT и разработка</span>
@@ -79,8 +88,8 @@
       </div>
     </section>
 
-    <section class="section wrap hub-group" aria-labelledby="cat-1">
-      <h2 id="cat-1">Менеджмент</h2>
+    <section class="section wrap hub-group" data-category="Менеджмент" data-category-id="management" aria-labelledby="cat-heading-management">
+      <h2 id="cat-heading-management">Менеджмент</h2>
       <div class="hub-cards">
         <a class="case-card-link" href="/cases/product-management/">
           <span class="case-badge">Менеджмент</span>
@@ -103,8 +112,8 @@
       </div>
     </section>
 
-    <section class="section wrap hub-group" aria-labelledby="cat-2">
-      <h2 id="cat-2">ИИ и база знаний</h2>
+    <section class="section wrap hub-group" data-category="ИИ и база знаний" data-category-id="ai" aria-labelledby="cat-heading-ai">
+      <h2 id="cat-heading-ai">ИИ и база знаний</h2>
       <div class="hub-cards">
         <a class="case-card-link" href="/cases/ai-assistant-mcp/">
           <span class="case-badge">ИИ и база знаний</span>
@@ -133,8 +142,8 @@
       </div>
     </section>
 
-    <section class="section wrap hub-group" aria-labelledby="cat-3">
-      <h2 id="cat-3">Исследования и бизнес</h2>
+    <section class="section wrap hub-group" data-category="Исследования и бизнес" data-category-id="business" aria-labelledby="cat-heading-business">
+      <h2 id="cat-heading-business">Исследования и бизнес</h2>
       <div class="hub-cards">
         <a class="case-card-link" href="/cases/custdev-and-interviews/">
           <span class="case-badge">Исследования и бизнес</span>
@@ -157,8 +166,8 @@
       </div>
     </section>
 
-    <section class="section wrap hub-group" aria-labelledby="cat-4">
-      <h2 id="cat-4">Программы для звонков</h2>
+    <section class="section wrap hub-group" data-category="Программы для звонков" data-category-id="calls" aria-labelledby="cat-heading-calls">
+      <h2 id="cat-heading-calls">Программы для звонков</h2>
       <div class="hub-cards">
         <a class="case-card-link" href="/cases/zoom/">
           <span class="case-badge">Программы для звонков</span>

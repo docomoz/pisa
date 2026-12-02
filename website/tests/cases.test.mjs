@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
 import worker from '../dist/server/index.js';
 import { measurementIdFromConfig } from '../scripts/analytics-config.mjs';
 
@@ -201,4 +202,93 @@ test('local-vs-cloud-transcription renders comparison table with both comparison
     const cells = [...row[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)];
     assert.equal(cells.length, 2, 'Each comparison row should have two comparison cells');
   }
+});
+
+test('cases hub renders category filter buttons and matching hub-group sections', async () => {
+  const html = await (await get('/cases/')).text();
+  assert.match(html, /class="hub-filters"/);
+  const expectedIds = ['all', 'it', 'management', 'ai', 'business', 'calls'];
+  const buttonFilters = [...html.matchAll(/class="hub-filter"[^>]*data-filter="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(buttonFilters, expectedIds);
+
+  const sectionIds = [...html.matchAll(/class="section wrap hub-group"[^>]*data-category-id="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(sectionIds, expectedIds.slice(1));
+  assert.doesNotMatch(html, /class="section wrap hub-group"[^>]*hidden/);
+});
+
+test('script.js hub filter updates aria-pressed, hidden sections, status, and URL hash', async () => {
+  const scriptSource = await readFile(new URL('../dist/script.js', import.meta.url), 'utf8');
+  assert.match(scriptSource, /\.hub-filters/);
+
+  const makeEl = (attrs = {}, textContent = '') => {
+    const listeners = {};
+    const el = {
+      hidden: false,
+      textContent,
+      dataset: Object.fromEntries(
+        Object.entries(attrs)
+          .filter(([k]) => k.startsWith('data-'))
+          .map(([k, v]) => [k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase()), v]),
+      ),
+      getAttribute: name => attrs[name] ?? null,
+      setAttribute: (name, value) => { attrs[name] = String(value); },
+      addEventListener: (event, cb) => { listeners[event] = cb; },
+      click: () => listeners.click?.(),
+    };
+    return el;
+  };
+
+  const runFilterHarness = (initialHash = '') => {
+    const buttons = [
+      makeEl({ 'data-filter': 'all', 'aria-pressed': 'true' }, 'Все 16'),
+      makeEl({ 'data-filter': 'it', 'aria-pressed': 'false' }, 'IT и разработка 1'),
+      makeEl({ 'data-filter': 'ai', 'aria-pressed': 'false' }, 'ИИ и база знаний 4'),
+      makeEl({ 'data-filter': 'calls', 'aria-pressed': 'false' }, 'Программы для звонков 5'),
+    ];
+    const groups = [
+      makeEl({ 'data-category-id': 'it' }),
+      makeEl({ 'data-category-id': 'ai' }),
+      makeEl({ 'data-category-id': 'calls' }),
+    ];
+    const status = makeEl({});
+    const historyCalls = [];
+    const hubFilters = { querySelectorAll: selector => (selector === '.hub-filter' ? buttons : []) };
+    const document = {
+      querySelectorAll: selector => (selector === '.hub-group' ? groups : []),
+      querySelector: selector => {
+        if (selector === '.hub-filters') return hubFilters;
+        if (selector === '[data-hub-filter-status]') return status;
+        return null;
+      },
+      documentElement: { classList: { add() {}, remove() {} } },
+    };
+    const window = {
+      location: { pathname: '/cases/', search: '', hash: initialHash },
+      history: { replaceState: (_s, _t, url) => historyCalls.push(url) },
+      setTimeout,
+      clearTimeout,
+    };
+
+    runInNewContext(scriptSource, { document, window, navigator: {}, URL });
+    return { buttons, groups, status, historyCalls };
+  };
+
+  const state = runFilterHarness();
+  state.buttons[2].click();
+  assert.equal(state.buttons[0].getAttribute('aria-pressed'), 'false');
+  assert.equal(state.buttons[2].getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(state.groups.map(g => g.hidden), [true, false, true]);
+  assert.equal(state.status.textContent, 'Показана категория: ИИ и база знаний');
+  assert.deepEqual(state.historyCalls, ['/cases/#cat-ai']);
+
+  state.buttons[0].click();
+  assert.equal(state.buttons[0].getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(state.groups.map(g => g.hidden), [false, false, false]);
+  assert.equal(state.status.textContent, 'Показаны все сценарии');
+  assert.deepEqual(state.historyCalls, ['/cases/#cat-ai', '/cases/']);
+
+  const prefiltered = runFilterHarness('#cat-calls');
+  assert.equal(prefiltered.buttons[3].getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(prefiltered.groups.map(g => g.hidden), [true, true, false]);
+  assert.equal(prefiltered.historyCalls.length, 0);
 });

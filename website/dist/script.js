@@ -90,3 +90,47 @@ if (lightbox && typeof lightbox.showModal === 'function') {
     opener?.focus({ preventScroll: true });
   });
 }
+
+// Category filter on the /cases/ hub.
+const hubFilters = document.querySelector('.hub-filters');
+if (hubFilters) {
+  const buttons = [...hubFilters.querySelectorAll('.hub-filter')];
+  const groups = [...document.querySelectorAll('.hub-group')];
+  const status = document.querySelector('[data-hub-filter-status]');
+  const getFilter = button => button.dataset?.filter ?? button.getAttribute('data-filter');
+  const getGroupId = group => group.dataset?.categoryId ?? group.getAttribute('data-category-id');
+  const validFilters = new Set(buttons.map(getFilter).filter(Boolean));
+
+  const applyFilter = (filter, { updateHash = true } = {}) => {
+    const next = validFilters.has(filter) ? filter : 'all';
+    let activeLabel = '';
+    buttons.forEach(button => {
+      const active = getFilter(button) === next;
+      button.setAttribute('aria-pressed', String(active));
+      if (active) activeLabel = button.textContent.replace(/\s*\d+\s*$/, '').trim();
+    });
+    groups.forEach(group => {
+      group.hidden = next !== 'all' && getGroupId(group) !== next;
+    });
+    if (status) {
+      status.textContent = next === 'all'
+        ? 'Показаны все сценарии'
+        : `Показана категория: ${activeLabel}`;
+    }
+    if (updateHash && window.history?.replaceState) {
+      const targetUrl = next === 'all'
+        ? `${window.location.pathname}${window.location.search}`
+        : `${window.location.pathname}${window.location.search}#cat-${next}`;
+      window.history.replaceState(null, '', targetUrl);
+    }
+  };
+
+  buttons.forEach(button => {
+    button.addEventListener('click', () => applyFilter(getFilter(button)));
+  });
+
+  const hashMatch = window.location.hash?.match(/^#cat-([a-z0-9-]+)$/i);
+  if (hashMatch && validFilters.has(hashMatch[1])) {
+    applyFilter(hashMatch[1], { updateHash: false });
+  }
+}

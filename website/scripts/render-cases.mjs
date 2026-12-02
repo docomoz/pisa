@@ -7,6 +7,17 @@ const DEFAULT_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const DEFAULT_REQUIREMENTS = 'Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее';
 const DEFAULT_CHAT_FOOT = 'Ссылки <code>pisa://</code> открывают нужную реплику в&nbsp;Pisa сразу на&nbsp;той секунде аудио, чтобы переслушать точные слова';
 const MCP_COMMAND = 'claude mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp';
+const CATEGORY_IDS = {
+  'IT и разработка': 'it',
+  'Менеджмент': 'management',
+  'ИИ и база знаний': 'ai',
+  'Исследования и бизнес': 'business',
+  'Программы для звонков': 'calls',
+};
+
+function categoryIdFor(category, index) {
+  return CATEGORY_IDS[category] ?? `group-${index}`;
+}
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -192,19 +203,28 @@ function renderHubPage(cases, categories) {
     ],
   };
 
-  const groupsHtml = categories
-    .map((category, groupIndex) => {
-      const groupCases = cases.filter(item => item.category === category);
-      if (!groupCases.length) return '';
-      const headingId = `cat-${groupIndex}`;
-      return `    <section class="section wrap hub-group" aria-labelledby="${headingId}">
+  const categoryEntries = categories
+    .map((category, groupIndex) => ({
+      category,
+      catId: categoryIdFor(category, groupIndex),
+      groupCases: cases.filter(item => item.category === category),
+    }))
+    .filter(entry => entry.groupCases.length > 0);
+
+  const filterButtonsHtml = categoryEntries
+    .map(({ category, catId, groupCases }) => `        <button class="hub-filter" type="button" data-filter="${escapeHtml(catId)}" aria-pressed="false">${escapeHtml(category)} <span class="hub-filter-count">${groupCases.length}</span></button>`)
+    .join('\n');
+
+  const groupsHtml = categoryEntries
+    .map(({ category, catId, groupCases }) => {
+      const headingId = `cat-heading-${catId}`;
+      return `    <section class="section wrap hub-group" data-category="${escapeHtml(category)}" data-category-id="${escapeHtml(catId)}" aria-labelledby="${headingId}">
       <h2 id="${headingId}">${escapeHtml(category)}</h2>
       <div class="hub-cards">
 ${groupCases.map(renderCaseCardLink).join('\n')}
       </div>
     </section>`;
     })
-    .filter(Boolean)
     .join('\n\n');
 
   return `<!doctype html>
@@ -225,6 +245,11 @@ ${renderHeader({ isHub: true })}
     <section class="hub-hero wrap" aria-labelledby="hub-title">
       <h1 id="hub-title">Сценарии использования Pisa</h1>
       <p class="lead">Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;Mac, узнаёт коллег по&nbsp;голосу и&nbsp;передаёт контекст вашему ИИ&#8209;агенту по&nbsp;MCP или в&nbsp;Markdown для Obsidian. Выберите сценарий вашей команды.</p>
+      <div class="hub-filters" role="group" aria-label="Фильтр сценариев по категориям">
+        <button class="hub-filter" type="button" data-filter="all" aria-pressed="true">Все <span class="hub-filter-count">${cases.length}</span></button>
+${filterButtonsHtml}
+      </div>
+      <p class="visually-hidden" data-hub-filter-status role="status" aria-live="polite"></p>
     </section>
 
 ${groupsHtml}

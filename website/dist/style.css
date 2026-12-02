@@ -1018,7 +1018,55 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   background: var(--line);
 }
 
+.hub-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 28px;
+}
+
+.hub-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.hub-filter:hover {
+  border-color: #c8c8c8;
+  color: var(--ink);
+}
+
+.hub-filter:focus-visible { border-radius: 999px; }
+
+.hub-filter[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.hub-filter-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hub-filter[aria-pressed="true"] .hub-filter-count {
+  color: rgba(255, 255, 255, .72);
+}
+
 .section.hub-group { margin-top: clamp(44px, 6vw, 68px); }
+.hub-group[hidden] { display: none; }
 
 .hub-cards {
   display: grid;
@@ -1267,7 +1315,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .button, .text-link span, .chat-tab, .zoom-hint, .case-card-link, .case-card-more span, .works-with .apps a { transition: none; }
+  .button, .text-link span, .chat-tab, .zoom-hint, .case-card-link, .case-card-more span, .works-with .apps a, .hub-filter { transition: none; }
   .feature-gallery a, .case-shot a { transition: none; }
   .feature-gallery a:hover, .case-shot a:hover { transform: none; }
   .lightbox[open], .lightbox::backdrop { animation: none; }
