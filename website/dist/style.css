@@ -225,18 +225,6 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
 
 .works-with .apps { color: var(--ink); font-weight: 500; }
 
-.works-with .apps a {
-  text-decoration: underline;
-  text-decoration-color: #d4d4d4;
-  text-underline-offset: 3px;
-  transition: color .15s ease, text-decoration-color .15s ease;
-}
-
-.works-with .apps a:hover {
-  color: var(--button-hover);
-  text-decoration-color: currentColor;
-}
-
 .hero-product { margin-top: clamp(40px, 6vw, 64px); }
 
 .hero-product img {
@@ -1174,9 +1162,6 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
 
 .case-cta .button { margin-top: 22px; }
 
-.privacy-compare { margin: 24px 0 0; }
-.privacy-compare .text-link { margin-top: 0; }
-
 .comparison-wrap {
   margin-top: 32px;
   overflow-x: auto;
@@ -1332,7 +1317,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .button, .text-link span, .chat-tab, .zoom-hint, .case-card-link, .case-card-more span, .works-with .apps a, .hub-filter { transition: none; }
+  .button, .text-link span, .chat-tab, .zoom-hint, .case-card-link, .case-card-more span, .hub-filter { transition: none; }
   .feature-gallery a, .case-shot a { transition: none; }
   .feature-gallery a:hover, .case-shot a:hover { transform: none; }
   .lightbox[open], .lightbox::backdrop { animation: none; }

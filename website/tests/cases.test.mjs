@@ -108,8 +108,26 @@ test('ensures unique titles and descriptions across home, hub, and all 16 case p
 });
 
 test('includes canonical, OpenGraph tags, and valid JSON-LD on hub and every case page', async () => {
+  const expectedOgImage = `${ORIGIN}/assets/og-image.png`;
+  const assertOgAndMetaLengths = (html, route) => {
+    const title = extractTagAttr(html, /<title>([^<]+)<\/title>/);
+    const description = extractTagAttr(html, /<meta name="description" content="([^"]+)">/);
+    assert.ok(title && title.length <= 68, `Title too long (${title?.length}) on ${route}: ${title}`);
+    assert.ok(description && description.length <= 170, `Description too long (${description?.length}) on ${route}`);
+    assert.ok(extractTagAttr(html, /<meta property="og:title" content="([^"]+)">/), `Missing og:title on ${route}`);
+    assert.ok(extractTagAttr(html, /<meta property="og:description" content="([^"]+)">/), `Missing og:description on ${route}`);
+    assert.equal(extractTagAttr(html, /<meta property="og:image" content="([^"]+)">/), expectedOgImage, `Unexpected og:image on ${route}`);
+    assert.equal(extractTagAttr(html, /<meta property="og:image:type" content="([^"]+)">/), 'image/png', `Unexpected og:image:type on ${route}`);
+    assert.equal(extractTagAttr(html, /<meta property="og:image:width" content="([^"]+)">/), '1200', `Unexpected og:image:width on ${route}`);
+    assert.equal(extractTagAttr(html, /<meta property="og:image:height" content="([^"]+)">/), '630', `Unexpected og:image:height on ${route}`);
+    const ogAlt = extractTagAttr(html, /<meta property="og:image:alt" content="([^"]+)">/);
+    assert.ok(ogAlt && ogAlt.trim().length > 0, `Missing og:image:alt on ${route}`);
+    assert.equal(extractTagAttr(html, /<meta name="twitter:image" content="([^"]+)">/), expectedOgImage, `Unexpected twitter:image on ${route}`);
+  };
+
   const hubHtml = await (await get('/cases/')).text();
   assert.equal(extractTagAttr(hubHtml, /<link rel="canonical" href="([^"]+)">/), `${ORIGIN}/cases/`);
+  assertOgAndMetaLengths(hubHtml, '/cases/');
   const hubLd = parseJsonLd(hubHtml);
   const hubTypes = new Set((hubLd['@graph'] ?? []).map(node => node['@type']));
   assert.ok(hubTypes.has('CollectionPage'));
@@ -119,8 +137,7 @@ test('includes canonical, OpenGraph tags, and valid JSON-LD on hub and every cas
     const route = `/cases/${slug}/`;
     const html = await (await get(route)).text();
     assert.equal(extractTagAttr(html, /<link rel="canonical" href="([^"]+)">/), `${ORIGIN}${route}`);
-    assert.ok(extractTagAttr(html, /<meta property="og:title" content="([^"]+)">/), `Missing og:title on ${route}`);
-    assert.ok(extractTagAttr(html, /<meta property="og:description" content="([^"]+)">/), `Missing og:description on ${route}`);
+    assertOgAndMetaLengths(html, route);
 
     const ld = parseJsonLd(html);
     const graph = ld['@graph'] ?? [];
@@ -130,6 +147,17 @@ test('includes canonical, OpenGraph tags, and valid JSON-LD on hub and every cas
     assert.ok(byType.has('FAQPage'), `Missing FAQPage on ${route}`);
     assert.equal(byType.get('FAQPage').mainEntity.length, 4, `Expected 4 FAQ items on ${route}`);
   }
+});
+
+test('homepage keeps scenarios link quietly in footer only', async () => {
+  const homeHtml = await (await get('/')).text();
+  assert.doesNotMatch(homeHtml, /\bid="cases"/);
+  const headerHtml = homeHtml.match(/<header[\s\S]*?<\/header>/)?.[0] ?? '';
+  assert.ok(headerHtml.length > 0);
+  assert.doesNotMatch(headerHtml, /\/cases\//);
+  const footerHtml = homeHtml.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? '';
+  assert.ok(footerHtml.length > 0);
+  assert.match(footerHtml, /href="\/cases\/"/);
 });
 
 test('sitemap.xml contains all 18 URLs and robots.txt references sitemap.xml', async () => {

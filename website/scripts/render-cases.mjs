@@ -133,7 +133,7 @@ function renderLightbox() {
   </dialog>`;
 }
 
-function renderHead({ title, description, canonical, ogType, ogImage, jsonLd }) {
+function renderHead({ title, description, canonical, ogType, ogImage, ogImageAlt, jsonLd }) {
   return `<head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -148,6 +148,10 @@ function renderHead({ title, description, canonical, ogType, ogImage, jsonLd }) 
   <meta property="og:description" content="${escapeHtml(description)}">
   <meta property="og:url" content="${escapeHtml(canonical)}">
   <meta property="og:image" content="${escapeHtml(ogImage)}">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="${escapeHtml(ogImageAlt)}">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${escapeHtml(title)}">
   <meta name="twitter:description" content="${escapeHtml(description)}">
@@ -176,10 +180,11 @@ function renderCaseCardLink(item) {
 }
 
 function renderHubPage(cases, categories) {
-  const title = 'Сценарии использования Pisa — запись и расшифровка встреч для команд и ИИ‑агентов';
-  const description = 'Как разработчики, продакт‑менеджеры, руководители, исследователи и службы ИБ используют Pisa для локальной записи встреч, расшифровки на Mac, экспорта в Obsidian и работы через MCP.';
+  const title = 'Сценарии использования Pisa — расшифровка встреч на Mac';
+  const description = '16 сценариев записи и расшифровки встреч локально на Mac: IT, менеджмент, Zoom, Контур.Толк, Телемост, Google Meet, Telegram, Obsidian и MCP для ИИ-агента.';
   const canonical = `${SITE_ORIGIN}/cases/`;
-  const ogImage = `${SITE_ORIGIN}/assets/meeting.png`;
+  const ogImage = `${SITE_ORIGIN}/assets/og-image.png`;
+  const ogImageAlt = 'Сценарии использования Pisa на Mac';
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -236,7 +241,7 @@ ${groupCases.map(renderCaseCardLink).join('\n')}
 
   return `<!doctype html>
 <html lang="ru">
-${renderHead({ title, description, canonical, ogType: 'website', ogImage, jsonLd })}
+${renderHead({ title, description, canonical, ogType: 'website', ogImage, ogImageAlt, jsonLd })}
 <body>
 ${renderSvgSprite()}
 
@@ -378,7 +383,9 @@ function renderCasePage(item, caseBySlug, totalCases) {
   const screenshotHeight = Number(item.screenshot?.height) || 1800;
   const screenshotAlt = String(item.screenshot?.alt ?? '');
   const screenshotCaption = item.screenshot?.caption ?? escapeHtml(screenshotAlt);
-  const ogImage = `${SITE_ORIGIN}${screenshotSrc}`;
+  const ogImage = `${SITE_ORIGIN}/assets/og-image.png`;
+  const ogImageAlt = String(item.seoTitle ?? `Pisa — ${item.navTitle ?? ''}`);
+  const articleImage = `${SITE_ORIGIN}${screenshotSrc}`;
 
   const faqs = (Array.isArray(item.faq) ? item.faq : []).map(normalizeFaq);
 
@@ -399,7 +406,7 @@ function renderCasePage(item, caseBySlug, totalCases) {
         description: String(item.seoDescription ?? ''),
         inLanguage: 'ru',
         mainEntityOfPage: { '@type': 'WebPage', '@id': canonical },
-        image: ogImage,
+        image: articleImage,
         about: {
           '@type': 'SoftwareApplication',
           name: 'Pisa',
@@ -446,6 +453,7 @@ ${renderHead({
   canonical,
   ogType: 'article',
   ogImage,
+  ogImageAlt,
   jsonLd,
 })}
 <body>
