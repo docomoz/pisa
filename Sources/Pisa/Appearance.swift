@@ -404,7 +404,7 @@ struct SingleLineTextField: NSViewRepresentable {
             guard let editor = configuredEditor else { return }
             configuredEditor = nil
             let activeDelegate = editor.delegate
-            guard activeDelegate == nil || activeDelegate === (textField ?? hostField) || !(activeDelegate is StationaryPlaceholderField) else {
+            guard activeDelegate == nil || activeDelegate === (textField ?? hostField) || !((activeDelegate as AnyObject?) is StationaryPlaceholderField) else {
                 return
             }
             guard let baseline = Self.baselineEditorTraits.object(forKey: editor) else { return }
