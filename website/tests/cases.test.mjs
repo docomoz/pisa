@@ -243,7 +243,7 @@ test('script.js hub filter updates aria-pressed, hidden sections, status, and UR
       makeEl({ 'data-filter': 'all', 'aria-pressed': 'true' }, 'Все 16'),
       makeEl({ 'data-filter': 'it', 'aria-pressed': 'false' }, 'IT и разработка 1'),
       makeEl({ 'data-filter': 'ai', 'aria-pressed': 'false' }, 'ИИ и база знаний 4'),
-      makeEl({ 'data-filter': 'calls', 'aria-pressed': 'false' }, 'Программы для звонков 5'),
+      makeEl({ 'data-filter': 'calls', 'aria-pressed': 'false' }, 'Звонки 5'),
     ];
     const groups = [
       makeEl({ 'data-category-id': 'it' }),

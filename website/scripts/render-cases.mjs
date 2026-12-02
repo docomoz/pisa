@@ -14,9 +14,16 @@ const CATEGORY_IDS = {
   'Исследования и бизнес': 'business',
   'Программы для звонков': 'calls',
 };
+const CATEGORY_FILTER_LABELS = {
+  'Программы для звонков': 'Звонки',
+};
 
 function categoryIdFor(category, index) {
   return CATEGORY_IDS[category] ?? `group-${index}`;
+}
+
+function categoryFilterLabelFor(category) {
+  return CATEGORY_FILTER_LABELS[category] ?? category;
 }
 
 function escapeHtml(value) {
@@ -212,7 +219,7 @@ function renderHubPage(cases, categories) {
     .filter(entry => entry.groupCases.length > 0);
 
   const filterButtonsHtml = categoryEntries
-    .map(({ category, catId, groupCases }) => `        <button class="hub-filter" type="button" data-filter="${escapeHtml(catId)}" aria-pressed="false">${escapeHtml(category)} <span class="hub-filter-count">${groupCases.length}</span></button>`)
+    .map(({ category, catId, groupCases }) => `        <button class="hub-filter" type="button" data-filter="${escapeHtml(catId)}" aria-pressed="false">${escapeHtml(categoryFilterLabelFor(category))} <span class="hub-filter-count">${groupCases.length}</span></button>`)
     .join('\n');
 
   const groupsHtml = categoryEntries
