@@ -2,25 +2,6 @@ import Dispatch
 import Foundation
 import Synchronization
 
-public struct SystemMemoryPolicy: Sendable, Equatable {
-    public static let constrainedThresholdBytes: UInt64 = 12 * 1024 * 1024 * 1024
-    public static let current = SystemMemoryPolicy(physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory)
-
-    public let physicalMemoryBytes: UInt64
-
-    public init(physicalMemoryBytes: UInt64) {
-        self.physicalMemoryBytes = physicalMemoryBytes
-    }
-
-    public var isConstrained: Bool { physicalMemoryBytes < Self.constrainedThresholdBytes }
-    public var defaultBackgroundTranscription: Bool { !isConstrained }
-    public var keepPrimaryModelResidentInLive: Bool { !isConstrained }
-    public var mlxSessionCacheLimitBytes: Int { isConstrained ? 32 * 1024 * 1024 : 256 * 1024 * 1024 }
-    public var mlxPrimaryCacheLimitBytes: Int { isConstrained ? 32 * 1024 * 1024 : 64 * 1024 * 1024 }
-    public var mlxVerifierCacheLimitBytes: Int { isConstrained ? 16 * 1024 * 1024 : 32 * 1024 * 1024 }
-    public var mlxTitleCacheLimitBytes: Int { isConstrained ? 32 * 1024 * 1024 : 128 * 1024 * 1024 }
-}
-
 /// Selects the scheduling priority at each hop without replacing the running task.
 final class TranscriptionPerformance: TaskExecutor {
     enum Mode {

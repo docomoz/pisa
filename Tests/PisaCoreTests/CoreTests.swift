@@ -49,11 +49,11 @@ final class CoreTests: XCTestCase {
 
         var preferences = try library.preferences()
         XCTAssertFalse(preferences.usesQuietProcessing)
-        XCTAssertTrue(preferences.usesBackgroundTranscription)
+        XCTAssertEqual(preferences.usesBackgroundTranscription, SystemMemoryPolicy.current.defaultBackgroundTranscription)
         try library.savePreferences(preferences)
         let savedDefaults = try library.preferences()
         XCTAssertFalse(savedDefaults.usesQuietProcessing)
-        XCTAssertTrue(savedDefaults.usesBackgroundTranscription)
+        XCTAssertEqual(savedDefaults.usesBackgroundTranscription, SystemMemoryPolicy.current.defaultBackgroundTranscription)
 
         preferences.quietProcessing = true
         preferences.backgroundTranscription = false
