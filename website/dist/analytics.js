@@ -36,7 +36,7 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
     const link = event.target.closest?.('a');
     if (!link) return;
     const href = link.getAttribute('href');
-    if (href === '#install-guide') {
+    if (href === '#install-guide' || href === '/#install-guide') {
       window.pisaTrack('install_guide_click', link.getAttribute('data-analytics-location'));
     } else if (href === '/download') {
       // Let the event leave the page before a same-tab download redirect.

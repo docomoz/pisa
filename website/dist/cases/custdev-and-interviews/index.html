@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Запись и расшифровка пользовательских интервью на Mac без бота в звонке. Импорт M4A и MP3, точные цитаты с таймкодами и поиск паттернов через MCP.">
+  <title>Расшифровка кастдевов и UX-интервью на Mac в Pisa</title>
+  <link rel="canonical" href="https://getpisa.app/cases/custdev-and-interviews/">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:site_name" content="Pisa">
+  <meta property="og:title" content="Расшифровка кастдевов и UX-интервью на Mac в Pisa">
+  <meta property="og:description" content="Запись и расшифровка пользовательских интервью на Mac без бота в звонке. Импорт M4A и MP3, точные цитаты с таймкодами и поиск паттернов через MCP.">
+  <meta property="og:url" content="https://getpisa.app/cases/custdev-and-interviews/">
+  <meta property="og:image" content="https://getpisa.app/assets/speaker-labeling.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Расшифровка кастдевов и UX-интервью на Mac в Pisa">
+  <meta name="twitter:description" content="Запись и расшифровка пользовательских интервью на Mac без бота в звонке. Импорт M4A и MP3, точные цитаты с таймкодами и поиск паттернов через MCP.">
+  <meta name="twitter:image" content="https://getpisa.app/assets/speaker-labeling.png">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js" defer></script>
+  <script src="/script.js" defer></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://getpisa.app/"},{"@type":"ListItem","position":2,"name":"Сценарии","item":"https://getpisa.app/cases/"},{"@type":"ListItem","position":3,"name":"Кастдевы и UX‑интервью","item":"https://getpisa.app/cases/custdev-and-interviews/"}]},{"@type":"TechArticle","headline":"Расшифровка кастдевов и UX-интервью на Mac в Pisa","description":"Запись и расшифровка пользовательских интервью на Mac без бота в звонке. Импорт M4A и MP3, точные цитаты с таймкодами и поиск паттернов через MCP.","inLanguage":"ru","mainEntityOfPage":{"@type":"WebPage","@id":"https://getpisa.app/cases/custdev-and-interviews/"},"image":"https://getpisa.app/assets/speaker-labeling.png","about":{"@type":"SoftwareApplication","name":"Pisa","applicationCategory":"BusinessApplication","operatingSystem":"macOS 15+","url":"https://getpisa.app/"},"publisher":{"@type":"Organization","name":"Pisa","url":"https://getpisa.app/"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Можно ли расшифровать интервью, записанные раньше на диктофон или в Zoom?","acceptedAnswer":{"@type":"Answer","text":"Да, перетащите готовые файлы M4A, WAV или MP3 прямо в окно Pisa. Приложение расшифрует запись на Mac, разделит реплики по голосам и добавит её в общую библиотеку для поиска и MCP."}},{"@type":"Question","name":"Увидят ли респонденты, что разговор записывается через бота?","acceptedAnswer":{"@type":"Answer","text":"Нет, Pisa работает локально на Mac и не подключает сторонних ботов к звонку. По законам и правилам этики всё равно стоит предупредить собеседника о записи в начале интервью."}},{"@type":"Question","name":"Как быстро отделить свои вопросы от ответов пользователя?","acceptedAnswer":{"@type":"Answer","text":"Микрофон и системный звук пишутся на отдельные дорожки, поэтому ваши реплики уже отделены от собеседника. Подпишите свой голос как «Я», а респондента — по имени или коду участника в разделе «Голоса»."}},{"@type":"Question","name":"Где удобнее хранить и разбирать 15 расшифровок сразу?","acceptedAnswer":{"@type":"Answer","text":"Включите автоэкспорт Markdown в папку вашего хранилища Obsidian или подключите ИИ-агента к библиотеке Pisa по локальному MCP. Если поправите термин или имя спикера в приложении, экспортированный файл обновится сам."}}]}]}</script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M2 14h4M10 8h4M18 16h4"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18.5 14.4A6.5 6.5 0 0 1 21.5 20"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H20"/><path d="M9 8h6"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></symbol>
+      <symbol id="i-user-x" viewBox="0 0 24 24"><circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0 1 12.5-4.3"/><path d="m17 15 5 5M22 15l-5 5"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+      <symbol id="i-apple" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.2 3-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.6-1-2.6-4.2zM14 5.3c.7-.8 1.2-2 1-3.2-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3.1 1.1.1 2.2-.6 2.9-1.4z"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="header">
+    <div class="header-inner wrap">
+      <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+      <nav aria-label="Основная навигация">
+        <a class="nav-secondary" href="/#mcp">Для ИИ&#8209;агентов</a>
+        <a class="nav-secondary" href="/#features">Возможности</a>
+        <a class="nav-primary nav-active" href="/cases/">Сценарии</a>
+        <a class="nav-secondary" href="/#privacy">Приватность</a>
+        <a class="header-source" href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
+        <a class="button button-small" href="/#install-guide" data-analytics-location="header">Скачать</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <nav class="breadcrumbs wrap" aria-label="Хлебные крошки">
+      <a href="/">Главная</a>
+      <span class="breadcrumbs-sep" aria-hidden="true">/</span>
+      <a href="/cases/">Сценарии</a>
+      <span class="breadcrumbs-sep" aria-hidden="true">/</span>
+      <span aria-current="page">Кастдевы и UX‑интервью</span>
+    </nav>
+
+    <section class="case-hero wrap" aria-labelledby="case-hero-title">
+      <span class="case-badge">Исследования и бизнес</span>
+      <h1 id="case-hero-title">Расшифровка кастдевов и&nbsp;UX&#8209;интервью без&nbsp;потери дословных цитат</h1>
+      <p class="lead case-hero-lead">Pisa записывает звонок локально на&nbsp;Mac без стороннего бота и&nbsp;импортирует готовые аудиофайлы M4A, WAV и&nbsp;MP3. Респондент не&nbsp;отвлекается на&nbsp;запись, а&nbsp;вы получаете точный текст с&nbsp;разделением голосов и&nbsp;ссылками <code>pisa://</code> на&nbsp;каждую реплику.</p>
+      <div class="case-hero-actions">
+        <a class="button button-large" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
+      </div>
+      <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+      <figure class="case-shot">
+        <a data-lightbox href="/assets/speaker-labeling.png" aria-label="Открыть снимок экрана в полном размере">
+          <img src="/assets/speaker-labeling.png" width="1880" height="1320" fetchpriority="high" alt="Голоса встречи в Pisa. Слева список реплик интервью, справа имя респондента и сохранение образца голоса.">
+          <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
+        </a>
+        <figcaption>Разметка голосов в&nbsp;Pisa отделяет вопросы исследователя от&nbsp;дословных ответов респондента</figcaption>
+      </figure>
+    </section>
+
+    <section class="section wrap" aria-labelledby="problems-title">
+      <h2 id="problems-title">Почему обычные заметки ломают кастдев</h2>
+      <div class="case-grid-2">
+        <article class="case-card">
+          <h3>Нельзя одновременно вести беседу и&nbsp;конспектировать</h3>
+          <p>Когда исследователь печатает тезисы во&nbsp;время звонка, теряется зрительный контакт и&nbsp;уходят уточняющие вопросы. По&nbsp;памяти после созвона остаются собственные догадки, а&nbsp;не&nbsp;точные формулировки пользователя.</p>
+        </article>
+        <article class="case-card">
+          <h3>Бот в&nbsp;звонке сковывает респондента</h3>
+          <p>Незнакомый участник для записи заставляет клиентов говорить осторожнее или спрашивать, кто и&nbsp;зачем сохраняет разговор. Pisa пишет микрофон и&nbsp;системный звук прямо на&nbsp;Mac и&nbsp;не&nbsp;показывает лишних участников в&nbsp;конференции.</p>
+        </article>
+        <article class="case-card">
+          <h3>Старые аудиозаписи лежат мёртвым грузом</h3>
+          <p>Половина интервью остаётся в&nbsp;диктофоне телефона или в&nbsp;выгрузках Zoom и&nbsp;Телемоста без текстового поиска. Переслушивать 12&nbsp;часов аудио ради трёх цитат для защиты гипотезы некогда.</p>
+        </article>
+        <article class="case-card">
+          <h3>Облачные сервисы искажают продукт и&nbsp;термины</h3>
+          <p>Названия ваших экранов, тарифов и&nbsp;внутренних процессов превращаются в&nbsp;случайные созвучия. Без живой цитаты и&nbsp;ссылки на&nbsp;аудио команде трудно поверить в&nbsp;найденную боль.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">От&nbsp;серии звонков к&nbsp;проверенным выводам</h2>
+      <p class="lead">Pisa собирает все интервью в&nbsp;единую локальную библиотеку, которую удобно разбирать вручную или вместе с&nbsp;ИИ&#8209;ассистентом</p>
+      <ol class="step-grid">
+        <li class="step-card">
+          <span class="step-num" aria-hidden="true">01</span>
+          <h3>Запишите звонок или импортируйте архив</h3>
+          <p>Запускайте запись на&nbsp;Mac во&nbsp;время созвона в&nbsp;Zoom, Google&nbsp;Meet, Контур.Толке или Telegram. Готовые файлы M4A, WAV и&nbsp;MP3 с&nbsp;полевых интервью перетащите в&nbsp;Pisa, чтобы вся серия лежала в&nbsp;одной папке.</p>
+        </li>
+        <li class="step-card">
+          <span class="step-num" aria-hidden="true">02</span>
+          <h3>Разделите голоса и&nbsp;уточните термины</h3>
+          <p>Укажите имя респондента и&nbsp;сохраните свой голос один раз&nbsp;— в&nbsp;расшифровке будет чётко видно, кто задал вопрос и&nbsp;кто ответил. Названия продуктов и&nbsp;фич исправьте через «Словарь», чтобы поиск находил их без промахов.</p>
+        </li>
+        <li class="step-card">
+          <span class="step-num" aria-hidden="true">03</span>
+          <h3>Передайте серию интервью ИИ&#8209;агенту</h3>
+          <p>Подключите Claude&nbsp;Code, Codex или Cursor по&nbsp;локальному MCP и&nbsp;задайте папку с&nbsp;исследованием. Ассистент прочитает 10–15&nbsp;расшифровок разом, сгруппирует повторяющиеся боли и&nbsp;приведёт дословные реплики.</p>
+        </li>
+        <li class="step-card">
+          <span class="step-num" aria-hidden="true">04</span>
+          <h3>Перепроверьте спорные цитаты по&nbsp;звуку</h3>
+          <p>Каждая ссылка <code>pisa://</code> в&nbsp;ответе агента открывает нужную секунду записи в&nbsp;Pisa. Услышите интонацию, паузу и&nbsp;точный контекст, прежде чем нести инсайт на&nbsp;ревью команде, или откроете автоэкспорт в&nbsp;Obsidian.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="section wrap" aria-labelledby="ai-title">
+      <h2 id="ai-title">Синтез 10–15&nbsp;интервью с&nbsp;проверяемыми цитатами</h2>
+      <p class="lead">ИИ&#8209;агент не&nbsp;подменяет исследователя, а&nbsp;берёт на&nbsp;себя рутинный проход по&nbsp;десяткам часов текста. Вы задаёте вопросы к&nbsp;папке с&nbsp;кастдевами и&nbsp;получаете выводы со&nbsp;ссылками на&nbsp;исходные реплики в&nbsp;Pisa.</p>
+
+      <div class="chat" aria-label="Примеры работы ИИ-агента с библиотекой встреч Pisa по MCP">
+        <div class="chat-bar">
+          <div class="chat-tabs" role="tablist" aria-label="Сценарии запросов к ИИ-агенту">
+            <button class="chat-tab" type="button" role="tab" id="tab-custdev-and-interviews-0" aria-selected="true" aria-controls="panel-custdev-and-interviews-0">Паттерны и боли</button>
+            <button class="chat-tab" type="button" role="tab" id="tab-custdev-and-interviews-1" aria-selected="false" aria-controls="panel-custdev-and-interviews-1" tabindex="-1">Проверка гипотезы</button>
+          </div>
+          <span class="chat-meta" aria-hidden="true">ИИ&#8209;агент · MCP Pisa</span>
+        </div>
+
+        <div class="chat-body" role="tabpanel" id="panel-custdev-and-interviews-0" aria-labelledby="tab-custdev-and-interviews-0">
+          <p class="chat-user">Проанализируй все 12 интервью в папке «Онбординг B2B»: какие три барьера повторяются чаще всего и в каких цитатах это звучит?</p>
+          <p class="chat-tool"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>pisa · list_folders · list_meetings «Онбординг B2B» → 12 встреч · read_transcript</p>
+          <div class="chat-answer">
+            <p>Чаще всего респонденты стопорятся на&nbsp;трёх этапах первого запуска:</p>
+            <ul class="chat-list">
+              <li><strong>Импорт справочников из&nbsp;Excel</strong>&nbsp;— 8 из&nbsp;12&nbsp;опрошенных бросали настройку на&nbsp;шаге сопоставления колонок и&nbsp;звали аналитика.</li>
+              <li><strong>Ограничение прав по&nbsp;ролям</strong>&nbsp;— руководители отделов не&nbsp;понимали, увидят&nbsp;ли подрядчики маржу по&nbsp;сделкам, и&nbsp;откладывали приглашение команды.</li>
+              <li><strong>Пустое рабочее пространство</strong>&nbsp;— 6&nbsp;респондентов отметили, что без двух тестовых проектов непонятно, как выглядят отчёты на&nbsp;реальных данных.</li>
+            </ul>
+            <p class="chat-sources"><span>Интервью #04 · Кирилл · 11:48</span><span>Интервью #07 · Марина · 19:25</span><span>Интервью #11 · Олег · 08:14</span></p>
+          </div>
+        </div>
+
+        <div class="chat-body" role="tabpanel" id="panel-custdev-and-interviews-1" aria-labelledby="tab-custdev-and-interviews-1" hidden>
+          <p class="chat-user">Найди по всем интервью упоминания «ручной выгрузки» и «сверки в таблице» — кто реально за это готов платить?</p>
+          <p class="chat-tool"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>pisa · search_transcripts «ручной выгрузки» · search_transcripts «таблице» → 19 реплик</p>
+          <div class="chat-answer">
+            <p>Готовность платить подтвердилась у&nbsp;операционных директоров, а&nbsp;не&nbsp;у&nbsp;рядовых специалистов:</p>
+            <ul class="chat-list">
+              <li><strong>Трата 4–5&nbsp;часов каждую пятницу</strong>&nbsp;— двое руководителей подробно описали, как собирают отчёт вручную перед планёркой у&nbsp;собственника.</li>
+              <li><strong>Самописные скрипты уже ломались</strong>&nbsp;— в&nbsp;трёх компаниях пытались решить задачу макросами, но&nbsp;поддержка отваливалась после смены формата выгрузки.</li>
+              <li><strong>Рядовые менеджеры не&nbsp;видят бюджета</strong>&nbsp;— четыре специалиста называли рутину неудобной, но&nbsp;признавали, что за&nbsp;сокращение этого часа доплачивать не&nbsp;будут.</li>
+            </ul>
+            <p class="chat-sources"><span>Интервью #02 · Светлана · 23:10</span><span>Интервью #09 · Антон · 31:42</span></p>
+          </div>
+        </div>
+
+        <div class="chat-foot">Ссылки <code>pisa://</code> открывают нужную реплику в&nbsp;Pisa сразу на&nbsp;той секунде аудио, чтобы переслушать точные слова</div>
+      </div>
+
+      <div class="prompts-block">
+        <h3>Готовые запросы для ИИ&#8209;агента</h3>
+        <div class="prompt-grid">
+          <div class="prompt-card">
+            <p class="prompt-label">Таблица болей по серии интервью</p>
+            <div class="code prompt-code">
+              <code>Прочитай расшифровки в папке «Кастдевы май» через Pisa MCP. Собери таблицу: гипотеза, сколько респондентов её подтвердили, сколько опровергли и 1-2 дословные цитаты с таймкодами и ссылками pisa://.</code>
+              <button class="copy" type="button" aria-label="Скопировать промпт">Копировать</button>
+              <span class="copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+          <div class="prompt-card">
+            <p class="prompt-label">Подбор цитат для презентации</p>
+            <div class="code prompt-code">
+              <code>Найди в последних 10 пользовательских интервью точные формулировки, как респонденты называют момент отказа от прошлого сервиса. Не пересказывай — выпиши дословные цитаты, имя спикера и ссылку pisa://.</code>
+              <button class="copy" type="button" aria-label="Скопировать промпт">Копировать</button>
+              <span class="copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+          <div class="prompt-card">
+            <p class="prompt-label">Синхронизация заметок в Obsidian</p>
+            <div class="code prompt-code">
+              <code>На основе свежих расшифровок из папки «UX-тест чекаута» обнови мою заметку с выводами в Obsidian: добавь новые наблюдения, отдели факты от моих наводящих вопросов и сохрани ссылки pisa://.</code>
+              <button class="copy" type="button" aria-label="Скопировать промпт">Копировать</button>
+              <span class="copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mcp-connect">
+        <div class="mcp-connect-head">
+          <p class="mcp-connect-title">Подключается одной командой&nbsp;— сервер уже внутри приложения</p>
+          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source">Все инструменты MCP <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="code code-surface">
+          <code>claude mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>
+          <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
+          <span class="copy-status" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="faq-title">
+      <h2 id="faq-title">Частые вопросы</h2>
+      <div class="faq-grid">
+        <article class="faq-card">
+          <h3>Можно ли расшифровать интервью, записанные раньше на&nbsp;диктофон или&nbsp;в Zoom?</h3>
+          <p>Да, перетащите готовые файлы M4A, WAV или&nbsp;MP3 прямо в&nbsp;окно Pisa. Приложение расшифрует запись на&nbsp;Mac, разделит реплики по&nbsp;голосам и&nbsp;добавит её в&nbsp;общую библиотеку для&nbsp;поиска и&nbsp;MCP.</p>
+        </article>
+        <article class="faq-card">
+          <h3>Увидят ли респонденты, что разговор записывается через бота?</h3>
+          <p>Нет, Pisa работает локально на&nbsp;Mac и&nbsp;не подключает сторонних ботов к&nbsp;звонку. По&nbsp;законам и&nbsp;правилам этики всё равно стоит предупредить собеседника о записи в&nbsp;начале интервью.</p>
+        </article>
+        <article class="faq-card">
+          <h3>Как быстро отделить свои вопросы от&nbsp;ответов пользователя?</h3>
+          <p>Микрофон и&nbsp;системный звук пишутся на&nbsp;отдельные дорожки, поэтому ваши реплики уже отделены от&nbsp;собеседника. Подпишите свой голос как «Я», а&nbsp;респондента — по&nbsp;имени или&nbsp;коду участника в&nbsp;разделе «Голоса».</p>
+        </article>
+        <article class="faq-card">
+          <h3>Где удобнее хранить и&nbsp;разбирать 15 расшифровок сразу?</h3>
+          <p>Включите автоэкспорт Markdown в&nbsp;папку вашего хранилища Obsidian или&nbsp;подключите ИИ-агента к&nbsp;библиотеке Pisa по&nbsp;локальному MCP. Если поправите термин или&nbsp;имя спикера в&nbsp;приложении, экспортированный файл обновится сам.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="related-title">
+      <div class="section-head-row">
+        <h2 id="related-title">Другие сценарии</h2>
+        <a class="text-link" href="/cases/">Все 10&nbsp;сценариев <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="related-grid">
+        <a class="case-card-link" href="/cases/product-management/">
+          <span class="case-badge">Менеджмент</span>
+          <h3>Продуктовые встречи</h3>
+          <p>Фиксация скоупа, ограничений, открытых вопросов и&nbsp;сверка устных решений с&nbsp;PRD через ИИ&#8209;агента</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/obsidian-knowledge-base/">
+          <span class="case-badge">ИИ и база знаний</span>
+          <h3>Obsidian и Markdown</h3>
+          <p>Автосохранение встреч в&nbsp;Markdown с&nbsp;именами и&nbsp;таймкодами, живое обновление файлов и&nbsp;связка с&nbsp;локальным ИИ</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/ai-assistant-mcp/">
+          <span class="case-badge">ИИ и база знаний</span>
+          <h3>ИИ‑ассистент и MCP</h3>
+          <p>Локальный MCP по&nbsp;stdio внутри Pisa.app, пять инструментов поиска и&nbsp;ссылки <code>pisa://</code> на&nbsp;точные реплики</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="case-cta-title">
+      <div class="case-cta">
+        <img src="/assets/mark.svg" alt="" width="48" height="48">
+        <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
+        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+        <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner wrap">
+      <div class="footer-brand">
+        <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+        <p>Запись и&nbsp;расшифровка встреч на&nbsp;Mac</p>
+      </div>
+      <div class="footer-links">
+        <a href="/cases/">Сценарии</a>
+        <a href="https://github.com/docomoz/pisa/releases/latest" data-analytics-destination="source">Версии</a>
+        <a href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
+        <a href="https://t.me/docomoz">Написать автору</a>
+      </div>
+    </div>
+  </footer>
+
+  <dialog class="lightbox" aria-label="Снимок экрана Pisa">
+    <img alt="">
+    <button class="lightbox-close" type="button" aria-label="Закрыть"><span aria-hidden="true">×</span></button>
+  </dialog>
+</body>
+</html>

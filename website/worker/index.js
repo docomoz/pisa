@@ -119,7 +119,24 @@ export async function handleRequest(request, fetchFeed = fetch) {
       return new Response(request.method === 'HEAD' ? null : body, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '60' } });
     }
   }
-  const asset = ASSETS[pathname === '/' ? '/index.html' : pathname];
+  const assetMap = typeof ASSETS !== 'undefined' ? ASSETS : {};
+  if (pathname === '/cases' || pathname === '/cases/index.html') {
+    return new Response(null, { status: 301, headers: { Location: '/cases/', 'Cache-Control': 'no-cache' } });
+  }
+  const caseRedirectMatch = pathname.match(/^\/cases\/([^/]+?)(?:\/index\.html)?$/);
+  if (caseRedirectMatch) {
+    const slug = caseRedirectMatch[1];
+    const targetAssetKey = `/cases/${slug}/index.html`;
+    if (Object.hasOwn(assetMap, targetAssetKey)) {
+      return new Response(null, { status: 301, headers: { Location: `/cases/${slug}/`, 'Cache-Control': 'no-cache' } });
+    }
+  }
+  const assetKey = pathname === '/'
+    ? '/index.html'
+    : pathname.endsWith('/')
+      ? `${pathname}index.html`
+      : pathname;
+  const asset = Object.hasOwn(assetMap, assetKey) ? assetMap[assetKey] : null;
   if (!asset) return new Response('Not found', { status: 404 });
   const isPage = pathname === '/' || pathname === '/index.html';
   const bytes = isPage ? await renderPage(asset, fetchFeed) : Uint8Array.from(atob(asset.data), character => character.charCodeAt(0));

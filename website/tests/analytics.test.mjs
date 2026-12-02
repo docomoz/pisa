@@ -64,6 +64,7 @@ test('analytics sends only allowed events and enumerated link values', () => {
   const state = page('G-TEST123');
   const click = (href, attrs = {}) => state.listeners.click({ target: { closest: () => ({ getAttribute: name => name === 'href' ? href : attrs[name] }) } });
   for (const location of ['header', 'hero', 'install']) click('#install-guide', { 'data-analytics-location': location });
+  click('/#install-guide', { 'data-analytics-location': 'hero' });
   for (const destination of ['source', 'install_guide', 'privacy']) click('https://github.com/docomoz/pisa', { 'data-analytics-destination': destination });
   click('https://t.me/docomoz');
   state.window.pisaTrack('copy_install_command');
@@ -72,11 +73,11 @@ test('analytics sends only allowed events and enumerated link values', () => {
   state.window.pisaTrack('install_guide_click', 'secret');
   const events = state.window.dataLayer.filter(args => args[0] === 'event');
   assert.deepEqual(Array.from(events, args => args[1]), [
-    'install_guide_click', 'install_guide_click', 'install_guide_click',
+    'install_guide_click', 'install_guide_click', 'install_guide_click', 'install_guide_click',
     'github_click', 'github_click', 'github_click', 'contact_click', 'copy_install_command',
   ]);
-  assert.deepEqual(Array.from(events.slice(0, 3), args => args[2].cta_location), ['header', 'hero', 'install']);
-  assert.deepEqual(Array.from(events.slice(3, 6), args => args[2].github_destination), ['source', 'install_guide', 'privacy']);
+  assert.deepEqual(Array.from(events.slice(0, 4), args => args[2].cta_location), ['header', 'hero', 'install', 'hero']);
+  assert.deepEqual(Array.from(events.slice(4, 7), args => args[2].github_destination), ['source', 'install_guide', 'privacy']);
 });
 
 test('all tracked page links have an allowed classification', async () => {

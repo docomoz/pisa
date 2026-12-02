@@ -26,6 +26,7 @@
   <link rel="stylesheet" href="style.css">
   <script src="analytics.js" defer></script>
   <script src="script.js" defer></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Pisa","operatingSystem":"macOS 15+","applicationCategory":"BusinessApplication","url":"https://getpisa.app/","description":"Запись и расшифровка встреч локально на Mac с подключением к ИИ-агентам по MCP и автоэкспортом в Markdown для Obsidian.","offers":{"@type":"Offer","price":"0","priceCurrency":"RUB"}}</script>
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -50,6 +51,7 @@
       <nav aria-label="Основная навигация">
         <a class="nav-primary" href="#mcp">Для ИИ&#8209;агентов</a>
         <a class="nav-secondary" href="#features">Возможности</a>
+        <a class="nav-secondary" href="/cases/">Сценарии</a>
         <a class="nav-secondary" href="#privacy">Приватность</a>
         <a class="header-source" href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
         <a class="button button-small" href="#install-guide" data-analytics-location="header">Скачать</a>
@@ -209,6 +211,50 @@
       </div>
     </section>
 
+    <section class="section wrap" id="cases" aria-labelledby="cases-title">
+      <h2 id="cases-title">Сценарии для команд и&nbsp;специалистов</h2>
+      <p class="lead">В&nbsp;каждом сценарии&nbsp;— готовый рабочий процесс, примеры запросов к&nbsp;ИИ&#8209;агенту по&nbsp;MCP и&nbsp;настройка под задачи команды</p>
+      <div class="case-cards">
+        <a class="case-card-link" href="/cases/it-meetings/">
+          <span class="case-badge">IT и&nbsp;разработка</span>
+          <h3>IT&#8209;встречи и&nbsp;разработка</h3>
+          <p>Синки, стендапы и&nbsp;разборы инцидентов с&nbsp;сохранением английских ИТ&#8209;терминов, тикетов и&nbsp;договорённостей</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/product-management/">
+          <span class="case-badge">Менеджмент</span>
+          <h3>Продакт&#8209;менеджмент</h3>
+          <p>Приоритеты спринта, продуктовые решения и&nbsp;сверка брифов с&nbsp;точными репликами со&nbsp;встреч через MCP</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/managers-and-1on1/">
+          <span class="case-badge">Менеджмент</span>
+          <h3>Руководители и&nbsp;1&#8209;on&#8209;1</h3>
+          <p>Обещания, открытые вопросы и&nbsp;поиск прошлых договорённостей по&nbsp;любому участнику перед следующим созвоном</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/ai-assistant-mcp/">
+          <span class="case-badge">ИИ и&nbsp;база знаний</span>
+          <h3>ИИ&#8209;ассистент по&nbsp;MCP</h3>
+          <p>Подключение Claude&nbsp;Code, Codex и&nbsp;Cursor к&nbsp;библиотеке встреч по&nbsp;локальному stdio без сетевых портов</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/corporate-security-local-ai/">
+          <span class="case-badge">ИИ и&nbsp;база знаний</span>
+          <h3>ИБ и&nbsp;локальный ИИ</h3>
+          <p>Запись и&nbsp;расшифровка на&nbsp;Mac в&nbsp;песочнице без внешних облаков, с&nbsp;передачей текста только локальной или корпоративной модели</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/custdev-and-interviews/">
+          <span class="case-badge">Исследования и&nbsp;бизнес</span>
+          <h3>Кастдев и&nbsp;интервью</h3>
+          <p>Точные цитаты респондентов с&nbsp;таймкодами и&nbsp;ссылками <code>pisa://</code> для быстрой проверки слов в&nbsp;аудио</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+      </div>
+      <a class="text-link" href="/cases/">Все 10&nbsp;сценариев <span aria-hidden="true">→</span></a>
+    </section>
+
     <section class="section wrap" id="privacy" aria-labelledby="privacy-title">
       <h2 id="privacy-title">Без внешних облаков.<br>Понравится вашей службе ИБ.</h2>
       <p class="lead">Рабочие звонки не&nbsp;нужно загружать на&nbsp;чужие серверы&nbsp;— аудио и&nbsp;расшифровки никогда не&nbsp;покидают ваш Mac, а&nbsp;интернет используется только для загрузки моделей, проверки обновлений и&nbsp;обезличенной статистики использования, которую можно отключить в&nbsp;настройках Pisa. Если подключить к&nbsp;Pisa ИИ&#8209;агента на&nbsp;локальной или внутренней модели компании, весь цикл&nbsp;— от&nbsp;записи до&nbsp;саммари и&nbsp;списка задач&nbsp;— остаётся внутри рабочего периметра.</p>
@@ -277,6 +323,7 @@ xattr -dr com.apple.quarantine "/Applications/Pisa.app"</code>
         <p>Запись и&nbsp;расшифровка встреч на&nbsp;Mac</p>
       </div>
       <div class="footer-links">
+        <a href="/cases/">Сценарии</a>
         <a href="https://github.com/docomoz/pisa/releases/latest" data-analytics-destination="source">Версии</a>
         <a href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
         <a href="https://t.me/docomoz">Написать автору</a>

@@ -1,0 +1,548 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import path from 'node:path';
+
+const SITE_ORIGIN = 'https://getpisa.app';
+const DEFAULT_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const DEFAULT_REQUIREMENTS = 'Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее';
+const DEFAULT_CHAT_FOOT = 'Ссылки <code>pisa://</code> открывают нужную реплику в&nbsp;Pisa сразу на&nbsp;той секунде аудио, чтобы переслушать точные слова';
+const MCP_COMMAND = 'claude mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp';
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function wrapPisaScheme(html) {
+  return String(html).replace(/<code>pisa:\/\/<\/code>|pisa:\/\//g, '<code>pisa://</code>');
+}
+
+function typographicHtml(text) {
+  return wrapPisaScheme(
+    escapeHtml(text).replace(/(^|[\s(«„—])(в|на|с|к|по|из|от|до|за|об|не|и|а|но|или|для|при)\s+/giu, '$1$2&nbsp;')
+  );
+}
+
+function serializeJsonLd(data) {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+}
+
+function normalizeRootPath(src) {
+  const value = String(src || '/assets/meeting.png').trim();
+  return value.startsWith('/') ? value : `/${value}`;
+}
+
+function normalizePrompt(entry) {
+  if (typeof entry === 'string') return { label: '', text: entry };
+  return {
+    label: entry?.title ?? entry?.label ?? '',
+    text: entry?.text ?? entry?.prompt ?? '',
+  };
+}
+
+function normalizeFaq(entry) {
+  return {
+    q: String(entry?.q ?? entry?.question ?? ''),
+    a: String(entry?.a ?? entry?.answer ?? ''),
+  };
+}
+
+function renderSvgSprite() {
+  return `  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M2 14h4M10 8h4M18 16h4"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18.5 14.4A6.5 6.5 0 0 1 21.5 20"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H20"/><path d="M9 8h6"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></symbol>
+      <symbol id="i-user-x" viewBox="0 0 24 24"><circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0 1 12.5-4.3"/><path d="m17 15 5 5M22 15l-5 5"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+      <symbol id="i-apple" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.2 3-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.6-1-2.6-4.2zM14 5.3c.7-.8 1.2-2 1-3.2-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3.1 1.1.1 2.2-.6 2.9-1.4z"/></symbol>
+    </defs>
+  </svg>`;
+}
+
+function renderHeader({ isHub = false } = {}) {
+  const casesAttrs = isHub
+    ? 'class="nav-primary nav-active" aria-current="page"'
+    : 'class="nav-primary nav-active"';
+  return `  <header class="header">
+    <div class="header-inner wrap">
+      <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+      <nav aria-label="Основная навигация">
+        <a class="nav-secondary" href="/#mcp">Для ИИ&#8209;агентов</a>
+        <a class="nav-secondary" href="/#features">Возможности</a>
+        <a ${casesAttrs} href="/cases/">Сценарии</a>
+        <a class="nav-secondary" href="/#privacy">Приватность</a>
+        <a class="header-source" href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
+        <a class="button button-small" href="/#install-guide" data-analytics-location="header">Скачать</a>
+      </nav>
+    </div>
+  </header>`;
+}
+
+function renderFooter() {
+  return `  <footer class="footer">
+    <div class="footer-inner wrap">
+      <div class="footer-brand">
+        <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+        <p>Запись и&nbsp;расшифровка встреч на&nbsp;Mac</p>
+      </div>
+      <div class="footer-links">
+        <a href="/cases/">Сценарии</a>
+        <a href="https://github.com/docomoz/pisa/releases/latest" data-analytics-destination="source">Версии</a>
+        <a href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
+        <a href="https://t.me/docomoz">Написать автору</a>
+      </div>
+    </div>
+  </footer>`;
+}
+
+function renderLightbox() {
+  return `  <dialog class="lightbox" aria-label="Снимок экрана Pisa">
+    <img alt="">
+    <button class="lightbox-close" type="button" aria-label="Закрыть"><span aria-hidden="true">×</span></button>
+  </dialog>`;
+}
+
+function renderHead({ title, description, canonical, ogType, ogImage, jsonLd }) {
+  return `<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="${escapeHtml(description)}">
+  <title>${escapeHtml(title)}</title>
+  <link rel="canonical" href="${escapeHtml(canonical)}">
+  <meta property="og:type" content="${escapeHtml(ogType)}">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:site_name" content="Pisa">
+  <meta property="og:title" content="${escapeHtml(title)}">
+  <meta property="og:description" content="${escapeHtml(description)}">
+  <meta property="og:url" content="${escapeHtml(canonical)}">
+  <meta property="og:image" content="${escapeHtml(ogImage)}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="${escapeHtml(title)}">
+  <meta name="twitter:description" content="${escapeHtml(description)}">
+  <meta name="twitter:image" content="${escapeHtml(ogImage)}">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js" defer></script>
+  <script src="/script.js" defer></script>
+  <script type="application/ld+json">${serializeJsonLd(jsonLd)}</script>
+</head>`;
+}
+
+function renderCardSummary(item) {
+  if (item.cardSummary) return wrapPisaScheme(item.cardSummary);
+  if (item.summary) return wrapPisaScheme(item.summary);
+  return wrapPisaScheme(escapeHtml(item.seoDescription));
+}
+
+function renderCaseCardLink(item) {
+  return `        <a class="case-card-link" href="/cases/${escapeHtml(item.slug)}/">
+          <span class="case-badge">${escapeHtml(item.badge)}</span>
+          <h3>${escapeHtml(item.navTitle)}</h3>
+          <p>${renderCardSummary(item)}</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>`;
+}
+
+function renderHubPage(cases, categories) {
+  const title = 'Сценарии использования Pisa — запись и расшифровка встреч для команд и ИИ‑агентов';
+  const description = 'Как разработчики, продакт‑менеджеры, руководители, исследователи и службы ИБ используют Pisa для локальной записи встреч, расшифровки на Mac, экспорта в Obsidian и работы через MCP.';
+  const canonical = `${SITE_ORIGIN}/cases/`;
+  const ogImage = `${SITE_ORIGIN}/assets/meeting.png`;
+
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Главная', item: `${SITE_ORIGIN}/` },
+          { '@type': 'ListItem', position: 2, name: 'Сценарии', item: canonical },
+        ],
+      },
+      {
+        '@type': 'CollectionPage',
+        name: title,
+        description,
+        url: canonical,
+        inLanguage: 'ru',
+        mainEntity: {
+          '@type': 'ItemList',
+          itemListElement: cases.map((item, index) => ({
+            '@type': 'ListItem',
+            position: index + 1,
+            url: `${SITE_ORIGIN}/cases/${item.slug}/`,
+            name: String(item.navTitle ?? ''),
+          })),
+        },
+      },
+    ],
+  };
+
+  const groupsHtml = categories
+    .map((category, groupIndex) => {
+      const groupCases = cases.filter(item => item.category === category);
+      if (!groupCases.length) return '';
+      const headingId = `cat-${groupIndex}`;
+      return `    <section class="section wrap hub-group" aria-labelledby="${headingId}">
+      <h2 id="${headingId}">${escapeHtml(category)}</h2>
+      <div class="hub-cards">
+${groupCases.map(renderCaseCardLink).join('\n')}
+      </div>
+    </section>`;
+    })
+    .filter(Boolean)
+    .join('\n\n');
+
+  return `<!doctype html>
+<html lang="ru">
+${renderHead({ title, description, canonical, ogType: 'website', ogImage, jsonLd })}
+<body>
+${renderSvgSprite()}
+
+${renderHeader({ isHub: true })}
+
+  <main id="top">
+    <nav class="breadcrumbs wrap" aria-label="Хлебные крошки">
+      <a href="/">Главная</a>
+      <span class="breadcrumbs-sep" aria-hidden="true">/</span>
+      <span aria-current="page">Сценарии</span>
+    </nav>
+
+    <section class="hub-hero wrap" aria-labelledby="hub-title">
+      <h1 id="hub-title">Сценарии использования Pisa</h1>
+      <p class="lead">Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;Mac, узнаёт коллег по&nbsp;голосу и&nbsp;передаёт контекст вашему ИИ&#8209;агенту по&nbsp;MCP или в&nbsp;Markdown для Obsidian. Выберите сценарий вашей команды.</p>
+    </section>
+
+${groupsHtml}
+
+    <section class="section wrap" aria-labelledby="hub-cta-title">
+      <div class="case-cta">
+        <img src="/assets/mark.svg" alt="" width="48" height="48">
+        <h2 id="hub-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
+        <p class="requirements">${DEFAULT_REQUIREMENTS}</p>
+        <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+      </div>
+    </section>
+  </main>
+
+${renderFooter()}
+</body>
+</html>
+`;
+}
+
+function renderChatTabPanel(slug, tab, index) {
+  const userText = tab.prompt ?? tab.user ?? tab.question ?? '';
+  const toolText = tab.toolTrace ?? tab.tool ?? '';
+  const answerText = tab.answerIntro ?? tab.answer ?? tab.reply ?? '';
+  const bullets = Array.isArray(tab.bullets ?? tab.list ?? tab.items)
+    ? (tab.bullets ?? tab.list ?? tab.items)
+    : [];
+  const sources = Array.isArray(tab.sources) ? tab.sources : [];
+  const hiddenAttr = index > 0 ? ' hidden' : '';
+
+  const bulletsHtml = bullets.length
+    ? `\n            <ul class="chat-list">\n${bullets.map(b => `              <li>${b}</li>`).join('\n')}\n            </ul>`
+    : '';
+  const sourcesHtml = sources.length
+    ? `\n            <p class="chat-sources">${sources.map(s => `<span>${s}</span>`).join('')}</p>`
+    : '';
+
+  return `        <div class="chat-body" role="tabpanel" id="panel-${escapeHtml(slug)}-${index}" aria-labelledby="tab-${escapeHtml(slug)}-${index}"${hiddenAttr}>
+          <p class="chat-user">${userText}</p>
+          <p class="chat-tool"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>${toolText}</p>
+          <div class="chat-answer">
+            <p>${answerText}</p>${bulletsHtml}${sourcesHtml}
+          </div>
+        </div>`;
+}
+
+function renderCasePage(item, caseBySlug) {
+  const slug = String(item.slug);
+  const canonical = `${SITE_ORIGIN}/cases/${slug}/`;
+  const screenshotSrc = normalizeRootPath(item.screenshot?.src);
+  const screenshotWidth = Number(item.screenshot?.width) || 2960;
+  const screenshotHeight = Number(item.screenshot?.height) || 1800;
+  const screenshotAlt = String(item.screenshot?.alt ?? '');
+  const screenshotCaption = item.screenshot?.caption ?? escapeHtml(screenshotAlt);
+  const ogImage = `${SITE_ORIGIN}${screenshotSrc}`;
+
+  const faqs = (Array.isArray(item.faq) ? item.faq : []).map(normalizeFaq);
+
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Главная', item: `${SITE_ORIGIN}/` },
+          { '@type': 'ListItem', position: 2, name: 'Сценарии', item: `${SITE_ORIGIN}/cases/` },
+          { '@type': 'ListItem', position: 3, name: String(item.navTitle ?? ''), item: canonical },
+        ],
+      },
+      {
+        '@type': 'TechArticle',
+        headline: String(item.seoTitle ?? ''),
+        description: String(item.seoDescription ?? ''),
+        inLanguage: 'ru',
+        mainEntityOfPage: { '@type': 'WebPage', '@id': canonical },
+        image: ogImage,
+        about: {
+          '@type': 'SoftwareApplication',
+          name: 'Pisa',
+          applicationCategory: 'BusinessApplication',
+          operatingSystem: 'macOS 15+',
+          url: `${SITE_ORIGIN}/`,
+        },
+        publisher: {
+          '@type': 'Organization',
+          name: 'Pisa',
+          url: `${SITE_ORIGIN}/`,
+        },
+      },
+      {
+        '@type': 'FAQPage',
+        mainEntity: faqs.map(({ q, a }) => ({
+          '@type': 'Question',
+          name: q,
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: a,
+          },
+        })),
+      },
+    ],
+  };
+
+  const problems = Array.isArray(item.problems) ? item.problems : [];
+  const steps = item.workflowSteps ?? item.workflow ?? item.steps ?? [];
+  const ai = item.aiSection ?? {};
+  const tabs = Array.isArray(ai.tabs) ? ai.tabs.slice(0, 2) : [];
+  const promptsTitle = ai.promptsTitle ?? item.promptsTitle ?? 'Готовые промпты для ИИ&#8209;агента';
+  const prompts = (ai.prompts ?? item.prompts ?? []).map(normalizePrompt);
+  const relatedItems = (Array.isArray(item.related) ? item.related : [])
+    .map(relSlug => caseBySlug.get(relSlug))
+    .filter(Boolean)
+    .slice(0, 3);
+
+  return `<!doctype html>
+<html lang="ru">
+${renderHead({
+  title: String(item.seoTitle ?? ''),
+  description: String(item.seoDescription ?? ''),
+  canonical,
+  ogType: 'article',
+  ogImage,
+  jsonLd,
+})}
+<body>
+${renderSvgSprite()}
+
+${renderHeader({ isHub: false })}
+
+  <main id="top">
+    <nav class="breadcrumbs wrap" aria-label="Хлебные крошки">
+      <a href="/">Главная</a>
+      <span class="breadcrumbs-sep" aria-hidden="true">/</span>
+      <a href="/cases/">Сценарии</a>
+      <span class="breadcrumbs-sep" aria-hidden="true">/</span>
+      <span aria-current="page">${escapeHtml(item.navTitle)}</span>
+    </nav>
+
+    <section class="case-hero wrap" aria-labelledby="case-hero-title">
+      <span class="case-badge">${escapeHtml(item.badge)}</span>
+      <h1 id="case-hero-title">${item.h1 ?? escapeHtml(item.seoTitle)}</h1>
+      <p class="lead case-hero-lead">${item.lead ?? escapeHtml(item.seoDescription)}</p>
+      <div class="case-hero-actions">
+        <a class="button button-large" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
+      </div>
+      <p class="requirements">${item.requirements ?? DEFAULT_REQUIREMENTS}</p>
+      <figure class="case-shot">
+        <a data-lightbox href="${escapeHtml(screenshotSrc)}" aria-label="Открыть снимок экрана в полном размере">
+          <img src="${escapeHtml(screenshotSrc)}" width="${screenshotWidth}" height="${screenshotHeight}" fetchpriority="high" alt="${escapeHtml(screenshotAlt)}">
+          <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
+        </a>
+        <figcaption>${screenshotCaption}</figcaption>
+      </figure>
+    </section>
+
+    <section class="section wrap" aria-labelledby="problems-title">
+      <h2 id="problems-title">${item.problemsTitle ?? ''}</h2>
+      <div class="case-grid-2">
+${problems.map(problem => `        <article class="case-card">
+          <h3>${problem.title ?? ''}</h3>
+          <p>${problem.text ?? problem.description ?? ''}</p>
+        </article>`).join('\n')}
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">${item.workflowTitle ?? ''}</h2>
+      <p class="lead">${item.workflowLead ?? ''}</p>
+      <ol class="step-grid">
+${steps.map((step, index) => `        <li class="step-card">
+          <span class="step-num" aria-hidden="true">${String(index + 1).padStart(2, '0')}</span>
+          <h3>${step.title ?? ''}</h3>
+          <p>${step.text ?? step.description ?? ''}</p>
+        </li>`).join('\n')}
+      </ol>
+    </section>
+
+    <section class="section wrap" aria-labelledby="ai-title">
+      <h2 id="ai-title">${ai.title ?? ''}</h2>
+      <p class="lead">${ai.lead ?? ''}</p>
+
+      <div class="chat" aria-label="Примеры работы ИИ-агента с библиотекой встреч Pisa по MCP">
+        <div class="chat-bar">
+          <div class="chat-tabs" role="tablist" aria-label="Сценарии запросов к ИИ-агенту">
+${tabs.map((tab, index) => {
+  const label = tab.label ?? tab.title ?? tab.tab ?? `Сценарий ${index + 1}`;
+  const selected = index === 0 ? 'true' : 'false';
+  const tabindexAttr = index > 0 ? ' tabindex="-1"' : '';
+  return `            <button class="chat-tab" type="button" role="tab" id="tab-${escapeHtml(slug)}-${index}" aria-selected="${selected}" aria-controls="panel-${escapeHtml(slug)}-${index}"${tabindexAttr}>${label}</button>`;
+}).join('\n')}
+          </div>
+          <span class="chat-meta" aria-hidden="true">ИИ&#8209;агент · MCP Pisa</span>
+        </div>
+
+${tabs.map((tab, index) => renderChatTabPanel(slug, tab, index)).join('\n\n')}
+
+        <div class="chat-foot">${ai.foot ?? DEFAULT_CHAT_FOOT}</div>
+      </div>
+
+      <div class="prompts-block">
+        <h3>${promptsTitle}</h3>
+        <div class="prompt-grid">
+${prompts.map(({ label, text }) => `          <div class="prompt-card">
+            ${label ? `<p class="prompt-label">${escapeHtml(label)}</p>\n            ` : ''}<div class="code prompt-code">
+              <code>${escapeHtml(text)}</code>
+              <button class="copy" type="button" aria-label="Скопировать промпт">Копировать</button>
+              <span class="copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>`).join('\n')}
+        </div>
+      </div>
+
+      <div class="mcp-connect">
+        <div class="mcp-connect-head">
+          <p class="mcp-connect-title">Подключается одной командой&nbsp;— сервер уже внутри приложения</p>
+          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source">Все инструменты MCP <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="code code-surface">
+          <code>${MCP_COMMAND}</code>
+          <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
+          <span class="copy-status" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="faq-title">
+      <h2 id="faq-title">Частые вопросы</h2>
+      <div class="faq-grid">
+${faqs.map(({ q, a }) => `        <article class="faq-card">
+          <h3>${typographicHtml(q)}</h3>
+          <p>${typographicHtml(a)}</p>
+        </article>`).join('\n')}
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="related-title">
+      <div class="section-head-row">
+        <h2 id="related-title">Другие сценарии</h2>
+        <a class="text-link" href="/cases/">Все 10&nbsp;сценариев <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="related-grid">
+${relatedItems.map(renderCaseCardLink).join('\n')}
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="case-cta-title">
+      <div class="case-cta">
+        <img src="/assets/mark.svg" alt="" width="48" height="48">
+        <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
+        <p class="requirements">${DEFAULT_REQUIREMENTS}</p>
+        <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+      </div>
+    </section>
+  </main>
+
+${renderFooter()}
+
+${renderLightbox()}
+</body>
+</html>
+`;
+}
+
+function renderSitemap(cases) {
+  const urls = [
+    `${SITE_ORIGIN}/`,
+    `${SITE_ORIGIN}/cases/`,
+    ...cases.map(item => `${SITE_ORIGIN}/cases/${item.slug}/`),
+  ];
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.map(url => `  <url>\n    <loc>${escapeHtml(url)}</loc>\n  </url>`).join('\n')}
+</urlset>
+`;
+}
+
+function renderRobots() {
+  return `User-agent: *\nAllow: /\nSitemap: ${SITE_ORIGIN}/sitemap.xml\n`;
+}
+
+export async function renderCases({ root = DEFAULT_ROOT } = {}) {
+  const resolvedRoot = path.resolve(root);
+  const casesModuleUrl = pathToFileURL(path.join(resolvedRoot, 'content/cases/index.mjs')).href;
+  const { CASES, CASE_CATEGORIES } = await import(casesModuleUrl);
+
+  const caseBySlug = new Map(CASES.map(item => [item.slug, item]));
+  const distDir = path.join(resolvedRoot, 'dist');
+  const generatedFiles = {};
+
+  const writeGenerated = async (publicPath, content, mimeType) => {
+    const filePath = path.join(distDir, publicPath.slice(1));
+    await mkdir(path.dirname(filePath), { recursive: true });
+    await writeFile(filePath, content, 'utf8');
+    generatedFiles[publicPath] = mimeType;
+  };
+
+  await writeGenerated(
+    '/cases/index.html',
+    renderHubPage(CASES, CASE_CATEGORIES),
+    'text/html; charset=utf-8',
+  );
+
+  for (const item of CASES) {
+    await writeGenerated(
+      `/cases/${item.slug}/index.html`,
+      renderCasePage(item, caseBySlug),
+      'text/html; charset=utf-8',
+    );
+  }
+
+  await writeGenerated('/sitemap.xml', renderSitemap(CASES), 'application/xml; charset=utf-8');
+  await writeGenerated('/robots.txt', renderRobots(), 'text/plain; charset=utf-8');
+
+  return generatedFiles;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const generated = await renderCases();
+  console.log(`Rendered ${Object.keys(generated).length} files`);
+}

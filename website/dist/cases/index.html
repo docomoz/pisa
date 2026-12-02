@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Как разработчики, продакт‑менеджеры, руководители, исследователи и службы ИБ используют Pisa для локальной записи встреч, расшифровки на Mac, экспорта в Obsidian и работы через MCP.">
+  <title>Сценарии использования Pisa — запись и расшифровка встреч для команд и ИИ‑агентов</title>
+  <link rel="canonical" href="https://getpisa.app/cases/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:site_name" content="Pisa">
+  <meta property="og:title" content="Сценарии использования Pisa — запись и расшифровка встреч для команд и ИИ‑агентов">
+  <meta property="og:description" content="Как разработчики, продакт‑менеджеры, руководители, исследователи и службы ИБ используют Pisa для локальной записи встреч, расшифровки на Mac, экспорта в Obsidian и работы через MCP.">
+  <meta property="og:url" content="https://getpisa.app/cases/">
+  <meta property="og:image" content="https://getpisa.app/assets/meeting.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Сценарии использования Pisa — запись и расшифровка встреч для команд и ИИ‑агентов">
+  <meta name="twitter:description" content="Как разработчики, продакт‑менеджеры, руководители, исследователи и службы ИБ используют Pisa для локальной записи встреч, расшифровки на Mac, экспорта в Obsidian и работы через MCP.">
+  <meta name="twitter:image" content="https://getpisa.app/assets/meeting.png">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js" defer></script>
+  <script src="/script.js" defer></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://getpisa.app/"},{"@type":"ListItem","position":2,"name":"Сценарии","item":"https://getpisa.app/cases/"}]},{"@type":"CollectionPage","name":"Сценарии использования Pisa — запись и расшифровка встреч для команд и ИИ‑агентов","description":"Как разработчики, продакт‑менеджеры, руководители, исследователи и службы ИБ используют Pisa для локальной записи встреч, расшифровки на Mac, экспорта в Obsidian и работы через MCP.","url":"https://getpisa.app/cases/","inLanguage":"ru","mainEntity":{"@type":"ItemList","itemListElement":[{"@type":"ListItem","position":1,"url":"https://getpisa.app/cases/it-meetings/","name":"IT‑встречи и дейли"},{"@type":"ListItem","position":2,"url":"https://getpisa.app/cases/product-management/","name":"Продуктовые встречи"},{"@type":"ListItem","position":3,"url":"https://getpisa.app/cases/managers-and-1on1/","name":"Руководители и 1-on-1"},{"@type":"ListItem","position":4,"url":"https://getpisa.app/cases/ai-assistant-mcp/","name":"ИИ‑ассистент и MCP"},{"@type":"ListItem","position":5,"url":"https://getpisa.app/cases/corporate-security-local-ai/","name":"NDA и требования ИБ"},{"@type":"ListItem","position":6,"url":"https://getpisa.app/cases/custdev-and-interviews/","name":"Кастдевы и UX‑интервью"},{"@type":"ListItem","position":7,"url":"https://getpisa.app/cases/hr-and-recruiting/","name":"Собеседования и HR"},{"@type":"ListItem","position":8,"url":"https://getpisa.app/cases/sales-and-account-management/","name":"Продажи и звонки с клиентами"},{"@type":"ListItem","position":9,"url":"https://getpisa.app/cases/obsidian-knowledge-base/","name":"Obsidian и Markdown"},{"@type":"ListItem","position":10,"url":"https://getpisa.app/cases/project-management-and-analytics/","name":"Проджект‑менеджмент и аналитика"}]}}]}</script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M2 14h4M10 8h4M18 16h4"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18.5 14.4A6.5 6.5 0 0 1 21.5 20"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H20"/><path d="M9 8h6"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></symbol>
+      <symbol id="i-user-x" viewBox="0 0 24 24"><circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0 1 12.5-4.3"/><path d="m17 15 5 5M22 15l-5 5"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+      <symbol id="i-apple" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.2 3-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.6-1-2.6-4.2zM14 5.3c.7-.8 1.2-2 1-3.2-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3.1 1.1.1 2.2-.6 2.9-1.4z"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="header">
+    <div class="header-inner wrap">
+      <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+      <nav aria-label="Основная навигация">
+        <a class="nav-secondary" href="/#mcp">Для ИИ&#8209;агентов</a>
+        <a class="nav-secondary" href="/#features">Возможности</a>
+        <a class="nav-primary nav-active" aria-current="page" href="/cases/">Сценарии</a>
+        <a class="nav-secondary" href="/#privacy">Приватность</a>
+        <a class="header-source" href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
+        <a class="button button-small" href="/#install-guide" data-analytics-location="header">Скачать</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <nav class="breadcrumbs wrap" aria-label="Хлебные крошки">
+      <a href="/">Главная</a>
+      <span class="breadcrumbs-sep" aria-hidden="true">/</span>
+      <span aria-current="page">Сценарии</span>
+    </nav>
+
+    <section class="hub-hero wrap" aria-labelledby="hub-title">
+      <h1 id="hub-title">Сценарии использования Pisa</h1>
+      <p class="lead">Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;Mac, узнаёт коллег по&nbsp;голосу и&nbsp;передаёт контекст вашему ИИ&#8209;агенту по&nbsp;MCP или в&nbsp;Markdown для Obsidian. Выберите сценарий вашей команды.</p>
+    </section>
+
+    <section class="section wrap hub-group" aria-labelledby="cat-0">
+      <h2 id="cat-0">IT и разработка</h2>
+      <div class="hub-cards">
+        <a class="case-card-link" href="/cases/it-meetings/">
+          <span class="case-badge">IT и разработка</span>
+          <h3>IT‑встречи и дейли</h3>
+          <p>Английские ИТ&#8209;термины без искажений, словарь команды и&nbsp;сверка решений с&nbsp;кодом через&nbsp;MCP</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+      </div>
+    </section>
+
+    <section class="section wrap hub-group" aria-labelledby="cat-1">
+      <h2 id="cat-1">Менеджмент</h2>
+      <div class="hub-cards">
+        <a class="case-card-link" href="/cases/product-management/">
+          <span class="case-badge">Менеджмент</span>
+          <h3>Продуктовые встречи</h3>
+          <p>Фиксация скоупа, ограничений, открытых вопросов и&nbsp;сверка устных решений с&nbsp;PRD через ИИ&#8209;агента</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/managers-and-1on1/">
+          <span class="case-badge">Менеджмент</span>
+          <h3>Руководители и 1-on-1</h3>
+          <p>Приватная запись без бота в&nbsp;звонке, узнавание команды по&nbsp;голосу и&nbsp;вечерний учёт всех обещаний</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/project-management-and-analytics/">
+          <span class="case-badge">Менеджмент</span>
+          <h3>Проджект‑менеджмент и аналитика</h3>
+          <p>Словарь систем и&nbsp;интеграций, протоколы статусов, фиксация требований и&nbsp;задач в&nbsp;трекер с&nbsp;проверкой по&nbsp;<code>pisa://</code></p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+      </div>
+    </section>
+
+    <section class="section wrap hub-group" aria-labelledby="cat-2">
+      <h2 id="cat-2">ИИ и база знаний</h2>
+      <div class="hub-cards">
+        <a class="case-card-link" href="/cases/ai-assistant-mcp/">
+          <span class="case-badge">ИИ и база знаний</span>
+          <h3>ИИ‑ассистент и MCP</h3>
+          <p>Локальный MCP по&nbsp;stdio внутри Pisa.app, пять инструментов поиска и&nbsp;ссылки <code>pisa://</code> на&nbsp;точные реплики</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/corporate-security-local-ai/">
+          <span class="case-badge">ИИ и база знаний</span>
+          <h3>NDA и требования ИБ</h3>
+          <p>Аудио и&nbsp;модели на&nbsp;Mac, открытый код на&nbsp;GitHub, App&nbsp;Sandbox и&nbsp;связка с&nbsp;корпоративной или локальной&nbsp;LLM</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/obsidian-knowledge-base/">
+          <span class="case-badge">ИИ и база знаний</span>
+          <h3>Obsidian и Markdown</h3>
+          <p>Автосохранение встреч в&nbsp;Markdown с&nbsp;именами и&nbsp;таймкодами, живое обновление файлов и&nbsp;связка с&nbsp;локальным ИИ</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+      </div>
+    </section>
+
+    <section class="section wrap hub-group" aria-labelledby="cat-3">
+      <h2 id="cat-3">Исследования и бизнес</h2>
+      <div class="hub-cards">
+        <a class="case-card-link" href="/cases/custdev-and-interviews/">
+          <span class="case-badge">Исследования и бизнес</span>
+          <h3>Кастдевы и UX‑интервью</h3>
+          <p>Разделение голосов интервьюера и&nbsp;респондента, точные цитаты с&nbsp;таймкодами и&nbsp;синтез серии интервью через MCP</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/hr-and-recruiting/">
+          <span class="case-badge">Исследования и бизнес</span>
+          <h3>Собеседования и HR</h3>
+          <p>Спокойная беседа без бота, точные ИТ&#8209;термины в&nbsp;ответах, локальное хранение ПДн и&nbsp;быстрая сборка фидбека</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/sales-and-account-management/">
+          <span class="case-badge">Исследования и бизнес</span>
+          <h3>Продажи и звонки с клиентами</h3>
+          <p>Работает с&nbsp;любыми платформами звонков, держит в&nbsp;словаре названия клиентов и&nbsp;готовит черновик follow&#8209;up письма</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="hub-cta-title">
+      <div class="case-cta">
+        <img src="/assets/mark.svg" alt="" width="48" height="48">
+        <h2 id="hub-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
+        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+        <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner wrap">
+      <div class="footer-brand">
+        <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+        <p>Запись и&nbsp;расшифровка встреч на&nbsp;Mac</p>
+      </div>
+      <div class="footer-links">
+        <a href="/cases/">Сценарии</a>
+        <a href="https://github.com/docomoz/pisa/releases/latest" data-analytics-destination="source">Версии</a>
+        <a href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
+        <a href="https://t.me/docomoz">Написать автору</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

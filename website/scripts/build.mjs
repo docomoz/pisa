@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir, copyFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { measurementIdFromConfig } from './analytics-config.mjs';
+import { renderCases } from './render-cases.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const publicFiles = {
@@ -21,12 +22,14 @@ const publicFiles = {
   '/assets/welcome.png': 'image/png',
   '/assets/og-image.png': 'image/png',
 };
+const generatedFiles = await renderCases({ root });
+const allPublicFiles = { ...publicFiles, ...generatedFiles };
 const assets = {};
 const analyticsConfig = JSON.parse(await readFile(path.join(root, 'analytics.json'), 'utf8'));
 const measurementId = measurementIdFromConfig(analyticsConfig);
-for (const [name, type] of Object.entries(publicFiles)) {
+for (const [name, type] of Object.entries(allPublicFiles)) {
   let data = await readFile(path.join(root, 'dist', name.slice(1)));
-  if (name === '/index.html' && measurementId) {
+  if (name.endsWith('.html') && measurementId) {
     data = Buffer.from(data.toString('utf8').replace('</head>', `  <meta name="pisa-ga-measurement-id" content="${measurementId}">\n</head>`));
   }
   assets[name] = { type, data: data.toString('base64') };
