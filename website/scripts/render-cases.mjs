@@ -288,9 +288,22 @@ function normalizeComparisonRow(row) {
   };
 }
 
+function stripHtml(value) {
+  return String(value ?? '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, '\u00a0')
+    .replace(/&#8209;/gi, '\u2011')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+}
+
 function renderComparisonSection(comparison) {
   if (!comparison || !Array.isArray(comparison.rows) || !comparison.rows.length) return '';
   const columns = Array.isArray(comparison.columns) ? comparison.columns : [];
+  const columnLabels = columns.slice(1).map(col => escapeHtml(stripHtml(col)));
   const rows = comparison.rows.map(normalizeComparisonRow);
   const leadHtml = comparison.lead
     ? `\n      <p class="lead">${wrapPisaScheme(comparison.lead)}</p>`
@@ -299,7 +312,15 @@ function renderComparisonSection(comparison) {
     ? `<thead><tr>${columns.map(col => `<th>${wrapPisaScheme(col)}</th>`).join('')}</tr></thead>`
     : '';
   const bodyHtml = rows
-    .map(({ head, cells }) => `<tr><th scope="row">${wrapPisaScheme(head)}</th>${cells.map(cell => `<td>${wrapPisaScheme(cell)}</td>`).join('')}</tr>`)
+    .map(({ head, cells }) => {
+      const tds = cells
+        .map((cell, index) => {
+          const labelAttr = columnLabels[index] ? ` data-label="${columnLabels[index]}"` : '';
+          return `<td${labelAttr}>${wrapPisaScheme(cell)}</td>`;
+        })
+        .join('');
+      return `<tr><th scope="row">${wrapPisaScheme(head)}</th>${tds}</tr>`;
+    })
     .join('\n          ');
 
   return `

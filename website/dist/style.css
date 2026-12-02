@@ -1196,6 +1196,45 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   .hub-cards { grid-template-columns: minmax(0, 1fr); }
   .case-hero-actions { flex-direction: column; align-items: stretch; }
   .case-hero-actions .button { width: 100%; }
+  .comparison-wrap { overflow-x: visible; }
+  .comparison-table { min-width: 0; width: 100%; }
+  .comparison-table thead { display: none; }
+  .comparison-table tbody,
+  .comparison-table tr,
+  .comparison-table tbody th,
+  .comparison-table tbody td { display: block; width: 100%; }
+  .comparison-table tbody tr {
+    padding: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .comparison-table tbody tr:last-child { border-bottom: 0; }
+  .comparison-table tbody th,
+  .comparison-table tbody tr:last-child th {
+    padding: 0 0 10px;
+    border: 0;
+    font-size: 16px;
+    color: var(--ink);
+  }
+  .comparison-table tbody td,
+  .comparison-table tbody tr:last-child td {
+    border: 0;
+    padding: 2px 0 4px;
+  }
+  .comparison-table tbody td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 3px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .comparison-table tbody td:last-child {
+    margin-top: 8px;
+    padding: 10px 12px;
+    border-left: 0;
+    border-radius: 10px;
+    background: var(--soft);
+  }
   .chat-bar { padding: 6px 8px; }
   .chat-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 2px; }
   .chat-tabs::-webkit-scrollbar { display: none; }
