@@ -56,8 +56,6 @@ final class AppState: ObservableObject {
             if processingID != oldValue {
                 if isStoppingProcessing { isStoppingProcessing = false }
                 setTurboEnabled(false)
-                etaEstimator = nil
-                transcriptionRemainingTime = nil
             }
         }
     }
@@ -65,7 +63,6 @@ final class AppState: ObservableObject {
     @Published private(set) var turboTranscriptionEnabled = false
     @Published var progress: Double = 0
     @Published var phase = ""
-    @Published var transcriptionRemainingTime: TranscriptionETA?
     enum SystemAudioPermissionStatus: Equatable {
         case unknown
         case granted
@@ -95,7 +92,6 @@ final class AppState: ObservableObject {
     private var liveProgressPacer = TranscriptionProgressPacer()
     private var liveProgressPacerTask: Task<Void, Never>?
     private var liveProgressTotalDuration: Double = 0
-    private var etaEstimator: TranscriptionETAEstimator?
     let source = "Системный звук"
     @Published var demo = false
     @Published var voiceProfiles: [VoiceProfile] = [] {
@@ -661,8 +657,6 @@ final class AppState: ObservableObject {
         let liveCapture = processingID != nil && processingID == activeMeeting?.id
         transcriptionPerformance.mode = liveCapture || preferences.usesQuietProcessing
             ? .quiet : enabled ? .turbo : .normal
-        etaEstimator?.isTurbo = turboTranscriptionEnabled
-        tickETAIfActive(at: ProcessInfo.processInfo.systemUptime)
     }
     func toggleLivePause() { livePaused.toggle(); liveStatus = livePaused ? "Расшифровка на паузе" : "Готовлю черновик" }
     private func pollCall() {
@@ -795,7 +789,6 @@ final class AppState: ObservableObject {
                 liveStopped = true
                 livePaused = false
                 liveStatus = "Завершаю расшифровку"
-                startLiveFinishETA(for: m)
             }
             else if result.warning == nil && modelReady { enqueue(m.id) }
             else if !modelReady { message = "Запись сохранена. Загрузите модели в настройках, чтобы расшифровать её" }
@@ -883,19 +876,7 @@ final class AppState: ObservableObject {
                 let available = stopped ? (ends.max() ?? 0) : (ends.min() ?? 0)
                 guard available.isFinite else { throw PisaError.message("Некорректная длительность аудиодорожки") }
                 if stopped && available + 0.05 < schedule.committed { throw PisaError.message("Сохранённый черновик выходит за доступную длину аудио") }
-                if stopped {
-                    if liveAudioDuration != available { liveAudioDuration = available }
-                    if available > 0 {
-                        let now = ProcessInfo.processInfo.systemUptime
-                        if etaEstimator == nil {
-                            let initial = LiveTranscriptionSchedule.audioProgress(committed: schedule.committed, duration: available) ?? 0
-                            startLiveFinishETA(initialFraction: initial, audioDuration: available, at: now)
-                        } else {
-                            etaEstimator?.audioDuration = available
-                            tickETAIfActive(at: now)
-                        }
-                    }
-                }
+                if stopped && liveAudioDuration != available { liveAudioDuration = available }
                 // The two seconds after the proposed cut are uncommitted
                 // lookahead, so a turn crossing the cut can move wholly to the
                 // next window without ever rereading the committed prefix.
@@ -903,7 +884,6 @@ final class AppState: ObservableObject {
                 guard let window = schedule.next(available: schedulable, stopped: stopped) else {
                     if stopped {
                         liveStatus = "Собираю расшифровку"
-                        stopETA()
                         await transcriber.finishLive()
                         await refreshSavedVoiceEmbeddings()
                         try Task.checkCancellation()
@@ -916,7 +896,6 @@ final class AppState: ObservableObject {
                             meeting.duration = max(meeting.duration, available)
                             meeting.finishTranscription()
                         }
-                        stopETA()
                         setTurboEnabled(false)
                         Analytics.transcriptionCompleted(mode: mode, reprocess: reprocess, duration: latest.duration)
                         await nameCompletedMeeting(id, exportOnCompletion: true)
@@ -928,9 +907,6 @@ final class AppState: ObservableObject {
                 let startedAt = Date()
                 do {
                     liveStatus = stopped ? "Завершаю расшифровку" : "Готовлю черновик"
-                    if stopped {
-                        tickETAIfActive(at: ProcessInfo.processInfo.systemUptime)
-                    }
                     let liveWindowProgress: @Sendable (Double, String) async -> Void = { [weak self] windowFraction, _ in
                         guard stopped && available > 0 else { return }
                         await self?.updateLiveWindowProgress(windowStart: window.start, windowEnd: window.end,
@@ -1030,12 +1006,7 @@ final class AppState: ObservableObject {
     private func withLiveMeetingAccess<Value>(_ access: () throws -> Value) async throws -> Value {
         let previousStatus = liveStatus
         let waitingStatus = "Жду доступа к записи"
-        defer {
-            if liveStatus == waitingStatus {
-                liveStatus = previousStatus
-                tickETAIfActive(at: ProcessInfo.processInfo.systemUptime)
-            }
-        }
+        defer { if liveStatus == waitingStatus { liveStatus = previousStatus } }
         return try await ProtectedFileRead.waitForAccess(read: access, onDenied: {
             pauseLiveProgressPacer()
             if liveStatus != waitingStatus { liveStatus = waitingStatus }
@@ -1133,18 +1104,13 @@ final class AppState: ObservableObject {
             upsert(m); processingID = id; progress = 0
             if request.turbo { setTurboTranscription(true, for: id) }
             liveStopped = true; livePaused = false; liveStatus = "Подготавливаю аудио"
-            if m.duration > 0 {
-                startLiveFinishETA(for: m)
-            }
             liveTask = Task(executorPreference: transcriptionPerformance, priority: .utility) { @MainActor in
                 await self.runLiveTranscription(id: id, model: model, committed: committed, mode: "resume", reprocess: reprocess)
             }
             return
         }
-        let initialBatchProgress: Double
         do {
             if reprocess || m.status != .failed { try library.discardBatchTranscription(id) }
-            initialBatchProgress = (reprocess || m.status != .failed) ? 0 : (savedBatchProgress(id) ?? 0)
             m.status = .processing
             m.error = nil
             try library.save(m)
@@ -1153,10 +1119,9 @@ final class AppState: ObservableObject {
             runNext()
             return
         }
-        let knownDuration = m.duration.isFinite && m.duration > 0 ? m.duration : nil
         let granted = model.startAccessingSecurityScopedResource()
         isReprocessing = reprocess
-        upsert(m); processingID = id; progress = initialBatchProgress
+        upsert(m); processingID = id; progress = 0
         if request.turbo { setTurboTranscription(true, for: id) }
         Analytics.transcriptionStarted(mode: "batch", reprocess: reprocess)
         let vocabulary = preferences.vocabulary
@@ -1172,7 +1137,7 @@ final class AppState: ObservableObject {
                 let files = try m.audioFiles.filter { !$0.contains(".clean.") }.map { (try library.audioURL($0), m.audioOffsets[$0] ?? 0) }
                     .filter { FileManager.default.fileExists(atPath: $0.0.path) }
                 guard !files.isEmpty else { throw PisaError.message("Аудио этой встречи недоступно") }
-                startBatchProgressPacer(initial: initialBatchProgress, audioDuration: knownDuration)
+                startBatchProgressPacer()
                 let result = try await transcriber.transcribe(files: files, modelDirectory: model, context: vocabulary,
                     speakerDirectory: library.root.appendingPathComponent("Models/Speakers"), verifierDirectory: verifierModelURL(), performance: transcriptionPerformance,
                     retainProcessedMicrophone: m.audioArchive == nil, checkpointURL: checkpointURL,
@@ -1208,7 +1173,6 @@ final class AppState: ObservableObject {
                 invalidateAudioStatus(for: id)
                 if selection == id { prewarmAudioStatus(for: latest) }
                 try? library.discardBatchTranscription(id)
-                stopBatchProgressPacer()
                 setTurboEnabled(false)
                 Analytics.transcriptionCompleted(mode: "batch", reprocess: reprocess, duration: latest.duration)
                 await nameCompletedMeeting(id, exportOnCompletion: true)
@@ -1300,13 +1264,6 @@ final class AppState: ObservableObject {
         return !pausedStatus
     }
 
-    func transcriptionETA(for meeting: Meeting) -> TranscriptionETA? {
-        guard processingID == meeting.id,
-              isProgressActivelyAdvancing,
-              !isStoppingProcessing else { return nil }
-        return transcriptionRemainingTime
-    }
-
     func liveAudioProgress(for meeting: Meeting) -> Double? {
         let duration = liveAudioDuration ?? meeting.duration
         guard let base = LiveTranscriptionSchedule.audioProgress(committed: meeting.liveCommittedUntil, duration: duration) else {
@@ -1319,31 +1276,17 @@ final class AppState: ObservableObject {
         return base
     }
 
-    private func startBatchProgressPacer(initial: Double = 0, audioDuration: TimeInterval? = nil) {
+    private func startBatchProgressPacer() {
         progressPacerTask?.cancel()
-        let now = ProcessInfo.processInfo.systemUptime
-        progressPacer.reset(initial: initial, at: now)
-        if initial > progress {
-            progress = initial
-        }
-        etaEstimator = TranscriptionETAEstimator(
-            initialFraction: initial,
-            audioDuration: audioDuration,
-            isTurbo: turboTranscriptionEnabled,
-            isLiveFinish: false,
-            at: now
-        )
-        refreshBatchETA(confirmed: progressPacer.confirmed, displayed: progress, at: now)
+        progressPacer.reset(initial: 0, at: ProcessInfo.processInfo.systemUptime)
         progressPacerTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled, let self, self.processingID != nil else { return }
-                let now = ProcessInfo.processInfo.systemUptime
-                let next = self.progressPacer.tick(at: now)
+                let next = self.progressPacer.tick(at: ProcessInfo.processInfo.systemUptime)
                 if next > self.progress + 1e-4 {
                     self.progress = next
                 }
-                self.tickETAIfActive(at: now)
             }
         }
     }
@@ -1352,15 +1295,12 @@ final class AppState: ObservableObject {
         progressPacerTask?.cancel()
         progressPacerTask = nil
         progressPacer.reset()
-        stopETA()
     }
 
     private func updateProcessingProgress(_ update: TranscriptionProgressUpdate) {
-        let now = ProcessInfo.processInfo.systemUptime
-        let displayed = progressPacer.receive(update, at: now)
+        let displayed = progressPacer.receive(update, at: ProcessInfo.processInfo.systemUptime)
         progress = displayed
         phase = update.phase
-        refreshBatchETA(confirmed: progressPacer.confirmed, displayed: displayed, at: now)
     }
 
     private func updateProcessingProgress(_ fraction: Double, _ description: String) {
@@ -1368,7 +1308,6 @@ final class AppState: ObservableObject {
         let displayed = progressPacer.receive(fraction: fraction, ceiling: fraction, allowsCreep: false, at: now)
         progress = displayed
         phase = description
-        refreshBatchETA(confirmed: progressPacer.confirmed, displayed: displayed, at: now)
     }
 
     private func ensureLiveProgressPacerTask() {
@@ -1376,19 +1315,14 @@ final class AppState: ObservableObject {
         liveProgressPacerTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled, let self, self.processingID != nil,
-                      (self.liveProgressTotalDuration > 0 || self.etaEstimator != nil) else { return }
-                let now = ProcessInfo.processInfo.systemUptime
-                if self.liveProgressTotalDuration > 0 {
-                    let next = self.liveProgressPacer.tick(at: now)
-                    let nextSeconds = min(self.liveProgressTotalDuration * 0.99, next * self.liveProgressTotalDuration)
-                    if let current = self.liveWindowCommitted {
-                        if nextSeconds > current + 0.02 { self.liveWindowCommitted = nextSeconds }
-                    } else if nextSeconds > 0 {
-                        self.liveWindowCommitted = nextSeconds
-                    }
+                guard !Task.isCancelled, let self, self.processingID != nil, self.liveProgressTotalDuration > 0 else { return }
+                let next = self.liveProgressPacer.tick(at: ProcessInfo.processInfo.systemUptime)
+                let nextSeconds = min(self.liveProgressTotalDuration * 0.99, next * self.liveProgressTotalDuration)
+                if let current = self.liveWindowCommitted {
+                    if nextSeconds > current + 0.02 { self.liveWindowCommitted = nextSeconds }
+                } else if nextSeconds > 0 {
+                    self.liveWindowCommitted = nextSeconds
                 }
-                self.tickETAIfActive(at: now)
             }
         }
     }
@@ -1401,41 +1335,30 @@ final class AppState: ObservableObject {
         let ceilingFraction = min(0.99, max(baseFraction, windowEnd / available))
         let displayed = liveProgressPacer.receive(fraction: baseFraction, ceiling: ceilingFraction, allowsCreep: true, at: now)
         liveWindowCommitted = max(liveWindowCommitted ?? 0, displayed * available)
-        if etaEstimator == nil {
-            startLiveFinishETA(initialFraction: baseFraction, audioDuration: available, at: now)
-        } else {
-            etaEstimator?.audioDuration = available
-            refreshLiveETA(at: now)
-        }
         ensureLiveProgressPacerTask()
     }
 
     private func updateLiveWindowProgress(windowStart: Double, windowEnd: Double, available: Double, windowFraction: Double) {
         guard available.isFinite, available > 0 else { return }
-        let now = ProcessInfo.processInfo.systemUptime
         let clampedWindow = windowFraction.isFinite ? min(max(windowFraction, 0), 0.96) : 0
         let audioSeconds = windowStart + max(0, windowEnd - windowStart) * clampedWindow
         let fraction = min(0.99, max(0, audioSeconds / available))
         let ceilingFraction = min(0.99, max(fraction, windowEnd / available))
-        let displayed = liveProgressPacer.receive(fraction: fraction, ceiling: ceilingFraction, allowsCreep: true, at: now)
+        let displayed = liveProgressPacer.receive(fraction: fraction, ceiling: ceilingFraction, allowsCreep: true,
+                                                  at: ProcessInfo.processInfo.systemUptime)
         liveWindowCommitted = max(liveWindowCommitted ?? 0, displayed * available)
-        refreshLiveETA(at: now)
     }
 
     private func commitLiveWindowProgress(committedEnd: Double, available: Double) {
         guard available.isFinite, available > 0 else { return }
-        let now = ProcessInfo.processInfo.systemUptime
         let fraction = min(0.99, max(0, committedEnd / available))
-        let displayed = liveProgressPacer.receive(fraction: fraction, ceiling: fraction, allowsCreep: false, at: now)
+        let displayed = liveProgressPacer.receive(fraction: fraction, ceiling: fraction, allowsCreep: false,
+                                                  at: ProcessInfo.processInfo.systemUptime)
         liveWindowCommitted = max(committedEnd, displayed * available)
-        refreshLiveETA(at: now)
     }
 
     private func pauseLiveProgressPacer() {
-        let now = ProcessInfo.processInfo.systemUptime
-        liveProgressPacer.pause(at: now)
-        etaEstimator?.pause(at: now)
-        transcriptionRemainingTime = nil
+        liveProgressPacer.pause(at: ProcessInfo.processInfo.systemUptime)
     }
 
     private func stopLiveProgressPacer() {
@@ -1444,76 +1367,6 @@ final class AppState: ObservableObject {
         liveProgressPacer.reset()
         liveProgressTotalDuration = 0
         liveWindowCommitted = nil
-        stopETA()
-    }
-
-    private func startLiveFinishETA(for meeting: Meeting) {
-        let duration = liveAudioDuration ?? meeting.duration
-        guard duration.isFinite, duration > 0 else { return }
-        let initial = LiveTranscriptionSchedule.audioProgress(committed: meeting.liveCommittedUntil, duration: duration) ?? 0
-        startLiveFinishETA(initialFraction: initial, audioDuration: duration, at: ProcessInfo.processInfo.systemUptime)
-    }
-
-    private func startLiveFinishETA(initialFraction: Double, audioDuration: TimeInterval?, at now: TimeInterval) {
-        etaEstimator = TranscriptionETAEstimator(
-            initialFraction: initialFraction,
-            audioDuration: audioDuration,
-            isTurbo: turboTranscriptionEnabled,
-            isLiveFinish: true,
-            at: now
-        )
-        refreshLiveETA(at: now)
-        ensureLiveProgressPacerTask()
-    }
-
-    private func refreshBatchETA(confirmed: Double, displayed: Double, at now: TimeInterval) {
-        guard var estimator = etaEstimator, !estimator.isLiveFinish else { return }
-        if !isProgressActivelyAdvancing || isStoppingProcessing {
-            estimator.pause(at: now)
-            etaEstimator = estimator
-            transcriptionRemainingTime = nil
-            return
-        }
-        estimator.resume(at: now)
-        let eta = estimator.update(confirmedFraction: confirmed, displayedFraction: displayed, at: now)
-        etaEstimator = estimator
-        transcriptionRemainingTime = eta
-    }
-
-    private func refreshLiveETA(at now: TimeInterval) {
-        guard var estimator = etaEstimator, estimator.isLiveFinish else { return }
-        if !isProgressActivelyAdvancing || isStoppingProcessing {
-            estimator.pause(at: now)
-            etaEstimator = estimator
-            transcriptionRemainingTime = nil
-            return
-        }
-        estimator.resume(at: now)
-        let meeting = meetings.first { $0.id == processingID }
-        let duration = liveAudioDuration ?? meeting?.duration ?? estimator.audioDuration ?? 0
-        let committedFraction = duration > 0
-            ? (LiveTranscriptionSchedule.audioProgress(committed: meeting?.liveCommittedUntil, duration: duration) ?? 0)
-            : 0
-        let confirmed = max(estimator.initialFraction, max(committedFraction, liveProgressPacer.confirmed))
-        let displayedFromMeeting = meeting.flatMap { liveAudioProgress(for: $0) } ?? 0
-        let displayed = max(confirmed, max(liveProgressPacer.displayed, displayedFromMeeting))
-        let eta = estimator.update(confirmedFraction: confirmed, displayedFraction: displayed, at: now)
-        etaEstimator = estimator
-        transcriptionRemainingTime = eta
-    }
-
-    private func tickETAIfActive(at now: TimeInterval) {
-        guard let estimator = etaEstimator else { return }
-        if estimator.isLiveFinish {
-            refreshLiveETA(at: now)
-        } else {
-            refreshBatchETA(confirmed: progressPacer.confirmed, displayed: progress, at: now)
-        }
-    }
-
-    private func stopETA() {
-        etaEstimator = nil
-        transcriptionRemainingTime = nil
     }
     /// Failure here never changes the successful transcription's status or text.
     func nameCompletedMeeting(_ id: UUID, exportOnCompletion: Bool = false) async {
@@ -1749,8 +1602,6 @@ final class AppState: ObservableObject {
         guard processingID == id, recordingMeetingID != id, !isStoppingProcessing else { return }
         let task = processingTask ?? liveTask
         isStoppingProcessing = true
-        etaEstimator?.pause(at: ProcessInfo.processInfo.systemUptime)
-        transcriptionRemainingTime = nil
         // Cancellation handlers may run synchronously on the caller's thread.
         if let task {
             Task.detached(priority: .userInitiated) { task.cancel() }
