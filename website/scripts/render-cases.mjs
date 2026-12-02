@@ -271,7 +271,53 @@ function renderChatTabPanel(slug, tab, index) {
         </div>`;
 }
 
-function renderCasePage(item, caseBySlug) {
+function normalizeComparisonRow(row) {
+  if (Array.isArray(row)) {
+    const [head = '', ...cells] = row;
+    return { head, cells };
+  }
+  if (Array.isArray(row?.cells)) {
+    return { head: row.label ?? row.title ?? row.criterion ?? '', cells: row.cells };
+  }
+  if (Array.isArray(row?.values)) {
+    return { head: row.label ?? row.title ?? row.criterion ?? '', cells: row.values };
+  }
+  return {
+    head: row?.criterion ?? row?.label ?? row?.title ?? '',
+    cells: [row?.cloud ?? '', row?.local ?? row?.pisa ?? ''],
+  };
+}
+
+function renderComparisonSection(comparison) {
+  if (!comparison || !Array.isArray(comparison.rows) || !comparison.rows.length) return '';
+  const columns = Array.isArray(comparison.columns) ? comparison.columns : [];
+  const rows = comparison.rows.map(normalizeComparisonRow);
+  const leadHtml = comparison.lead
+    ? `\n      <p class="lead">${wrapPisaScheme(comparison.lead)}</p>`
+    : '';
+  const headHtml = columns.length
+    ? `<thead><tr>${columns.map(col => `<th>${wrapPisaScheme(col)}</th>`).join('')}</tr></thead>`
+    : '';
+  const bodyHtml = rows
+    .map(({ head, cells }) => `<tr><th scope="row">${wrapPisaScheme(head)}</th>${cells.map(cell => `<td>${wrapPisaScheme(cell)}</td>`).join('')}</tr>`)
+    .join('\n          ');
+
+  return `
+    <section class="section wrap case-comparison" aria-labelledby="comparison-title">
+      <h2 id="comparison-title">${comparison.title ?? ''}</h2>${leadHtml}
+      <div class="comparison-wrap" role="region" aria-label="Сравнение подходов" tabindex="0">
+        <table class="comparison-table">
+          ${headHtml}
+          <tbody>
+          ${bodyHtml}
+          </tbody>
+        </table>
+      </div>
+    </section>
+`;
+}
+
+function renderCasePage(item, caseBySlug, totalCases) {
   const slug = String(item.slug);
   const canonical = `${SITE_ORIGIN}/cases/${slug}/`;
   const screenshotSrc = normalizeRootPath(item.screenshot?.src);
@@ -390,7 +436,7 @@ ${problems.map(problem => `        <article class="case-card">
         </article>`).join('\n')}
       </div>
     </section>
-
+${renderComparisonSection(item.comparison)}
     <section class="section wrap" aria-labelledby="workflow-title">
       <h2 id="workflow-title">${item.workflowTitle ?? ''}</h2>
       <p class="lead">${item.workflowLead ?? ''}</p>
@@ -464,7 +510,7 @@ ${faqs.map(({ q, a }) => `        <article class="faq-card">
     <section class="section wrap" aria-labelledby="related-title">
       <div class="section-head-row">
         <h2 id="related-title">Другие сценарии</h2>
-        <a class="text-link" href="/cases/">Все 10&nbsp;сценариев <span aria-hidden="true">→</span></a>
+        <a class="text-link" href="/cases/">Все ${totalCases}&nbsp;сценариев <span aria-hidden="true">→</span></a>
       </div>
       <div class="related-grid">
 ${relatedItems.map(renderCaseCardLink).join('\n')}
@@ -531,7 +577,7 @@ export async function renderCases({ root = DEFAULT_ROOT } = {}) {
   for (const item of CASES) {
     await writeGenerated(
       `/cases/${item.slug}/index.html`,
-      renderCasePage(item, caseBySlug),
+      renderCasePage(item, caseBySlug, CASES.length),
       'text/html; charset=utf-8',
     );
   }

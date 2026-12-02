@@ -10,11 +10,17 @@ const SLUGS = [
   'managers-and-1on1',
   'ai-assistant-mcp',
   'corporate-security-local-ai',
+  'local-vs-cloud-transcription',
   'custdev-and-interviews',
   'hr-and-recruiting',
   'sales-and-account-management',
   'obsidian-knowledge-base',
   'project-management-and-analytics',
+  'zoom',
+  'kontur-tolk',
+  'yandex-telemost',
+  'google-meet',
+  'telegram-calls',
 ];
 
 const ORIGIN = 'https://getpisa.app';
@@ -34,7 +40,7 @@ function parseJsonLd(html) {
   return JSON.parse(raw);
 }
 
-test('serves hub, all 10 case pages, sitemap.xml and robots.txt with 200 and expected Content-Type', async () => {
+test('serves hub, all 16 case pages, sitemap.xml and robots.txt with 200 and expected Content-Type', async () => {
   const htmlRoutes = ['/cases/', ...SLUGS.map(slug => `/cases/${slug}/`)];
   for (const route of htmlRoutes) {
     const res = await get(route);
@@ -60,6 +66,8 @@ test('redirects non-canonical /cases URLs with 301', async () => {
     ['/cases/index.html', '/cases/'],
     ['/cases/it-meetings', '/cases/it-meetings/'],
     ['/cases/it-meetings/index.html', '/cases/it-meetings/'],
+    ['/cases/zoom', '/cases/zoom/'],
+    ['/cases/zoom/index.html', '/cases/zoom/'],
   ];
   for (const [from, to] of redirects) {
     const res = await get(from);
@@ -75,7 +83,7 @@ test('returns 404 for unknown case slugs with or without trailing slash', async 
   }
 });
 
-test('ensures unique titles and descriptions across home, hub, and all 10 case pages', async () => {
+test('ensures unique titles and descriptions across home, hub, and all 16 case pages', async () => {
   const routes = ['/', '/cases/', ...SLUGS.map(slug => `/cases/${slug}/`)];
   const titles = new Set();
   const descriptions = new Set();
@@ -94,8 +102,8 @@ test('ensures unique titles and descriptions across home, hub, and all 10 case p
     descriptions.add(description);
   }
 
-  assert.equal(titles.size, 12);
-  assert.equal(descriptions.size, 12);
+  assert.equal(titles.size, 18);
+  assert.equal(descriptions.size, 18);
 });
 
 test('includes canonical, OpenGraph tags, and valid JSON-LD on hub and every case page', async () => {
@@ -123,7 +131,7 @@ test('includes canonical, OpenGraph tags, and valid JSON-LD on hub and every cas
   }
 });
 
-test('sitemap.xml contains all 12 URLs and robots.txt references sitemap.xml', async () => {
+test('sitemap.xml contains all 18 URLs and robots.txt references sitemap.xml', async () => {
   const sitemap = await (await get('/sitemap.xml')).text();
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
   const expected = [
@@ -173,5 +181,24 @@ test('injects pisa-ga-measurement-id meta tag into all HTML pages when configure
     } else {
       assert.doesNotMatch(html, /name="pisa-ga-measurement-id"/);
     }
+  }
+});
+
+test('local-vs-cloud-transcription renders comparison table with both comparison columns', async () => {
+  const res = await get('/cases/local-vs-cloud-transcription/');
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  const tableMatch = html.match(/<table class="comparison-table">([\s\S]*?)<\/table>/);
+  assert.ok(tableMatch, 'Expected <table class="comparison-table">');
+  const thead = tableMatch[1].match(/<thead>([\s\S]*?)<\/thead>/)?.[1] ?? '';
+  const headers = [...thead.matchAll(/<th[^>]*>([\s\S]*?)<\/th>/g)].map(m => m[1].trim());
+  assert.equal(headers.length, 3, 'Expected criterion header and two comparison columns');
+  assert.ok(headers[1].length > 0 && headers[2].length > 0);
+  const tbody = tableMatch[1].match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? '';
+  const rows = [...tbody.matchAll(/<tr>([\s\S]*?)<\/tr>/g)];
+  assert.ok(rows.length >= 4, 'Expected comparison rows');
+  for (const row of rows) {
+    const cells = [...row[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)];
+    assert.equal(cells.length, 2, 'Each comparison row should have two comparison cells');
   }
 });

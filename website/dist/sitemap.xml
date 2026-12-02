@@ -22,6 +22,9 @@
     <loc>https://getpisa.app/cases/corporate-security-local-ai/</loc>
   </url>
   <url>
+    <loc>https://getpisa.app/cases/local-vs-cloud-transcription/</loc>
+  </url>
+  <url>
     <loc>https://getpisa.app/cases/custdev-and-interviews/</loc>
   </url>
   <url>
@@ -35,5 +38,20 @@
   </url>
   <url>
     <loc>https://getpisa.app/cases/project-management-and-analytics/</loc>
+  </url>
+  <url>
+    <loc>https://getpisa.app/cases/zoom/</loc>
+  </url>
+  <url>
+    <loc>https://getpisa.app/cases/kontur-tolk/</loc>
+  </url>
+  <url>
+    <loc>https://getpisa.app/cases/yandex-telemost/</loc>
+  </url>
+  <url>
+    <loc>https://getpisa.app/cases/google-meet/</loc>
+  </url>
+  <url>
+    <loc>https://getpisa.app/cases/telegram-calls/</loc>
   </url>
 </urlset>

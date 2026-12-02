@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Честное сравнение локальной транскрибации на Mac в Pisa и облачных сервисов: безопасность, боты в звонке, лимиты, платформы и интеграция с ИИ-агентом.">
+  <title>Локальная и облачная транскрибация встреч: за и против — Pisa</title>
+  <link rel="canonical" href="https://getpisa.app/cases/local-vs-cloud-transcription/">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:site_name" content="Pisa">
+  <meta property="og:title" content="Локальная и облачная транскрибация встреч: за и против — Pisa">
+  <meta property="og:description" content="Честное сравнение локальной транскрибации на Mac в Pisa и облачных сервисов: безопасность, боты в звонке, лимиты, платформы и интеграция с ИИ-агентом.">
+  <meta property="og:url" content="https://getpisa.app/cases/local-vs-cloud-transcription/">
+  <meta property="og:image" content="https://getpisa.app/assets/settings-mcp.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Локальная и облачная транскрибация встреч: за и против — Pisa">
+  <meta name="twitter:description" content="Честное сравнение локальной транскрибации на Mac в Pisa и облачных сервисов: безопасность, боты в звонке, лимиты, платформы и интеграция с ИИ-агентом.">
+  <meta name="twitter:image" content="https://getpisa.app/assets/settings-mcp.png">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js" defer></script>
+  <script src="/script.js" defer></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://getpisa.app/"},{"@type":"ListItem","position":2,"name":"Сценарии","item":"https://getpisa.app/cases/"},{"@type":"ListItem","position":3,"name":"Локальная или облачная","item":"https://getpisa.app/cases/local-vs-cloud-transcription/"}]},{"@type":"TechArticle","headline":"Локальная и облачная транскрибация встреч: за и против — Pisa","description":"Честное сравнение локальной транскрибации на Mac в Pisa и облачных сервисов: безопасность, боты в звонке, лимиты, платформы и интеграция с ИИ-агентом.","inLanguage":"ru","mainEntityOfPage":{"@type":"WebPage","@id":"https://getpisa.app/cases/local-vs-cloud-transcription/"},"image":"https://getpisa.app/assets/settings-mcp.png","about":{"@type":"SoftwareApplication","name":"Pisa","applicationCategory":"BusinessApplication","operatingSystem":"macOS 15+","url":"https://getpisa.app/"},"publisher":{"@type":"Organization","name":"Pisa","url":"https://getpisa.app/"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Уступает ли локальная расшифровка в Pisa по качеству крупным облачным сервисам?","acceptedAnswer":{"@type":"Answer","text":"Pisa работает локально на Apple Silicon и перепроверяет сложные участки несколькими моделями, а встроенный справочник и «Словарь» сохраняют английские ИТ-термины и ваши названия. Для чистых записей с микрофона и системного звука качество сравнимо с облаком, но при сильном шуме или плохой связи любую спорную реплику можно сразу переслушать по ссылке pisa://."}},{"@type":"Question","name":"Остаются ли данные полностью локальными, если подключить к Pisa облачную LLM по MCP?","acceptedAnswer":{"@type":"Answer","text":"Аудиофайлы, локальная база и голосовые эмбеддинги никогда не покидают ваш Mac. Однако сам текст реплик, который прочитает облачный ИИ-агент вроде Claude Code или Codex, передаётся провайдеру вашей модели — для полного закрытого контура используйте локальную или внутреннюю корпоративную LLM."}},{"@type":"Question","name":"Есть ли у Pisa версии для Windows, Linux или iPhone?","acceptedAnswer":{"@type":"Answer","text":"Нет, Pisa сделана нативно для Mac на Apple Silicon с macOS 15 и новее. При этом вы можете перенести на Mac уже записанные файлы M4A, WAV или MP3 с диктофона, телефона или другого компьютера и расшифровать их в Pisa."}},{"@type":"Question","name":"Сколько места и ресурсов на Mac занимает локальная транскрибация?","acceptedAnswer":{"@type":"Answer","text":"Приложение бесплатное, но модели распознавания занимают на диске около 5,5 ГБ и загружаются один раз при первой настройке. Во время расшифровки нагрузка ложится на ваш Mac с Apple Silicon, поэтому ноутбук не зависит от скорости интернета и очередей на сервере."}}]}]}</script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/></symbol>
+      <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M2 14h4M10 8h4M18 16h4"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18.5 14.4A6.5 6.5 0 0 1 21.5 20"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H20"/><path d="M9 8h6"/></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></symbol>
+      <symbol id="i-user-x" viewBox="0 0 24 24"><circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0 1 12.5-4.3"/><path d="m17 15 5 5M22 15l-5 5"/></symbol>
+      <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+      <symbol id="i-apple" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.2 3-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.6-1-2.6-4.2zM14 5.3c.7-.8 1.2-2 1-3.2-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3.1 1.1.1 2.2-.6 2.9-1.4z"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="header">
+    <div class="header-inner wrap">
+      <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+      <nav aria-label="Основная навигация">
+        <a class="nav-secondary" href="/#mcp">Для ИИ&#8209;агентов</a>
+        <a class="nav-secondary" href="/#features">Возможности</a>
+        <a class="nav-primary nav-active" href="/cases/">Сценарии</a>
+        <a class="nav-secondary" href="/#privacy">Приватность</a>
+        <a class="header-source" href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
+        <a class="button button-small" href="/#install-guide" data-analytics-location="header">Скачать</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <nav class="breadcrumbs wrap" aria-label="Хлебные крошки">
+      <a href="/">Главная</a>
+      <span class="breadcrumbs-sep" aria-hidden="true">/</span>
+      <a href="/cases/">Сценарии</a>
+      <span class="breadcrumbs-sep" aria-hidden="true">/</span>
+      <span aria-current="page">Локальная или облачная</span>
+    </nav>
+
+    <section class="case-hero wrap" aria-labelledby="case-hero-title">
+      <span class="case-badge">Сравнение подходов</span>
+      <h1 id="case-hero-title">Локальная и&nbsp;облачная транскрибация встреч: честный разбор</h1>
+      <p class="lead case-hero-lead">Облачные сервисы удобны общими веб&#8209;ссылками и&nbsp;работой с&nbsp;любого устройства, но&nbsp;отправляют записи на&nbsp;чужие серверы и&nbsp;часто приводят бота в&nbsp;звонок. Локальная запись на&nbsp;Mac оставляет аудио и&nbsp;NDA&#8209;обсуждения у&nbsp;вас на&nbsp;диске, хотя требует компьютер на&nbsp;Apple&nbsp;Silicon.</p>
+      <div class="case-hero-actions">
+        <a class="button button-large" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
+      </div>
+      <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+      <figure class="case-shot">
+        <a data-lightbox href="/assets/settings-mcp.png" aria-label="Открыть снимок экрана в полном размере">
+          <img src="/assets/settings-mcp.png" width="1920" height="1320" fetchpriority="high" alt="Настройки Pisa, раздел «Экспорт и MCP». Локальное хранилище расшифровок, автоэкспорт в Markdown и подключение MCP-сервера по stdio.">
+          <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
+        </a>
+        <figcaption>Локальный подход: тексты сохраняются в&nbsp;Markdown на&nbsp;диске, а&nbsp;ИИ&#8209;агент читает библиотеку через stdio без сетевых портов</figcaption>
+      </figure>
+    </section>
+
+    <section class="section wrap" aria-labelledby="problems-title">
+      <h2 id="problems-title">Где облачная транскрибация выигрывает, а&nbsp;где мешает</h2>
+      <div class="case-grid-2">
+        <article class="case-card">
+          <h3>Плюс облака: общие веб&#8209;ссылки и&nbsp;работа с&nbsp;любых ОС</h3>
+          <p>Если команда сидит на&nbsp;Windows, Linux и&nbsp;смартфонах и&nbsp;всем нужна единая веб&#8209;страница с&nbsp;плеером в&nbsp;один клик, облачный сервис справится проще. Локальное приложение вроде Pisa привязано к&nbsp;одному Mac и&nbsp;не&nbsp;раздаёт веб&#8209;плеер по&nbsp;URL.</p>
+        </article>
+        <article class="case-card">
+          <h3>Ограничение локального подхода: ресурсы Mac и&nbsp;5,5&nbsp;ГБ на&nbsp;диске</h3>
+          <p>Чтобы распознавать речь, разделять спикеров и&nbsp;перепроверять сложные места без интернета, модели загружаются прямо на&nbsp;компьютер. Для работы Pisa нужны чип Apple&nbsp;Silicon, macOS&nbsp;15 или новее и&nbsp;около&nbsp;5,5&nbsp;ГБ свободного места.</p>
+        </article>
+        <article class="case-card">
+          <h3>Минус облака: утечка контекста и&nbsp;бот в&nbsp;комнате</h3>
+          <p>В&nbsp;облачном пайплайне аудио с&nbsp;персональными данными, цифрами бюджета и&nbsp;деталями архитектуры уходит на&nbsp;внешние серверы, а&nbsp;в&nbsp;звонке появляется посторонний бот. На&nbsp;собеседованиях, кастдевах и&nbsp;клиентских переговорах это часто мешает разговору и&nbsp;не&nbsp;проходит проверку ИБ.</p>
+        </article>
+        <article class="case-card">
+          <h3>Минус облака: лимиты по&nbsp;минутам и&nbsp;шаблонные саммари</h3>
+          <p>Большинство веб&#8209;сервисов продаются по&nbsp;подписке с&nbsp;ограничением часов в&nbsp;месяц и&nbsp;делают оторванные от&nbsp;жизни пересказы. Они не&nbsp;видят ваш репозиторий, задачи в&nbsp;трекере и&nbsp;документацию, поэтому пересказ приходится переписывать вручную.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section wrap case-comparison" aria-labelledby="comparison-title">
+      <h2 id="comparison-title">Локально в&nbsp;Pisa или в&nbsp;облаке: сравнение по&nbsp;критериям</h2>
+      <p class="lead">Ключевые отличия, которые влияют на&nbsp;безопасность, стоимость и&nbsp;удобство ежедневных звонков</p>
+      <div class="comparison-wrap" role="region" aria-label="Сравнение подходов" tabindex="0">
+        <table class="comparison-table">
+          <thead><tr><th>Критерий</th><th>Облачный сервис</th><th>Локально в&nbsp;Pisa</th></tr></thead>
+          <tbody>
+          <tr><th scope="row">Хранение аудио</th><td>Загружается на&nbsp;серверы провайдера</td><td>Остаётся на&nbsp;вашем Mac в&nbsp;App&nbsp;Sandbox</td></tr>
+          <tr><th scope="row">Бот в&nbsp;звонке</th><td>Часто подключается отдельным участником</td><td>Без бота, запись идёт с&nbsp;системы и&nbsp;микрофона</td></tr>
+          <tr><th scope="row">Поддерживаемые звонки</th><td>Зависит от&nbsp;интеграций и&nbsp;плагинов сервиса</td><td>Любой звонок на&nbsp;Mac и&nbsp;импорт M4A, WAV, MP3</td></tr>
+          <tr><th scope="row">Стоимость и&nbsp;лимиты</th><td>Подписка за&nbsp;место и&nbsp;ограничения по&nbsp;минутам</td><td>Бесплатно, без аккаунта и&nbsp;лимита по&nbsp;времени</td></tr>
+          <tr><th scope="row">Итоговая обработка ИИ</th><td>Встроенное шаблонное саммари без ваших доков</td><td>Локальный MCP для вашего агента в&nbsp;контексте задач и&nbsp;кода</td></tr>
+          <tr><th scope="row">Работа офлайн и&nbsp;скорость</th><td>Нужен интернет и&nbsp;ожидание загрузки файла</td><td>Работает без сети на&nbsp;Apple&nbsp;Silicon</td></tr>
+          <tr><th scope="row">Платформы</th><td>Браузер, Windows, macOS, мобильные ОС</td><td>Только Mac на&nbsp;Apple&nbsp;Silicon с&nbsp;macOS&nbsp;15+</td></tr>
+          <tr><th scope="row">Совместный доступ</th><td>Единая веб&#8209;ссылка и&nbsp;онлайн&#8209;плеер для команды</td><td>Локальные файлы Markdown, Obsidian или шаринг вручную</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="workflow-title">
+      <h2 id="workflow-title">Как выбрать подход под&nbsp;вашу команду</h2>
+      <p class="lead">Выбор зависит от&nbsp;того, что для вас важнее: общий веб&#8209;кабинет на&nbsp;всех ОС или приватность и&nbsp;связка со&nbsp;своим ИИ&#8209;агентом</p>
+      <ol class="step-grid">
+        <li class="step-card">
+          <span class="step-num" aria-hidden="true">01</span>
+          <h3>Останьтесь на&nbsp;облаке, если нужен веб&#8209;плеер на&nbsp;Windows и&nbsp;iOS</h3>
+          <p>Когда в&nbsp;команде нет единой платформы, а&nbsp;главный сценарий&nbsp;— скинуть коллеге ссылку на&nbsp;запись и&nbsp;моментально проиграть её в&nbsp;браузере, облачный трекер встреч удобнее. Это честный компромисс, если звонки не&nbsp;содержат строгих NDA.</p>
+        </li>
+        <li class="step-card">
+          <span class="step-num" aria-hidden="true">02</span>
+          <h3>Выберите Pisa, если работаете на&nbsp;Mac и&nbsp;цените приватность</h3>
+          <p>Когда на&nbsp;звонках звучат персональные данные кандидатов, коммерческие условия клиентов или закрытая архитектура, аудио лучше не&nbsp;выпускать с&nbsp;компьютера. Вы избавляетесь от&nbsp;бота в&nbsp;комнате и&nbsp;лимитов по&nbsp;минутам.</p>
+        </li>
+        <li class="step-card">
+          <span class="step-num" aria-hidden="true">03</span>
+          <h3>Сочетайте локальную запись с&nbsp;удобной вам LLM по&nbsp;MCP</h3>
+          <p>С&nbsp;Pisa аудио всегда остаётся на&nbsp;Mac, а&nbsp;модель для работы с&nbsp;текстом вы выбираете сами. Можно подключить Claude&nbsp;Code или Codex на&nbsp;облачной LLM для личных проектов либо корпоративную и&nbsp;локальную модель внутри контура ИБ.</p>
+        </li>
+        <li class="step-card">
+          <span class="step-num" aria-hidden="true">04</span>
+          <h3>Перенесите старый архив без потери истории</h3>
+          <p>Если раньше вы скачивали записи из&nbsp;Zoom, диктофона или облачных сервисов, просто перетащите файлы M4A, WAV и&nbsp;MP3 в&nbsp;Pisa. Расшифровки появятся в&nbsp;общей библиотеке и&nbsp;при желании сразу выгрузятся в&nbsp;Markdown для Obsidian.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="section wrap" aria-labelledby="ai-title">
+      <h2 id="ai-title">Почему свой ИИ&#8209;агент по&nbsp;MCP точнее облачного саммари</h2>
+      <p class="lead">Облачный рекордер видит только текст одного звонка и&nbsp;пересказывает его по&nbsp;общему шаблону. Ваш агент в&nbsp;IDE или терминале уже читает код, спецификации и&nbsp;заметки, а&nbsp;через MCP Pisa получает доступ ко&nbsp;всем прошлым встречам.</p>
+
+      <div class="chat" aria-label="Примеры работы ИИ-агента с библиотекой встреч Pisa по MCP">
+        <div class="chat-bar">
+          <div class="chat-tabs" role="tablist" aria-label="Сценарии запросов к ИИ-агенту">
+            <button class="chat-tab" type="button" role="tab" id="tab-local-vs-cloud-transcription-0" aria-selected="true" aria-controls="panel-local-vs-cloud-transcription-0">Контекст проекта</button>
+            <button class="chat-tab" type="button" role="tab" id="tab-local-vs-cloud-transcription-1" aria-selected="false" aria-controls="panel-local-vs-cloud-transcription-1" tabindex="-1">Связь между звонками</button>
+          </div>
+          <span class="chat-meta" aria-hidden="true">ИИ&#8209;агент · MCP Pisa</span>
+        </div>
+
+        <div class="chat-body" role="tabpanel" id="panel-local-vs-cloud-transcription-0" aria-labelledby="tab-local-vs-cloud-transcription-0">
+          <p class="chat-user">Сравни вчерашний архитектурный созвон из Pisa с нашей схемой API в docs/api.yaml: какие решения со встречи противоречат текущему контракту?</p>
+          <p class="chat-tool"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>pisa · list_meetings · read_transcript → сверка с docs/api.yaml</p>
+          <div class="chat-answer">
+            <p>Вместо общего пересказа агент сразу нашёл три расхождения с&nbsp;реальным контрактом:</p>
+            <ul class="chat-list">
+              <li><strong>Формат пагинации</strong>&nbsp;— на&nbsp;звонке решили перейти на&nbsp;cursor&#8209;based, а&nbsp;в&nbsp;<code>docs/api.yaml</code> до&nbsp;сих пор описан <code>offset</code>.</li>
+              <li><strong>Обязательное поле в&nbsp;ответе</strong>&nbsp;— Вадим попросил вернуть <code>request_id</code> для трассировки ошибок, этого поля нет в&nbsp;схеме.</li>
+              <li><strong>Срок депрекации v1</strong>&nbsp;— старую версию API договорились держать до&nbsp;марта, а&nbsp;не&nbsp;отключать в&nbsp;январском релизе.</li>
+            </ul>
+            <p class="chat-sources"><span>Архсинк API · Вадим · 14:22</span><span>Архсинк API · Я · 28:05</span></p>
+          </div>
+        </div>
+
+        <div class="chat-body" role="tabpanel" id="panel-local-vs-cloud-transcription-1" aria-labelledby="tab-local-vs-cloud-transcription-1" hidden>
+          <p class="chat-user">Посмотри по всем встречам в папке «Клиенты», какие возражения по безопасности звучали чаще всего за последний месяц.</p>
+          <p class="chat-tool"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>pisa · list_folders · list_meetings «Клиенты» · search_transcripts «безопасность»</p>
+          <div class="chat-answer">
+            <p>Сводка по&nbsp;семи клиентским созвонам, которую облачное саммари одной встречи не&nbsp;собрало&nbsp;бы:</p>
+            <ul class="chat-list">
+              <li><strong>Запрет на&nbsp;внешнее облако</strong>&nbsp;— трое заказчиков из&nbsp;финтеха отказались от&nbsp;пилота до&nbsp;подтверждения работы внутри периметра.</li>
+              <li><strong>Запрос на&nbsp;аудит кода</strong>&nbsp;— две команды ИБ просили ссылку на&nbsp;открытый репозиторий перед установкой на&nbsp;рабочие Mac.</li>
+              <li><strong>Срок ответа по&nbsp;анкете</strong>&nbsp;— в&nbsp;четырёх сделках согласование тормозилось на&nbsp;описании сетевых портов и&nbsp;доступа к&nbsp;микрофону.</li>
+            </ul>
+            <p class="chat-sources"><span>Пресейл Альфа · 18:10</span><span>Звонок ФинБлок · 09:44</span><span>Переговоры Дельта · 26:30</span></p>
+          </div>
+        </div>
+
+        <div class="chat-foot">Ссылки <code>pisa://</code> открывают нужную реплику в&nbsp;Pisa сразу на&nbsp;той секунде аудио, чтобы переслушать точные слова</div>
+      </div>
+
+      <div class="prompts-block">
+        <h3>Готовые запросы для ИИ&#8209;агента</h3>
+        <div class="prompt-grid">
+          <div class="prompt-card">
+            <p class="prompt-label">Сверка звонка с кодом и задачами</p>
+            <div class="code prompt-code">
+              <code>Прочитай последнюю встречу через Pisa MCP и сравни прозвучавшие договорённости с текущими файлами в репозитории. Выпиши только конкретные расхождения и новые задачи со ссылками pisa://.</code>
+              <button class="copy" type="button" aria-label="Скопировать промпт">Копировать</button>
+              <span class="copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+          <div class="prompt-card">
+            <p class="prompt-label">Поиск противоречий за несколько недель</p>
+            <div class="code prompt-code">
+              <code>Найди через search_transcripts все обсуждения темы «миграция БД» за последний месяц и покажи, как менялись сроки и ответственные от встречи к встрече.</code>
+              <button class="copy" type="button" aria-label="Скопировать промпт">Копировать</button>
+              <span class="copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+          <div class="prompt-card">
+            <p class="prompt-label">Обновление локальной базы в Obsidian</p>
+            <div class="code prompt-code">
+              <code>Собери итоги сегодняшних созвонов из Pisa MCP и впиши их в мою заметку дня в Obsidian в формате чеклиста задач и открытых вопросов с таймкодами.</code>
+              <button class="copy" type="button" aria-label="Скопировать промпт">Копировать</button>
+              <span class="copy-status" role="status" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mcp-connect">
+        <div class="mcp-connect-head">
+          <p class="mcp-connect-title">Подключается одной командой&nbsp;— сервер уже внутри приложения</p>
+          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source">Все инструменты MCP <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="code code-surface">
+          <code>claude mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>
+          <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
+          <span class="copy-status" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="faq-title">
+      <h2 id="faq-title">Частые вопросы</h2>
+      <div class="faq-grid">
+        <article class="faq-card">
+          <h3>Уступает ли локальная расшифровка в&nbsp;Pisa по&nbsp;качеству крупным облачным сервисам?</h3>
+          <p>Pisa работает локально на&nbsp;Apple Silicon и&nbsp;перепроверяет сложные участки несколькими моделями, а&nbsp;встроенный справочник и&nbsp;«Словарь» сохраняют английские ИТ-термины и&nbsp;ваши названия. Для&nbsp;чистых записей с&nbsp;микрофона и&nbsp;системного звука качество сравнимо с&nbsp;облаком, но&nbsp;при сильном шуме или&nbsp;плохой связи любую спорную реплику можно сразу переслушать по&nbsp;ссылке <code>pisa://</code>.</p>
+        </article>
+        <article class="faq-card">
+          <h3>Остаются ли данные полностью локальными, если подключить к&nbsp;Pisa облачную LLM по&nbsp;MCP?</h3>
+          <p>Аудиофайлы, локальная база и&nbsp;голосовые эмбеддинги никогда не&nbsp;покидают ваш Mac. Однако сам текст реплик, который прочитает облачный ИИ-агент вроде Claude Code или&nbsp;Codex, передаётся провайдеру вашей модели — для&nbsp;полного закрытого контура используйте локальную или&nbsp;внутреннюю корпоративную LLM.</p>
+        </article>
+        <article class="faq-card">
+          <h3>Есть ли у Pisa версии для&nbsp;Windows, Linux или&nbsp;iPhone?</h3>
+          <p>Нет, Pisa сделана нативно для&nbsp;Mac на&nbsp;Apple Silicon с&nbsp;macOS 15 и&nbsp;новее. При&nbsp;этом вы можете перенести на&nbsp;Mac уже записанные файлы M4A, WAV или&nbsp;MP3 с&nbsp;диктофона, телефона или&nbsp;другого компьютера и&nbsp;расшифровать их в&nbsp;Pisa.</p>
+        </article>
+        <article class="faq-card">
+          <h3>Сколько места и&nbsp;ресурсов на&nbsp;Mac занимает локальная транскрибация?</h3>
+          <p>Приложение бесплатное, но&nbsp;модели распознавания занимают на&nbsp;диске около 5,5 ГБ и&nbsp;загружаются один раз при&nbsp;первой настройке. Во время расшифровки нагрузка ложится на&nbsp;ваш Mac с&nbsp;Apple Silicon, поэтому ноутбук не&nbsp;зависит от&nbsp;скорости интернета и&nbsp;очередей на&nbsp;сервере.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="related-title">
+      <div class="section-head-row">
+        <h2 id="related-title">Другие сценарии</h2>
+        <a class="text-link" href="/cases/">Все 16&nbsp;сценариев <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="related-grid">
+        <a class="case-card-link" href="/cases/corporate-security-local-ai/">
+          <span class="case-badge">ИИ и база знаний</span>
+          <h3>NDA и требования ИБ</h3>
+          <p>Аудио и&nbsp;модели на&nbsp;Mac, открытый код на&nbsp;GitHub, App&nbsp;Sandbox и&nbsp;связка с&nbsp;корпоративной или локальной&nbsp;LLM</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/ai-assistant-mcp/">
+          <span class="case-badge">ИИ и база знаний</span>
+          <h3>ИИ‑ассистент и MCP</h3>
+          <p>Локальный MCP по&nbsp;stdio внутри Pisa.app, пять инструментов поиска и&nbsp;ссылки <code>pisa://</code> на&nbsp;точные реплики</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+        <a class="case-card-link" href="/cases/obsidian-knowledge-base/">
+          <span class="case-badge">ИИ и база знаний</span>
+          <h3>Obsidian и Markdown</h3>
+          <p>Автосохранение встреч в&nbsp;Markdown с&nbsp;именами и&nbsp;таймкодами, живое обновление файлов и&nbsp;связка с&nbsp;локальным ИИ</p>
+          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+        </a>
+      </div>
+    </section>
+
+    <section class="section wrap" aria-labelledby="case-cta-title">
+      <div class="case-cta">
+        <img src="/assets/mark.svg" alt="" width="48" height="48">
+        <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
+        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+        <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner wrap">
+      <div class="footer-brand">
+        <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+        <p>Запись и&nbsp;расшифровка встреч на&nbsp;Mac</p>
+      </div>
+      <div class="footer-links">
+        <a href="/cases/">Сценарии</a>
+        <a href="https://github.com/docomoz/pisa/releases/latest" data-analytics-destination="source">Версии</a>
+        <a href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
+        <a href="https://t.me/docomoz">Написать автору</a>
+      </div>
+    </div>
+  </footer>
+
+  <dialog class="lightbox" aria-label="Снимок экрана Pisa">
+    <img alt="">
+    <button class="lightbox-close" type="button" aria-label="Закрыть"><span aria-hidden="true">×</span></button>
+  </dialog>
+</body>
+</html>
