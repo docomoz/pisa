@@ -28,21 +28,21 @@ final class TranscriptionPerformanceTests: XCTestCase {
     func testBatchRecognitionWorkerCountRespectsPerformanceMode() {
         typealias Mode = TranscriptionPerformance.Mode
         for (processors, turbo, normal) in [(1, 1, 1), (4, 1, 1), (7, 1, 1), (8, 2, 2), (10, 3, 2), (12, 3, 2)] {
-            XCTAssertEqual(Mode.turbo.batchAcousticWorkerCount(activeProcessors: processors), turbo)
-            XCTAssertEqual(Mode.normal.batchAcousticWorkerCount(activeProcessors: processors), normal)
-            XCTAssertEqual(Mode.quiet.batchAcousticWorkerCount(activeProcessors: processors), 1)
+            XCTAssertEqual(Mode.turbo.batchAcousticWorkerCount(activeProcessors: processors, isConstrainedMemory: false), turbo)
+            XCTAssertEqual(Mode.normal.batchAcousticWorkerCount(activeProcessors: processors, isConstrainedMemory: false), normal)
+            XCTAssertEqual(Mode.quiet.batchAcousticWorkerCount(activeProcessors: processors, isConstrainedMemory: false), 1)
         }
     }
 
     func testBatchEmbeddingWorkerCountKeepsQuietSerialAndUsesTwoWorkersOnEightCores() {
         typealias Mode = TranscriptionPerformance.Mode
         for mode in [Mode.normal, .turbo] {
-            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 4), 1)
-            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 7), 1)
-            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 8), 2)
-            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 16), 2)
+            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 4, isConstrainedMemory: false), 1)
+            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 7, isConstrainedMemory: false), 1)
+            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 2)
+            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 16, isConstrainedMemory: false), 2)
         }
-        XCTAssertEqual(Mode.quiet.batchEmbeddingWorkerCount(activeProcessors: 16), 1)
+        XCTAssertEqual(Mode.quiet.batchEmbeddingWorkerCount(activeProcessors: 16, isConstrainedMemory: false), 1)
     }
 
     func testSystemMemoryPolicyDifferentiatesEightGigabyteAndLargerMacs() {
