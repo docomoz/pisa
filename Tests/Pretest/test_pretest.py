@@ -175,11 +175,15 @@ class PretestRunnerTests(unittest.TestCase):
     def test_timeout_reports_denied_group_signal_and_terminates_leader(self):
         logs = self.repo / "denied-signal-logs"
         logs.mkdir()
+        env = {"PATH": "/usr/bin"}
         process = Mock(pid=12345, returncode=-15)
         process.wait.side_effect = [subprocess.TimeoutExpired("fixture", 0.2), None, None]
-        with patch.object(pretest.subprocess, "Popen", return_value=process), \
+        with patch.object(pretest, "command_environment", return_value=env), \
+             patch.object(pretest.subprocess, "Popen", return_value=process) as popen_mock, \
              patch.object(pretest.os, "killpg", side_effect=PermissionError(1, "Operation not permitted")):
             result = pretest.run_command(pretest.Check("timeout", ("fixture",)), self.repo, logs, 0.2)
+        popen_mock.assert_called_once()
+        self.assertEqual(popen_mock.call_args.kwargs["env"], env)
         self.assertTrue(result.timed_out)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(process.send_signal.call_args_list,
