@@ -2547,6 +2547,8 @@ private final class LayoutSuite {
                   "choosing a suggestion leaves the transcript unchanged until applying the correction")
             checkSuggestionRefinement("ба з", adding: "н", keyCode: 16, keeping: firstRow,
                                       excluding: .termSuggestion(second), in: field, host: host)
+            checkPerCharacterTypingWithSuggestions([("б", 11), ("а", 0), (" ", 49), ("з", 6), ("н", 45)],
+                                                   opening: firstRow, in: field, host: host)
 
             check(host.type(query, into: field), "the correction field accepts a new draft")
             try checkSuggestionOutsideClicks(query, row: firstRow, in: field, host: host,
@@ -3229,6 +3231,8 @@ private final class LayoutSuite {
                 checkTypingAfterSuggestion(secondSuggestion.name, in: name, host: host)
                 checkSuggestionRefinement(prefix + " ", adding: "л", keyCode: 40, keeping: .voiceSuggestion(secondSuggestion.name),
                                           excluding: suggestion, in: name, host: host)
+                checkPerCharacterTypingWithSuggestions(Array(savedVoice.name.prefix(4)).map { (String($0), 0) },
+                                                       opening: suggestion, in: name, host: host)
                 check(state.meetings.first(where: { $0.id == meeting.id })?.segments.first?.speaker == segment.speaker,
                       "choosing a suggestion leaves the transcript speaker unchanged until applying the name")
             } else {
@@ -3261,6 +3265,22 @@ private final class LayoutSuite {
         host.pressKey("x", keyCode: 7)
         check(host.wait { field.currentEditor()?.string == suggestion + "x" },
               "typing after accepting \(suggestion) appends to the filled text")
+    }
+
+    private func checkPerCharacterTypingWithSuggestions(_ keys: [(String, UInt16)], opening row: InterfaceLayoutElement,
+                                                        in field: NSTextField, host: LayoutHost) {
+        check(host.type("", into: field), "field clears cleanly before per-character typing check")
+        var typed = ""
+        for (character, keyCode) in keys {
+            typed += character
+            host.pressKey(character, keyCode: keyCode)
+            let expectedLength = (typed as NSString).length
+            check(host.wait {
+                guard let editor = field.currentEditor() as? NSTextView else { return false }
+                return editor.string == typed && editor.selectedRange() == NSRange(location: expectedLength, length: 0)
+            }, "typing '\(character)' keeps caret at end \(expectedLength) while suggestions update")
+        }
+        check(host.frames[row] != nil, "per-character typing opens \(row) suggestions")
     }
 
     private func checkSuggestionRefinement(_ query: String, adding character: String, keyCode: UInt16,

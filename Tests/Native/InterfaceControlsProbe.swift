@@ -40,7 +40,10 @@ private struct ControlsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
             HStack(spacing: PisaDesign.Spacing.related) {
-                FormTextField(title: "Filled name", text: $fixture.name).measured("name")
+                FormTextField(
+                    title: "Filled name",
+                    text: Binding(get: { fixture.name }, set: { fixture.name = $0 })
+                ).measured("name")
                 FormTextField(title: "ПППППП", text: $fixture.emptyName).measured("empty-name")
             }
             HStack(spacing: PisaDesign.Spacing.related) {
@@ -323,6 +326,10 @@ private final class Probe {
         guard nativeFields.count == ids.count, fields.count == ids.count,
               distinctFields == ids.count, fixture.frames.count == 12 else { return }
 
+        let baselineEditor = window.fieldEditor(true, for: fields[0]) as? NSTextView
+        let baselinePrediction = baselineEditor?.inlinePredictionType
+        let baselineCompletion = baselineEditor?.isAutomaticTextCompletionEnabled
+
         for (field, id) in zip(fields, ids) {
             let expectedSize: CGFloat = id == "compact-search" ? 12 : 16
             check(abs((field.font?.pointSize ?? 0) - expectedSize * scale) < 0.1,
@@ -352,6 +359,98 @@ private final class Probe {
             window.makeFirstResponder(nil); pump(host)
             check(fixture.name == "Исправленное имя", "\(prefix): blur preserves the edited value")
             fixture.name = "ПППППП"; pump(host)
+        }
+
+        for (targetField, label) in [(fields[0], "form"), (fields[2], "search")] {
+            if let editor = focus(targetField, window: window, host: host, label: "\(prefix)/traits-\(label)") {
+                check(editor.inlinePredictionType == .no && !editor.isAutomaticTextCompletionEnabled,
+                      "\(prefix)/\(label): editing disables system inline prediction and automatic completion")
+                window.makeFirstResponder(nil); pump(host)
+                if let shared = window.fieldEditor(false, for: targetField) as? NSTextView {
+                    check(shared.inlinePredictionType == baselinePrediction &&
+                          shared.isAutomaticTextCompletionEnabled == baselineCompletion,
+                          "\(prefix)/\(label): ending editing restores shared field editor traits")
+                } else {
+                    check(false, "\(prefix)/\(label): shared field editor remains accessible after blur")
+                }
+            }
+        }
+        if focus(fields[0], window: window, host: host, label: "\(prefix)/traits-tab") != nil {
+            send("\t", keyCode: 48, window: window); pump(host)
+            if let nextEditor = fields[1].currentEditor() as? NSTextView {
+                check(nextEditor.inlinePredictionType == .no && !nextEditor.isAutomaticTextCompletionEnabled,
+                      "\(prefix)/traits-tab: moving via Tab to next field keeps prediction and completion disabled")
+            } else {
+                check(false, "\(prefix)/traits-tab: Tab moves field editor to next field")
+            }
+            window.makeFirstResponder(nil); pump(host)
+            if let shared = window.fieldEditor(false, for: fields[1]) as? NSTextView {
+                check(shared.inlinePredictionType == baselinePrediction &&
+                      shared.isAutomaticTextCompletionEnabled == baselineCompletion,
+                      "\(prefix)/traits-tab: blurring after Tab transition restores shared field editor baseline traits")
+            } else {
+                check(false, "\(prefix)/traits-tab: shared field editor remains accessible after blur")
+            }
+        }
+
+        if let editor = focus(fields[0], window: window, host: host, label: "\(prefix)/caret-stability") {
+            editor.selectAll(nil)
+            editor.insertText("", replacementRange: editor.selectedRange())
+            pump(host)
+            for (ch, code) in [("с", 8), ("и", 34), ("т", 45)] as [(String, UInt16)] {
+                send(ch, keyCode: code, window: window)
+                pump(host, for: 0.03)
+            }
+            check(editor.string == "сит" && fixture.name == "сит" && editor.selectedRange() == NSRange(location: 3, length: 0),
+                  "\(prefix): typing 3 Russian characters places caret at end (got str=\(editor.string) sel=\(NSStringFromRange(editor.selectedRange())))")
+
+            editor.setMarkedText("и", selectedRange: NSRange(location: 0, length: 0), replacementRange: editor.selectedRange())
+            editor.didChangeText()
+            pump(host, for: 0.04)
+            editor.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: editor.markedRange())
+            fixture.section = .voices
+            pump(host, for: 0.04)
+            check(editor.string == "сит" && fixture.name == "сит" && editor.selectedRange() == NSRange(location: 3, length: 0),
+                  "\(prefix): cancelling marked/predicted text during SwiftUI update does not commit ghost suffix or move caret (got str=\(editor.string) name=\(fixture.name) sel=\(NSStringFromRange(editor.selectedRange())))")
+            send("и", keyCode: 34, window: window)
+            pump(host, for: 0.04)
+            check(editor.string == "сити" && fixture.name == "сити" && editor.selectedRange() == NSRange(location: 4, length: 0),
+                  "\(prefix): typing after cancelled marked/predicted text keeps caret at end of сити (got str=\(editor.string) name=\(fixture.name) sel=\(NSStringFromRange(editor.selectedRange())))")
+
+            editor.setMarkedText("ё", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+            editor.unmarkText()
+            pump(host, for: 0.04)
+            check(editor.string == "ситиё" && fixture.name == "ситиё" && editor.selectedRange() == NSRange(location: 5, length: 0),
+                  "\(prefix): committing marked text updates binding and keeps caret at end (got str=\(editor.string) name=\(fixture.name) sel=\(NSStringFromRange(editor.selectedRange())))")
+
+            fixture.name = "Ситидрайв"
+            pump(host, for: 0.04)
+            check(editor.string == "Ситидрайв" && editor.selectedRange() == NSRange(location: 9, length: 0),
+                  "\(prefix): external binding growth while caret is at end advances caret to end (got sel=\(NSStringFromRange(editor.selectedRange())))")
+
+            let longText = String(repeating: "ДлинноеИмя", count: 7)
+            editor.selectAll(nil)
+            editor.insertText(longText, replacementRange: editor.selectedRange())
+            pump(host, for: 0.04)
+            check(fixture.name == longText && editor.selectedRange() == NSRange(location: (longText as NSString).length, length: 0),
+                  "\(prefix): long text (>60 chars) editing keeps caret at end")
+            window.makeFirstResponder(nil); pump(host, for: 0.04)
+            check(fixture.name == longText, "\(prefix): blur preserves long text")
+
+            if let reEditor = focus(fields[0], window: window, host: host, label: "\(prefix)/empty-reset") {
+                reEditor.selectAll(nil)
+                reEditor.insertText("", replacementRange: reEditor.selectedRange())
+                pump(host, for: 0.04)
+                check(fixture.name.isEmpty && reEditor.selectedRange() == NSRange(location: 0, length: 0),
+                      "\(prefix): clearing field updates binding to empty string at caret 0")
+                window.makeFirstResponder(nil); pump(host, for: 0.04)
+                check(fixture.name.isEmpty, "\(prefix): blur preserves empty string")
+            }
+
+            fixture.name = "ПППППП"
+            fixture.section = .general
+            window.makeFirstResponder(nil)
+            pump(host)
         }
 
         if let image = capture(host),

@@ -275,28 +275,49 @@ struct SingleLineTextField: NSViewRepresentable {
         field.cell?.wraps = false
         field.cell?.isScrollable = true
         field.delegate = context.coordinator
+        let coordinator = context.coordinator
+        coordinator.hostField = field
+        field.onEditorAttached = { [weak coordinator] editor in
+            coordinator?.configureEditor(editor)
+        }
         return field
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
         let coordinator = context.coordinator
         coordinator.field = self
-        field.isEnabled = enabled
-        field.font = AppTypography.singleLineField(scale: scale, compact: compact, style: fontStyle)
-        field.textColor = NSColor(enabled ? Color.ink : Color.disabledInk)
+        coordinator.hostField = field
+        if field.isEnabled != enabled { field.isEnabled = enabled }
+        let font = AppTypography.singleLineField(scale: scale, compact: compact, style: fontStyle)
+        if field.font != font { field.font = font }
+        let textColor = NSColor(enabled ? Color.ink : Color.disabledInk)
+        if field.textColor != textColor { field.textColor = textColor }
         let placeholder = typographicText(title)
-        // Draw the same placeholder under the transparent field editor, since
-        // macOS 15 hides the standard placeholder as soon as editing starts.
-        field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
-            .font: field.font ?? AppTypography.singleLineField(scale: scale, compact: compact, style: fontStyle),
-            .foregroundColor: NSColor.clear,
-        ])
+        if coordinator.appliedPlaceholder != placeholder || coordinator.appliedPlaceholderFont != font {
+            // Draw the same placeholder under the transparent field editor, since
+            // macOS 15 hides the standard placeholder as soon as editing starts.
+            field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
+                .font: font,
+                .foregroundColor: NSColor.clear,
+            ])
+            coordinator.appliedPlaceholder = placeholder
+            coordinator.appliedPlaceholderFont = font
+        }
         field.needsDisplay = true
-        field.setAccessibilityLabel(typographicText(accessibilityTitle ?? title))
+        let accessibility = typographicText(accessibilityTitle ?? title)
+        if coordinator.appliedAccessibilityLabel != accessibility {
+            field.setAccessibilityLabel(accessibility)
+            coordinator.appliedAccessibilityLabel = accessibility
+        }
 
         if let editor = field.currentEditor() as? NSTextView {
-            if editor.string != text && !editor.hasMarkedText() {
-                let insertion = min(editor.selectedRange().location, (text as NSString).length)
+            coordinator.configureEditor(editor)
+            if editor.string != text && !editor.hasMarkedText() && !coordinator.pendingMarkedSync {
+                let oldLength = (editor.string as NSString).length
+                let newLength = (text as NSString).length
+                let previousSelection = editor.selectedRange()
+                let wasAtEnd = previousSelection.length == 0 && previousSelection.location >= oldLength
+                let insertion = wasAtEnd ? newLength : min(previousSelection.location, newLength)
                 editor.string = text
                 editor.setSelectedRange(NSRange(location: insertion, length: 0))
             }
@@ -316,6 +337,7 @@ struct SingleLineTextField: NSViewRepresentable {
             if requestedFocus && field.isEnabled && field.currentEditor() == nil {
                 field.selectText(nil)
                 if let editor = field.currentEditor() as? NSTextView {
+                    coordinator.configureEditor(editor)
                     coordinator.applyCaretEndRequest(in: editor)
                 }
             } else if !requestedFocus, let editor = field.currentEditor(), window.firstResponder === editor {
@@ -332,13 +354,66 @@ struct SingleLineTextField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(field: self) }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
+        private final class EditorTraits: NSObject {
+            let inlinePredictionType: NSTextInputTraitType
+            let automaticTextCompletion: Bool
+
+            init(inlinePredictionType: NSTextInputTraitType, automaticTextCompletion: Bool) {
+                self.inlinePredictionType = inlinePredictionType
+                self.automaticTextCompletion = automaticTextCompletion
+            }
+        }
+
+        private static let baselineEditorTraits = NSMapTable<NSTextView, EditorTraits>.weakToStrongObjects()
+
         var field: SingleLineTextField
+        weak var hostField: NSTextField?
         var requestedFocus: Bool?
+        var appliedPlaceholder: String?
+        var appliedPlaceholderFont: NSFont?
+        var appliedAccessibilityLabel: String?
+        var pendingMarkedSync = false
         private var appliedCaretEndRequest: UUID?
+        private weak var configuredEditor: NSTextView?
 
         init(field: SingleLineTextField) {
             self.field = field
             appliedCaretEndRequest = field.caretEndRequest
+        }
+
+        deinit {
+            if Thread.isMainThread { restoreConfiguredEditor(from: hostField) }
+        }
+
+        func configureEditor(_ editor: NSTextView) {
+            if Self.baselineEditorTraits.object(forKey: editor) == nil {
+                Self.baselineEditorTraits.setObject(
+                    EditorTraits(
+                        inlinePredictionType: editor.inlinePredictionType,
+                        automaticTextCompletion: editor.isAutomaticTextCompletionEnabled
+                    ),
+                    forKey: editor
+                )
+            }
+            configuredEditor = editor
+            if editor.inlinePredictionType != .no { editor.inlinePredictionType = .no }
+            if editor.isAutomaticTextCompletionEnabled { editor.isAutomaticTextCompletionEnabled = false }
+        }
+
+        func restoreConfiguredEditor(from textField: NSTextField?) {
+            guard let editor = configuredEditor else { return }
+            configuredEditor = nil
+            let activeDelegate = editor.delegate
+            guard activeDelegate == nil || activeDelegate === (textField ?? hostField) || !(activeDelegate is StationaryPlaceholderField) else {
+                return
+            }
+            guard let baseline = Self.baselineEditorTraits.object(forKey: editor) else { return }
+            if editor.inlinePredictionType != baseline.inlinePredictionType {
+                editor.inlinePredictionType = baseline.inlinePredictionType
+            }
+            if editor.isAutomaticTextCompletionEnabled != baseline.automaticTextCompletion {
+                editor.isAutomaticTextCompletionEnabled = baseline.automaticTextCompletion
+            }
         }
 
         func applyCaretEndRequest(in editor: NSTextView) {
@@ -350,19 +425,42 @@ struct SingleLineTextField: NSViewRepresentable {
         }
 
         func controlTextDidBeginEditing(_ notification: Notification) {
-            (notification.object as? NSTextField)?.needsDisplay = true
+            let textField = notification.object as? NSTextField
+            textField?.needsDisplay = true
+            if let editor = (notification.userInfo?["NSFieldEditor"] as? NSTextView) ?? (textField?.currentEditor() as? NSTextView) {
+                configureEditor(editor)
+            }
             reportFocus(true)
         }
 
         func controlTextDidEndEditing(_ notification: Notification) {
-            (notification.object as? NSTextField)?.needsDisplay = true
+            let textField = notification.object as? NSTextField
+            let editor = (notification.userInfo?["NSFieldEditor"] as? NSTextView) ?? (textField?.currentEditor() as? NSTextView)
+            textField?.needsDisplay = true
+            pendingMarkedSync = false
+            if let editor, !editor.hasMarkedText(), field.text != editor.string {
+                field.text = editor.string
+            }
+            restoreConfiguredEditor(from: textField)
             reportFocus(false)
         }
 
         func controlTextDidChange(_ notification: Notification) {
             guard let editor = notification.userInfo?["NSFieldEditor"] as? NSTextView else { return }
-            (notification.object as? NSTextField)?.needsDisplay = true
+            let textField = notification.object as? NSTextField
+            textField?.needsDisplay = true
             reportFocus(true)
+            if editor.hasMarkedText() {
+                pendingMarkedSync = true
+                DispatchQueue.main.async { [weak self, weak editor, weak textField] in
+                    guard let self, let editor, self.pendingMarkedSync, !editor.hasMarkedText() else { return }
+                    self.pendingMarkedSync = false
+                    textField?.needsDisplay = true
+                    if self.field.text != editor.string { self.field.text = editor.string }
+                }
+                return
+            }
+            pendingMarkedSync = false
             if field.text != editor.string { field.text = editor.string }
         }
 
@@ -382,6 +480,30 @@ struct SingleLineTextField: NSViewRepresentable {
 }
 
 private final class StationaryPlaceholderField: NSTextField {
+    var onEditorAttached: ((NSTextView) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted, let editor = currentEditor() as? NSTextView {
+            onEditorAttached?(editor)
+        }
+        return accepted
+    }
+
+    override func selectText(_ sender: Any?) {
+        super.selectText(sender)
+        if let editor = currentEditor() as? NSTextView {
+            onEditorAttached?(editor)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        if let editor = currentEditor() as? NSTextView {
+            onEditorAttached?(editor)
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard (currentEditor()?.string ?? stringValue).isEmpty,
