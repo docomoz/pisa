@@ -82,11 +82,21 @@ enum ModelSetupTests {
             try await wait(setup)
         }
 
+        let unlistedModel = root.appendingPathComponent("Custom/Nested/model.safetensors")
+        let unlistedFile = root.appendingPathComponent("notes.txt")
+        try write(weights, to: unlistedModel)
+        try write(weights, to: unlistedFile)
         let managed = makeSetup()
         try await refresh(managed)
         try check(managed.ready && !managed.installedUsingCustom && !managed.installedUsingCustomVerifier,
                   "Verified managed primary and verifier not ready")
         try check(managed.missingDownloadBytes == 0, "Installed files were included in the download estimate")
+        var managedInstallCompleted = false
+        managed.install(onReady: { managedInstallCompleted = true })
+        try await wait(managed)
+        try check(managedInstallCompleted && managed.ready, "Verified managed files were not reusable")
+        try check(try Data(contentsOf: unlistedModel) == weights && Data(contentsOf: unlistedFile) == weights,
+                  "Model setup changed files outside its manifest")
 
         let invalidManifest = ModelSetup(root: root, manifestURL: nil, customModel: { nil }, usesCustomModel: { false })
         try await refresh(invalidManifest)

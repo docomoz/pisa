@@ -34,8 +34,10 @@ actor MeetingTitleModel {
         return try await infer(segments, directory: root.appendingPathComponent(Self.directoryName), progress: progress)
     }
 
-    static func assets(manifestURL: URL? = Bundle.main.url(forResource: "title-model", withExtension: "json")) throws -> [ModelAsset] {
-        guard let manifestURL else { throw ModelInstallError.invalidManifest }
+    private static func assets() throws -> [ModelAsset] {
+        guard let manifestURL = Bundle.main.url(forResource: "title-model", withExtension: "json") else {
+            throw ModelInstallError.invalidManifest
+        }
         return try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: manifestURL))
     }
 

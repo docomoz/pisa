@@ -141,7 +141,7 @@ final class ModelInstallerTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), [])
     }
 
-    // MARK: - Range Resume & Pruning Tests
+    // MARK: - Range Resume Tests
 
     private static func sha256Hex(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -485,104 +485,6 @@ final class ModelInstallerTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: dest), fullData)
         XCTAssertFalse(FileManager.default.fileExists(atPath: partURL.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: metaURL.path))
-    }
-
-    func testPruneObsoleteFilesKeepsBothManifestsAndValidPartials() async throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let outside = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
-        defer {
-            try? FileManager.default.removeItem(at: root)
-            try? FileManager.default.removeItem(at: outside)
-        }
-
-        let dummyURL = URL(string: "https://example.com/model")!
-        let speechData = Data("speech-weights".utf8)
-        let titleData = Data("title-weights".utf8)
-        let partialData = Data("partial-parakeet".utf8)
-        let speechHash = Self.sha256Hex(speechData)
-        let titleHash = Self.sha256Hex(titleData)
-        let parakeetHash = Self.sha256Hex(Data("full-parakeet-weights".utf8))
-
-        let speechAssets = [
-            ModelAsset(path: "Speakers/segmentation.onnx", url: dummyURL, sha256: speechHash, bytes: Int64(speechData.count)),
-            ModelAsset(path: "Parakeet-TDT-v3/config.json", url: dummyURL, sha256: speechHash, bytes: Int64(speechData.count)),
-            ModelAsset(path: "Parakeet-TDT-v3/model.safetensors", url: dummyURL, sha256: parakeetHash, bytes: 1024),
-            ModelAsset(path: "Qwen3-ASR/model.safetensors", url: dummyURL, sha256: speechHash, bytes: Int64(speechData.count)),
-            ModelAsset(path: "GigaAM-v3/LICENSE", url: dummyURL, sha256: speechHash, bytes: Int64(speechData.count)),
-        ]
-        let titleAssets = [
-            ModelAsset(path: "Qwen3-Title-4B/config.json", url: dummyURL, sha256: titleHash, bytes: Int64(titleData.count)),
-            ModelAsset(path: "Qwen3-Title-4B/model.safetensors", url: dummyURL, sha256: titleHash, bytes: Int64(titleData.count)),
-            ModelAsset(path: "Qwen3-Title-4B/chat_template.jinja", url: dummyURL, sha256: titleHash, bytes: Int64(titleData.count)),
-        ]
-        let keepingAssets = speechAssets + titleAssets
-
-        func writeFile(_ relPath: String, data: Data) throws {
-            let fileURL = root.appendingPathComponent(relPath)
-            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: fileURL)
-        }
-
-        // Valid files from models.json and title-model.json.
-        try writeFile("Speakers/segmentation.onnx", data: speechData)
-        try writeFile("Parakeet-TDT-v3/config.json", data: speechData)
-        try writeFile("Qwen3-ASR/model.safetensors", data: speechData)
-        try writeFile("GigaAM-v3/LICENSE", data: speechData)
-        try writeFile("Qwen3-Title-4B/config.json", data: titleData)
-        try writeFile("Qwen3-Title-4B/model.safetensors", data: titleData)
-        try writeFile("Qwen3-Title-4B/chat_template.jinja", data: titleData)
-
-        // Valid active .part + .part.meta for Parakeet-TDT-v3/model.safetensors.
-        try writeFile("Parakeet-TDT-v3/model.safetensors.part", data: partialData)
-        try ModelInstaller.writeMeta(
-            PartialDownloadMeta(sha256: parakeetHash, expectedBytes: 1024, etag: "\"p1\""),
-            to: root.appendingPathComponent("Parakeet-TDT-v3/model.safetensors.part.meta")
-        )
-
-        // Obsolete files, old folders, stale .part/.part.meta, orphan .tmp, and empty subdir.
-        try writeFile("OldParakeet-v2/model.safetensors", data: Data("old".utf8))
-        try writeFile("Parakeet-TDT-v3/obsolete.bin", data: Data("extra".utf8))
-        try writeFile("Speakers/orphan.tmp", data: Data("tmp".utf8))
-        try writeFile("Qwen3-ASR/vocab.json.part", data: Data("stale".utf8))
-        try ModelInstaller.writeMeta(
-            PartialDownloadMeta(sha256: String(repeating: "0", count: 64), expectedBytes: 500, etag: nil),
-            to: root.appendingPathComponent("Qwen3-ASR/vocab.json.part.meta")
-        )
-        try FileManager.default.createDirectory(at: root.appendingPathComponent("Parakeet-TDT-v3/empty-subdir"), withIntermediateDirectories: true)
-
-        // Symlink pointing outside modelsRoot must never be followed or wipe external files.
-        let externalFile = outside.appendingPathComponent("secret.txt")
-        try Data("keep-me".utf8).write(to: externalFile)
-        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("ExternalLink"), withDestinationURL: outside)
-
-        let removed = try ModelInstaller.pruneObsoleteFiles(in: root, keeping: keepingAssets)
-        XCTAssertTrue(removed.contains("OldParakeet-v2"))
-        XCTAssertTrue(removed.contains("Parakeet-TDT-v3/obsolete.bin"))
-        XCTAssertTrue(removed.contains("Speakers/orphan.tmp"))
-        XCTAssertTrue(removed.contains("Qwen3-ASR/vocab.json.part"))
-        XCTAssertTrue(removed.contains("Qwen3-ASR/vocab.json.part.meta"))
-        XCTAssertTrue(removed.contains("Parakeet-TDT-v3/empty-subdir"))
-
-        // Obsolete items are gone.
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("OldParakeet-v2").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Parakeet-TDT-v3/obsolete.bin").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Speakers/orphan.tmp").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Qwen3-ASR/vocab.json.part").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Qwen3-ASR/vocab.json.part.meta").path))
-
-        // Both manifests + valid partial + external symlink target remain intact.
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Speakers/segmentation.onnx").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Parakeet-TDT-v3/config.json").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Parakeet-TDT-v3/model.safetensors.part").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Parakeet-TDT-v3/model.safetensors.part.meta").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Qwen3-ASR/model.safetensors").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("GigaAM-v3/LICENSE").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Qwen3-Title-4B/config.json").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Qwen3-Title-4B/model.safetensors").path))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("Qwen3-Title-4B/chat_template.jinja").path))
-        XCTAssertEqual(try Data(contentsOf: externalFile), Data("keep-me".utf8))
     }
 
 }
