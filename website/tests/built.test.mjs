@@ -198,3 +198,30 @@ test('legacy migration links lead to the guide for both old app identifiers', as
   assert.match(guide, /com\.domocoz\.pisa/);
   assert.match(guide, /com\.docomoz\.pisa/);
 });
+
+test('the built page includes Open Graph, Twitter, and canonical metadata and serves a 1200x630 PNG preview', async () => {
+  const page = await (await worker.fetch(request('/'), {}, {})).text();
+  assert.match(page, /<link rel="canonical" href="https:\/\/getpisa\.app\/">/);
+  assert.match(page, /<meta property="og:title" content="[^"]+">/);
+  assert.match(page, /<meta property="og:description" content="[^"]+">/);
+  assert.match(page, /<meta property="og:url" content="https:\/\/getpisa\.app\/">/);
+  assert.match(page, /<meta property="og:image" content="https:\/\/getpisa\.app\/assets\/og-image\.png">/);
+  assert.match(page, /<meta name="twitter:card" content="summary_large_image">/);
+
+  const image = await worker.fetch(request('/assets/og-image.png'), {}, {});
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('content-type'), 'image/png');
+  const bytes = new Uint8Array(await image.arrayBuffer());
+  assert.deepEqual([...bytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.equal(String.fromCharCode(...bytes.slice(12, 16)), 'IHDR');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  assert.equal(view.getUint32(16), 1200);
+  assert.equal(view.getUint32(20), 630);
+});
+
+test('privacy and MCP sections explain telemetry opt-out and macOS folder permission accurately', async () => {
+  const page = await (await worker.fetch(request('/'), {}, {})).text();
+  assert.doesNotMatch(page, /интернет нужен только для загрузки моделей и(?:\s|&nbsp;)обновлений/);
+  assert.match(page, /обезличенной статистики использования, которую можно отключить в(?:\s|&nbsp;)настройках Pisa/);
+  assert.match(page, /Конфиденциальность и(?:\s|&nbsp;)безопасность → Файлы и(?:\s|&nbsp;)папки/);
+});

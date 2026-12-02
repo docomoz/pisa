@@ -6,6 +6,22 @@
   <meta name="theme-color" content="#ffffff">
   <meta name="description" content="Pisa записывает и расшифровывает встречи локально на Mac — аудио не уходит во внешние облака. Подключается по локальному MCP к ИИ‑агенту на облачной, корпоративной или локальной модели и сохраняет тексты в Markdown для Obsidian.">
   <title>Pisa — запись и расшифровка встреч на Mac для вашего ИИ‑агента</title>
+  <link rel="canonical" href="https://getpisa.app/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Pisa">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:url" content="https://getpisa.app/">
+  <meta property="og:title" content="Pisa — запись и расшифровка встреч на Mac для вашего ИИ‑агента">
+  <meta property="og:description" content="Pisa записывает и расшифровывает встречи локально на Mac — аудио не уходит во внешние облака. Подключается по локальному MCP к ИИ‑агенту на облачной, корпоративной или локальной модели и сохраняет тексты в Markdown для Obsidian.">
+  <meta property="og:image" content="https://getpisa.app/assets/og-image.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Pisa — запись и расшифровка встреч на Mac: локальное распознавание речи, подключение ИИ‑агента по MCP и экспорт в Obsidian">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Pisa — запись и расшифровка встреч на Mac для вашего ИИ‑агента">
+  <meta name="twitter:description" content="Pisa записывает и расшифровывает встречи локально на Mac — аудио не уходит во внешние облака. Подключается по локальному MCP к ИИ‑агенту на облачной, корпоративной или локальной модели и сохраняет тексты в Markdown для Obsidian.">
+  <meta name="twitter:image" content="https://getpisa.app/assets/og-image.png">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script src="analytics.js" defer></script>
@@ -118,7 +134,7 @@
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
-        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Если ИИ&#8209;агент работает через облачную модель, он может отправить прочитанный текст своему провайдеру; с&nbsp;локальной или корпоративной моделью тексты не&nbsp;выходят за&nbsp;пределы вашего контура.</p>
+        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. При первом обращении macOS попросит разрешить агенту доступ к&nbsp;данным Pisa в&nbsp;разделе «Конфиденциальность и&nbsp;безопасность → Файлы и&nbsp;папки». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Если ИИ&#8209;агент работает через облачную модель, он может отправить прочитанный текст своему провайдеру; с&nbsp;локальной или корпоративной моделью тексты не&nbsp;выходят за&nbsp;пределы вашего контура.</p>
       </div>
     </section>
 
@@ -195,13 +211,13 @@
 
     <section class="section wrap" id="privacy" aria-labelledby="privacy-title">
       <h2 id="privacy-title">Без внешних облаков.<br>Понравится вашей службе ИБ.</h2>
-      <p class="lead">Рабочие звонки не&nbsp;нужно загружать на&nbsp;чужие серверы&nbsp;— аудио и&nbsp;расшифровка остаются на&nbsp;вашем Mac, а&nbsp;интернет нужен только для загрузки моделей и&nbsp;обновлений. Если подключить к&nbsp;Pisa ИИ&#8209;агента на&nbsp;локальной или внутренней модели компании, весь цикл&nbsp;— от&nbsp;записи до&nbsp;саммари и&nbsp;списка задач&nbsp;— вообще не&nbsp;покидает рабочий периметр.</p>
+      <p class="lead">Рабочие звонки не&nbsp;нужно загружать на&nbsp;чужие серверы&nbsp;— аудио и&nbsp;расшифровки никогда не&nbsp;покидают ваш Mac, а&nbsp;интернет используется только для загрузки моделей, проверки обновлений и&nbsp;обезличенной статистики использования, которую можно отключить в&nbsp;настройках Pisa. Если подключить к&nbsp;Pisa ИИ&#8209;агента на&nbsp;локальной или внутренней модели компании, весь цикл&nbsp;— от&nbsp;записи до&nbsp;саммари и&nbsp;списка задач&nbsp;— остаётся внутри рабочего периметра.</p>
       <div class="facts">
         <div><svg class="feature-icon" aria-hidden="true"><use href="#i-shield"/></svg><h3>App&nbsp;Sandbox</h3><p>Приложение работает в&nbsp;песочнице macOS, хранит файлы на&nbsp;диске и&nbsp;не&nbsp;открывает сетевых портов для MCP</p></div>
         <div><svg class="feature-icon" aria-hidden="true"><use href="#i-user-x"/></svg><h3>Без аккаунта и&nbsp;лимитов</h3><p>Без регистрации, подписок и&nbsp;ограничений по&nbsp;минутам&nbsp;— скачайте и&nbsp;пользуйтесь</p></div>
         <div><svg class="feature-icon" aria-hidden="true"><use href="#i-code"/></svg><h3>Открытый код</h3><p>Устройство приложения и&nbsp;MCP&#8209;сервера открыто <a class="inline-link" href="https://github.com/docomoz/pisa" data-analytics-destination="source">на&nbsp;GitHub</a>&nbsp;— при необходимости код легко показать службе ИБ</p></div>
       </div>
-      <p class="fine">Если выбрать для автоэкспорта папку в&nbsp;iCloud или Dropbox, тексты попадут в&nbsp;облако. Приложение отправляет <a class="inline-link" href="https://github.com/docomoz/pisa/blob/main/docs/analytics.md" data-analytics-destination="privacy">обезличенную статистику</a> в&nbsp;TelemetryDeck без аудио, текстов и&nbsp;имён. Сайт использует Google&nbsp;Analytics.</p>
+      <p class="fine">Если выбрать для автоэкспорта папку в&nbsp;iCloud или Dropbox, тексты попадут в&nbsp;облако. Приложение отправляет <a class="inline-link" href="https://github.com/docomoz/pisa/blob/main/docs/analytics.md" data-analytics-destination="privacy">обезличенную статистику</a> в&nbsp;TelemetryDeck без аудио, расшифровок и&nbsp;имён&nbsp;— её можно отключить в&nbsp;разделе «Настройки → Основные». Сайт использует Google&nbsp;Analytics.</p>
     </section>
 
     <section class="section install wrap" id="install" aria-labelledby="install-title">

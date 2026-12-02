@@ -30,12 +30,19 @@ final class MCPContextTests: XCTestCase {
         let error = try XCTUnwrap(list["error"] as? [String: Any])
         XCTAssertEqual(error["code"] as? Int, -32603)
         let message = try XCTUnwrap(error["message"] as? String)
-        XCTAssertTrue(message.contains("Доступ"))
+        XCTAssertTrue(message.contains("Доступ к библиотеке Pisa запрещён"))
+        XCTAssertTrue(message.contains("доступ к Pisa"))
         XCTAssertTrue(message.contains("Конфиденциальность"))
+        XCTAssertFalse(message.contains("Писи"))
+        XCTAssertFalse(message.contains("Писе"))
         XCTAssertFalse(message.contains(path.path))
         let result = try XCTUnwrap(response("list_folders")["result"] as? [String: Any])
         XCTAssertEqual(result["isError"] as? Bool, true)
-        XCTAssertNotNil(result["content"])
+        let content = try XCTUnwrap(result["content"] as? [[String: Any]])
+        let contentText = try XCTUnwrap(content.first?["text"] as? String)
+        XCTAssertTrue(contentText.contains("Доступ к библиотеке Pisa запрещён"))
+        XCTAssertFalse(contentText.contains("Писи"))
+        XCTAssertFalse(contentText.contains("Писе"))
     }
 
     func testCorruptPreferencesProduceGenericProtocolErrorWithoutPath() throws {
@@ -324,7 +331,11 @@ final class MCPContextTests: XCTestCase {
         prefs.mcpEnabled = false
         try library.savePreferences(prefs)
         for name in ["search_transcripts", "list_folders"] {
-            XCTAssertEqual((response(name, ["query": "бюджет"])["error"] as? [String: Any])?["code"] as? Int, -32001)
+            let error = try XCTUnwrap(response(name, ["query": "бюджет"])["error"] as? [String: Any])
+            XCTAssertEqual(error["code"] as? Int, -32001)
+            let message = try XCTUnwrap(error["message"] as? String)
+            XCTAssertEqual(message, "MCP отключён в настройках Pisa")
+            XCTAssertFalse(message.contains("Писи"))
         }
     }
 

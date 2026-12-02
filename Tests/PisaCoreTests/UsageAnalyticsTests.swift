@@ -40,6 +40,19 @@ final class UsageAnalyticsTests: XCTestCase {
         XCTAssertEqual(restored.pending, Array(items.dropFirst()))
     }
 
+    func testRemoveAllClearsPendingEvents() throws {
+        var queue = UsageEventQueue(limit: 5)
+        queue.append(.appLaunched)
+        queue.append(.appActivated)
+        XCTAssertEqual(queue.pending.count, 2)
+
+        queue.removeAll()
+        XCTAssertTrue(queue.pending.isEmpty)
+
+        let restored = try JSONDecoder().decode(UsageEventQueue.self, from: JSONEncoder().encode(queue))
+        XCTAssertTrue(restored.pending.isEmpty)
+    }
+
     func testEventsSanitizePrivateValuesAndRestrictParametersToAllowedKeys() {
         let sensitive = "Секретное название встречи /Users/test/meeting.caf"
         var events: [UsageEvent] = [

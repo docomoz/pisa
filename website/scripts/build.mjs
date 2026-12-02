@@ -19,6 +19,7 @@ const publicFiles = {
   '/assets/settings-dictionary.png': 'image/png',
   '/assets/settings-mcp.png': 'image/png',
   '/assets/welcome.png': 'image/png',
+  '/assets/og-image.png': 'image/png',
 };
 const assets = {};
 const analyticsConfig = JSON.parse(await readFile(path.join(root, 'analytics.json'), 'utf8'));

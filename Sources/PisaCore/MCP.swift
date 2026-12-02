@@ -64,7 +64,7 @@ public final class MCPHandler {
         guard initialized else { return error(-32002, "Initialize first") }
         var trackedTool: MCPTrackedTool?
         do {
-            guard try library.preferences().mcpEnabled else { return error(-32001, "MCP отключён в настройках Писи") }
+            guard try library.preferences().mcpEnabled else { return error(-32001, "MCP отключён в настройках Pisa") }
             if method == "tools/list" { return result(["tools": Self.definitions]) }
             guard method == "tools/call" else { return error(-32601, "Method not found") }
             guard let params = request["params"] as? [String: Any], let name = params["name"] as? String else {
@@ -102,7 +102,7 @@ public final class MCPHandler {
                 cause = current.userInfo[NSUnderlyingErrorKey] as? NSError
             }
             let message = permissionDenied
-                ? "Доступ к библиотеке Писи запрещён. Разрешите MCP-клиенту доступ к Писе в настройках macOS: Конфиденциальность и безопасность → Файлы и папки."
+                ? "Доступ к библиотеке Pisa запрещён. Разрешите MCP-клиенту доступ к Pisa в настройках macOS: Конфиденциальность и безопасность → Файлы и папки."
                 : "Не удалось прочитать локальную библиотеку"
             if method != "tools/call" { return error(-32603, message) }
             return result(["content": [["type": "text", "text": message]],

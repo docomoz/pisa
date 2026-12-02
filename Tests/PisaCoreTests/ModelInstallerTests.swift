@@ -110,7 +110,10 @@ final class ModelInstallerTests: XCTestCase {
         do {
             try await ModelInstaller(root: root, assets: [huge]) { _, _, _ in XCTFail("Download started without enough free space") }.install()
             XCTFail("Capacity check ignored")
-        } catch { guard case ModelInstallError.insufficientSpace = error else { return XCTFail("Unexpected error: \(error)") } }
+        } catch {
+            guard case ModelInstallError.insufficientSpace = error else { return XCTFail("Unexpected error: \(error)") }
+            XCTAssertEqual(error.localizedDescription, "Для моделей нужно около 5,5 ГБ свободного места. Освободите место на Mac и повторите загрузку.")
+        }
     }
 
     func testRejectsSymlinkedDestinationDirectory() async throws {

@@ -1716,6 +1716,7 @@ private final class LayoutSuite {
                     }
                     _ = host.scrollToBottom()
                     checkCheckbox(.automaticUpdates, in: host)
+                    checkCheckbox(.usageAnalytics, in: host)
                     check(host.frames[.updateFooterLink] == nil, "settings never show the install link")
                 case .recording:
                     if let permissions = frames([.settingsMicrophonePermission, .settingsSystemAudioPermission], in: host) {

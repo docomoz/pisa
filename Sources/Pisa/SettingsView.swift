@@ -3,7 +3,7 @@ import AppKit
 import AVFoundation
 
 enum SettingsCheckbox: Hashable {
-    case automaticRecording, backgroundTranscription, launchAtLogin, quietProcessing, autoExport, mcpAccess, automaticUpdates
+    case automaticRecording, backgroundTranscription, launchAtLogin, quietProcessing, autoExport, mcpAccess, automaticUpdates, usageAnalytics
 }
 
 @MainActor
@@ -172,6 +172,7 @@ struct SettingsView: View {
 
     @EnvironmentObject var state: AppState
     @ObservedObject private var updates = AppUpdates.shared
+    @AppStorage(Analytics.enabledKey) private var usageAnalyticsEnabled = true
     @State private var localSection: SettingsSection
     private let bindsToState: Bool
     private let escapeCoordinator: SettingsEscapeCoordinator?
@@ -399,6 +400,23 @@ struct SettingsView: View {
                     screenButton("Проверить обновления…") { updates.check() }
                         .actionButton(size: .small)
                         .disabled(!updates.canCheck)
+                }
+            }
+
+            FormSection("Статистика использования", headingStyle: .settingsSection) {
+                settingsCheckboxGroup(.usageAnalytics) {
+                    screenToggle("Отправлять обезличенную статистику", isOn: Binding(
+                        get: { usageAnalyticsEnabled },
+                        set: { enabled in
+                            usageAnalyticsEnabled = enabled
+                            Analytics.setEnabled(enabled)
+                        }
+                    ))
+                } details: {
+                    SupportingText(
+                        "TelemetryDeck получает события запуска, записи, расшифровки и использования функций, длительность аудио, случайный идентификатор установки и версии Pisa и macOS. Аудио, расшифровки, названия, имена и пути не передаются.",
+                        style: PisaDesign.Typography.caption
+                    )
                 }
             }
         }

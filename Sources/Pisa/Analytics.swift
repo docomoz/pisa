@@ -6,18 +6,22 @@ import CryptoKit
 enum Analytics {
     private static let appID = "AE7E544F-BD61-47AA-AD9C-631D875CC692"
     private static let defaults = UserDefaults.standard
-    // Keep opt-outs saved by versions that offered the setting.
-    private static let previouslyDisabled = (defaults.object(forKey: "usageAnalyticsEnabled") as? Bool) == false
+    static let enabledKey = "usageAnalyticsEnabled"
     private static let identityKey = "usageAnalyticsIdentity"
     private static let queueKey = "usageAnalyticsQueue"
     private static let activeDayKey = "usageAnalyticsActiveDay"
     private static var queue = defaults.data(forKey: queueKey).flatMap { try? JSONDecoder().decode(UsageEventQueue.self, from: $0) } ?? UsageEventQueue()
     private static var task: URLSessionDataTask?
+    private static var generation = 0
     private static var retryTask: Task<Void, Never>?
     private static var retryDelay: UInt64 = 60
     private static let session = URLSession(configuration: .ephemeral)
     private static var mcpSpool: MCPAnalyticsSpool?
     private static var mcpTimer: Timer?
+
+    static var isEnabled: Bool {
+        defaults.object(forKey: enabledKey) as? Bool ?? true
+    }
 
     private static var isPreview: Bool {
 #if PISA_TESTS
@@ -26,14 +30,46 @@ enum Analytics {
         ProcessInfo.processInfo.environment["PISA_DISABLE_ANALYTICS"] == "1"
 #endif
     }
-    private static var allowed: Bool { !isPreview && !previouslyDisabled }
+    private static var allowed: Bool { !isPreview && isEnabled }
+
+    static func setEnabled(_ enabled: Bool) {
+        defaults.set(enabled, forKey: enabledKey)
+        if !enabled {
+            generation += 1
+            task?.cancel()
+            task = nil
+            retryTask?.cancel()
+            retryTask = nil
+            retryDelay = 60
+            queue.removeAll()
+            defaults.removeObject(forKey: queueKey)
+            defaults.removeObject(forKey: identityKey)
+            defaults.removeObject(forKey: activeDayKey)
+            mcpTimer?.invalidate()
+            mcpTimer = nil
+            try? mcpSpool?.setEnabled(false)
+        } else if !isPreview {
+            startMCPPolling()
+            appActivated()
+            flush()
+        }
+    }
+
     static func startMCPTracking(root: URL) {
         guard !isPreview, mcpSpool == nil else { return }
-        let spool = MCPAnalyticsSpool(root: root)
-        guard allowed else { try? spool.setEnabled(false); return }
+        mcpSpool = MCPAnalyticsSpool(root: root)
+        if allowed {
+            startMCPPolling()
+        } else {
+            try? mcpSpool?.setEnabled(false)
+        }
+    }
+
+    private static func startMCPPolling() {
+        guard !isPreview, allowed, let spool = mcpSpool else { return }
         do { try spool.setEnabled(true) } catch { return }
-        mcpSpool = spool
         collectMCPEvents()
+        guard mcpTimer == nil else { return }
         mcpTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             Task { @MainActor in collectMCPEvents() }
         }
@@ -120,10 +156,11 @@ enum Analytics {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"; request.httpBody = data
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        let currentGeneration = generation
         let upload = session.dataTask(with: request) { _, response, error in
             Task { @MainActor in
+                guard currentGeneration == generation, allowed else { return }
                 task = nil
-                guard allowed else { return }
                 guard error == nil, let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { scheduleRetry(); return }
                 retryDelay = 60
                 try? mcpSpool?.acknowledge(Set(batch.map(\.id)))
