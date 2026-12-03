@@ -20,6 +20,7 @@ enum InterfaceLayoutElement: Hashable {
     case sidebarRecordingFolder(UUID)
     case sidebarFolders, sidebarAllRecordings, sidebarTrash, sidebarTrashLabel, sidebarTrashProgressCount, sidebarTrashPurgeProgress, sidebarTrashPurgeStatus, sidebarSectionHeading, sidebarOtherFoldersHeading
     case sidebarFolder(UUID), sidebarUnfiled, sidebarDropHighlight(RecordingDropDestination)
+    case sidebarDateSectionHeading(String), sidebarDateSectionToggle(String)
     case sidebarRecordingsScroll, sidebarTopFade, sidebarBottomFade
     case setupStatus, setupAction
     case microphoneLabel, microphoneDeviceName, systemAudioLabel, microphoneWarning, systemAudioWarning

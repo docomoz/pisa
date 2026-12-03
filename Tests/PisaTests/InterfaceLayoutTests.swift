@@ -273,6 +273,7 @@ enum InterfaceLayoutTests {
         "main-window",
         "sidebar-trash",
         "drag-and-drop",
+        "large-sidebar",
         "folder-menu",
         "transcript-review",
         "settings",
@@ -339,6 +340,7 @@ enum InterfaceLayoutTests {
             let runAbout = runAll || tokens.contains("about")
             let runMainWindow = runAll || tokens.contains("welcome") || tokens.contains("main-window")
             let runSidebarTrash = runAll || tokens.contains("sidebar-trash")
+            let runLargeSidebar = runAll || tokens.contains("large-sidebar")
             let runFolderMenu = runAll || runMainWindow || tokens.contains("folder-menu")
             let runTranscriptReview = runAll || tokens.contains("transcript-review")
             let runSettingsAll = tokens.contains("settings")
@@ -386,6 +388,9 @@ enum InterfaceLayoutTests {
             }
             if runAll || tokens.contains("drag-and-drop") {
                 try suite.checkDragAndDrop(state: AppState(rootURL: root.appendingPathComponent("drag-and-drop")))
+            }
+            if runLargeSidebar && !runMainWindow {
+                try suite.checkLargeLibrarySidebarStability(root: root.appendingPathComponent("large-sidebar"))
             }
 
             if !runAll {
@@ -1372,6 +1377,10 @@ private final class LayoutSuite {
             state.select(ready.id)
             state.search = ""
             host.settle()
+            check(host.frames[.sidebarSectionHeading] == nil,
+                  "ordinary library feed omits the redundant recordings heading")
+            check(host.frames[.sidebarDateSectionHeading("today")] != nil,
+                  "ordinary library feed begins with the pinned today section")
             checkField(.meetingTitle, placeholder: false, in: host)
             checkField(.transcriptSearch, placeholder: true, value: "ПППППП", in: host)
             checkField(.librarySearch, placeholder: true, value: "ПППППП", in: host)
@@ -1602,7 +1611,7 @@ private final class LayoutSuite {
         }
     }
 
-    private func checkLargeLibrarySidebarStability(root: URL) throws {
+    func checkLargeLibrarySidebarStability(root: URL) throws {
         let largeRoot = root.appendingPathComponent("LargeLibrary", isDirectory: true)
         try FileManager.default.createDirectory(at: largeRoot, withIntermediateDirectories: true)
         let state = AppState(rootURL: largeRoot)
@@ -1612,7 +1621,7 @@ private final class LayoutSuite {
         var meetings: [Meeting] = []
         for index in 0..<65 {
             var meeting = Meeting(title: "Встреча #\(index + 1): обсуждение плана и результатов проекта с командой", source: "Zoom")
-            meeting.date = Calendar.current.date(byAdding: .hour, value: -(index * 5 + 1), to: .now) ?? .now
+            meeting.date = Calendar.current.date(byAdding: .day, value: -(index * 2), to: .now) ?? .now
             meeting.duration = TimeInterval(600 + (index % 7) * 420)
             if !folderIDs.isEmpty { meeting.folderID = folderIDs[index % folderIDs.count] }
             meeting.status = index % 5 == 0 ? .failed : .ready
@@ -1651,11 +1660,41 @@ private final class LayoutSuite {
             defer { host.close() }
             try saveScreenshot("large-sidebar-\(Int(size.width))-\(Int(scale * 100))", in: host)
             checkMainHeader(in: host)
+            check(host.frames[.sidebarSectionHeading] == nil,
+                  "large ordinary library feed omits the recordings heading at \(Int(scale * 100))%")
+            check(host.frames[.sidebarDateSectionHeading("today")] != nil,
+                  "large ordinary library feed shows the first date section at \(Int(scale * 100))%")
             if let first = meetings.first,
                let measured = frames([.librarySearch, .sidebarRecording(first.id)], in: host) {
                 equal(measured[1].minX, measured[0].minX, "large library recording matches the search left edge")
                 equal(measured[1].maxX, measured[0].maxX, "large library recording matches the search right edge")
                 check(host.bounds.contains(measured[1]), "large library recording fits inside the window")
+            }
+
+            if let scrollFrame = host.frames[.sidebarRecordingsScroll] {
+                _ = host.scrollToBottom(containing: scrollFrame.center)
+                let grouped = SidebarDateGrouping.sections(for: meetings, now: .now, calendar: .current)
+                if let oldSection = grouped.last(where: \.isCollapsible),
+                   let toggle = host.frames[.sidebarDateSectionToggle(oldSection.id)],
+                   let hiddenMeeting = oldSection.meetings.first {
+                    check(host.frames[.sidebarDateSectionHeading(oldSection.id)] != nil,
+                          "older month header is pinned and measured at \(Int(scale * 100))%")
+                    host.click(toggle.center)
+                    check(host.wait { host.frames[.sidebarRecording(hiddenMeeting.id)] == nil },
+                          "collapsing an older month hides its recordings at \(Int(scale * 100))%")
+                    if let collapsedHeader = host.frames[.sidebarDateSectionToggle(oldSection.id)] {
+                        check(collapsedHeader.height > 0 && collapsedHeader.maxX <= scrollFrame.maxX + 1,
+                              "collapsed month header and count fit at \(Int(scale * 100))%")
+                    }
+                    try saveScreenshot("large-sidebar-collapsed-\(Int(size.width))-\(Int(scale * 100))", in: host)
+                    if let collapsedHeader = host.frames[.sidebarDateSectionToggle(oldSection.id)] {
+                        host.click(collapsedHeader.center)
+                        check(host.wait { host.frames[.sidebarRecording(hiddenMeeting.id)] != nil },
+                              "expanding an older month restores its recordings at \(Int(scale * 100))%")
+                    }
+                } else {
+                    check(false, "large library test fixture exposes an older collapsible month at \(Int(scale * 100))%")
+                }
             }
 
             let settledCount = bodyEvaluations

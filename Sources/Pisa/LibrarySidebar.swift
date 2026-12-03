@@ -20,6 +20,7 @@ struct LibrarySidebar: View {
     @State private var folderScrollPosition = ScrollPosition()
     @State private var folderContentHeight: CGFloat = 0
     @State private var folderScrollMetrics = FolderScrollMetrics()
+    @State private var collapsedSections: Set<String> = []
     private static let folderViewport = "folder-sidebar"
     @FocusState private var recordingsFocused: Bool
     @State private var librarySearchFocused = false
@@ -59,9 +60,8 @@ struct LibrarySidebar: View {
                 .padding(.horizontal, PisaDesign.Spacing.content)
                 .padding(.top, PisaDesign.Spacing.related)
 
-            if !state.isScopedFolderSearch {
-                sectionHeader(state.search.isEmpty ? "ЗАПИСИ" : "НАЙДЕНО",
-                              count: state.searchInProgress ? nil : state.filtered.count)
+            if !state.isScopedFolderSearch, !state.search.isEmpty, !state.showingTrash {
+                sectionHeader("НАЙДЕНО", count: state.searchInProgress ? nil : state.filtered.count)
                     .measuredForInterfaceTest(.sidebarSectionHeading)
                     .padding(.horizontal, PisaDesign.Spacing.content)
                     .padding(.top, PisaDesign.Spacing.related)
@@ -94,6 +94,9 @@ struct LibrarySidebar: View {
                 .padding(.horizontal, PisaDesign.Spacing.content)
                 .padding(.top, PisaDesign.Spacing.hairline)
                 .padding(.bottom, PisaDesign.Spacing.inline)
+        }
+        .onChange(of: state.search) { _, search in
+            if !search.isEmpty { collapsedSections.removeAll() }
         }
         .frame(width: width, alignment: .topLeading)
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -142,59 +145,38 @@ struct LibrarySidebar: View {
             + CGFloat(max(0, count - 1)) * PisaDesign.Spacing.hairline
     }
 
-    private var showsOnlyOtherFolderMatches: Bool {
-        state.isScopedFolderSearch && !state.searchInProgress
-            && state.filtered.isEmpty && !state.otherFolderMatches.isEmpty
-    }
-
     private var recordingsList: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 Group {
-                    if state.isScopedFolderSearch {
-                        if showsOnlyOtherFolderMatches {
-                            VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                                sectionHeader("В ДРУГИХ ПАПКАХ", count: state.otherFolderMatches.count)
-                                    .measuredForInterfaceTest(.sidebarSectionHeading)
-                                    .measuredForInterfaceTest(.sidebarOtherFoldersHeading)
-                                LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                                    ForEach(state.otherFolderMatches) { meeting in
-                                        recordingRow(meeting)
-                                    }
-                                }
-                            }
-                        } else {
-                            VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
+                    if state.searchInProgress {
+                        EmptyView()
+                    } else if state.showingTrash {
+                        flatMeetings(state.filtered)
+                    } else if state.isScopedFolderSearch {
+                        VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
+                            if !state.filtered.isEmpty || state.otherFolderMatches.isEmpty {
                                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                                    sectionHeader(scopedFolderHeading, count: state.searchInProgress ? nil : state.filtered.count)
+                                    sectionHeader(scopedFolderHeading, count: state.filtered.count)
                                         .measuredForInterfaceTest(.sidebarSectionHeading)
-                                    if !state.searchInProgress && !state.filtered.isEmpty {
-                                        LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                                            ForEach(state.filtered) { meeting in
-                                                recordingRow(meeting)
-                                            }
-                                        }
-                                    }
+                                    if !state.filtered.isEmpty { groupedMeetings(state.filtered) }
                                 }
-                                if !state.searchInProgress && !state.otherFolderMatches.isEmpty {
-                                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                                        sectionHeader("В ДРУГИХ ПАПКАХ", count: state.otherFolderMatches.count)
-                                            .measuredForInterfaceTest(.sidebarOtherFoldersHeading)
-                                        LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                                            ForEach(state.otherFolderMatches) { meeting in
-                                                recordingRow(meeting)
-                                            }
-                                        }
+                            }
+                            if !state.otherFolderMatches.isEmpty {
+                                VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                                    let heading = sectionHeader("В ДРУГИХ ПАПКАХ", count: state.otherFolderMatches.count)
+                                        .measuredForInterfaceTest(.sidebarOtherFoldersHeading)
+                                    if state.filtered.isEmpty {
+                                        heading.measuredForInterfaceTest(.sidebarSectionHeading)
+                                    } else {
+                                        heading
                                     }
+                                    groupedMeetings(state.otherFolderMatches)
                                 }
                             }
                         }
-                    } else if !state.searchInProgress {
-                        LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                            ForEach(state.filtered) { meeting in
-                                recordingRow(meeting)
-                            }
-                        }
+                    } else {
+                        groupedMeetings(state.filtered)
                     }
                 }
                 .padding(.horizontal, PisaDesign.Spacing.content)
@@ -205,10 +187,15 @@ struct LibrarySidebar: View {
             .measuredForInterfaceTest(.sidebarRecordingsScroll)
             .focusable().focusEffectDisabled().focused($recordingsFocused)
             .onMoveCommand { direction in
-                let rows = state.visibleMeetings
+                let rows = keyboardNavigableMeetings
                 guard !state.searchInProgress, !rows.isEmpty, direction == .up || direction == .down else { return }
-                let index = rows.firstIndex { $0.id == state.selection } ?? 0
-                let next = min(rows.count - 1, max(0, index + (direction == .down ? 1 : -1)))
+                let selectedIndex = rows.firstIndex { $0.id == state.selection }
+                let next: Int
+                if let selectedIndex {
+                    next = min(rows.count - 1, max(0, selectedIndex + (direction == .down ? 1 : -1)))
+                } else {
+                    next = direction == .down ? 0 : rows.count - 1
+                }
                 state.select(rows[next].id); proxy.scrollTo(rows[next].id)
             }
             .overlay {
@@ -219,6 +206,83 @@ struct LibrarySidebar: View {
                         .textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.mutedInk)
                 }
             }
+        }
+    }
+
+    private var keyboardNavigableMeetings: [Meeting] {
+        guard !collapsedSections.isEmpty, !state.showingTrash else { return state.visibleMeetings }
+        return state.visibleMeetings.filter { meeting in
+            let section = SidebarDateGrouping.sections(for: [meeting], now: dateReference, calendar: .current).first
+            return section.map { !collapsedSections.contains($0.id) } ?? true
+        }
+    }
+
+    @ViewBuilder
+    private func groupedMeetings(_ meetings: [Meeting]) -> some View {
+        let sections = SidebarDateGrouping.sections(for: meetings, now: dateReference, calendar: .current)
+        LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.compact, pinnedViews: [.sectionHeaders]) {
+            ForEach(sections) { section in
+                Section {
+                    if !collapsedSections.contains(section.id) {
+                        ForEach(section.meetings) { meeting in
+                            recordingRow(meeting, dateSection: section)
+                        }
+                    }
+                } header: {
+                    dateSectionHeader(section)
+                        .id(section.id)
+                        .measuredForInterfaceTest(.sidebarDateSectionHeading(section.id))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func dateSectionHeader(_ section: SidebarDateSection) -> some View {
+        let isCollapsed = collapsedSections.contains(section.id)
+        let label = HStack(spacing: PisaDesign.Spacing.inline) {
+            if section.isCollapsible {
+                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                    .font(PisaDesign.Typography.Icon.small)
+                    .frame(width: PisaDesign.Spacing.related, alignment: .leading)
+            }
+            Eyebrow(section.title).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: PisaDesign.Spacing.none)
+            if isCollapsed {
+                screenText("\(section.meetings.count)")
+                    .textStyle(PisaDesign.Typography.overline)
+                    .monospacedDigit()
+                    .fixedSize()
+            }
+        }
+        .foregroundStyle(Color.mutedInk)
+        .padding(.horizontal, PisaDesign.Spacing.none)
+        .padding(.vertical, PisaDesign.Spacing.inline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.sidebarTint)
+        .contentShape(Rectangle())
+
+        if section.isCollapsible {
+            Button {
+                if isCollapsed { collapsedSections.remove(section.id) }
+                else { collapsedSections.insert(section.id) }
+            } label: {
+                label
+            }
+            .accessibilityLabel(section.title)
+            .accessibilityValue(typographicText(isCollapsed
+                ? "Свёрнуто, \(section.meetings.count) записей"
+                : "Развёрнуто"))
+            .shapeAwarePlainButton()
+            .measuredForInterfaceTest(.sidebarDateSectionToggle(section.id))
+        } else {
+            label
+        }
+    }
+
+    private func flatMeetings(_ meetings: [Meeting]) -> some View {
+        LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
+            ForEach(meetings) { meeting in recordingRow(meeting) }
         }
     }
 
@@ -246,11 +310,11 @@ struct LibrarySidebar: View {
     }
 
     @ViewBuilder
-    private func recordingRow(_ meeting: Meeting) -> some View {
+    private func recordingRow(_ meeting: Meeting, dateSection: SidebarDateSection? = nil) -> some View {
         let canMove = state.canMove(meeting)
         let canTrash = meeting.deletedAt == nil && state.canTrash(meeting)
         if !state.demo && (canMove || canTrash) {
-            recordingCard(meeting).onDrag {
+            recordingCard(meeting, dateSection: dateSection).onDrag {
                 let provider = NSItemProvider()
                 let id = Data(meeting.id.uuidString.utf8)
                 let types = [
@@ -266,21 +330,28 @@ struct LibrarySidebar: View {
                 return provider
             }
         } else {
-            recordingCard(meeting)
+            recordingCard(meeting, dateSection: dateSection)
         }
     }
 
-    private func recordingCard(_ meeting: Meeting) -> some View {
+    private func recordingCard(_ meeting: Meeting, dateSection: SidebarDateSection? = nil) -> some View {
         let isAutomatic = meeting.hasAutomaticTitle
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
             if isAutomatic {
-                recordingDate(meeting.date, prefix: meeting.headingTitle + " · ")
-                    .textStyle(PisaDesign.Typography.caption)
+                if let dateSection, dateSection.id == "today" || dateSection.id == "yesterday" {
+                    screenText(typographicText(meeting.headingTitle + " · " +
+                        SidebarDateGrouping.rowDateLabel(for: meeting, in: dateSection, now: dateReference,
+                                                         calendar: .current)))
+                        .textStyle(PisaDesign.Typography.caption)
+                } else {
+                    recordingDate(meeting.date, prefix: meeting.headingTitle + " · ")
+                        .textStyle(PisaDesign.Typography.caption)
+                }
             } else {
                 screenText(meeting.title).textStyle(PisaDesign.Typography.captionMedium)
                     .lineLimit(2).truncationMode(.tail).screenHelp(meeting.title)
             }
-            recordingMetadata(meeting, showsDate: !isAutomatic)
+            recordingMetadata(meeting, showsDate: !isAutomatic, dateSection: dateSection)
                 .textStyle(PisaDesign.Typography.micro).foregroundStyle(Color.mutedInk).lineLimit(1)
         }
         .padding(.vertical, PisaDesign.Spacing.related).padding(.horizontal, PisaDesign.Spacing.related)
@@ -299,10 +370,10 @@ struct LibrarySidebar: View {
     }
 
     @ViewBuilder
-    private func recordingMetadata(_ meeting: Meeting, showsDate: Bool) -> some View {
+    private func recordingMetadata(_ meeting: Meeting, showsDate: Bool, dateSection: SidebarDateSection?) -> some View {
         let folder = state.folders.first(where: { $0.id == meeting.folderID })
         let metadata = HStack(spacing: PisaDesign.Spacing.none) {
-            recordingTiming(meeting, showsDate: showsDate).layoutPriority(1)
+            recordingTiming(meeting, showsDate: showsDate, dateSection: dateSection).layoutPriority(1)
             if let folder {
                 recordingFolder(folder, meetingID: meeting.id)
             }
@@ -318,7 +389,7 @@ struct LibrarySidebar: View {
                     label
                 }
                 HStack(spacing: PisaDesign.Spacing.none) {
-                    recordingTiming(meeting, showsDate: showsDate, compactDate: true).fixedSize()
+                    recordingTiming(meeting, showsDate: showsDate, compactDate: true, dateSection: dateSection).fixedSize()
                     if let folder {
                         recordingFolder(folder, meetingID: meeting.id, iconOnly: true)
                     }
@@ -335,10 +406,17 @@ struct LibrarySidebar: View {
         }
     }
 
-    private func recordingTiming(_ meeting: Meeting, showsDate: Bool, compactDate: Bool = false) -> some View {
+    private func recordingTiming(_ meeting: Meeting, showsDate: Bool, compactDate: Bool = false,
+                                 dateSection: SidebarDateSection? = nil) -> some View {
         HStack(spacing: PisaDesign.Spacing.inline) {
             if showsDate {
-                recordingDate(meeting.date, prefersCompact: compactDate).layoutPriority(1)
+                if let dateSection {
+                    screenText(SidebarDateGrouping.rowDateLabel(for: meeting, in: dateSection, now: dateReference,
+                                                                calendar: .current, compact: compactDate))
+                        .layoutPriority(1)
+                } else {
+                    recordingDate(meeting.date, prefersCompact: compactDate).layoutPriority(1)
+                }
                 screenText("·").fixedSize()
             }
             if state.recordingMeetingID == meeting.id, let started = state.recordingStarted {
