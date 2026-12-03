@@ -113,8 +113,14 @@ final class AbbreviationFamiliesTests: XCTestCase {
         XCTAssertTrue(RecognitionVocabulary.contains("PO", in: "Роль PO"))
     }
 
-    func testDictionaryAddingKnownAliasDoesNotCreateAnotherEntry() {
-        XCTAssertEqual(TranscriptTerms.adding("2GIS'ом", to: "2ГИС"), "2ГИС")
+    func testDictionaryAllowsCrossScriptAliasButRejectsInflectedDuplicates() {
+        XCTAssertEqual(TranscriptTerms.adding("2GIS", to: "2ГИС"), "2ГИС\n2GIS")
+        XCTAssertEqual(TranscriptTerms.adding("2ГИС", to: "2GIS"), "2GIS\n2ГИС")
+        XCTAssertEqual(TranscriptTerms.adding("2GIS'ом", to: "2ГИС"), "2ГИС\n2GIS")
+        XCTAssertEqual(TranscriptTerms.adding("2ГИС'ом", to: "2ГИС"), "2ГИС")
+        XCTAssertEqual(TranscriptTerms.adding("2гис'е", to: "2ГИС"), "2ГИС")
+        XCTAssertEqual(TranscriptTerms.adding("2ГИСА", to: "2ГИС"), "2ГИС")
+        XCTAssertEqual(TranscriptTerms.adding("2GIS'ом", to: "2ГИС\n2GIS"), "2ГИС\n2GIS")
     }
 
     func testKnownAliasSearchRetainsOccurrencesAfterBaseReplacement() throws {

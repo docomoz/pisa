@@ -34,7 +34,7 @@ enum InterfaceLayoutElement: Hashable {
     case settingsRecordingDisclosure, settingsRecordingDetails
     case exportPath, exportChooseFolder, exportUnavailableNotice, exportCloudNotice
     case mcpAccessNotice, mcpDisabledBanner, mcpCopyAndEnable, mcpCopyConfiguration, mcpCopyFeedback
-    case dictionarySearch, dictionaryEntry, dictionaryAdd, dictionaryResult, dictionaryEdit, dictionaryRow(Int)
+    case dictionarySearch, dictionaryEntry, dictionaryAdd, dictionaryHint(String), dictionaryEmptySearch, dictionaryResult, dictionaryEdit, dictionaryRow(Int)
     case dictionaryListToggle, dictionaryListEditor, dictionaryListSave, dictionaryUndo, dictionaryDelete(Int)
     case termSearch, termFind, termReplacement, termApply, termAdd, termUndo
     case termCandidate(String), termSuggestion(String), termOccurrence(String)

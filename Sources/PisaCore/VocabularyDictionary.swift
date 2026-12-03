@@ -93,6 +93,27 @@ public enum VocabularyDictionary {
         }
     }
 
+    public static func matchingEntry(for input: String, in vocabulary: String) -> Entry? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let canonical = TranscriptTerms.dictionaryTerm(trimmed)
+        let allEntries = entries(in: vocabulary)
+        let canonicalKey = literalKey(canonical)
+        if let exact = allEntries.first(where: { literalKey($0.text) == canonicalKey }) {
+            return exact
+        }
+        let trimmedKey = literalKey(trimmed)
+        if trimmedKey != canonicalKey,
+           let literal = allEntries.first(where: { literalKey($0.text) == trimmedKey }) {
+            return literal
+        }
+        if let known = AbbreviationFamilies(vocabulary).known(canonical), !known.ending.isEmpty {
+            let baseKey = literalKey(known.base)
+            return allEntries.first { literalKey($0.text) == baseKey }
+        }
+        return nil
+    }
+
     public static func entries(in vocabulary: String) -> [Entry] {
         return entryExpression.matches(in: vocabulary, range: NSRange(vocabulary.startIndex..., in: vocabulary)).compactMap { match in
             guard let rawRange = Range(match.range, in: vocabulary) else { return nil }

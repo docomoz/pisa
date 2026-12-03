@@ -313,7 +313,7 @@ enum InterfaceLayoutTests {
         let previousBannerDuration = VocabularyDictionaryView.removalBannerDuration
         AboutWindowController.headlessTestMode = true
         SettingsWindowController.headlessTestMode = true
-        VocabularyDictionaryView.removalBannerDuration = .milliseconds(150)
+        VocabularyDictionaryView.removalBannerDuration = .seconds(3)
         defer {
             UserDefaults.standard.set(previousAppearance, forKey: appearanceKey)
             AboutWindowController.headlessTestMode = previousHeadlessAbout
@@ -2555,11 +2555,14 @@ private final class LayoutSuite {
                     let rows = entries.map { InterfaceLayoutElement.dictionaryRow($0.id) }
                     if let rowFrames = frames(rows, in: host) {
                         check(rowFrames.count == entries.count, "all dictionary terms render as table rows")
-                        equal(rowFrames[0].minX, rowFrames[1].minX, "dictionary table rows align on the left edge")
-                        equal(rowFrames[0].width, rowFrames[1].width, "dictionary table rows share the same column width")
-                        equal(host.bounds.maxX - rowFrames[0].maxX, PisaDesign.Spacing.section,
-                              "dictionary table rows extend to the right window inset")
-                        check(rowFrames[1].minY >= rowFrames[0].maxY, "dictionary table rows stack vertically without overlapping")
+                        check(rowFrames.count >= 2, "at least two dictionary table rows render")
+                        if rowFrames.count >= 2 {
+                            equal(rowFrames[0].minX, rowFrames[1].minX, "dictionary table rows align on the left edge")
+                            equal(rowFrames[0].width, rowFrames[1].width, "dictionary table rows share the same column width")
+                            equal(host.bounds.maxX - rowFrames[0].maxX, PisaDesign.Spacing.section,
+                                  "dictionary table rows extend to the right window inset")
+                            check(rowFrames[1].minY >= rowFrames[0].maxY, "dictionary table rows stack vertically without overlapping")
+                        }
 
                         // Clicking a dictionary chip enters in-place inline editing without opening a modal sheet.
                         let textPoint = CGPoint(x: measured[2].minX + 8, y: measured[2].midY)
@@ -2603,11 +2606,18 @@ private final class LayoutSuite {
                                     host.click(restoredDelete.center)
                                     check(host.wait { host.frames[.dictionaryUndo] != nil },
                                           "deleting a dictionary term shows the floating Undo banner")
+                                    if let searchFrame = frames([.dictionarySearch], in: host)?.first,
+                                       let searchField = host.field(in: searchFrame) {
+                                        _ = host.focus(searchField)
+                                    }
                                     host.pressKey("\u{1b}", keyCode: 53)
                                     check(host.wait { host.frames[.dictionaryUndo] == nil },
                                           "pressing Escape dismisses the dictionary Undo banner immediately")
                                     try? state.saveVocabulary(savedVocabulary)
                                     if let secondDelete = frames([.dictionaryDelete(entries[0].id)], in: host)?.first {
+                                        let previousDuration = VocabularyDictionaryView.removalBannerDuration
+                                        VocabularyDictionaryView.removalBannerDuration = .milliseconds(150)
+                                        defer { VocabularyDictionaryView.removalBannerDuration = previousDuration }
                                         host.click(secondDelete.center)
                                         check(host.wait { host.frames[.dictionaryUndo] != nil },
                                               "deleting a dictionary term again shows the floating Undo banner before auto-dismiss")
@@ -2659,6 +2669,7 @@ private final class LayoutSuite {
                         check(false, "dictionary smart field exposes a native text field")
                     }
                 }
+                try checkDictionaryCrossScriptAndDuplicateHint(state: state, host: host, percent: percent)
             }
         }
 
@@ -2691,6 +2702,81 @@ private final class LayoutSuite {
                 }
             }
             try saveScreenshot("dictionary-wide-100", in: wideHost)
+        }
+    }
+
+    private func checkDictionaryCrossScriptAndDuplicateHint(state: AppState, host: LayoutHost, percent: Int) throws {
+        scenario = "dictionary cross-script and duplicate hint, \(percent)%"
+        let savedVocabulary = state.preferences.vocabulary
+        let fixtureVocabulary = "2ГИС\n2GIS Pro"
+        let fixtureEntries = VocabularyDictionary.entries(in: fixtureVocabulary)
+        guard fixtureEntries.count == 2 else { return }
+        let twoGisEntry = fixtureEntries[0]
+        let twoGisProEntry = fixtureEntries[1]
+        var searchFieldForCleanup: NSTextField?
+        defer {
+            if let searchFieldForCleanup {
+                _ = host.type("", into: searchFieldForCleanup)
+            }
+            host.blur()
+            try? state.saveVocabulary(savedVocabulary)
+            host.settle()
+        }
+        try state.saveVocabulary(fixtureVocabulary)
+        host.settle()
+        guard let ready = frames([.dictionaryRow(twoGisEntry.id), .dictionaryRow(twoGisProEntry.id),
+                                  .dictionarySearch, .dictionaryAdd], in: host),
+              let searchField = host.field(in: ready[2]) else {
+            check(false, "dictionary cross-script fixture rendered at \(percent)%")
+            return
+        }
+        searchFieldForCleanup = searchField
+
+        check(host.type("2ГИС'ом", into: searchField),
+              "dictionary search accepts inflected duplicate 2ГИС'ом at \(percent)%")
+        let duplicateHint = InterfaceLayoutElement.dictionaryHint("Уже есть в словаре: «2ГИС»")
+        check(host.wait {
+            host.frames[duplicateHint] != nil &&
+            host.frames[.dictionaryRow(twoGisEntry.id)] != nil &&
+            host.frames[.dictionaryEmptySearch] == nil
+        }, "inflected duplicate shows existing 2ГИС row and duplicate hint without empty-search card at \(percent)%")
+        if let hintFrame = host.frames[duplicateHint] {
+            check(host.bounds.contains(hintFrame), "duplicate hint fits in window at \(percent)%")
+        }
+        if let addFrame = frames([.dictionaryAdd], in: host)?.first {
+            if let bitmap = host.snapshotBitmap(),
+               let fill = host.pixelColor(at: CGPoint(x: addFrame.minX + 4, y: addFrame.midY), in: bitmap) {
+                check(fill.redComponent > 0.9 && fill.greenComponent > 0.9 && fill.blueComponent > 0.9 &&
+                      abs(fill.greenComponent - fill.redComponent) < 0.05,
+                      "Add button is disabled for duplicate 2ГИС'ом at \(percent)%")
+            } else {
+                check(false, "Add button bitmap was readable for duplicate 2ГИС'ом at \(percent)%")
+            }
+            host.click(addFrame.center)
+            check(state.preferences.vocabulary == fixtureVocabulary,
+                  "clicking disabled Add button for 2ГИС'ом leaves vocabulary unchanged at \(percent)%")
+        }
+        try saveScreenshot("dictionary-duplicate-hint-\(percent)", in: host)
+
+        check(host.type("2GIS", into: searchField),
+              "dictionary search accepts cross-script 2GIS at \(percent)%")
+        check(host.wait {
+            host.frames[.dictionaryRow(twoGisProEntry.id)] != nil &&
+            host.frames[.dictionaryRow(twoGisEntry.id)] == nil
+        }, "typing 2GIS filters to 2GIS Pro while 2ГИС is omitted at \(percent)%")
+        if let addFrame = frames([.dictionaryAdd], in: host)?.first {
+            if let bitmap = host.snapshotBitmap(),
+               let fill = host.pixelColor(at: CGPoint(x: addFrame.minX + 4, y: addFrame.midY), in: bitmap) {
+                check(fill.greenComponent > fill.redComponent + 0.3,
+                      "Add button is enabled for cross-script 2GIS at \(percent)%")
+            } else {
+                check(false, "Add button bitmap was readable for 2GIS at \(percent)%")
+            }
+            try saveScreenshot("dictionary-add-2gis-\(percent)", in: host)
+            host.click(addFrame.center)
+            check(host.wait {
+                VocabularyDictionary.entries(in: state.preferences.vocabulary).contains { $0.text == "2GIS" }
+            }, "clicking Add saves 2GIS alongside 2ГИС at \(percent)%")
         }
     }
 

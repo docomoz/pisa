@@ -83,6 +83,7 @@ struct VocabularyDictionaryView: View {
         let hasBatchSeparator: Bool
         let queryParts: [String]
         let preview: VocabularyDictionary.Batch
+        let duplicateMatch: DisplayEntry?
         let filtered: [DisplayEntry]
 
         init(catalog: VocabularyCatalogCache, query: String) {
@@ -92,12 +93,14 @@ struct VocabularyDictionaryView: View {
             let hasSeparator = query.rangeOfCharacter(from: VocabularyDictionaryView.batchSeparators) != nil
             self.trimmedQuery = trimmed
             self.hasBatchSeparator = hasSeparator
-            self.queryParts = query
+            let parts = query
                 .components(separatedBy: VocabularyDictionaryView.batchSeparators)
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
+            self.queryParts = parts
+            let batch: VocabularyDictionary.Batch
             if trimmed.isEmpty {
-                self.preview = VocabularyDictionary.Batch(
+                batch = VocabularyDictionary.Batch(
                     additions: [],
                     duplicates: [],
                     invalid: [],
@@ -105,14 +108,28 @@ struct VocabularyDictionaryView: View {
                     vocabulary: catalog.vocabulary
                 )
             } else {
-                self.preview = VocabularyDictionary.preview(query, vocabulary: catalog.vocabulary)
+                batch = VocabularyDictionary.preview(query, vocabulary: catalog.vocabulary)
             }
+            self.preview = batch
+            let matchedDuplicate: DisplayEntry?
+            if !hasSeparator && !parts.isEmpty && batch.additions.isEmpty && !batch.duplicates.isEmpty,
+               let entry = VocabularyDictionary.matchingEntry(for: parts[0], in: catalog.vocabulary) {
+                matchedDuplicate = catalog.sortedEntries.first(where: { $0.id == entry.id })
+                    ?? catalog.sortedEntries.first(where: { $0.entry.text == entry.text })
+            } else {
+                matchedDuplicate = nil
+            }
+            self.duplicateMatch = matchedDuplicate
             if trimmed.isEmpty || hasSeparator {
                 self.filtered = catalog.sortedEntries
             } else {
-                self.filtered = catalog.sortedEntries.filter {
+                var matches = catalog.sortedEntries.filter {
                     $0.entry.text.localizedCaseInsensitiveContains(trimmed)
                 }
+                if let matchedDuplicate, !matches.contains(where: { $0.id == matchedDuplicate.id }) {
+                    matches.insert(matchedDuplicate, at: 0)
+                }
+                self.filtered = matches
             }
         }
     }
@@ -349,24 +366,40 @@ struct VocabularyDictionaryView: View {
     private func queryContextHint(derived: VocabularyQueryCache) -> some View {
         if derived.hasBatchSeparator {
             let preview = derived.preview
-            let summary: String = {
-                if preview.additions.isEmpty {
-                    return "Все указанные термины уже есть в словаре"
-                }
-                var parts = ["Будет добавлено: \(preview.additions.count)"]
-                if !preview.duplicates.isEmpty { parts.append("уже есть: \(preview.duplicates.count)") }
-                if !preview.invalid.isEmpty { parts.append("некорректных: \(preview.invalid.count)") }
-                return parts.joined(separator: "\u{00a0}· ")
-            }()
-            SupportingText(summary, style: PisaDesign.Typography.caption)
+            if preview.additions.isEmpty && preview.duplicates.isEmpty && !preview.invalid.isEmpty {
+                let message = VocabularyDictionary.Failure.invalid.localizedDescription
+                SupportingText(message, style: PisaDesign.Typography.caption)
+                    .foregroundStyle(Color.recordingRed)
+                    .measuredForInterfaceTest(.dictionaryHint(message))
+            } else {
+                let summary: String = {
+                    if preview.additions.isEmpty {
+                        return preview.duplicates.isEmpty
+                            ? "В начальной форме, можно несколько через запятую — падежи учтутся автоматически"
+                            : "Все указанные термины уже есть в словаре"
+                    }
+                    var parts = ["Будет добавлено: \(preview.additions.count)"]
+                    if !preview.duplicates.isEmpty { parts.append("уже есть: \(preview.duplicates.count)") }
+                    if !preview.invalid.isEmpty { parts.append("некорректных: \(preview.invalid.count)") }
+                    return parts.joined(separator: "\u{00a0}· ")
+                }()
+                SupportingText(summary, style: PisaDesign.Typography.caption)
+                    .measuredForInterfaceTest(.dictionaryHint(summary))
+            }
         } else if !derived.queryParts.isEmpty && derived.preview.additions.isEmpty && !derived.preview.invalid.isEmpty {
-            SupportingText(VocabularyDictionary.Failure.invalid.localizedDescription, style: PisaDesign.Typography.caption)
+            let message = VocabularyDictionary.Failure.invalid.localizedDescription
+            SupportingText(message, style: PisaDesign.Typography.caption)
                 .foregroundStyle(Color.recordingRed)
+                .measuredForInterfaceTest(.dictionaryHint(message))
+        } else if !derived.queryParts.isEmpty && derived.preview.additions.isEmpty && !derived.preview.duplicates.isEmpty {
+            let message = derived.duplicateMatch.map { "Уже есть в словаре: «\($0.entry.text)»" }
+                ?? VocabularyDictionary.Failure.duplicate.localizedDescription
+            SupportingText(message, style: PisaDesign.Typography.caption)
+                .measuredForInterfaceTest(.dictionaryHint(message))
         } else {
-            SupportingText(
-                "В начальной форме, можно несколько через запятую — падежи учтутся автоматически",
-                style: PisaDesign.Typography.caption
-            )
+            let message = "В начальной форме, можно несколько через запятую — падежи учтутся автоматически"
+            SupportingText(message, style: PisaDesign.Typography.caption)
+                .measuredForInterfaceTest(.dictionaryHint(message))
         }
     }
 
@@ -430,6 +463,7 @@ struct VocabularyDictionaryView: View {
         .padding(PisaDesign.Spacing.content)
         .frame(maxWidth: .infinity, alignment: .leading)
         .plainSurface()
+        .measuredForInterfaceTest(.dictionaryEmptySearch)
     }
 
     private func emptySearchCard(derived: VocabularyQueryCache, canAdd: Bool) -> some View {
@@ -450,6 +484,7 @@ struct VocabularyDictionaryView: View {
         .padding(PisaDesign.Spacing.content)
         .frame(maxWidth: .infinity, alignment: .leading)
         .plainSurface()
+        .measuredForInterfaceTest(.dictionaryEmptySearch)
     }
 
     // MARK: - Text Mode (Bulk Text Editor)
@@ -801,9 +836,7 @@ struct VocabularyDictionaryView: View {
     }
 
     private func existingEntry(matching term: String) -> String? {
-        currentCatalog.sortedEntries.first {
-            VocabularyDictionary.preview(term, vocabulary: $0.entry.text).additions.isEmpty
-        }?.entry.text
+        VocabularyDictionary.matchingEntry(for: term, in: currentCatalog.vocabulary)?.text
     }
 
     private func reveal(_ text: String, clearSearch: Bool = true) {

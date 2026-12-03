@@ -115,6 +115,32 @@ final class VocabularyDictionaryTests: XCTestCase {
         XCTAssertThrowsError(try VocabularyDictionary.removing(entry, from: "Cafe\u{0301};API"))
     }
 
+    func testCrossScriptNumericAbbreviationsCanCoexistAndMatchingEntryFindsExistingForms() throws {
+        let previewLatin = VocabularyDictionary.preview("2GIS", vocabulary: "2ГИС\n2GIS Pro")
+        XCTAssertEqual(previewLatin.additions, ["2GIS"])
+        XCTAssertEqual(previewLatin.duplicates, [])
+        XCTAssertTrue(VocabularyDictionary.entries(in: previewLatin.vocabulary).map(\.text).contains("2GIS"))
+
+        let previewCyrillic = VocabularyDictionary.preview("2ГИС", vocabulary: "2GIS\n2GIS Pro")
+        XCTAssertEqual(previewCyrillic.additions, ["2ГИС"])
+        XCTAssertEqual(previewCyrillic.duplicates, [])
+
+        let renameSource = "2ГИС\nЧерновик"
+        let renameEntry = VocabularyDictionary.entries(in: renameSource)[1]
+        XCTAssertEqual(try VocabularyDictionary.replacing(renameEntry, with: "2GIS", in: renameSource), "2ГИС\n2GIS")
+
+        let analysis = VocabularyDictionary.analyzeListDraft(current: ["2ГИС", "2GIS Pro"], draft: "2ГИС\n2GIS Pro\n2GIS")
+        XCTAssertEqual(analysis.added, 1)
+        XCTAssertEqual(analysis.duplicates, 0)
+        XCTAssertTrue(analysis.resolvedTerms.contains("2GIS"))
+
+        XCTAssertNil(VocabularyDictionary.matchingEntry(for: "2GIS", in: "2ГИС\n2GIS Pro"))
+        XCTAssertEqual(VocabularyDictionary.matchingEntry(for: "2ГИС'ом", in: "2ГИС")?.text, "2ГИС")
+        XCTAssertEqual(VocabularyDictionary.matchingEntry(for: "2гис'е", in: "2ГИС")?.text, "2ГИС")
+        XCTAssertEqual(VocabularyDictionary.matchingEntry(for: "2gis", in: "2GIS")?.text, "2GIS")
+        XCTAssertEqual(VocabularyDictionary.matchingEntry(for: "северный\u{00a0}атлас", in: "Северный Атлас")?.text, "Северный Атлас")
+    }
+
     func testAnalyzeListDraftMatchesReferenceSemanticsAcrossMixedCases() {
         let cases: [(current: [String], draft: String)] = [
             (

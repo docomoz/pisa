@@ -648,7 +648,8 @@ public enum TranscriptTerms {
         func termToAdd(canonical: String) -> String? {
             guard canonical.contains(where: \.isLetter), canonical.rangeOfCharacter(from: separators) == nil,
                   canonical.rangeOfCharacter(from: .newlines) == nil,
-                  !terms.contains(key(canonical)), families.known(canonical) == nil else { return nil }
+                  !terms.contains(key(canonical)),
+                  families.known(canonical)?.ending.isEmpty ?? true else { return nil }
             return canonical
         }
 
