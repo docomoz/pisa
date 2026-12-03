@@ -2279,10 +2279,17 @@ struct RecognitionContext {
             guard proposedChars.count == formChars.count, proposedChars.count >= stemCount else { continue }
             // Preserve the exact case ending while allowing unstressed а<->о or е<->и in the stem.
             guard proposedChars[stemCount...] == formChars[stemCount...] else { continue }
-            let stemMatch = zip(proposedChars[..<stemCount], formChars[..<stemCount]).allSatisfy { a, b in
-                a == b
-                    || (a == "а" && b == "о") || (a == "о" && b == "а")
-                    || (a == "е" && b == "и") || (a == "и" && b == "е")
+            var stemMatch = true
+            for idx in 0..<stemCount {
+                let a: Character = proposedChars[idx]
+                let b: Character = formChars[idx]
+                if a == b { continue }
+                let ao = (a == "а" && b == "о") || (a == "о" && b == "а")
+                let ei = (a == "е" && b == "и") || (a == "и" && b == "е")
+                if !ao && !ei {
+                    stemMatch = false
+                    break
+                }
             }
             if stemMatch { matched.append(form) }
         }

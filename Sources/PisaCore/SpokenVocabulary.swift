@@ -268,13 +268,12 @@ struct SpokenVocabulary {
 
     func apply(to text: String) -> String {
         let original = RecognitionVocabulary.apply(to: text, vocabulary: vocabulary)
+        guard !entries.isEmpty || terms.contains(where: Self.isRussianWord) else {
+            return technologyVocabulary.apply(to: original)
+        }
         let ns = original as NSString
         let words = Self.words(original)
         let hasCyrillicWordInTurn = words.contains { Self.isRussianWord($0.text) }
-        let hasCyrillicTerm = terms.contains { Self.isRussianWord($0) }
-        guard !entries.isEmpty || hasCyrillicWordInTurn || hasCyrillicTerm else {
-            return technologyVocabulary.apply(to: original)
-        }
         let protected = TranscriptOrthography.literalRanges(in: original)
         var replacements: [(NSRange, String)] = []
         // Every dictionary entry compares the same source stems against its
