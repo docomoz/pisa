@@ -11,6 +11,9 @@ enum InterfaceLayoutElement: Hashable {
     case audioToggleLabel
     case transcriptSearch, librarySearch, firstMeetingAction, detailsButton, transcriptCopyFeedback
     case transcriptHeading, transcriptFragmentCount, transcriptScroll, transcriptTopFade, transcriptBottomFade
+    case transcriptSegment(UUID), transcriptSpeakerReset, transcriptNoMatches, emptyTranscriptSpeakerReset
+    case participantsHeading, participantsReset
+    case participantRow(String), participantName(String), participantStatistics(String), participantShare(String)
     case reviewDisclosure(UUID), reviewReason(UUID), reviewDetails(UUID)
     case sidebarRecording(UUID), sidebarTranscriptionStatus(UUID, String)
     case sidebarRecordingFolder(UUID)

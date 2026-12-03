@@ -377,6 +377,7 @@ enum InterfaceLayoutTests {
             if runMainWindow {
                 try suite.checkActiveRecordingFolder(state: AppState(rootURL: root.appendingPathComponent("active-folder")))
                 try suite.checkRecordingHeaderSeparator(state: AppState(rootURL: root.appendingPathComponent("recording-header-separator")))
+                try suite.checkSpeakerFilter(state: AppState(rootURL: root.appendingPathComponent("speaker-filter")))
                 try suite.checkScreens(state: state, mainWindowOnly: !runAll)
             }
             if runSidebarTrash {
@@ -1634,6 +1635,119 @@ private final class LayoutSuite {
                     }
                     try saveScreenshot("transcript-fades-\(Int(size.width))-\(Int(scale * 100))", in: host)
                 }
+            }
+        }
+    }
+
+    func checkSpeakerFilter(state: AppState) throws {
+        let longName = "Александра Константиновна Преображенская"
+        let colleague = TranscriptSegment(start: 0, end: 29, speaker: longName, text: "Уточним сроки")
+        let own = TranscriptSegment(start: 29, end: 100, speaker: "Я", text: "Подготовим решение")
+        let unidentified = TranscriptSegment(start: 100, end: 110, speaker: TranscriptSegment.unidentifiedSpeaker,
+                                              text: "Уже обсудили")
+        var meeting = Meeting(title: "План проекта", source: "Тестовое аудио")
+        meeting.status = .ready
+        meeting.duration = unidentified.end
+        meeting.segments = [colleague, own, unidentified]
+        var another = Meeting(title: "Следующая встреча", source: "Тестовое аудио")
+        another.status = .ready
+        another.segments = [own]
+
+        for scale: CGFloat in [1.0, 1.2] {
+            let percent = Int(scale * 100)
+            scenario = "speaker filter, \(percent)%"
+            state.meetings = [meeting, another]
+            state.select(meeting.id)
+            let viewport = SpeakerFilterTestViewport()
+            let host = LayoutHost(SpeakerFilterTestWindow(viewport: viewport).environmentObject(state),
+                                  size: CGSize(width: 1200, height: 820), scale: scale)
+            defer { host.close() }
+
+            guard let baseline = frames([.participantsHeading, .participantRow("Я"), .participantRow(longName),
+                                         .participantName(longName), .participantStatistics(longName), .participantShare(longName),
+                                         .transcriptSearch, .transcriptSegment(unidentified.id)], in: host) else { continue }
+            let heading = baseline[0], ownRow = baseline[1], longRow = baseline[2]
+            let name = baseline[3], statistics = baseline[4], share = baseline[5]
+            check(heading.maxY <= ownRow.minY && ownRow.maxY <= longRow.minY, "participant rows follow the heading and talk-time order")
+            equal(share.minX, heading.minX, "participant row content aligns with the heading")
+            check(host.bounds.contains(longRow) && longRow.contains(name) && longRow.contains(statistics) && longRow.contains(share),
+                  "long participant name, numbers and bar fit inside the row and window")
+            check(name.maxX + PisaDesign.Spacing.inline <= statistics.minX + 0.5, "long name leaves room for the statistics")
+            check(max(name.maxY, statistics.maxY) < share.minY, "share bar is below the name and statistics")
+            equal(share.height, 3, "share bar is 3 pt tall")
+            check(host.frames[.participantRow(TranscriptSegment.unidentifiedSpeaker)] == nil, "unidentified turns do not create a participant row")
+            try saveScreenshot("speakers-\(percent)", in: host)
+
+            host.click(longRow.center)
+            check(host.wait { host.frames[.transcriptSegment(colleague.id)] != nil && host.frames[.transcriptSegment(own.id)] == nil },
+                  "clicking a row hides the other participants' turns")
+            if let active = frames([.participantsHeading, .participantsReset, .transcriptHeading,
+                                    .transcriptFragmentCount, .transcriptSpeakerReset], in: host) {
+                equal(active[0].minX, heading.minX, "reset does not shift the participants heading horizontally")
+                equal(active[0].minY, heading.minY, "reset does not shift the participants heading vertically")
+                check(active[0].maxX <= active[1].minX, "participants heading and reset do not overlap")
+                check(active[2].maxX <= active[3].minX && active[3].maxX <= active[4].minX,
+                      "transcript heading, filtered count and reset do not overlap")
+            }
+            try saveScreenshot("speakers-filtered-\(percent)", in: host)
+
+            host.click(ownRow.center)
+            check(host.wait { host.frames[.transcriptSegment(own.id)] != nil && host.frames[.transcriptSegment(colleague.id)] != nil
+                && host.frames[.transcriptSegment(unidentified.id)] == nil }, "multiple selected rows show both participants")
+            host.click(ownRow.center)
+            check(host.wait { host.frames[.transcriptSegment(own.id)] == nil && host.frames[.transcriptSegment(colleague.id)] != nil },
+                  "clicking a selected row deselects only that participant")
+
+            if let search = host.field(in: baseline[6], placeholder: "Поиск внутри записи") {
+                check(host.type("решение", into: search), "transcript search accepts a query with a speaker selected")
+                if let empty = frames([.transcriptNoMatches, .emptyTranscriptSpeakerReset], in: host) {
+                    check(empty[0].maxY <= empty[1].minY, "empty-state reset is below the heading")
+                    try saveScreenshot("speakers-no-matches-\(percent)", in: host)
+                    host.click(empty[1].center)
+                    check(host.wait { host.frames[.transcriptSegment(own.id)] != nil && host.frames[.transcriptSegment(colleague.id)] == nil
+                        && host.frames[.transcriptSpeakerReset] == nil }, "empty-state reset restores matches for the same query")
+                }
+                check(host.type("", into: search), "transcript search can be cleared")
+                host.blur()
+            } else {
+                check(false, "transcript search is available for the filter test")
+            }
+
+            host.click(longRow.center)
+            if let reset = frames([.participantsReset], in: host)?.first {
+                host.click(reset.center)
+                check(host.wait { host.frames[.transcriptSegment(unidentified.id)] != nil && host.frames[.transcriptSpeakerReset] == nil },
+                      "participants reset restores the whole transcript")
+            }
+
+            host.click(longRow.center)
+            viewport.width = 980
+            if let narrow = frames([.detailsButton, .transcriptHeading, .transcriptFragmentCount, .transcriptSpeakerReset], in: host) {
+                check(host.frames[.participantsHeading] == nil, "the narrow window uses the Details button")
+                check(narrow[1].maxX <= narrow[2].minX && narrow[2].maxX <= narrow[3].minX && narrow[3].maxX <= viewport.width,
+                      "heading, count and reset fit the narrow transcript")
+                host.click(narrow[3].center)
+                check(host.wait { host.frames[.transcriptSegment(unidentified.id)] != nil && host.frames[.transcriptSpeakerReset] == nil },
+                      "the transcript reset works with the details column hidden")
+            }
+            viewport.width = 1200
+            host.settle()
+
+            host.click(longRow.center)
+            state.select(another.id)
+            check(host.wait { host.frames[.transcriptSegment(own.id)] != nil && host.frames[.transcriptSpeakerReset] == nil
+                && host.frames[.participantRow(longName)] == nil }, "a different meeting starts without a speaker filter")
+            state.select(meeting.id)
+            if let restoredRow = frames([.participantRow(longName)], in: host)?.first {
+                host.click(restoredRow.center)
+                check(host.wait { host.frames[.transcriptSpeakerReset] != nil }, "a speaker can be selected again after returning")
+                var failed = meeting
+                failed.status = .failed
+                state.meetings = [failed, another]
+                check(host.wait { host.frames[.transcriptHeading] == nil }, "leaving the ready state hides transcript tools")
+                state.meetings = [meeting, another]
+                check(host.wait { host.frames[.transcriptSegment(unidentified.id)] != nil && host.frames[.transcriptSpeakerReset] == nil },
+                      "returning to ready clears the speaker filter")
             }
         }
     }
@@ -3723,6 +3837,20 @@ private final class LayoutSuite {
         let frontmostAfter = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         check(frontmostAfter == frontmostBefore && !app.isActive,
               "offscreen interface tests never steal focus (before=\(frontmostBefore ?? "nil"), after=\(frontmostAfter ?? "nil"), isActive=\(app.isActive))")
+    }
+}
+
+private final class SpeakerFilterTestViewport: ObservableObject {
+    @Published var width: CGFloat = 1200
+}
+
+private struct SpeakerFilterTestWindow: View {
+    @ObservedObject var viewport: SpeakerFilterTestViewport
+
+    var body: some View {
+        MainView(installUpdate: {}, canInstallUpdate: false)
+            .frame(width: viewport.width)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

@@ -307,6 +307,7 @@ struct MeetingView: View {
     @State private var title = ""
     @State private var confirmDeleteAudio = false
     @State private var transcriptSearch = ""
+    @State private var selectedSpeakers: Set<String> = []
     @State private var reviewMarks: [UUID: TranscriptReviewReport.Mark] = [:]
     @State private var reviewRevision = 0
     @State private var showsSavedAudio = false
@@ -335,6 +336,16 @@ struct MeetingView: View {
         !state.isReprocessing && (meeting.liveCommittedUntil != nil || meeting.source == state.source)
     }
     private var transcriptQuery: String { showsTranscriptTools ? transcriptSearch : "" }
+    private var isFilteringSpeakers: Bool { showsTranscriptTools && !selectedSpeakers.isEmpty }
+    private var visibleSegments: [TranscriptSegment] {
+        let query = transcriptQuery
+        guard isFilteringSpeakers || !query.isEmpty else { return meeting.segments }
+        return SpeakerTalkTime.filter(meeting.segments, selectedSpeakers: selectedSpeakers) { segment in
+            query.isEmpty
+                || !transcriptSearchRanges(in: typographicText(segment.text), query: query).isEmpty
+                || !transcriptSearchRanges(in: typographicText(segment.speaker), query: query).isEmpty
+        }
+    }
     private var titleInput: Binding<String> {
         Binding(get: { title }, set: { value in
             title = value
@@ -433,6 +444,7 @@ struct MeetingView: View {
         .onChange(of: showsTranscriptTools) { _, visible in
             if !visible {
                 transcriptSearch = ""
+                selectedSpeakers.removeAll()
                 showsMeetingDetails = false
             }
         }
@@ -442,6 +454,10 @@ struct MeetingView: View {
                 showsSavedAudio = true
                 state.pendingAutoPlayMeetingID = meeting.id
             }
+        }
+        .onChange(of: selectedSpeakers.isEmpty ? [] : meeting.participantNames) { _, names in
+            let remaining = selectedSpeakers.intersection(names)
+            if remaining != selectedSpeakers { selectedSpeakers = remaining }
         }
         .onExitCommand {
             showsMeetingDetails = false
@@ -517,9 +533,10 @@ struct MeetingView: View {
 
     private func transcriptColumn(showsDetailsButton: Bool, audioSources: [RecordingAudioSource], hasAudio: Bool) -> some View {
         let interruptedProgress = hasAudio && !isQueued ? meeting.interruptedTranscriptionProgress : nil
+        let segments = visibleSegments
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
             if showsTranscriptTools {
-                transcriptTools(showsDetailsButton: showsDetailsButton)
+                transcriptTools(showsDetailsButton: showsDetailsButton, visibleCount: segments.count)
             } else {
                 if showsTranscriptStatus {
                     transcriptStatus(hasAudio: hasAudio, interruptedProgress: interruptedProgress)
@@ -580,7 +597,7 @@ struct MeetingView: View {
                 ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-                        ForEach(meeting.segments.filter { transcriptQuery.isEmpty || !transcriptSearchRanges(in: typographicText($0.text), query: transcriptQuery).isEmpty || !transcriptSearchRanges(in: typographicText($0.speaker), query: transcriptQuery).isEmpty }) { segment in
+                        ForEach(segments) { segment in
                             let timecodeWidth = 56 * max(1, textScale)
                             HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
                                 if isRecording {
@@ -601,6 +618,7 @@ struct MeetingView: View {
                                 }
                             }
                             .id(segment.id)
+                            .measuredForInterfaceTest(.transcriptSegment(segment.id))
                             .background {
                                 if state.sourceReveal?.meetingID == meeting.id && state.sourceReveal?.segmentID == segment.id {
                                     Rectangle()
@@ -619,6 +637,17 @@ struct MeetingView: View {
                 }
                 .scrollEdgeFade(.paper, topElement: .transcriptTopFade, bottomElement: .transcriptBottomFade)
                 .measuredForInterfaceTest(.transcriptScroll)
+                .overlay {
+                    if segments.isEmpty {
+                        VStack(spacing: PisaDesign.Spacing.inline) {
+                            SectionHeading("Реплики не найдены")
+                                .measuredForInterfaceTest(.transcriptNoMatches)
+                            if isFilteringSpeakers {
+                                resetSpeakerFilter(measurement: .emptyTranscriptSpeakerReset)
+                            }
+                        }
+                    }
+                }
                 // Give the highlight room inside the scroll view while keeping rows aligned.
                 .padding(.leading, -PisaDesign.Spacing.inline)
                 .onAppear { revealSource(using: proxy) }
@@ -639,6 +668,10 @@ struct MeetingView: View {
     private func revealSource(using proxy: ScrollViewProxy) {
         guard let reveal = state.sourceReveal, reveal.meetingID == meeting.id else { return }
         transcriptSearch = ""
+        if isFilteringSpeakers, let segment = meeting.segments.first(where: { $0.id == reveal.segmentID }),
+           !selectedSpeakers.contains(segment.speaker) {
+            selectedSpeakers.removeAll()
+        }
         titleFocused = false
         transcriptSearchFocused = false
         // Wait for the cleared search and the newly selected meeting to enter the layout.
@@ -648,8 +681,12 @@ struct MeetingView: View {
         }
     }
 
-    private func transcriptTools(showsDetailsButton: Bool) -> some View {
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+    private func transcriptTools(showsDetailsButton: Bool, visibleCount: Int) -> some View {
+        let totalCount = meeting.segments.count
+        let isFiltered = visibleCount != totalCount || isFilteringSpeakers
+        let count = isFiltered ? "\(visibleCount) из \(totalCount) фрагментов" : fragmentCount(totalCount)
+        let uppercaseCount = count.uppercased(with: Locale(identifier: "ru_RU"))
+        return VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
             if !meeting.segments.isEmpty || showsDetailsButton {
                 HStack(spacing: PisaDesign.Spacing.inline) {
                     if !meeting.segments.isEmpty {
@@ -668,11 +705,38 @@ struct MeetingView: View {
             HStack(spacing: PisaDesign.Spacing.inline) {
                 screenText("РАСШИФРОВКА")
                     .measuredForInterfaceTest(.transcriptHeading)
-                Spacer()
-                screenText(fragmentCount(meeting.segments.count).uppercased(with: Locale(identifier: "ru_RU")))
+                Spacer(minLength: PisaDesign.Spacing.none)
+                if isFiltered {
+                    ViewThatFits(in: .horizontal) {
+                        screenText(uppercaseCount).fixedSize()
+                        screenText("\(visibleCount) ИЗ \(totalCount)").fixedSize()
+                    }
+                    .accessibilityLabel(screenText(count))
                     .measuredForInterfaceTest(.transcriptFragmentCount)
+                } else {
+                    screenText(uppercaseCount)
+                        .measuredForInterfaceTest(.transcriptFragmentCount)
+                }
+                if isFilteringSpeakers {
+                    resetSpeakerFilter(measurement: .transcriptSpeakerReset)
+                }
             }.textStyle(PisaDesign.Typography.transcriptHeading).foregroundStyle(Color.mutedInk)
         }.padding(.bottom, PisaDesign.Spacing.inline)
+    }
+
+    private func resetSpeakerFilter(measurement: InterfaceLayoutElement) -> some View {
+        Button {
+            selectedSpeakers.removeAll()
+        } label: {
+            screenText("Сбросить")
+                .textStyle(PisaDesign.Typography.footnoteMedium)
+                .padding(.horizontal, PisaDesign.Spacing.compact)
+        }
+            .buttonStyle(AccentIconStyle())
+            .controlKeyboardFocus()
+            .screenHelp("Сбросить фильтр по собеседникам")
+            .fixedSize()
+            .measuredForInterfaceTest(measurement)
     }
 
     private var detailsButton: some View {
@@ -822,7 +886,7 @@ struct MeetingView: View {
     }
     private func meetingDetails(buttonSize: ActionButtonSize) -> some View {
         let folder = state.folders.first { $0.id == meeting.folderID }
-        let participants = websiteScreenshotParticipantOrder ?? meeting.participantNames
+        let participants = SpeakerTalkTime.calculate(in: meeting.segments, preferredOrder: websiteScreenshotParticipantOrder)
         let actions = MeetingActionSet(state: state, meeting: meeting)
         return VStack(alignment: .leading, spacing: buttonSize == .small ? PisaDesign.Spacing.content : PisaDesign.Spacing.section) {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
@@ -878,14 +942,26 @@ struct MeetingView: View {
             }
             if !participants.isEmpty {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                    SectionHeading("СОБЕСЕДНИКИ", style: .feature).foregroundStyle(Color.mutedInk)
-                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                        ForEach(participants, id: \.self) { speaker in
-                            screenLabel(speaker, systemImage: "person.crop.circle")
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityElement(children: .combine)
+                    HStack(alignment: .top, spacing: PisaDesign.Spacing.inline) {
+                        SectionHeading("СОБЕСЕДНИКИ", style: .feature)
+                            .foregroundStyle(Color.mutedInk)
+                            .measuredForInterfaceTest(.participantsHeading)
+                        Spacer(minLength: PisaDesign.Spacing.none)
+                        if isFilteringSpeakers {
+                            resetSpeakerFilter(measurement: .participantsReset)
                         }
-                    }.textStyle(PisaDesign.Typography.detail).foregroundStyle(Color.mutedInk)
+                    }
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
+                        ForEach(participants, id: \.speaker) { participant in
+                            SpeakerTalkTimeRow(participant: participant,
+                                               selected: selectedSpeakers.contains(participant.speaker)) {
+                                if selectedSpeakers.remove(participant.speaker) == nil {
+                                    selectedSpeakers.insert(participant.speaker)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.leading, -PisaDesign.Spacing.inline)
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -928,6 +1004,65 @@ struct MeetingView: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+}
+
+private struct SpeakerTalkTimeRow: View {
+    let participant: SpeakerTalkTime
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let accented = participant.speaker == "Я" || selected
+        let accent = accented ? Color.moss : Color.mutedInk
+        let statistics = "\(participant.durationLabel) · \(participant.percentageLabel)"
+        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
+                HStack(spacing: PisaDesign.Spacing.inline) {
+                    Image(systemName: "person.crop.circle")
+                        .textStyle(PisaDesign.Typography.detail)
+                        .foregroundStyle(accent)
+                    screenText(participant.speaker)
+                        .textStyle(PisaDesign.Typography.detail)
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .measuredForInterfaceTest(.participantName(participant.speaker))
+                    screenText(statistics)
+                        .textStyle(PisaDesign.Typography.footnote)
+                        .monospacedDigit()
+                        .foregroundStyle(accent)
+                        .fixedSize()
+                        .measuredForInterfaceTest(.participantStatistics(participant.speaker))
+                }
+                GeometryReader { geometry in
+                    Capsule()
+                        .fill(PisaDesign.Colors.separator)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(accented ? Color.moss : Color.mutedInk.opacity(0.45))
+                                .frame(width: geometry.size.width * participant.share)
+                        }
+                }
+                .frame(height: 3)
+                .accessibilityHidden(true)
+                .measuredForInterfaceTest(.participantShare(participant.speaker))
+            }
+            .padding(.horizontal, PisaDesign.Spacing.inline)
+            .padding(.vertical, PisaDesign.Spacing.compact)
+            .background(selected ? PisaDesign.Colors.selection : hovered ? PisaDesign.Colors.sidebarHover : .clear, in: shape)
+            .contentShape(shape)
+        }
+        .shapeAwarePlainButton(shape)
+        .onHover { hovered = $0 }
+        .accessibilityLabel(screenText(participant.speaker))
+        .accessibilityValue(screenText(statistics))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .screenHelp("\(participant.speaker) · \(statistics)")
+        .measuredForInterfaceTest(.participantRow(participant.speaker))
     }
 }
 
