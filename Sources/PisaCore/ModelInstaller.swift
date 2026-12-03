@@ -469,6 +469,10 @@ public final class NativeModelDownload: NSObject, URLSessionDataDelegate, @unche
         self.progress = progress
     }
 
+    deinit {
+        try? fileHandle?.close()
+    }
+
     public static func defaultConfiguration() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60
@@ -581,13 +585,16 @@ public final class NativeModelDownload: NSObject, URLSessionDataDelegate, @unche
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 transfer.lock.lock()
+                if transfer.cancelled {
+                    transfer.lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
                 transfer.continuation = continuation
                 let task = session.dataTask(with: request)
                 transfer.task = task
-                let cancelled = transfer.cancelled
                 transfer.lock.unlock()
                 task.resume()
-                if cancelled { task.cancel() }
             }
         } onCancel: {
             transfer.cancel()
@@ -598,8 +605,17 @@ public final class NativeModelDownload: NSObject, URLSessionDataDelegate, @unche
         lock.lock()
         cancelled = true
         let active = task
+        let pendingContinuation = continuation
+        continuation = nil
         lock.unlock()
         active?.cancel()
+        pendingContinuation?.resume(throwing: CancellationError())
+    }
+
+    private func isCancelledState() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
     }
 
     public func urlSession(
@@ -608,6 +624,10 @@ public final class NativeModelDownload: NSObject, URLSessionDataDelegate, @unche
         didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
+        if isCancelledState() {
+            completionHandler(.cancel)
+            return
+        }
         guard let http = response as? HTTPURLResponse else {
             failureError = URLError(.badServerResponse)
             completionHandler(.cancel)
@@ -704,6 +724,12 @@ public final class NativeModelDownload: NSObject, URLSessionDataDelegate, @unche
     }
 
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        if isCancelledState() {
+            try? fileHandle?.close()
+            fileHandle = nil
+            dataTask.cancel()
+            return
+        }
         guard acceptedResponse, let handle = fileHandle, failureError == nil else { return }
         guard !data.isEmpty else { return }
         let chunkSize = 256 * 1024
