@@ -17,7 +17,7 @@ enum InterfaceLayoutElement: Hashable {
     case sidebarFolders, sidebarAllRecordings, sidebarTrash, sidebarTrashLabel, sidebarTrashProgressCount, sidebarTrashPurgeProgress, sidebarTrashPurgeStatus, sidebarSectionHeading, sidebarOtherFoldersHeading
     case sidebarRecordingsScroll, sidebarTopFade, sidebarBottomFade
     case setupStatus, setupAction
-    case microphoneLabel, systemAudioLabel, microphoneWarning, systemAudioWarning
+    case microphoneLabel, microphoneDeviceName, systemAudioLabel, microphoneWarning, systemAudioWarning
     case settingsSidebar, settingsTab(String), settingsTabLabel(String), settingsTabCount(String), settingsContent(String)
     case settingsPanelHeading, settingsTextScalePicker, settingsTextScaleOption(Int), settingsMicrophonePermission, settingsSystemAudioPermission
     case settingsModelHeading, settingsModelAction, settingsModelDownloadSize

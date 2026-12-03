@@ -1903,15 +1903,31 @@ private final class LayoutSuite {
     private func checkRecordingLevels(_ monitor: RecordingMonitor, scale: CGFloat) {
         scenario = "recording levels, \(Int(scale * 100))%"
         monitor.reset()
+        monitor.setMicrophoneNameForInterfaceTest("AirPods Pro")
         let now = monitor.now + 5
         monitor.now = now
         monitor.microphone.update(peak: 0.05, seconds: 5, lastWrite: now, now: now)
         let host = LayoutHost(RecordingWaveformView(monitor: monitor), size: CGSize(width: 500, height: 220), scale: scale)
         defer { host.close() }
-        if let measured = frames([.microphoneLabel, .systemAudioLabel, .systemAudioWarning], in: host) {
+        if let measured = frames([.microphoneLabel, .microphoneDeviceName, .systemAudioLabel, .systemAudioWarning], in: host) {
             equal(measured[0].minX, measured[1].minX, "microphone and system audio labels share a left edge")
-            equal(measured[1].minX, measured[2].minX, "signal warning is aligned below its source label")
+            equal(measured[1].minX, measured[2].minX, "microphone device and system audio labels share a left edge")
+            check(measured[1].maxY < measured[2].minY, "microphone name and system audio lane do not overlap")
             check(host.frames[.microphoneWarning] == nil, "a warning is shown only for the missing signal")
+            try? saveScreenshot("recording-levels-name-\(Int(scale * 100))", in: host)
+        }
+
+        monitor.setMicrophoneNameForInterfaceTest("AirPods Pro (Максим) — беспроводные наушники с очень длинным названием")
+        monitor.microphone = AudioMeterTrack()
+        monitor.system = AudioMeterTrack()
+        monitor.now = monitor.began + 5
+        scenario = "recording levels missing signal, \(Int(scale * 100))%"
+        let warningHost = LayoutHost(RecordingWaveformView(monitor: monitor), size: CGSize(width: 500, height: 220), scale: scale)
+        defer { warningHost.close() }
+        if let measured = frames([.microphoneLabel, .microphoneDeviceName, .microphoneWarning, .systemAudioLabel], in: warningHost) {
+            check(measured[1].maxY <= measured[2].minY, "microphone warning is below the device name")
+            check(measured[2].maxY < measured[3].minY, "microphone warning stays clear of the system lane")
+            try? saveScreenshot("recording-levels-warning-\(Int(scale * 100))", in: warningHost)
         }
     }
 

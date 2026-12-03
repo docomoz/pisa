@@ -8,6 +8,11 @@ struct CaptureMeterSample: Sendable {
     var seconds: Double = 0
     var lastWrite: Double?
 }
+struct CaptureMeterSnapshot: Sendable {
+    var microphone: CaptureMeterSample
+    var system: CaptureMeterSample
+    var microphoneName: String?
+}
 struct CaptureResult { var files: [String]; var offsets: [String: Double]; var duration: Double; var warning: String? }
 private enum CaptureTrack { case audio, microphone }
 
@@ -49,6 +54,8 @@ final class AudioCapture: NSObject, @unchecked Sendable {
 
     private let sessionQueue = DispatchQueue(label: "com.docomoz.pisa.microphone", qos: .userInitiated)
     private let queue = DispatchQueue(label: "com.docomoz.pisa.audio", qos: .userInitiated)
+    private let microphoneNameQueue = DispatchQueue(label: "com.docomoz.pisa.microphone-name")
+    private var activeMicrophoneName: String?
     private var writers: [CaptureTrack: AVAudioFile] = [:]
     private var normalizers: [CaptureTrack: AudioBufferNormalizer] = [:]
     private var paths: [CaptureTrack: URL] = [:]
@@ -275,6 +282,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         microphoneSession = session
         microphoneRelay = relay
         currentMicrophoneUniqueID = device.uniqueID
+        microphoneNameQueue.sync { activeMicrophoneName = device.localizedName }
     }
 
     private func teardownMicrophoneSession(resetNormalizer: Bool) {
@@ -287,6 +295,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         microphoneRelay = nil
         microphoneSession = nil
         currentMicrophoneUniqueID = nil
+        microphoneNameQueue.sync { activeMicrophoneName = nil }
         if resetNormalizer {
             queue.async {
                 self.normalizers[.microphone]?.reset()
@@ -466,14 +475,15 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         write(sampleBuffer, type: .microphone, timestamp: time.seconds)
     }
 
-    func meterSnapshot() async -> (CaptureMeterSample, CaptureMeterSample) {
+    func meterSnapshot() async -> CaptureMeterSnapshot {
         await withCheckedContinuation { continuation in
             queue.async {
                 let mic = self.meters[.microphone] ?? CaptureMeterSample()
                 let system = self.meters[.audio] ?? CaptureMeterSample()
                 self.meters[.microphone]?.peak = 0
                 self.meters[.audio]?.peak = 0
-                continuation.resume(returning: (mic, system))
+                let name = self.microphoneNameQueue.sync { self.activeMicrophoneName }
+                continuation.resume(returning: CaptureMeterSnapshot(microphone: mic, system: system, microphoneName: name))
             }
         }
     }

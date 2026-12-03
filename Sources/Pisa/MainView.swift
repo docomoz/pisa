@@ -1040,7 +1040,7 @@ private struct RecordingIndicator: View {
             }
             .actionButton(size: .small)
             .accessibilityLabel("Уровни записи")
-            .accessibilityValue("Микрофон: \(signalDescription(monitor.microphone)). Системный звук: \(signalDescription(monitor.system))")
+            .accessibilityValue("Микрофон: \(monitor.microphoneName.map { $0 + ". " } ?? "")\(signalDescription(monitor.microphone)). Системный звук: \(signalDescription(monitor.system))")
             .screenHelp("Показать дорожки микрофона и системного звука")
             .popover(isPresented: $showsWaveforms, arrowEdge: .bottom) {
                 RecordingWaveformView(monitor: monitor)
@@ -1094,6 +1094,11 @@ struct RecordingWaveformView: View {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
                     screenText(title).textStyle(PisaDesign.Typography.detailMedium)
                         .measuredForInterfaceTest(icon == "mic" ? .microphoneLabel : .systemAudioLabel)
+                    if icon == "mic", let deviceName = monitor.microphoneName, !deviceName.isEmpty {
+                        screenText(verbatim: deviceName).textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.mutedInk)
+                            .lineLimit(1).truncationMode(.tail).screenHelp(deviceName)
+                            .measuredForInterfaceTest(.microphoneDeviceName)
+                    }
                     if !status.isEmpty {
                         screenText(status).textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.orange)
                             .measuredForInterfaceTest(icon == "mic" ? .microphoneWarning : .systemAudioWarning)
@@ -1118,7 +1123,7 @@ struct RecordingWaveformView: View {
                 screenText("записано").textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.mutedInk)
             }.frame(width: 66 * max(1, textScale), alignment: .trailing)
         }.accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title). \(status). Записано \(timecode(track.seconds))")
+            .accessibilityLabel("\(title). \(icon == "mic" ? (monitor.microphoneName.map { $0 + ". " } ?? "") : "")\(status.isEmpty ? "" : status + ". ")Записано \(timecode(track.seconds))")
             .screenHelp("Уровень звука после записи в аудиофайл. Нет новых данных — проверьте источник; системный звук может отсутствовать, когда приложения молчат.")
     }
 }

@@ -833,7 +833,7 @@ final class AppState: ObservableObject {
                     guard let self else { return }
                     let sample = await self.capture.meterSnapshot()
                     guard !Task.isCancelled else { return }
-                    self.recordingMonitor.update(microphone: sample.0, system: sample.1)
+                    self.recordingMonitor.update(microphone: sample.microphone, system: sample.system, microphoneName: sample.microphoneName)
                     do { try await Task.sleep(nanoseconds: 33_333_333) } catch { return }
                 }
             }
@@ -2462,18 +2462,28 @@ final class RecordingMonitor: ObservableObject {
     var microphone = AudioMeterTrack()
     var system = AudioMeterTrack()
     @Published var now: Double = 0
+    @Published private(set) var microphoneName: String?
     private(set) var updatedAt = Date()
     private(set) var began: Double = 0
     func reset() {
         microphone = AudioMeterTrack(); system = AudioMeterTrack()
+        microphoneName = nil
         updatedAt = Date()
         began = ProcessInfo.processInfo.systemUptime; now = began
     }
-    func update(microphone: CaptureMeterSample, system: CaptureMeterSample) {
+    func update(microphone: CaptureMeterSample, system: CaptureMeterSample, microphoneName: String? = nil) {
         let timestamp = ProcessInfo.processInfo.systemUptime
         self.microphone.update(peak: microphone.peak, seconds: microphone.seconds, lastWrite: microphone.lastWrite, now: timestamp)
         self.system.update(peak: system.peak, seconds: system.seconds, lastWrite: system.lastWrite, now: timestamp)
+        let trimmedName = microphoneName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.microphoneName = trimmedName?.isEmpty == false ? trimmedName : nil
         updatedAt = Date()
         now = timestamp
     }
+
+#if PISA_TESTS
+    func setMicrophoneNameForInterfaceTest(_ name: String?) {
+        microphoneName = name
+    }
+#endif
 }
