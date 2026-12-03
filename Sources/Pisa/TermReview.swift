@@ -157,6 +157,7 @@ struct TermReview: View {
     @State private var replacementFocused = false
     @State private var suggestionSelection = FormSuggestionSelection()
     @State private var suggestionListFocused = false
+    @State private var tabOrder = SheetTabOrder()
     @State private var caretEndRequest: UUID?
     @State private var lastReplacement: (source: String, label: String?, correctedSource: String)?
     @State private var dictionary: TranscriptTerms.DictionaryAdditions?
@@ -220,12 +221,15 @@ struct TermReview: View {
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .keyboardShortcut(.cancelAction)
+                    .background(TabOrderRegion(order: tabOrder, rank: 3))
+                    .measuredForInterfaceTest(.termDone)
             }
             if let currentMeeting {
                 HStack(alignment: .top, spacing: PisaDesign.Spacing.none) {
                     candidatePane(candidateSnapshot, input: input)
                         .frame(width: candidateColumnWidth, alignment: .topLeading)
                         .frame(maxHeight: .infinity, alignment: .topLeading)
+                        .background(TabOrderRegion(order: tabOrder, rank: 0))
 
                     Rectangle()
                         .fill(PisaDesign.Colors.separator)
@@ -252,6 +256,7 @@ struct TermReview: View {
         .padding(.bottom, PisaDesign.Spacing.content)
         .popupCanvas()
         .frame(width: 940, height: 660)
+        .background(TabOrderRegion(order: tabOrder, installsOrder: true))
         .background(ClickToUnfocus(onEscape: {
             guard replacementFocused else { return false }
             return suggestionSelection.dismiss(matches: suggestions)
@@ -270,7 +275,10 @@ struct TermReview: View {
     @ViewBuilder private func candidatePane(_ snapshot: CandidateList.Snapshot?, input: ReviewInput) -> some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             HStack(spacing: PisaDesign.Spacing.inline) {
-                SearchField(title: "Слово или фраза", text: $query, onSubmit: search)
+                SearchField(title: "Слово или фраза", text: $query, onSubmit: search, onCommand: { command in
+                    tabOrder.update(for: command)
+                    return false
+                })
                     .measuredForInterfaceTest(.termSearch)
                 screenButton("Найти", action: search)
                     .actionButton()
@@ -411,6 +419,11 @@ struct TermReview: View {
                                     }
                                 }
                                 .padding(.bottom, hasStatusBanner ? (PisaDesign.Metrics.regularHeight + PisaDesign.Spacing.content) : PisaDesign.Spacing.compact)
+                                .background {
+                                    if meeting.audioFiles.isEmpty || state.recording || state.demo {
+                                        TabOrderRegion(order: tabOrder)
+                                    }
+                                }
                             }
                             .scrollEdgeFade(.paper)
                             .id(selectionID)
@@ -449,13 +462,15 @@ struct TermReview: View {
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(TabOrderRegion(order: tabOrder, rank: 1))
         .overlay(alignment: .bottom) {
             floatingStatusBanner(canUndo: canUndo)
         }
         .overlayPreferenceValue(FormSuggestionFieldBounds.self, alignment: .topLeading) { anchor in
             FormSuggestionOverlay(anchor: anchor, matches: suggestions, selection: $suggestionSelection,
                                   element: InterfaceLayoutElement.termSuggestion, choose: chooseSuggestion,
-                                  keyboardFocus: $suggestionListFocused, onListCommand: handleSuggestionCommand)
+                                  keyboardFocus: $suggestionListFocused, onListCommand: handleSuggestionCommand,
+                                  tabOrder: tabOrder)
         }
     }
 
@@ -480,6 +495,7 @@ struct TermReview: View {
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
                         .keyboardShortcut("z", modifiers: .command)
+                        .background(TabOrderRegion(order: tabOrder, rank: 2))
                         .measuredForInterfaceTest(.termUndo)
                 }
             }
@@ -514,6 +530,7 @@ struct TermReview: View {
             suggestionListFocused = true
             return true
         }
+        tabOrder.update(for: command)
         return suggestionSelection.handle(command, matches: matches)
     }
 

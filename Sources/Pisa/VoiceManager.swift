@@ -6,12 +6,16 @@ private struct SelectableVoiceName: NSViewRepresentable {
     @Environment(\.appTextScale) private var textScale
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField(labelWithString: name)
+        let field = CopyableLabel(labelWithString: name)
         field.isSelectable = true
         field.maximumNumberOfLines = 0
         field.lineBreakMode = .byWordWrapping
         field.focusRingType = .none
         return field
+    }
+
+    private final class CopyableLabel: NSTextField {
+        override var canBecomeKeyView: Bool { false }
     }
 
     func updateNSView(_ field: NSTextField, context: Context) {
@@ -182,6 +186,7 @@ struct VoiceManager: View {
     @State private var nameFocused = false
     @State private var suggestionSelection = FormSuggestionSelection()
     @State private var suggestionListFocused = false
+    @State private var tabOrder = SheetTabOrder()
     @State private var caretEndRequest: UUID?
     @State private var allMatching = true
     @State private var remember = true
@@ -270,11 +275,14 @@ struct VoiceManager: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .keyboardShortcut(.cancelAction)
                     .disabled(assignment != nil)
+                    .background(TabOrderRegion(order: tabOrder, rank: 2))
+                    .measuredForInterfaceTest(.voiceDone)
             }
 
             HStack(alignment: .top, spacing: PisaDesign.Spacing.none) {
                 leftColumn
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(TabOrderRegion(order: tabOrder, rank: 0))
 
                 Rectangle()
                     .fill(PisaDesign.Colors.separator)
@@ -284,6 +292,7 @@ struct VoiceManager: View {
                 rightColumn
                     .frame(width: 340 * max(1, min(textScale, 1.15)), alignment: .topLeading)
                     .frame(maxHeight: .infinity, alignment: .topLeading)
+                    .background(TabOrderRegion(order: tabOrder, rank: 1))
                     .overlayPreferenceValue(FormSuggestionFieldBounds.self, alignment: .topLeading) { anchor in
                         FormSuggestionOverlay(
                             anchor: anchor,
@@ -292,7 +301,8 @@ struct VoiceManager: View {
                             element: InterfaceLayoutElement.voiceSuggestion,
                             choose: chooseSuggestion,
                             keyboardFocus: $suggestionListFocused,
-                            onListCommand: handleSuggestionCommand
+                            onListCommand: handleSuggestionCommand,
+                            tabOrder: tabOrder
                         )
                     }
             }
@@ -307,6 +317,7 @@ struct VoiceManager: View {
         .padding(.bottom, PisaDesign.Spacing.content)
         .popupCanvas()
         .frame(width: 940, height: 660)
+        .background(TabOrderRegion(order: tabOrder, installsOrder: true))
         .interactiveDismissDisabled(assignment != nil)
         .onChange(of: allMatching) { assignmentError = nil }
         .onChange(of: remember) { assignmentError = nil }
@@ -390,6 +401,7 @@ struct VoiceManager: View {
                         }
                         .actionButton(.primary)
                         .disabled(!canApplyName)
+                        .measuredForInterfaceTest(.voiceApply)
 
                         if let assignmentError {
                             VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
@@ -452,6 +464,7 @@ struct VoiceManager: View {
             suggestionListFocused = true
             return true
         }
+        tabOrder.update(for: command)
         return suggestionSelection.handle(command, matches: matches)
     }
 
@@ -503,6 +516,7 @@ struct VoiceManager: View {
                     }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
+                    .measuredForInterfaceTest(.voiceExpand(speaker))
                 } else {
                     screenText(russianRepliesCount(replies.count))
                         .textStyle(PisaDesign.Typography.footnote)

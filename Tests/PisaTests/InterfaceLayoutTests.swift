@@ -298,6 +298,7 @@ enum InterfaceLayoutTests {
             for name in availableScenarios { print(name) }
             return 0
         }
+        SheetTabOrder.disabledForTesting = ProcessInfo.processInfo.environment["PISA_LAYOUT_DISABLE_SHEET_TAB_ORDER"] == "1"
         let app = NSApplication.shared
         guard NSScreen.main != nil else {
             fputs("BLOCKED: interface layout checks require a macOS WindowServer session\n", stderr)
@@ -378,6 +379,9 @@ enum InterfaceLayoutTests {
             }
             if runVoiceSample {
                 try suite.checkVoiceSample(state: AppState(rootURL: root.appendingPathComponent("voice-sample")))
+            }
+            if tokens.contains("voice-labeling") {
+                try suite.checkVoiceTabOrder(state: AppState(rootURL: root.appendingPathComponent("voice-tab-order")))
             }
             if runVoiceSuggestions {
                 try suite.checkVoiceSuggestions(state: AppState(rootURL: root.appendingPathComponent("voice-suggestions")))
@@ -498,6 +502,7 @@ enum InterfaceLayoutTests {
         Task { @MainActor in
             do {
                 try await checkTermReplacement(state: state)
+                try await checkTermTabOrder(state: state)
                 passed = true
             } catch {
                 fputs("TERM_REVIEW_INTERFACE_FAILED: \(error)\n", stderr)
@@ -510,6 +515,138 @@ enum InterfaceLayoutTests {
         }
         app.run()
         return passed
+    }
+
+    private static func checkTermTabOrder(state: AppState) async throws {
+        defer { state.stopPlayback() }
+        let audioFile = "term-tab-fixture.caf"
+        try writeSyntheticAudio(to: state.library.audioURL(audioFile), durationSeconds: 12)
+        for (percent, scale) in [(100, 1.0), (120, 1.2)] {
+            var meeting = Meeting(title: "Проверка обхода терминов", source: "Тестовое аудио")
+            meeting.status = .ready
+            meeting.duration = 12
+            meeting.audioFiles = percent == 100 ? [audioFile] : []
+            for index in 0..<3 {
+                let start = Double(index * 4)
+                meeting.segments.append(.init(start: start, end: start + 3, speaker: "Анна",
+                                              text: "Обсудили MapKit, LLM и Qwen3-ASR. Открыли справочник."))
+            }
+            state.update(meeting)
+            state.preferences.vocabulary = "База знаний\nБаза звонков\nMapKit Enterprise"
+            let candidates = TermReview.CandidateList()
+            let host = LayoutHost(TermReview(meeting: meeting, candidateList: candidates).environmentObject(state),
+                                  size: CGSize(width: 940, height: 660), scale: scale)
+            defer { host.close() }
+            func wait(line: UInt = #line, _ condition: () -> Bool) async throws {
+                for _ in 0..<100 {
+                    try await Task.sleep(for: .milliseconds(20))
+                    host.settle()
+                    if condition() { return }
+                }
+                throw PisaError.message("Term Tab fixture did not settle at \(percent)% (line \(line), focus: \(String(describing: host.focusedElement)), undo: \(state.canUndoTermReplacement(meetingID: meeting.id)))")
+            }
+            func tab(_ expected: InterfaceLayoutElement, backwards: Bool = false, line: UInt = #line) async throws {
+                host.tab(backwards: backwards)
+                try await wait { host.focusedElement == expected || !host.windowIsFirstResponder }
+                try host.requireFocus(expected, line: line)
+            }
+            func focusFill(_ element: InterfaceLayoutElement, from neutral: NSBitmapImageRep?,
+                           named name: String? = nil) throws {
+                try host.requireFocusFill(element, from: neutral)
+                if let name { try host.saveFocusScreenshot(name + "-\(percent)") }
+            }
+
+            try await wait { candidates.snapshot?.candidates.isEmpty == false }
+            guard let search = host.field(in: .zero, placeholder: "Слово или фраза"),
+                  let candidate = host.frames[.termCandidate("MapKit")],
+                  host.type("справочник", into: search) else {
+                throw PisaError.message("Term Tab fixture search or candidate is missing")
+            }
+            host.click(candidate.center)
+            let occurrences = TranscriptTerms.matches("MapKit", in: meeting.segments).map { InterfaceLayoutElement.termOccurrence($0.id) }
+            try await wait { occurrences.allSatisfy { host.frames[$0] != nil } }
+            guard let field = host.field(in: .zero, placeholder: "Слово") else {
+                throw PisaError.message("Term Tab fixture editor is missing")
+            }
+            let rows = candidates.snapshot?.candidates.map { InterfaceLayoutElement.termCandidate($0.observedLabel) } ?? []
+            guard !rows.isEmpty else { throw PisaError.message("No candidates in the Tab fixture") }
+
+            _ = host.type("Лунограф", into: field)
+            try await tab(.termApply)
+
+            _ = host.type("", into: search)
+            for element in rows + [.termReplacement] { try await tab(element) }
+            try await tab(rows.last!, backwards: true)
+            _ = host.type("справочник", into: search)
+            try await tab(.termSearch)
+            guard !host.isEditing(search) else { throw PisaError.message("Tab must focus the search clear button") }
+            for element in [.termFind] + rows + [.termReplacement] { try await tab(element) }
+
+            _ = host.type("Лунограф", into: field)
+            let beforeApply = host.snapshotBitmap()
+            try await tab(.termApply)
+            try focusFill(.termApply, from: beforeApply, named: percent == 100 ? "term-apply" : nil)
+            try await tab(.termReplacement, backwards: true)
+            try await tab(.termApply)
+            try await tab(.termAdd)
+            if !meeting.audioFiles.isEmpty {
+                for occurrence in occurrences { try await tab(occurrence) }
+            }
+            let predecessor = meeting.audioFiles.isEmpty ? InterfaceLayoutElement.termAdd : occurrences.last!
+            host.blur()
+            let beforeDone = host.snapshotBitmap()
+            try await tab(.termDone, backwards: true)
+            try focusFill(.termDone, from: beforeDone)
+            try await tab(predecessor, backwards: true)
+            try await tab(.termDone)
+            try await tab(.termSearch)
+            guard host.isEditing(search) else { throw PisaError.message("Tab should wrap to the search editor") }
+
+            _ = host.type("База", into: field)
+            try await wait { host.frames[.termSuggestion("База знаний")] != nil }
+            host.tab()
+            try await wait { host.isSuggestionListFocused }
+            try await tab(.termApply)
+            try await tab(.termAdd)
+
+            _ = host.type("Баз", into: field)
+            host.tab()
+            try await wait { host.isSuggestionListFocused }
+            try await tab(.termReplacement, backwards: true)
+
+            _ = host.type("MapKit", into: field)
+            try await wait { host.frames[.termSuggestion("MapKit Enterprise")] != nil }
+            host.tab()
+            try await wait { host.isSuggestionListFocused }
+            try await tab(.termAdd)
+            try await tab(.termReplacement, backwards: true)
+            let beforeAdd = host.snapshotBitmap()
+            try await tab(.termAdd)
+            try focusFill(.termAdd, from: beforeAdd, named: percent == 120 ? "term-add" : nil)
+
+            guard host.type("Лунограф", into: field) else {
+                throw PisaError.message("Term Tab fixture could not focus the editor before applying")
+            }
+            try await wait { host.isEditing(field) }
+            host.pressReturn()
+            try await wait { state.canUndoTermReplacement(meetingID: meeting.id) }
+            try await wait { host.windowIsFirstResponder }
+            try await tab(.termSearch)
+
+            _ = host.type("Лунографика", into: field)
+            try await tab(.termApply)
+            try await tab(.termAdd)
+            if !meeting.audioFiles.isEmpty {
+                let corrected = state.meetings.first { $0.id == meeting.id }?.segments ?? []
+                for occurrence in TranscriptTerms.matches("Лунограф", in: corrected) {
+                    try await tab(.termOccurrence(occurrence.id))
+                }
+            }
+            try await tab(.termUndo)
+            try await tab(.termDone)
+            try await tab(.termSearch)
+            print("TERM_TAB_ORDER_OK scale=\(percent)")
+        }
     }
 
     private static func checkTermReplacement(state: AppState) async throws {
@@ -4238,6 +4375,93 @@ private final class LayoutSuite {
         }
     }
 
+    func checkVoiceTabOrder(state: AppState) throws {
+        let audioFile = "voice-tab-fixture.caf"
+        try writeSyntheticAudio(to: state.library.audioURL(audioFile), durationSeconds: 18)
+        var meeting = Meeting(title: "Проверка обхода голосов", source: "Тестовое аудио")
+        meeting.status = .ready
+        meeting.duration = 18
+        meeting.audioFiles = [audioFile]
+        for index in 0..<4 {
+            let start = Double(index * 4)
+            let speaker = index < 3 ? "Спикер 1" : "Алёна"
+            meeting.segments.append(.init(start: start, end: start + 3, speaker: speaker,
+                                          text: "Реплика \(index + 1). Обсудим расписание команды."))
+        }
+        state.update(meeting)
+        state.voiceProfiles = [VoiceProfile(name: "Анна Ланская", samples: []),
+                               VoiceProfile(name: "Анна Тихая", samples: [])]
+        for (percent, scale) in [(100, 1.0), (120, 1.2)] {
+            let host = LayoutHost(VoiceManager(meetingID: meeting.id).environmentObject(state),
+                                  size: CGSize(width: 940, height: 660), scale: scale)
+            defer { host.close(); state.stopPlayback() }
+            let expand = InterfaceLayoutElement.voiceExpand("Спикер 1")
+            let fragments = meeting.segments.map { InterfaceLayoutElement.voiceSample($0.id) }
+            func tab(_ expected: InterfaceLayoutElement, backwards: Bool = false, line: UInt = #line) throws {
+                host.tab(backwards: backwards)
+                try host.requireFocus(expected, line: line)
+            }
+
+            host.blur()
+            try tab(expand)
+            for element in [fragments[0], fragments[1], fragments[3], .voiceDone, expand] { try tab(element) }
+            guard let first = host.frames[fragments[0]] else { throw PisaError.message("Voice fixture missing first reply") }
+            host.click(first.center)
+            state.stopPlayback()
+            guard let field = host.field(in: .zero, placeholder: "Имя участника"),
+                  host.type("Спикер 1", into: field) else { throw PisaError.message("Voice fixture name editor is missing") }
+
+            try tab(.voiceAllMatching)
+            try tab(.voiceApply)
+            try tab(.voiceAllMatching, backwards: true)
+            try tab(.voiceName, backwards: true)
+
+            _ = host.type("Зинаида Соколова", into: field)
+            let beforeToggle = host.snapshotBitmap()
+            try tab(.voiceAllMatching)
+            try host.requireFocusFill(.voiceAllMatching, from: beforeToggle)
+            if percent == 100 { try host.saveFocusScreenshot("voice-all-matching-100") }
+            let beforeRemember = host.snapshotBitmap()
+            try tab(.voiceRememberSample)
+            try host.requireFocusFill(.voiceRememberSample, from: beforeRemember)
+            try tab(.voicePreviewSample)
+            let beforeApply = host.snapshotBitmap()
+            try tab(.voiceApply)
+            guard host.focusedViewIsVisible else { throw PisaError.message("The focused Apply Name button is clipped") }
+            try host.requireFocusFill(.voiceApply, from: beforeApply)
+            if percent == 120 { try host.saveFocusScreenshot("voice-apply-120") }
+            let beforeDone = host.snapshotBitmap()
+            try tab(.voiceDone)
+            try host.requireFocusFill(.voiceDone, from: beforeDone)
+            for element in [InterfaceLayoutElement.voiceApply, .voicePreviewSample, .voiceRememberSample,
+                            .voiceAllMatching, .voiceName, fragments[3]] {
+                try tab(element, backwards: true)
+            }
+
+            _ = host.type("Анна", into: field)
+            host.tab()
+            guard host.wait(for: { host.isSuggestionListFocused }) else {
+                throw PisaError.message("First Tab did not focus voice suggestions")
+            }
+            try tab(.voiceAllMatching)
+            _ = host.type("Анн", into: field)
+            host.tab()
+            guard host.wait(for: { host.isSuggestionListFocused }) else {
+                throw PisaError.message("First Tab did not focus voice suggestions again")
+            }
+            try tab(.voiceName, backwards: true)
+
+            guard let expandFrame = host.frames[expand] else { throw PisaError.message("Voice group has no expand button") }
+            host.click(expandFrame.center)
+            guard host.frames[fragments[2]] != nil else { throw PisaError.message("Third reply not visible after expanding") }
+            host.blur()
+            try tab(.voiceDone, backwards: true)
+            for element in [expand] + fragments + [.voiceName] { try tab(element) }
+            for element in fragments.reversed() { try tab(element, backwards: true) }
+            print("VOICE_TAB_ORDER_OK scale=\(percent)")
+        }
+    }
+
     func checkVoiceSuggestions(state: AppState) throws {
         var meeting = Meeting(title: "Проверка подсказок", source: "Тестовое аудио")
         meeting.status = .ready
@@ -4712,16 +4936,78 @@ private final class LayoutHost {
         return find(view)
     }
 
+    var windowIsFirstResponder: Bool { window.firstResponder === window }
+
+    var focusedViewIsVisible: Bool {
+        guard let view = window.firstResponder as? NSView else { return false }
+        return view.visibleRect.contains(view.bounds)
+    }
+
+    func tab(backwards: Bool = false) {
+        // LayoutHost has no application key window. Deliver editing commands
+        // to its field editor directly and exercise the local monitor at the
+        // same points where a real window needs explicit navigation.
+        let usesMonitor = !(window.firstResponder is NSTextView) && !isSuggestionListFocused
+        pressKey(backwards ? "\u{19}" : "\t", keyCode: 48, modifiers: backwards ? .shift : [],
+                 throughApplication: usesMonitor)
+    }
+
+    func requireFocus(_ expected: InterfaceLayoutElement, line: UInt) throws {
+        guard focusedElement == expected else {
+            throw PisaError.message("Expected Tab focus on \(expected) (fixture line \(line)), got \(String(describing: focusedElement)) (\(String(describing: window.firstResponder)))")
+        }
+    }
+
+    func requireFocusFill(_ element: InterfaceLayoutElement, from neutral: NSBitmapImageRep?) throws {
+        guard let frame = frames[element], let neutral, let focused = snapshotBitmap() else {
+            throw PisaError.message("Could not capture focus fill for \(element)")
+        }
+        let exterior = Self.exteriorChanges(between: neutral, and: focused, around: frame, bounds: bounds)
+        let interior = frame.insetBy(dx: 4, dy: 3)
+        var changed = 0
+        for y in stride(from: interior.minY, to: interior.maxY, by: 3) {
+            for x in stride(from: interior.minX, to: interior.maxX, by: 3) {
+                let point = CGPoint(x: x, y: y)
+                if let before = pixelColor(at: point, in: neutral), let after = pixelColor(at: point, in: focused),
+                   abs(before.redComponent - after.redComponent) + abs(before.greenComponent - after.greenComponent) +
+                   abs(before.blueComponent - after.blueComponent) > 0.02 {
+                    changed += 1
+                }
+            }
+        }
+        guard exterior == 0, changed >= 8 else {
+            throw PisaError.message("Expected an interior focus fill without a ring for \(element); exterior pixels: \(exterior)")
+        }
+    }
+
+    func saveFocusScreenshot(_ name: String) throws {
+        guard let directory = ProcessInfo.processInfo.environment["PISA_FOCUS_SCREENSHOTS"] else { return }
+        let root = URL(fileURLWithPath: directory, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try savePNG(to: root.appendingPathComponent(name + ".png"))
+    }
+
+    var focusedElement: InterfaceLayoutElement? {
+        guard let responder = window.firstResponder as? NSView, !(responder is NSScroller) else { return nil }
+        let control = (responder as? NSTextView)?.delegate as? NSTextField ?? responder
+        let rect = view.convert(control.bounds, from: control)
+        let point = CGPoint(x: rect.midX, y: view.isFlipped ? rect.midY : view.bounds.height - rect.midY)
+        return frames.filter { $0.value.contains(point) }
+            .min { $0.value.width * $0.value.height < $1.value.width * $1.value.height }?.key
+    }
+
     func pressReturn(settle: Bool = true) { pressKey("\r", keyCode: 36, settle: settle) }
 
-    func pressKey(_ character: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [], settle: Bool = true) {
+    func pressKey(_ character: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags = [],
+                  settle: Bool = true, throughApplication: Bool = false) {
         let target = window.attachedSheet ?? window
         for type in [NSEvent.EventType.keyDown, .keyUp] {
             if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
                                             timestamp: ProcessInfo.processInfo.systemUptime,
                                             windowNumber: target.windowNumber, context: nil, characters: character,
                                             charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode) {
-                target.sendEvent(event)
+                if throughApplication { NSApp.sendEvent(event) }
+                else { target.sendEvent(event) }
             }
         }
         if settle { self.settle() }

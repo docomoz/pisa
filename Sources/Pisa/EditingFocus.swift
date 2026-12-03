@@ -38,6 +38,228 @@ struct ClickToUnfocus: NSViewRepresentable {
     }
 }
 
+/// The two review sheets have a logical column order independent of AppKit's
+/// window-wide geometric traversal. The links still belong to AppKit so the
+/// shared field editor, including IME and text commands, can use them normally.
+@MainActor
+final class SheetTabOrder {
+#if PISA_TESTS
+    static var disabledForTesting = false
+#endif
+
+    private weak var window: NSWindow?
+    private weak var initialResponder: NSView?
+    private var automaticOrder = true
+    private var ordered: [NSView] = []
+    private var monitor: Any?
+    private var scheduled = false
+
+    func update(for command: Selector) {
+        guard command == #selector(NSResponder.insertTab(_:)) ||
+              command == #selector(NSResponder.insertBacktab(_:)) else { return }
+        synchronize()
+        guard let editor = window?.firstResponder as? NSTextView,
+              let field = editor.delegate as? NSTextField else { return }
+        neighbor(of: field, backwards: command == #selector(NSResponder.insertBacktab(_:)))?.reveal()
+    }
+
+    /// The suggestion target is intentionally outside the ordinary cycle.
+    func continueFromSuggestions(after field: NSTextField) -> Bool {
+        synchronize()
+        return move(from: field, backwards: false)
+    }
+
+    fileprivate func attach(to window: NSWindow?) {
+        guard self.window !== window else { return }
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        if let previous = self.window {
+            for item in ordered { item.nextKeyView = nil }
+            previous.initialFirstResponder = initialResponder
+            previous.autorecalculatesKeyViewLoop = automaticOrder
+            if automaticOrder { previous.recalculateKeyViewLoop() }
+        }
+        ordered.removeAll()
+#if PISA_TESTS
+        guard !Self.disabledForTesting else { self.window = nil; return }
+#endif
+        self.window = window
+        guard let window else { return }
+        initialResponder = window.initialFirstResponder
+        automaticOrder = window.autorecalculatesKeyViewLoop
+        window.autorecalculatesKeyViewLoop = false
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.handleTab(event) == true ? nil : event
+        }
+        scheduleUpdate()
+    }
+
+    fileprivate func scheduleUpdate() {
+        guard !scheduled else { return }
+        scheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.scheduled = false
+            self.synchronize()
+        }
+    }
+
+    private func handleTab(_ event: NSEvent) -> Bool {
+        guard let window, event.window === window, event.keyCode == 48,
+              event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
+        synchronize()
+        let responder = window.firstResponder
+        let backwards = event.modifierFlags.contains(.shift)
+        if responder is NSTextView || responder is ListKeyboardFocus.Target { return false }
+        if responder === window {
+            guard let target = backwards ? ordered.last : ordered.first else { return false }
+            target.reveal()
+            return window.makeFirstResponder(target)
+        }
+        guard let view = responder as? NSView else { return false }
+        return move(from: view, backwards: backwards)
+    }
+
+    private func neighbor(of view: NSView, backwards: Bool) -> NSView? {
+        guard let index = ordered.firstIndex(where: { $0 === view }) else { return nil }
+        return ordered[(index + (backwards ? ordered.count - 1 : 1)) % ordered.count]
+    }
+
+    private func move(from view: NSView, backwards: Bool) -> Bool {
+        guard let window, let target = neighbor(of: view, backwards: backwards) else { return false }
+        target.reveal()
+        if backwards, view.previousValidKeyView === target {
+            window.selectKeyView(preceding: view)
+        } else if !backwards, view.nextValidKeyView === target {
+            window.selectKeyView(following: view)
+        }
+        let responder = window.firstResponder
+        let control = (responder as? NSTextView)?.delegate as? NSTextField
+        if responder === target || control === target { return true }
+        // A newly focused SwiftUI proxy can still carry an old backlink until
+        // its hosting view catches up. The ordered neighbor is already valid.
+        return window.makeFirstResponder(target)
+    }
+
+    private struct Entry {
+        let view: NSView
+        let rect: CGRect
+        let rank: Int
+        let index: Int
+    }
+
+    private func synchronize() {
+        guard let window, let content = window.contentView else { return }
+        var views: [NSView] = []
+        func collect(_ view: NSView) {
+            guard !view.isHidden, view.alphaValue > 0.01 else { return }
+            views.append(view)
+            view.subviews.forEach(collect)
+        }
+        collect(content)
+
+        let markers = views.compactMap { $0 as? TabOrderRegion.Marker }.filter { $0.order === self }
+        let regions = markers.compactMap { marker in
+            marker.rank.map { (rank: $0, rect: marker.convert(marker.bounds, to: nil)) }
+        }.sorted { $0.rank > $1.rank } // The banner sits over the right column.
+        let excludedScrollViews = Set(markers.filter { $0.rank == nil }.compactMap { marker in
+            marker.enclosingScrollView.map(ObjectIdentifier.init)
+        })
+
+        let entries = views.enumerated().compactMap { index, view -> Entry? in
+            guard view.canBecomeKeyView, !view.bounds.isEmpty, !(view is NSScroller),
+                  (view as? NSControl)?.isEnabled != false,
+                  (view as? NSTextView)?.isFieldEditor != true else { return nil }
+            let scroll = (view as? NSScrollView) ?? view.enclosingScrollView
+            if let scroll, excludedScrollViews.contains(ObjectIdentifier(scroll)) { return nil }
+            let rect = view.convert(view.bounds, to: nil)
+            let regionView = scroll ?? view
+            let regionRect = regionView.convert(regionView.bounds, to: nil)
+            guard let rank = regions.first(where: { $0.rect.contains(CGPoint(x: regionRect.midX, y: regionRect.midY)) })?.rank else { return nil }
+            return Entry(view: view, rect: rect, rank: rank, index: index)
+        }
+
+        // Build visual rows before sorting by X. A pairwise Y tolerance is
+        // non-transitive when three items overlap adjacent row boundaries.
+        var next: [NSView] = []
+        for rank in Set(entries.map(\.rank)).sorted() {
+            let column = entries.filter { $0.rank == rank }.sorted {
+                $0.rect.midY == $1.rect.midY ? $0.index < $1.index : $0.rect.midY > $1.rect.midY
+            }
+            var row: [Entry] = []
+            func appendRow() {
+                next += row.sorted {
+                    $0.rect.minX == $1.rect.minX ? $0.index < $1.index : $0.rect.minX < $1.rect.minX
+                }.map(\.view)
+            }
+            for entry in column {
+                if let top = row.first, top.rect.midY - entry.rect.midY > 8 {
+                    appendRow()
+                    row.removeAll(keepingCapacity: true)
+                }
+                row.append(entry)
+            }
+            appendRow()
+        }
+
+        let retained = Set(next.map(ObjectIdentifier.init))
+        for item in ordered where !retained.contains(ObjectIdentifier(item)) { item.nextKeyView = nil }
+        ordered = next
+        for (index, item) in ordered.enumerated() {
+            let following = ordered[(index + 1) % ordered.count]
+            if item.nextKeyView !== following { item.nextKeyView = following }
+        }
+        if window.initialFirstResponder !== ordered.first { window.initialFirstResponder = ordered.first }
+    }
+}
+
+private extension NSView {
+    func reveal() {
+        if enclosingScrollView != nil { scrollToVisible(bounds) }
+    }
+}
+
+struct TabOrderRegion: NSViewRepresentable {
+    let order: SheetTabOrder
+    /// nil excludes the containing scroll hierarchy from the cycle.
+    var rank: Int?
+    var installsOrder = false
+
+    func makeNSView(context: Context) -> Marker {
+        let view = Marker()
+        updateNSView(view, context: context)
+        return view
+    }
+
+    func updateNSView(_ view: Marker, context: Context) {
+        view.order = order
+        view.rank = rank
+        view.installsOrder = installsOrder
+        if installsOrder { order.attach(to: view.window) }
+        order.scheduleUpdate()
+    }
+
+    static func dismantleNSView(_ view: Marker, coordinator: ()) {
+        if view.installsOrder { view.order?.attach(to: nil) }
+    }
+
+    final class Marker: NSView {
+        weak var order: SheetTabOrder?
+        var rank: Int?
+        var installsOrder = false
+        override var canBecomeKeyView: Bool { false }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if installsOrder { order?.attach(to: window) }
+            order?.scheduleUpdate()
+        }
+    }
+}
+
 struct FormSuggestionSelection {
     private(set) var isOpen = false
     private(set) var selectedIndex: Int?
@@ -100,6 +322,7 @@ struct FormSuggestionFieldBounds: PreferenceKey {
 struct ListKeyboardFocus: NSViewRepresentable {
     @Binding var isFocused: Bool
     var resumesEditing = false
+    var tabOrder: SheetTabOrder?
     let onCommand: (Selector) -> Bool
 
     func makeNSView(context: Context) -> Target {
@@ -111,6 +334,7 @@ struct ListKeyboardFocus: NSViewRepresentable {
     func updateNSView(_ view: Target, context: Context) {
         view.focused = $isFocused
         view.resumesEditing = resumesEditing
+        view.tabOrder = tabOrder
         view.onCommand = onCommand
         guard isFocused, view.window?.firstResponder !== view else { return }
         DispatchQueue.main.async { [weak view] in
@@ -126,6 +350,7 @@ struct ListKeyboardFocus: NSViewRepresentable {
     final class Target: NSView {
         var focused: Binding<Bool>?
         var resumesEditing = false
+        weak var tabOrder: SheetTabOrder?
         var onCommand: ((Selector) -> Bool)?
         weak var originatingField: NSTextField?
         var originatingSelection: NSRange?
@@ -166,7 +391,9 @@ struct ListKeyboardFocus: NSViewRepresentable {
                 return
             }
             if let originatingField, let window, originatingField.window === window {
-                window.selectKeyView(following: originatingField)
+                if tabOrder?.continueFromSuggestions(after: originatingField) != true {
+                    window.selectKeyView(following: originatingField)
+                }
             } else { window?.selectNextKeyView(self) }
         }
 
@@ -200,6 +427,7 @@ struct FormSuggestionOverlay: View {
     let choose: (String) -> Void
     var keyboardFocus: Binding<Bool>?
     var onListCommand: ((Selector) -> Bool)?
+    var tabOrder: SheetTabOrder?
 
     var body: some View {
         GeometryReader { geometry in
@@ -233,6 +461,9 @@ struct FormSuggestionOverlay: View {
                             .measuredForInterfaceTest(element(match))
                     }
                 }
+                .background {
+                    if let tabOrder { TabOrderRegion(order: tabOrder) }
+                }
             }
             .frame(height: min(CGFloat(matches.count) * PisaDesign.Metrics.regularHeight,
                                PisaDesign.Metrics.editorHeight, maxContentHeight))
@@ -251,7 +482,8 @@ struct FormSuggestionOverlay: View {
         }
         .background(SlimScrollbars().allowsHitTesting(false))
         if let keyboardFocus, let onListCommand {
-            list.background(ListKeyboardFocus(isFocused: keyboardFocus, resumesEditing: true, onCommand: onListCommand))
+            list.background(ListKeyboardFocus(isFocused: keyboardFocus, resumesEditing: true,
+                                               tabOrder: tabOrder, onCommand: onListCommand))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(typographicText("Подсказки"))
         } else {
@@ -311,6 +543,7 @@ private struct FormSuggestionRow: View {
                 .contentShape(shape)
         }
         .shapeAwarePlainButton()
+        .focusable(false)
         .onHover { hovered = $0 }
         .screenHelp(text)
         .accessibilityAddTraits(selected ? .isSelected : [])
