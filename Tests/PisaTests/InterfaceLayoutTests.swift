@@ -1952,17 +1952,18 @@ private final class LayoutSuite {
             defer { host.close() }
 
             guard let baseline = frames([.participantsHeading, .participantRow("Я"), .participantRow(longName),
-                                         .participantName(longName), .participantStatistics(longName), .participantShare(longName),
+                                         .participantName(longName), .participantStatistics(longName),
                                          .transcriptSearch, .transcriptSegment(unidentified.id)], in: host) else { continue }
             let heading = baseline[0], ownRow = baseline[1], longRow = baseline[2]
-            let name = baseline[3], statistics = baseline[4], share = baseline[5]
+            let name = baseline[3], statistics = baseline[4]
             check(heading.maxY <= ownRow.minY && ownRow.maxY <= longRow.minY, "participant rows follow the heading and talk-time order")
-            equal(share.minX, heading.minX, "participant row content aligns with the heading")
-            check(host.bounds.contains(longRow) && longRow.contains(name) && longRow.contains(statistics) && longRow.contains(share),
-                  "long participant name, numbers and bar fit inside the row and window")
+            equal(name.minX, heading.minX, "participant row content aligns with the heading")
+            check(host.bounds.contains(longRow) && longRow.contains(name) && longRow.contains(statistics),
+                  "long participant name and numbers fit inside the row and window")
             check(name.maxX + PisaDesign.Spacing.inline <= statistics.minX + 0.5, "long name leaves room for the statistics")
-            check(max(name.maxY, statistics.maxY) < share.minY, "share bar is below the name and statistics")
-            equal(share.height, 3, "share bar is 3 pt tall")
+            check(abs(name.midY - statistics.midY) <= 4
+                  && longRow.height <= max(name.height, statistics.height) + PisaDesign.Spacing.compact * 2 + 2,
+                  "participant row stays single-line and compact")
             check(host.frames[.participantRow(TranscriptSegment.unidentifiedSpeaker)] == nil, "unidentified turns do not create a participant row")
             try saveScreenshot("speakers-\(percent)", in: host)
 
@@ -1986,7 +1987,7 @@ private final class LayoutSuite {
             check(host.wait { host.frames[.transcriptSegment(own.id)] == nil && host.frames[.transcriptSegment(colleague.id)] != nil },
                   "clicking a selected row deselects only that participant")
 
-            if let search = host.field(in: baseline[6], placeholder: "Поиск внутри записи") {
+            if let search = host.field(in: baseline[5], placeholder: "Поиск внутри записи") {
                 check(host.type("решение", into: search), "transcript search accepts a query with a speaker selected")
                 check(host.wait { host.frames[.transcriptSearchCount("Нет совпадений")] != nil
                     && host.frames[.transcriptSegment(colleague.id)] != nil },

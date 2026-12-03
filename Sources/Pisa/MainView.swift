@@ -1334,37 +1334,20 @@ private struct SpeakerTalkTimeRow: View {
         let statistics = "\(participant.durationLabel) · \(participant.percentageLabel)"
         let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
         Button(action: action) {
-            VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                HStack(spacing: PisaDesign.Spacing.inline) {
-                    Image(systemName: "person.crop.circle")
-                        .textStyle(PisaDesign.Typography.detail)
-                        .foregroundStyle(accent)
-                    screenText(participant.speaker)
-                        .textStyle(PisaDesign.Typography.detail)
-                        .foregroundStyle(Color.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .measuredForInterfaceTest(.participantName(participant.speaker))
-                    screenText(statistics)
-                        .textStyle(PisaDesign.Typography.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(accent)
-                        .fixedSize()
-                        .measuredForInterfaceTest(.participantStatistics(participant.speaker))
-                }
-                GeometryReader { geometry in
-                    Capsule()
-                        .fill(PisaDesign.Colors.separator)
-                        .overlay(alignment: .leading) {
-                            Capsule()
-                                .fill(accented ? Color.moss : Color.mutedInk.opacity(0.45))
-                                .frame(width: geometry.size.width * participant.share)
-                        }
-                }
-                .frame(height: 3)
-                .accessibilityHidden(true)
-                .measuredForInterfaceTest(.participantShare(participant.speaker))
+            HStack(spacing: PisaDesign.Spacing.inline) {
+                screenText(participant.speaker)
+                    .textStyle(PisaDesign.Typography.detail)
+                    .foregroundStyle(accented ? Color.moss : Color.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .measuredForInterfaceTest(.participantName(participant.speaker))
+                screenText(statistics)
+                    .textStyle(PisaDesign.Typography.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(accent)
+                    .fixedSize()
+                    .measuredForInterfaceTest(.participantStatistics(participant.speaker))
             }
             .padding(.horizontal, PisaDesign.Spacing.inline)
             .padding(.vertical, PisaDesign.Spacing.compact)
