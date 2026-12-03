@@ -3,6 +3,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$root/Tests/Native/common.sh"
 build_cached_probe "interface-controls" -D PISA_CONTROLS_PROBE -- \
+  "$root/Sources/PisaCore/AppAppearance.swift" \
   "$root/Sources/PisaCore/Models.swift" \
   "$root/Sources/PisaCore/MeetingTitles.swift" \
   "$root/Sources/PisaCore/LiveTranscriptionSchedule.swift" \

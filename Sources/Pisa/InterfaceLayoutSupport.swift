@@ -25,6 +25,7 @@ enum InterfaceLayoutElement: Hashable {
     case setupStatus, setupAction
     case microphoneLabel, microphoneDeviceName, systemAudioLabel, microphoneWarning, systemAudioWarning
     case settingsSidebar, settingsTab(String), settingsTabLabel(String), settingsTabCount(String), settingsContent(String)
+    case settingsAppearanceOption(AppAppearance)
     case settingsPanelHeading, settingsTextScalePicker, settingsTextScaleOption(Int), settingsMicrophonePermission, settingsSystemAudioPermission
     case settingsModelHeading, settingsModelAction, settingsModelDownloadSize
     case settingsModelFolder, settingsModelPath, settingsModelChooseFolder

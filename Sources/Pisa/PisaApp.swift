@@ -11,7 +11,7 @@ struct PisaApp: App {
             MainView(installUpdate: updates.check, canInstallUpdate: updates.canInstallUpdate)
                 .environmentObject(state).frame(minWidth: 980, minHeight: 660)
                 .background(MainWindowConnection(state: state, delegate: delegate).allowsHitTesting(false))
-                .preferredColorScheme(.light)
+                .pisaAppearance()
                 .environment(\.locale, Locale(identifier: "ru_RU"))
                 .alert(state.permissionIssue == nil ? "Pisa" : "Нужно разрешение macOS", isPresented: Binding(get: { state.message != nil || state.permissionIssue != nil }, set: { if !$0 { state.message = nil; state.permissionIssue = nil } })) {
                     if let permission = state.permissionIssue {

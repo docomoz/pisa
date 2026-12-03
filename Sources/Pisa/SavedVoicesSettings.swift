@@ -1469,7 +1469,6 @@ struct VoiceSampleTransferPopover: View {
         .padding(PisaDesign.Spacing.related)
         .frame(width: 256 * max(1, textScale), alignment: .topLeading)
         .popupCanvas()
-        .preferredColorScheme(.light)
         .environment(\.locale, Locale(identifier: "ru_RU"))
         .environment(\.appTextScale, textScale)
         .modifier(PopupKeyboardNavigation(showsFocus: $showsKeyboardFocus, closeOnEscape: {

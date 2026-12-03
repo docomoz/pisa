@@ -16,7 +16,7 @@ private struct SelectableVoiceName: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         field.stringValue = name
-        field.textColor = NSColor(PisaDesign.Colors.ink)
+        field.textColor = PisaDesign.Colors.nativeInk
         field.font = .systemFont(ofSize: PisaDesign.Typography.bodyStrong.size * textScale, weight: .semibold)
     }
 
@@ -395,7 +395,7 @@ struct VoiceManager: View {
                             VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                                 screenText(assignmentError)
                                     .textStyle(PisaDesign.Typography.caption)
-                                    .foregroundStyle(PisaDesign.Colors.recording)
+                                    .foregroundStyle(SettingsStatusTone.error.foreground)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if remember, automaticSample != nil {
                                     screenButton("Применить только к этой встрече") {
@@ -407,7 +407,7 @@ struct VoiceManager: View {
                             .padding(PisaDesign.Spacing.related)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(
-                                PisaDesign.Colors.recording.opacity(0.12),
+                                SettingsStatusTone.error.background,
                                 in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
                             )
                         }

@@ -89,7 +89,7 @@ struct MainView: View {
                     .padding(PisaDesign.Spacing.related)
                     .background(Color.paper.opacity(0.96), in: Capsule())
                     .overlay { Capsule().strokeBorder(PisaDesign.Colors.border, lineWidth: 1).allowsHitTesting(false) }
-                    .shadow(color: Color.ink.opacity(0.08), radius: PisaDesign.Spacing.inline, y: PisaDesign.Spacing.hairline)
+                    .shadow(color: .black.opacity(0.14), radius: PisaDesign.Spacing.inline, y: PisaDesign.Spacing.hairline)
                     .padding(.bottom, PisaDesign.Metrics.navigationRowHeight + PisaDesign.Spacing.section)
                     .padding(.trailing, PisaDesign.Spacing.page)
                     .allowsHitTesting(false)
@@ -148,10 +148,16 @@ struct MainView: View {
                 .font(PisaDesign.Typography.Icon.emptyState)
                 .foregroundStyle(Color.moss)
                 .measuredForInterfaceTest(.audioImportOverlayIcon)
-            SectionHeading("Отпустите, чтобы импортировать аудио",
-                           subtitle: "M4A, WAV, MP3 и другие записи", style: .dialog)
-                .multilineTextAlignment(.center)
-                .measuredForInterfaceTest(.audioImportOverlayHeading)
+            VStack(spacing: PisaDesign.Spacing.inline) {
+                screenText("Отпустите, чтобы импортировать аудио")
+                    .textStyle(PisaDesign.Typography.dialogTitle)
+                    .foregroundStyle(Color.ink)
+                screenText("M4A, WAV, MP3 и другие записи")
+                    .textStyle(PisaDesign.Typography.body)
+                    .foregroundStyle(Color.mutedInk)
+            }
+            .multilineTextAlignment(.center)
+            .measuredForInterfaceTest(.audioImportOverlayHeading)
         }
         .padding(PisaDesign.Spacing.section)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -236,7 +242,7 @@ struct MainView: View {
                         .measuredForInterfaceTest(.mainToolbarLeading)
                 } else {
                     HStack(spacing: PisaDesign.Spacing.inline) {
-                        Image(nsImage: BrandMark.headerIcon).resizable().frame(width: 24, height: 24)
+                        BrandMark.headerIcon(size: 24)
                         BrandMoodView(isTranscribing: state.processingID != nil || state.hasQueuedTranscriptions)
                     }
                     .measuredForInterfaceTest(.mainToolbarLeading)
@@ -1349,7 +1355,7 @@ private struct RecordingIndicator: View {
             Image(systemName: icon).textStyle(PisaDesign.Typography.footnote)
             Group {
                 if missingSignal(track) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Color.orange)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(SettingsStatusTone.warning.foreground)
                 } else {
                     Capsule().fill(Color.moss.opacity(0.17)).overlay(alignment: .leading) {
                         Capsule().fill(Color.moss).frame(width: 18 * CGFloat(track.level))
@@ -1389,7 +1395,7 @@ struct RecordingWaveformView: View {
                             .measuredForInterfaceTest(.microphoneDeviceName)
                     }
                     if !status.isEmpty {
-                        screenText(status).textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.orange)
+                        screenText(status).textStyle(PisaDesign.Typography.footnote).foregroundStyle(SettingsStatusTone.warning.foreground)
                             .measuredForInterfaceTest(icon == "mic" ? .microphoneWarning : .systemAudioWarning)
                     }
                 }

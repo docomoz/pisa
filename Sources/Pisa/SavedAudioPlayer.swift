@@ -208,7 +208,7 @@ struct SavedAudioPlayer: View {
             }
         }
         let style = StrokeStyle(lineWidth: 1.5, lineCap: .round)
-        context.stroke(remaining, with: .color(Color.mutedInk.opacity(0.36)), style: style)
+        context.stroke(remaining, with: .color(PisaDesign.Colors.waveformRemaining), style: style)
         context.stroke(played, with: .color(Color.moss), style: style)
         if showsPlayhead { drawPlayhead(context, size: size, x: cursor) }
     }
@@ -357,13 +357,13 @@ private struct LoadingWaveform: View {
             wave.move(to: CGPoint(x: x, y: center.y - halfHeight))
             wave.addLine(to: CGPoint(x: x, y: center.y + halfHeight))
         }
-        context.stroke(wave, with: .color(Color.mutedInk.opacity(0.28)),
+        context.stroke(wave, with: .color(PisaDesign.Colors.waveformLoading),
                        style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
 
         for index in -1...1 {
             let scale = (index == 0 ? 28.0 : 19.0) / 600 * (markSpacing / 51)
             let markX = center.x + CGFloat(index) * markSpacing
-            let ink = Color.moss.opacity(index == 0 ? 0.57 : 0.4)
+            let ink = index == 0 ? PisaDesign.Colors.waveformLoadingMark : PisaDesign.Colors.waveformLoadingSideMark
             for bar in BrandMark.bars {
                 let rect = CGRect(x: markX + (bar[0] - 512) * scale,
                                   y: center.y + (512 - bar[1] - bar[3]) * scale,

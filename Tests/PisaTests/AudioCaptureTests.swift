@@ -37,7 +37,7 @@ enum AudioCaptureTests {
             let result = try await capture.stop()
             guard failure == nil, result.warning == nil, result.files.count == 2,
                   let boundary, boundary.count == 2, boundary.allSatisfy({ $0.frames > 0 && $0.offset >= 0 }),
-                  meters.1.peak > 0.01 else {
+                  meters.system.peak > 0.01 else {
                 throw PisaError.message("Capture cycle \(cycle) failed: \(failure ?? result.warning ?? "missing tracks or silent system audio")")
             }
             for name in result.files {

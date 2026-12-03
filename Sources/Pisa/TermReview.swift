@@ -466,7 +466,7 @@ struct TermReview: View {
                 if let notice {
                     screenText(notice)
                         .textStyle(PisaDesign.Typography.caption)
-                        .foregroundStyle(noticeIsError ? PisaDesign.Colors.recording : Color.moss)
+                        .foregroundStyle(noticeIsError ? SettingsStatusTone.error.foreground : Color.moss)
                         .lineLimit(2)
                 } else {
                     screenText("Последнюю замену можно отменить")

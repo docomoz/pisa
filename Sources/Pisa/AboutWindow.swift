@@ -95,8 +95,8 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
         )
         window.identifier = Self.windowIdentifier
         window.title = typographicText("О программе Pisa")
-        window.appearance = NSAppearance(named: .aqua)
-        window.backgroundColor = NSColor(Color.paper)
+        window.appearance = AppAppearance.current.windowAppearance
+        window.backgroundColor = PisaDesign.Colors.nativePaper
         window.isOpaque = true
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -180,7 +180,8 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
             previewAuthorHovered: previewAuthorHovered,
             onTextSizeChange: { [weak self] in
                 self?.syncWindowSize()
-            }
+            },
+            onAppearanceChange: { [weak window] in window?.appearance = $0 }
         )
         .onExitCommand { [weak window] in window?.close() }
     }
@@ -220,6 +221,7 @@ struct AboutWindowRoot: View {
     var openAuthorURL: (() -> Void)? = nil
     var previewAuthorHovered: Bool = false
     var onTextSizeChange: (() -> Void)? = nil
+    var onAppearanceChange: ((NSAppearance?) -> Void)? = nil
 
     var body: some View {
         AboutView(
@@ -230,7 +232,7 @@ struct AboutWindowRoot: View {
         )
             .environment(\.appTextScale, AppTextSize.factor(for: textSize))
             .environment(\.locale, Locale(identifier: "ru_RU"))
-            .preferredColorScheme(.light)
+            .pisaAppearance(updateWindow: onAppearanceChange)
             .focusEffectDisabled()
             .onChange(of: textSize) { _, _ in
                 DispatchQueue.main.async {

@@ -25,7 +25,7 @@ func screenText(searchMatch value: String) -> Text {
 private extension AttributedString {
     mutating func applySearchHighlight(to range: Range<Index>) {
         self[range].backgroundColor = PisaDesign.Colors.searchMatch
-        self[range].foregroundColor = Color.ink
+        self[range].foregroundColor = PisaDesign.Colors.searchInk
     }
 }
 
@@ -56,7 +56,7 @@ private struct FocusFillToggle: View {
                         if isOn {
                             Image(systemName: "checkmark")
                                 .font(PisaDesign.Typography.Icon.checkmark)
-                                .foregroundStyle(Color.white)
+                                .foregroundStyle(PisaDesign.Colors.brandAccentInk)
                         } else {
                             // This is the checkbox boundary, independent of keyboard focus.
                             RoundedRectangle(cornerRadius: 4)

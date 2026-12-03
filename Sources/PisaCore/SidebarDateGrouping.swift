@@ -35,10 +35,10 @@ public enum SidebarDateGrouping {
 
         func title(calendar: Calendar, currentYear: Int) -> String {
             switch self {
-            case .today: "СЕГОДНЯ"
-            case .yesterday: "ВЧЕРА"
-            case .week: "НА ЭТОЙ НЕДЕЛЕ"
-            case .month: "В ЭТОМ МЕСЯЦЕ"
+            case .today: return "СЕГОДНЯ"
+            case .yesterday: return "ВЧЕРА"
+            case .week: return "НА ЭТОЙ НЕДЕЛЕ"
+            case .month: return "В ЭТОМ МЕСЯЦЕ"
             case let .olderMonth(year, month):
                 var components = DateComponents()
                 components.year = year

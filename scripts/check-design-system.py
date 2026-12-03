@@ -78,6 +78,13 @@ for path in paths:
         (r'\bspacing:\s*(?!PisaDesign\b|subtitle\b)[0-9.-]+', 'Use PisaDesign.Spacing'),
         (r'SectionHeading\([^\n]*\bsize:', 'Choose a SectionHeading.Style'),
     ]
+    if in_pisa_sources:
+        rules.extend([
+            (r'\.preferredColorScheme\(\s*(?:ColorScheme)?\.(?:light|dark)\s*\)',
+             'Use the shared Pisa appearance preference'),
+            (r'\.appearance\s*=\s*NSAppearance\(\s*named:\s*\.(?:aqua|darkAqua)\s*\)',
+             'Use the shared Pisa appearance preference for AppKit windows'),
+        ])
     if path.name != 'Appearance.swift':
         rules.append((r'\bPisaDesign\.Typography\.smallButton\b', 'Let the action button choose its label size'))
         rules.append((r'\bColor\s*\(\s*white:', 'Use PisaDesign.Colors instead of raw achromatic gray'))
@@ -92,4 +99,4 @@ for path in paths:
 if failures:
     print('\n'.join(failures), file=sys.stderr)
     sys.exit(1)
-print('Design system check passed: shared typography and spacing')
+print('Design system check passed: shared typography, spacing and appearance')

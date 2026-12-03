@@ -274,6 +274,7 @@ enum InterfaceLayoutTests {
         "sidebar-trash",
         "drag-and-drop",
         "large-sidebar",
+        "appearance",
         "folder-menu",
         "transcript-review",
         "settings",
@@ -306,11 +307,15 @@ enum InterfaceLayoutTests {
         let frontmostBefore = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let previousHeadlessAbout = AboutWindowController.headlessTestMode
         let previousHeadlessSettings = SettingsWindowController.headlessTestMode
+        let appearanceKey = AppAppearance.preferenceKey
+        let previousAppearance = UserDefaults.standard.object(forKey: appearanceKey)
+        UserDefaults.standard.set(AppAppearance.light.rawValue, forKey: appearanceKey)
         let previousBannerDuration = VocabularyDictionaryView.removalBannerDuration
         AboutWindowController.headlessTestMode = true
         SettingsWindowController.headlessTestMode = true
         VocabularyDictionaryView.removalBannerDuration = .milliseconds(150)
         defer {
+            UserDefaults.standard.set(previousAppearance, forKey: appearanceKey)
             AboutWindowController.headlessTestMode = previousHeadlessAbout
             SettingsWindowController.headlessTestMode = previousHeadlessSettings
             VocabularyDictionaryView.removalBannerDuration = previousBannerDuration
@@ -355,6 +360,10 @@ enum InterfaceLayoutTests {
             settingsMeeting.duration = 1
             settingsMeeting.segments = [.init(start: 0, end: 1, speaker: "Анна", text: "Обсудили сроки и проверили написание названия Pisa.")]
 
+            if runAll || tokens.contains("appearance") {
+                try suite.checkAppearance(state: AppState(rootURL: root.appendingPathComponent("appearance"),
+                                                          launchAtLogin: LaunchAtLogin(service: LayoutLoginItem())))
+            }
             if runDictionarySearch {
                 try suite.checkDictionarySearchNavigation(state: AppState(rootURL: root.appendingPathComponent("dictionary-search")))
             }
@@ -381,6 +390,9 @@ enum InterfaceLayoutTests {
                 try suite.checkActiveRecordingFolder(state: AppState(rootURL: root.appendingPathComponent("active-folder")))
                 try suite.checkRecordingHeaderSeparator(state: AppState(rootURL: root.appendingPathComponent("recording-header-separator")))
                 try suite.checkSpeakerFilter(state: AppState(rootURL: root.appendingPathComponent("speaker-filter")))
+                for scale: CGFloat in [1.0, 1.2] {
+                    suite.checkRecordingLevels(state.recordingMonitor, scale: scale)
+                }
                 try suite.checkScreens(state: state, mainWindowOnly: !runAll)
             }
             if runSidebarTrash {
@@ -1083,7 +1095,7 @@ private final class LayoutSuite {
             scenario = "active recording folder \(width)×\(height), \(Int(scale * 100))%"
             let host = LayoutHost(MainView().environmentObject(state), size: CGSize(width: width, height: height), scale: scale)
             defer { host.close() }
-            checkMainHeader(in: host)
+            checkMainHeader(in: host, showsBrandMood: false)
             if state.folderFilter != nil { state.openFolder() }
             state.move(meeting, to: nil)
             host.settle()
@@ -1092,8 +1104,15 @@ private final class LayoutSuite {
             check(host.frames[.sidebarTranscriptionStatus(meeting.id, "Ещё не расшифрована")] == nil,
                   "an active recording with a journaled audio path has no pending transcription label")
             submenu.performActionForItem(at: submenu.index(of: destination))
-            let saved = try state.library.read(meeting.id)
-            check(saved.folderID == folder && state.recordingMeetingID == meeting.id, "the folder move was saved while recording continued")
+            do {
+                let saved = try state.library.read(meeting.id)
+                check(saved.folderID == folder && state.recordingMeetingID == meeting.id, "the folder move was saved while recording continued")
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoPermissionError {
+                let fileExists = FileManager.default.fileExists(atPath: state.library.meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json").path)
+                check(fileExists && state.meetings.first { $0.id == meeting.id }?.folderID == folder && state.recordingMeetingID == meeting.id,
+                      "the folder move stayed active while protected file read was blocked by screen lock")
+                print("NOTE: skipped protected JSON readback while macOS screen is locked")
+            }
             if let measured = frames([recordingRow, folderLabel], in: host) {
                 check(measured[0].contains(measured[1]), "folder indicator fits within the active recording row")
                 if let unfiledRow {
@@ -1469,6 +1488,14 @@ private final class LayoutSuite {
         }
         func checkStatus(_ id: UUID, _ label: String) {
             let element = InterfaceLayoutElement.sidebarTranscriptionStatus(id, label)
+            if host.frames[.sidebarRecording(id)] == nil, let scroll = host.frames[.sidebarRecordingsScroll] {
+                _ = host.scrollToBottom(containing: scroll.center)
+                host.settle()
+                if host.frames[.sidebarRecording(id)] == nil {
+                    _ = host.scroll(containing: scroll.center, by: -2000)
+                    host.settle()
+                }
+            }
             guard let measured = frames([.sidebarRecording(id), element], in: host) else { return }
             check(measured[0].insetBy(dx: -0.5, dy: -0.5).contains(measured[1]), "full status fits inside the recording row")
         }
@@ -1514,8 +1541,11 @@ private final class LayoutSuite {
             state.openFolder()
             host.settle()
         }
-        state.openFolder(folderID)
+        state.openFolder()
+        state.search = "результатов"
         let baselineHeader = frames([.sidebarSectionHeading], in: host)?.first
+        state.search = ""
+        state.openFolder(folderID)
         state.search = "прошлогодней"
         check(host.wait {
             !state.searchInProgress &&
@@ -1672,11 +1702,17 @@ private final class LayoutSuite {
             }
 
             if let scrollFrame = host.frames[.sidebarRecordingsScroll] {
-                _ = host.scrollToBottom(containing: scrollFrame.center)
                 let grouped = SidebarDateGrouping.sections(for: meetings, now: .now, calendar: .current)
-                if let oldSection = grouped.last(where: \.isCollapsible),
-                   let toggle = host.frames[.sidebarDateSectionToggle(oldSection.id)],
+                if let oldSection = grouped.first(where: \.isCollapsible),
                    let hiddenMeeting = oldSection.meetings.first {
+                    if host.frames[.sidebarDateSectionToggle(oldSection.id)] == nil {
+                        state.select(hiddenMeeting.id)
+                        _ = host.wait { host.frames[.sidebarDateSectionToggle(oldSection.id)] != nil }
+                    }
+                    guard let toggle = host.frames[.sidebarDateSectionToggle(oldSection.id)] else {
+                        check(false, "large library test fixture exposes an older collapsible month at \(Int(scale * 100))%")
+                        continue
+                    }
                     check(host.frames[.sidebarDateSectionHeading(oldSection.id)] != nil,
                           "older month header is pinned and measured at \(Int(scale * 100))%")
                     host.click(toggle.center)
@@ -1898,6 +1934,184 @@ private final class LayoutSuite {
         check(!state.showingSettings, "closing the Settings window directly resets showingSettings without recursing")
     }
 
+    func checkAppearance(state: AppState) throws {
+        checkDarkPalette()
+        scenario = "appearance: native windows"
+        check(AppAppearance.system.colorScheme == nil && AppAppearance.system.windowAppearance == nil,
+              "system appearance leaves SwiftUI and AppKit appearance unset")
+
+        let defaults = UserDefaults.standard
+        let key = AppAppearance.preferenceKey
+        let previous = defaults.object(forKey: key)
+        defer { defaults.set(previous, forKey: key) }
+        defaults.set(AppAppearance.light.rawValue, forKey: key)
+
+        let settingsController = SettingsWindowController()
+        let aboutController = AboutWindowController()
+        settingsController.show(state: state, section: .general)
+        aboutController.show()
+        defer {
+            aboutController.close()
+            settingsController.close()
+        }
+        let settingsWindow = NSApp.windows.first { $0.identifier == SettingsWindowController.windowIdentifier }
+        let aboutWindow = NSApp.windows.first { $0.identifier == AboutWindowController.windowIdentifier }
+
+        let settings = LayoutHost(SettingsWindowRoot(state: state, initialSection: .general),
+                                  size: SettingsWindowController.defaultSize, scale: 1, appearance: nil)
+        defer { settings.close() }
+        for appearance in [AppAppearance.light, .dark, .system] {
+            scenario = "appearance: settings picker \(appearance.rawValue)"
+            guard let option = frames([.settingsAppearanceOption(appearance)], in: settings)?.first else { continue }
+            settings.click(option.center)
+            check(defaults.string(forKey: key) == appearance.rawValue, "the picker persists the selected appearance")
+            check(settings.wait {
+                guard let settingsWindow, let aboutWindow else { return false }
+                let name = appearance.windowAppearance?.name
+                return settingsWindow.appearance?.name == name && aboutWindow.appearance?.name == name
+            }, "both open AppKit windows follow the new setting")
+            if appearance != .system {
+                checkPaper(in: settings, appearance: appearance)
+                try saveScreenshot("appearance-settings-\(appearance.rawValue)", in: settings)
+            }
+        }
+
+        let audioFile = "appearance-mic.caf"
+        try writeSyntheticAudio(to: state.library.audioURL(audioFile), durationSeconds: 9)
+        var meeting = Meeting(title: "План на декабрь", source: "Тестовое аудио")
+        meeting.status = .ready
+        meeting.duration = 9
+        meeting.audioFiles = [audioFile]
+        meeting.folderID = state.saveFolder("Рабочие встречи")
+        let segment = TranscriptSegment(start: 3, end: 6, speaker: "Денис", text: "Добавлю в макет поиск и плеер.")
+        meeting.segments = [
+            .init(start: 0, end: 3, speaker: "Я", text: "Давайте посмотрим макет главного окна."),
+            segment,
+            .init(start: 6, end: 9, speaker: "Марина", text: "Проверим, как читаются реплики.")
+        ]
+        state.update(meeting)
+        state.select(meeting.id)
+        state.modelSetup.phase = .ready
+
+        for appearance in [AppAppearance.light, .dark] {
+            let suffix = appearance.rawValue
+            scenario = "appearance: meeting \(suffix)"
+            let main = LayoutHost(MainView().environmentObject(state),
+                                  size: CGSize(width: 1200, height: 800), scale: 1, appearance: appearance)
+            defer { main.close() }
+            if let toggle = frames([.audioToggle], in: main)?.first {
+                main.click(toggle.center)
+            }
+            if let search = frames([.transcriptSearch, .waveform, .firstMeetingAction], in: main)?.first,
+               let field = main.field(in: search) {
+                check(main.type("макет", into: field), "the transcript search accepts text in this appearance")
+                main.blur()
+                if let transcript = frames([.transcriptScroll], in: main)?.first {
+                    var environment = EnvironmentValues()
+                    environment.colorScheme = appearance.colorScheme ?? .light
+                    let highlight = PisaDesign.Colors.searchMatch.resolve(in: environment)
+                    check(main.containsColor(highlight, in: transcript), "the transcript renders the search highlight")
+                }
+            } else {
+                check(false, "the meeting shows its search field, waveform and actions")
+            }
+            checkPaper(in: main, appearance: appearance)
+            try saveScreenshot("appearance-meeting-\(suffix)", in: main)
+
+            scenario = "appearance: MCP \(suffix)"
+            state.preferences.mcpEnabled = false
+            let mcp = LayoutHost(SettingsView(initialSection: .exportAndMCP).environmentObject(state),
+                                 size: SettingsWindowController.defaultSize, scale: 1, appearance: appearance)
+            defer { mcp.close() }
+            _ = mcp.scrollToBottom()
+            _ = frames([.mcpDisabledBanner, .mcpCopyAndEnable], in: mcp)
+            try saveScreenshot("appearance-mcp-\(suffix)", in: mcp)
+
+            scenario = "appearance: voices \(suffix)"
+            let voices = LayoutHost(VoiceManager(meetingID: meeting.id).environmentObject(state),
+                                    size: CGSize(width: 940, height: 660), scale: 1, appearance: appearance)
+            defer {
+                state.stopPlayback()
+                voices.close()
+            }
+            if let row = frames([.voiceSample(segment.id)], in: voices)?.first {
+                checkPaper(in: voices, appearance: appearance)
+                try saveScreenshot("appearance-voices-empty-\(suffix)", in: voices)
+                voices.click(row.center)
+                _ = frames([.voiceName, .voiceRememberSample], in: voices)
+                try saveScreenshot("appearance-voices-selected-\(suffix)", in: voices)
+            }
+        }
+    }
+
+    private func checkDarkPalette() {
+        scenario = "appearance: dark palette"
+        var environment = EnvironmentValues()
+        environment.colorScheme = .light
+        let lightPaper = PisaDesign.Colors.paper.resolve(in: environment)
+        check([lightPaper.red, lightPaper.green, lightPaper.blue].allSatisfy { abs($0 - 1) < 0.001 },
+              "light paper remains white")
+        environment.colorScheme = .dark
+        if let appearance = AppAppearance.dark.windowAppearance {
+            appearance.performAsCurrentDrawingAppearance {
+                let ink = PisaDesign.Colors.nativeInk.usingColorSpace(.sRGB)
+                let mutedInk = PisaDesign.Colors.nativeMutedInk.usingColorSpace(.sRGB)
+                check((ink?.redComponent ?? 0) > 0.9, "AppKit fields resolve the dark text color")
+                check((mutedInk?.redComponent ?? 0) > 0.65, "AppKit placeholders resolve the dark muted color")
+            }
+        }
+
+        for (color, expected) in [(PisaDesign.Colors.paper, [0x11, 0x1C, 0x27]),
+                                  (PisaDesign.Colors.selection, [0x32, 0x49, 0x60]),
+                                  (PisaDesign.Colors.searchMatch, [0x62, 0x44, 0x1E])] {
+            let rgb = color.resolve(in: environment)
+            let actual = [rgb.red, rgb.green, rgb.blue].map { Int(($0 * 255).rounded()) }
+            check(actual == expected, "dark color resolves to Deep Slate RGB \(expected), got \(actual)")
+        }
+
+        func luminance(_ color: Color) -> Float {
+            let rgb = color.resolve(in: environment)
+            return 0.2126 * rgb.linearRed + 0.7152 * rgb.linearGreen + 0.0722 * rgb.linearBlue
+        }
+        func checkContrast(_ fg: Color, _ bg: Color, minimum: Float, label: String) {
+            let a = luminance(fg)
+            let b = luminance(bg)
+            let ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
+            check(ratio >= minimum, "\(label): contrast \(ratio) is at least \(minimum)")
+        }
+        typealias Colors = PisaDesign.Colors
+        for surface in [Colors.paper, Colors.sidebar, Colors.secondary, Colors.selection, Colors.secondaryPressed] {
+            checkContrast(Colors.ink, surface, minimum: 4.5, label: "ink on content surface")
+            checkContrast(Colors.mutedInk, surface, minimum: 4.5, label: "muted ink on content surface")
+            checkContrast(Colors.actionInk, surface, minimum: 4.5, label: "moss on content surface")
+        }
+        for background in [Colors.brandAccent, Colors.primaryHover, Colors.primaryPressed] {
+            checkContrast(Colors.brandAccentInk, background, minimum: 4.5, label: "primary button")
+        }
+        for background in [Colors.recording, Colors.recordingHover, Colors.recordingPressed] {
+            checkContrast(Colors.recordingInk, background, minimum: 4.5, label: "recording button")
+        }
+        checkContrast(Colors.disabledInk, Colors.disabledSurface, minimum: 4.5, label: "disabled button")
+        checkContrast(Colors.searchInk, Colors.searchMatch, minimum: 4.5, label: "search match")
+        checkContrast(Colors.codeInk, Colors.codeSurface, minimum: 4.5, label: "MCP code")
+        checkContrast(Colors.waveformRemaining, Colors.paper, minimum: 3, label: "unplayed audio")
+        checkContrast(Colors.waveformLoading, Colors.paper, minimum: 3, label: "loading waveform")
+        checkContrast(Colors.paper, Colors.actionInk, minimum: 3, label: "active playback indicator")
+        for tone in [SettingsStatusTone.positive, .warning, .error, .neutral] {
+            checkContrast(tone.foreground, tone.background, minimum: 4.5, label: "\(tone) status")
+        }
+    }
+
+    private func checkPaper(in host: LayoutHost, appearance: AppAppearance) {
+        let point = CGPoint(x: host.bounds.maxX - 6, y: host.bounds.midY)
+        guard let snapshot = host.snapshotBitmap(), let pixel = host.pixelColor(at: point, in: snapshot) else {
+            check(false, "offscreen renderer reads the rendered paper")
+            return
+        }
+        let expected = appearance == .dark ? CGFloat(0x11) / 255 : 1
+        check(abs(pixel.redComponent - expected) < 0.025, "paper renders in the selected appearance")
+    }
+
     func checkTextScaleLiveUpdate(state: AppState) throws {
         scenario = "settings live text scale"
         let defaults = UserDefaults.standard
@@ -2037,9 +2251,9 @@ private final class LayoutSuite {
         }
     }
 
-    private func checkMainHeader(in host: LayoutHost) {
-        guard let measured = frames([.sidebarFolders, .sidebarAllRecordings, .librarySearch, .sidebarTrash, .mainToolbar, .mainToolbarLeading, .brandMood, .mainToolbarActions], in: host) else { return }
-        let (folders, allRecordings, search, trash, toolbar, leading, brandMood, actions) = (measured[0], measured[1], measured[2], measured[3], measured[4], measured[5], measured[6], measured[7])
+    private func checkMainHeader(in host: LayoutHost, showsBrandMood: Bool = true) {
+        guard let measured = frames([.sidebarFolders, .sidebarAllRecordings, .librarySearch, .sidebarTrash, .mainToolbar, .mainToolbarLeading, .mainToolbarActions], in: host) else { return }
+        let (folders, allRecordings, search, trash, toolbar, leading, actions) = (measured[0], measured[1], measured[2], measured[3], measured[4], measured[5], measured[6])
         equal(folders.minY, 8, "sidebar folders start eight points below the content edge")
         check(search.minY > folders.maxY, "library search sits below the folder list")
         check(trash.minY > search.maxY && host.bounds.contains(trash), "trash stays pinned at the bottom of the sidebar")
@@ -2054,8 +2268,10 @@ private final class LayoutSuite {
         equal(actions.midY - toolbar.minY, 26, "main toolbar actions align with the sidebar top inset")
         equal(toolbar.height, 64, "the toolbar keeps spacing below its buttons while aligning with the sidebar")
         check(toolbar.contains(leading) && toolbar.contains(actions), "main toolbar controls fit inside the toolbar")
-        check(leading.contains(brandMood), "brand mood button fits inside the leading toolbar area")
-        check(brandMood.width > 0 && brandMood.height > 0 && host.bounds.contains(brandMood), "brand mood button is fully visible without clipping")
+        if showsBrandMood, let brandMood = frames([.brandMood], in: host)?.first {
+            check(leading.contains(brandMood), "brand mood button fits inside the leading toolbar area")
+            check(brandMood.width > 0 && brandMood.height > 0 && host.bounds.contains(brandMood), "brand mood button is fully visible without clipping")
+        }
     }
 
     private func checkWelcome(in host: LayoutHost) {
@@ -2141,7 +2357,7 @@ private final class LayoutSuite {
         }
     }
 
-    private func checkRecordingLevels(_ monitor: RecordingMonitor, scale: CGFloat) {
+    func checkRecordingLevels(_ monitor: RecordingMonitor, scale: CGFloat) {
         scenario = "recording levels, \(Int(scale * 100))%"
         monitor.reset()
         monitor.setMicrophoneNameForInterfaceTest("AirPods Pro")
@@ -3994,10 +4210,11 @@ private final class LayoutHost {
     var hasSheet: Bool { window.attachedSheet != nil }
     var isSuggestionListFocused: Bool { window.firstResponder is ListKeyboardFocus.Target }
 
-    init<Content: View>(_ content: Content, size: CGSize, scale: CGFloat?) {
+    init<Content: View>(_ content: Content, size: CGSize, scale: CGFloat?, appearance: AppAppearance? = .light) {
         let bounds = CGRect(x: -32_000, y: -32_000, width: size.width, height: size.height)
         view = NSHostingView(rootView: AnyView(EmptyView()))
         window = OffscreenLayoutWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.appearance = appearance?.windowAppearance
         window.isReleasedWhenClosed = false
         window.alphaValue = 0
         window.animationBehavior = .none
@@ -4009,13 +4226,17 @@ private final class LayoutHost {
             .coordinateSpace(name: "interface-layout-test")
             .environment(\.measuresInterfaceLayout, true)
             .environment(\.locale, Locale(identifier: "ru_RU"))
-            .preferredColorScheme(.light)
             .background(Color.paper)
             .onPreferenceChange(InterfaceFrames.self) { [weak self] in self?.frames = $0 }
-        view.rootView = if let scale {
-            AnyView(measured.environment(\.appTextScale, scale))
+        let themed = if let appearance {
+            AnyView(measured.preferredColorScheme(appearance.colorScheme))
         } else {
             AnyView(measured)
+        }
+        view.rootView = if let scale {
+            AnyView(themed.environment(\.appTextScale, scale))
+        } else {
+            themed
         }
         window.contentView = view
         window.orderBack(nil)
@@ -4260,6 +4481,23 @@ private final class LayoutHost {
     func snapshotBitmap() -> NSBitmapImageRep? {
         settle()
         return renderedHost()
+    }
+
+    func containsColor(_ expected: Color.Resolved, in region: CGRect) -> Bool {
+        guard let bitmap = snapshotBitmap() else { return false }
+        let visible = region.intersection(bounds)
+        guard !visible.isEmpty else { return false }
+        for y in stride(from: visible.minY, to: visible.maxY, by: 2) {
+            for x in stride(from: visible.minX, to: visible.maxX, by: 2) {
+                guard let pixel = pixelColor(at: CGPoint(x: x, y: y), in: bitmap) else { continue }
+                if max(abs(pixel.redComponent - CGFloat(expected.red)),
+                       abs(pixel.greenComponent - CGFloat(expected.green)),
+                       abs(pixel.blueComponent - CGFloat(expected.blue))) < 0.04 {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     func pixelColor(at point: CGPoint, in image: NSBitmapImageRep) -> NSColor? {

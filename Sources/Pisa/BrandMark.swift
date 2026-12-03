@@ -10,12 +10,9 @@ enum BrandMark {
               let bars = value["bars"], bars.count == 5, bars.allSatisfy({ $0.count == 4 }) else { return [] }
         return bars
     }()
-    static let ink = NSColor(srgbRed: 0.192, green: 0.212, blue: 0.235, alpha: 1)
-    static let menuIcon = image(color: .black, template: true)
-    static let headerIcon = image(color: ink, template: false)
-    private static func image(color: NSColor, template: Bool) -> NSImage {
+    static let menuIcon: NSImage = {
         let image = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { _ in
-            color.setFill()
+            NSColor.black.setFill()
             let scale = 18.0 / 600.0
             for bar in bars {
                 let rect = NSRect(x: 1.3 + (bar[0] - 222) * scale, y: 1 + (bar[1] - 210) * scale, width: bar[2] * scale, height: bar[3] * scale)
@@ -23,13 +20,22 @@ enum BrandMark {
             }
             return true
         }
-        image.isTemplate = template
+        image.isTemplate = true
         return image
+    }()
+
+    static func headerIcon(size: CGFloat) -> some View {
+        Image(nsImage: menuIcon)
+            .renderingMode(.template)
+            .resizable()
+            .frame(width: size, height: size)
+            .foregroundStyle(PisaDesign.Colors.brandMarkInk)
     }
 }
 
 struct AnimatedBrandMark: NSViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     let size: CGFloat
     private static let animationKey = "logo-wave"
 
@@ -40,8 +46,6 @@ struct AnimatedBrandMark: NSViewRepresentable {
         let tile = CALayer()
         tile.frame = CGRect(x: 94 * scale, y: 94 * scale, width: 836 * scale, height: 836 * scale)
         tile.cornerRadius = 190 * scale
-        tile.backgroundColor = NSColor(srgbRed: 0.965, green: 0.973, blue: 0.980, alpha: 1).cgColor
-        tile.borderColor = NSColor(srgbRed: 0.859, green: 0.882, blue: 0.910, alpha: 1).cgColor
         tile.borderWidth = 2 * scale
         view.layer?.addSublayer(tile)
 
@@ -51,7 +55,6 @@ struct AnimatedBrandMark: NSViewRepresentable {
             layer.frame = CGRect(x: (bar[0] - 94) * scale, y: (bar[1] - 94) * scale,
                                  width: bar[2] * scale, height: bar[3] * scale)
             layer.cornerRadius = layer.bounds.width / 2
-            layer.backgroundColor = BrandMark.ink.cgColor
             tile.addSublayer(layer)
         }
         return view
@@ -62,7 +65,15 @@ struct AnimatedBrandMark: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSView, context: Context) {
-        let bars = view.layer?.sublayers?.first?.sublayers ?? []
+        guard let tile = view.layer?.sublayers?.first else { return }
+        let bars = tile.sublayers ?? []
+        let appearance = colorScheme == .dark ? AppAppearance.dark : .light
+        appearance.windowAppearance?.performAsCurrentDrawingAppearance {
+            tile.backgroundColor = PisaDesign.Colors.nativeBrandMarkTile.cgColor
+            tile.borderColor = PisaDesign.Colors.nativeBrandMarkBorder.cgColor
+            let ink = PisaDesign.Colors.nativeBrandMarkInk.cgColor
+            for bar in bars { bar.backgroundColor = ink }
+        }
         let start = CACurrentMediaTime()
         for (index, bar) in bars.enumerated() {
             if reduceMotion {

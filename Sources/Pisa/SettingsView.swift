@@ -55,7 +55,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         )
         window.identifier = Self.windowIdentifier
         window.title = typographicText("Настройки")
-        window.appearance = NSAppearance(named: .aqua)
+        window.appearance = AppAppearance.current.windowAppearance
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -63,7 +63,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
         window.escapeCoordinator = escapeCoordinator
 
-        let hosting = NSHostingView(rootView: SettingsWindowRoot(state: state, bindsToState: true, escapeCoordinator: escapeCoordinator))
+        let hosting = NSHostingView(rootView: SettingsWindowRoot(
+            state: state,
+            bindsToState: true,
+            escapeCoordinator: escapeCoordinator,
+            onAppearanceChange: { [weak window] in window?.appearance = $0 }
+        ))
         hosting.sizingOptions = []
         window.contentView = hosting
         window.setContentSize(Self.defaultSize)
@@ -129,6 +134,7 @@ struct SettingsWindowRoot: View {
     var initialSection: SettingsSection = .general
     var bindsToState = false
     var escapeCoordinator: SettingsEscapeCoordinator? = nil
+    var onAppearanceChange: ((NSAppearance?) -> Void)? = nil
     @AppStorage("appTextSize") private var textSize = AppTextSize.normal
 
     var body: some View {
@@ -140,7 +146,7 @@ struct SettingsWindowRoot: View {
             }
         }
         .environmentObject(state)
-        .preferredColorScheme(.light)
+        .pisaAppearance(updateWindow: onAppearanceChange)
         .environment(\.locale, Locale(identifier: "ru_RU"))
         .environment(\.appTextScale, AppTextSize.factor(for: textSize))
         .alert(
@@ -294,10 +300,7 @@ struct SettingsView: View {
 
             Button { state.openAbout() } label: {
                 HStack(spacing: PisaDesign.Spacing.inline) {
-                    Image(nsImage: BrandMark.headerIcon)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 18, height: 18)
+                    BrandMark.headerIcon(size: 18)
                         .accessibilityHidden(true)
                     screenText("Pisa \(appVersion)")
                         .textStyle(PisaDesign.Typography.footnote)
@@ -379,6 +382,14 @@ struct SettingsView: View {
     private var generalSettings: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
             LaunchAtLoginSettings(launchAtLogin: state.launchAtLogin)
+
+            FormSection(
+                "Оформление",
+                subtitle: "Системная тема следует настройке macOS",
+                headingStyle: .settingsSection
+            ) {
+                AppearancePicker()
+            }
 
             FormSection(
                 "Размер текста",
@@ -729,12 +740,17 @@ struct SettingsView: View {
                 SupportingText("Добавьте локальный сервер в настройки клиента (TOML)", style: PisaDesign.Typography.caption)
                 screenText(verbatim: configuration)
                     .textStyle(PisaDesign.Typography.footnoteCode)
-                    .foregroundStyle(PisaDesign.Colors.paper)
+                    .foregroundStyle(PisaDesign.Colors.codeInk)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                     .padding(PisaDesign.Spacing.related)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(PisaDesign.Colors.ink, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                    .background(PisaDesign.Colors.codeSurface, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                            .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
 
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: PisaDesign.Spacing.related) {
@@ -934,18 +950,18 @@ enum SettingsStatusTone {
 
     var foreground: Color {
         switch self {
-        case .positive: return Color.moss
-        case .warning: return Color(red: 0.62, green: 0.36, blue: 0.04)
-        case .error: return Color.recordingRed
-        case .neutral: return Color.mutedInk
+        case .positive: return PisaDesign.Colors.positiveStatusInk
+        case .warning: return PisaDesign.Colors.warningStatusInk
+        case .error: return PisaDesign.Colors.errorStatusInk
+        case .neutral: return PisaDesign.Colors.neutralStatusInk
         }
     }
 
     var background: Color {
         switch self {
-        case .positive: return Color.brandAccent.opacity(0.14)
-        case .warning: return Color(red: 0.96, green: 0.72, blue: 0.18).opacity(0.20)
-        case .error: return Color.recordingRed.opacity(0.12)
+        case .positive: return PisaDesign.Colors.positiveStatusSurface
+        case .warning: return PisaDesign.Colors.warningStatusSurface
+        case .error: return PisaDesign.Colors.errorStatusSurface
         case .neutral: return PisaDesign.Colors.neutralBadge
         }
     }
@@ -967,9 +983,31 @@ struct SettingsStatusPill: View {
     }
 }
 
+private struct AppearancePicker: View {
+    @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
+
+    var body: some View {
+        SettingsSegmentedPicker(
+            title: "Оформление",
+            options: AppAppearance.allCases,
+            selected: appearance,
+            select: { appearance = $0 },
+            label: label,
+            measurement: InterfaceLayoutElement.settingsAppearanceOption
+        )
+    }
+
+    private func label(for option: AppAppearance) -> String {
+        switch option {
+        case .system: return "Системная"
+        case .light: return "Светлая"
+        case .dark: return "Тёмная"
+        }
+    }
+}
+
 private struct TextScalePicker: View {
     @AppStorage("appTextSize") private var textSize = AppTextSize.normal
-    @FocusState private var focusedOption: Int?
     private let options = [80, 90, 100, 110, 120]
 
     private var selected: Int {
@@ -978,16 +1016,37 @@ private struct TextScalePicker: View {
     }
 
     var body: some View {
+        SettingsSegmentedPicker(
+            title: "Размер текста",
+            options: options,
+            selected: selected,
+            select: { textSize = $0 },
+            label: { "\($0)%" },
+            measurement: InterfaceLayoutElement.settingsTextScaleOption
+        )
+    }
+}
+
+private struct SettingsSegmentedPicker<Option: Hashable>: View {
+    let title: String
+    let options: [Option]
+    let selected: Option
+    let select: (Option) -> Void
+    let label: (Option) -> String
+    let measurement: (Option) -> InterfaceLayoutElement
+    @FocusState private var focusedOption: Option?
+
+    var body: some View {
         HStack(spacing: PisaDesign.Spacing.compact) {
             ForEach(options, id: \.self) { value in
                 let isSelected = selected == value
-                Button { textSize = value } label: {
+                Button { select(value) } label: {
                     ZStack {
-                        screenText("\(value)%")
+                        screenText(label(value))
                             .textStyle(PisaDesign.Typography.captionMedium)
                             .opacity(isSelected ? 0 : 1)
                             .accessibilityHidden(isSelected)
-                        screenText("\(value)%")
+                        screenText(label(value))
                             .textStyle(PisaDesign.Typography.captionStrong)
                             .opacity(isSelected ? 1 : 0)
                             .accessibilityHidden(!isSelected)
@@ -998,7 +1057,8 @@ private struct TextScalePicker: View {
                     .padding(.horizontal, PisaDesign.Spacing.inline)
                     .frame(maxWidth: .infinity, minHeight: PisaDesign.Metrics.smallHeight)
                     .foregroundStyle(Color.ink)
-                    .background(isSelected ? Color.paper : .clear, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                    .background(isSelected ? PisaDesign.Colors.segmentedSelection : .clear,
+                                in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                     .overlay {
                         if isSelected {
                             RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
@@ -1009,7 +1069,7 @@ private struct TextScalePicker: View {
                     .shadow(color: isSelected ? PisaDesign.Colors.ink.opacity(0.06) : .clear, radius: 1, y: 1)
                     .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                 }
-                .measuredForInterfaceTest(.settingsTextScaleOption(value))
+                .measuredForInterfaceTest(measurement(value))
                 .shapeAwarePlainButton()
                 .focused($focusedOption, equals: value)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1017,7 +1077,7 @@ private struct TextScalePicker: View {
                     guard direction == .left || direction == .right,
                           let index = options.firstIndex(of: value) else { return }
                     let next = min(options.count - 1, max(0, index + (direction == .right ? 1 : -1)))
-                    textSize = options[next]
+                    select(options[next])
                     focusedOption = options[next]
                 }
             }
@@ -1025,7 +1085,7 @@ private struct TextScalePicker: View {
         .padding(PisaDesign.Spacing.compact)
         .background(PisaDesign.Colors.secondary, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.surfaceRadius))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Размер текста")
+        .accessibilityLabel(typographicText(title))
     }
 }
 

@@ -67,6 +67,7 @@ if (( list_scenarios )); then
     "sidebar-trash" \
     "drag-and-drop" \
     "large-sidebar" \
+    "appearance" \
     "transcript-review" \
     "settings" \
     "settings-general" \

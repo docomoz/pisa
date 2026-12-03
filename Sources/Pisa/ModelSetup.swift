@@ -177,7 +177,7 @@ struct ModelSetupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
             HStack(spacing: PisaDesign.Spacing.related) {
-                Image(nsImage: BrandMark.headerIcon).resizable().frame(width: 26, height: 26)
+                BrandMark.headerIcon(size: 26)
                 screenText("Pisa").textStyle(PisaDesign.Typography.brand)
                 Spacer()
                 Eyebrow("НА ЭТОМ MAC")

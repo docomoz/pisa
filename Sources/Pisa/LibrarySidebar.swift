@@ -60,8 +60,9 @@ struct LibrarySidebar: View {
                 .padding(.horizontal, PisaDesign.Spacing.content)
                 .padding(.top, PisaDesign.Spacing.related)
 
-            if !state.isScopedFolderSearch, !state.search.isEmpty, !state.showingTrash {
-                sectionHeader("НАЙДЕНО", count: state.searchInProgress ? nil : state.filtered.count)
+            if !state.isScopedFolderSearch, state.showingTrash || !state.search.isEmpty {
+                sectionHeader(state.search.isEmpty ? "КОРЗИНА" : "НАЙДЕНО",
+                              count: state.searchInProgress ? nil : state.filtered.count)
                     .measuredForInterfaceTest(.sidebarSectionHeading)
                     .padding(.horizontal, PisaDesign.Spacing.content)
                     .padding(.top, PisaDesign.Spacing.related)
@@ -257,7 +258,8 @@ struct LibrarySidebar: View {
         }
         .foregroundStyle(Color.mutedInk)
         .padding(.horizontal, PisaDesign.Spacing.none)
-        .padding(.vertical, PisaDesign.Spacing.inline)
+        .padding(.top, PisaDesign.Spacing.related)
+        .padding(.bottom, PisaDesign.Spacing.compact)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.sidebarTint)
         .contentShape(Rectangle())
