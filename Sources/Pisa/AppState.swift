@@ -26,6 +26,7 @@ final class AppState: ObservableObject {
     private var searchAnalyticsTask: Task<Void, Never>?
     private var searchReported = false
     private var searchMatches: Set<UUID> = []
+    private(set) var searchSnippets: [UUID: TranscriptSearchNavigation.Snippet] = [:]
     private var selectAfterSearch = false
     @Published private(set) var searchInProgress = false
     @Published var preferences = Preferences() {
@@ -113,6 +114,12 @@ final class AppState: ObservableObject {
     @Published var sourceReveal: SourceReveal?
     @Published var focusLibrarySearchTrigger = 0
     @Published var focusTranscriptSearchTrigger = 0
+    struct TranscriptSearchRequest: Equatable {
+        let meetingID: UUID
+        let query: String
+        let id = UUID()
+    }
+    @Published private(set) var transcriptSearchRequest: TranscriptSearchRequest?
     @Published var transcriptCopyFeedbackID = 0
     @Published var savedAudioPlaybackTrigger = 0
     @Published var playingSegmentID: UUID?
@@ -218,6 +225,7 @@ final class AppState: ObservableObject {
         guard !query.isEmpty else {
             searchIndex.cancelSearch()
             searchMatches = []
+            searchSnippets = [:]
             searchInProgress = false
             if selectAfterSearch {
                 selectAfterSearch = false
@@ -226,9 +234,10 @@ final class AppState: ObservableObject {
             return
         }
         searchInProgress = true
-        searchIndex.search(query) { [weak self] matches in
+        searchIndex.searchWithSnippets(query) { [weak self] results in
             guard let self, self.searchGeneration == generation, self.search == query else { return }
-            self.searchMatches = matches
+            self.searchMatches = results.meetingIDs
+            self.searchSnippets = results.snippets
             self.searchInProgress = false
             if self.selectAfterSearch {
                 self.selectAfterSearch = false
@@ -325,6 +334,7 @@ final class AppState: ObservableObject {
     }
     func select(_ id: UUID?) {
         let opensMeeting = id != nil && id != selection
+        if id != selection { transcriptSearchRequest = nil }
         selectAfterSearch = false
         stopPlayback()
         selection = id
@@ -335,6 +345,13 @@ final class AppState: ObservableObject {
             audioPrewarmTask?.cancel()
             audioPrewarmTask = nil
         }
+    }
+    func selectLibraryResult(_ id: UUID) {
+        select(id)
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        sourceReveal = nil
+        transcriptSearchRequest = TranscriptSearchRequest(meetingID: id, query: query)
     }
     func openFolder(_ id: UUID? = nil, trash: Bool = false, unfiled: Bool = false) {
         folderFilter = id; showingTrash = trash; unfiledOnly = unfiled

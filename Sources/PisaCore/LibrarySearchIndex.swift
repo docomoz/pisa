@@ -3,8 +3,14 @@ import Foundation
 /// A serial, in-memory index. The original text is retained for the final
 /// locale-aware comparison; folded byte trigrams only narrow the candidates.
 public final class LibrarySearchIndex {
+    public struct Results: Sendable {
+        public let meetingIDs: Set<UUID>
+        public let snippets: [UUID: TranscriptSearchNavigation.Snippet]
+    }
+
     private struct Entry {
         let text: String
+        let segments: [TranscriptSegment]
         let grams: Set<UInt32>
     }
     private final class Cancellation {
@@ -44,6 +50,10 @@ public final class LibrarySearchIndex {
     }
 
     public func search(_ query: String, completion: @escaping (Set<UUID>) -> Void) {
+        searchWithSnippets(query) { completion($0.meetingIDs) }
+    }
+
+    public func searchWithSnippets(_ query: String, completion: @escaping (Results) -> Void) {
         let token = Cancellation()
         cancellationLock.lock()
         currentSearch?.cancel()
@@ -51,6 +61,11 @@ public final class LibrarySearchIndex {
         cancellationLock.unlock()
         queue.async {
             guard !token.isCancelled else { return }
+            let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !query.isEmpty else {
+                self.deliver(Results(meetingIDs: [], snippets: [:]), token: token, completion: completion)
+                return
+            }
             let queryGrams = Self.grams(query)
             let candidates: Set<UUID>
             if queryGrams.isEmpty || !Self.canFilter(query) {
@@ -62,18 +77,24 @@ public final class LibrarySearchIndex {
                 candidates = rarest.union(self.unfiltered)
             }
             var matches: Set<UUID> = []
+            var snippets: [UUID: TranscriptSearchNavigation.Snippet] = [:]
             for id in candidates {
                 guard !token.isCancelled else { return }
-                if self.entries[id]?.text.localizedCaseInsensitiveContains(query) == true { matches.insert(id) }
+                guard let entry = self.entries[id] else { continue }
+                let snippet = TranscriptSearchNavigation.snippet(in: entry.segments, query: query)
+                if snippet != nil || entry.text.localizedCaseInsensitiveContains(query) {
+                    matches.insert(id)
+                    snippets[id] = snippet
+                }
             }
-            self.deliver(matches, token: token, completion: completion)
+            self.deliver(Results(meetingIDs: matches, snippets: snippets), token: token, completion: completion)
         }
     }
 
-    private func deliver(_ matches: Set<UUID>, token: Cancellation, completion: @escaping (Set<UUID>) -> Void) {
+    private func deliver(_ results: Results, token: Cancellation, completion: @escaping (Results) -> Void) {
         DispatchQueue.main.async {
             guard !token.isCancelled else { return }
-            completion(matches)
+            completion(results)
         }
     }
 
@@ -89,7 +110,7 @@ public final class LibrarySearchIndex {
         let isFilterable = Self.canFilter(text)
         if !isFilterable { unfiltered.insert(meeting.id) }
         let grams = isFilterable ? Self.grams(text) : []
-        entries[meeting.id] = Entry(text: text, grams: grams)
+        entries[meeting.id] = Entry(text: text, segments: meeting.segments, grams: grams)
         for gram in grams { postings[gram, default: []].insert(meeting.id) }
     }
 
@@ -105,7 +126,8 @@ public final class LibrarySearchIndex {
     }
 
     private static func grams(_ text: String) -> Set<UInt32> {
-        let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
+        let folded = normalizedTranscriptSearchText(text)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: .current)
             .precomposedStringWithCanonicalMapping
         let bytes = Array(folded.utf8)
         guard bytes.count >= 3 else { return [] }

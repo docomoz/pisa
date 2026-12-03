@@ -392,6 +392,7 @@ enum InterfaceLayoutTests {
                 try suite.checkActiveRecordingFolder(state: AppState(rootURL: root.appendingPathComponent("active-folder")))
                 try suite.checkRecordingHeaderSeparator(state: AppState(rootURL: root.appendingPathComponent("recording-header-separator")))
                 try suite.checkSpeakerFilter(state: AppState(rootURL: root.appendingPathComponent("speaker-filter")))
+                try suite.checkTranscriptSearch(state: AppState(rootURL: root.appendingPathComponent("transcript-search")))
                 for scale: CGFloat in [1.0, 1.2] {
                     suite.checkRecordingLevels(state.recordingMonitor, scale: scale)
                 }
@@ -1850,6 +1851,12 @@ private final class LayoutSuite {
 
             if let search = host.field(in: baseline[6], placeholder: "Поиск внутри записи") {
                 check(host.type("решение", into: search), "transcript search accepts a query with a speaker selected")
+                check(host.wait { host.frames[.transcriptSearchCount("Нет совпадений")] != nil
+                    && host.frames[.transcriptSegment(colleague.id)] != nil },
+                      "context keeps the selected speaker's turn when the query has no hits")
+                if let matches = frames([.transcriptSearchMatches], in: host)?.first {
+                    host.click(matches.center)
+                }
                 if let empty = frames([.transcriptNoMatches, .emptyTranscriptSpeakerReset], in: host) {
                     check(empty[0].maxY <= empty[1].minY, "empty-state reset is below the heading")
                     try saveScreenshot("speakers-no-matches-\(percent)", in: host)
@@ -1898,6 +1905,111 @@ private final class LayoutSuite {
                 state.meetings = [meeting, another]
                 check(host.wait { host.frames[.transcriptSegment(unidentified.id)] != nil && host.frames[.transcriptSpeakerReset] == nil },
                       "returning to ready clears the speaker filter")
+            }
+        }
+    }
+
+    func checkTranscriptSearch(state: AppState) throws {
+        let context = TranscriptSegment(start: 16, end: 17, speaker: "Анна", text: "Обсудим порядок работы.")
+        let first = TranscriptSegment(start: 17, end: 18, speaker: "Анна", text: "На этой неделе готовим релиз.")
+        let neighbor = TranscriptSegment(start: 35, end: 36, speaker: "Борис", text: "Осталось подтвердить сроки.")
+        let next = TranscriptSegment(start: 36, end: 37, speaker: "Борис", text: "Релиз выйдет в пятницу.")
+        let filler = (0..<35).map { start in
+            TranscriptSegment(start: Double(start), end: Double(start + 1), speaker: "Анна",
+                              text: "Уточним детали плана и зафиксируем договорённости.")
+        }
+        var meeting = Meeting(title: "План проекта", source: "Тестовое аудио")
+        meeting.status = .ready
+        meeting.segments = Array(filler.prefix(16)) + [context, first] + Array(filler.dropFirst(18)) + [neighbor, next]
+        var titleOnly = Meeting(title: "Релиз", source: "Тестовое аудио")
+        titleOnly.status = .ready
+        titleOnly.segments = [context]
+        state.update(titleOnly)
+        state.update(meeting)
+
+        for width in [980, 1200] {
+            for scale: CGFloat in [1.0, 1.2] {
+                let suffix = "\(width)-\(Int(scale * 100))"
+                scenario = "transcript search \(suffix)"
+                let size = CGSize(width: width, height: width == 980 ? 660 : 800)
+                state.search = ""
+                state.select(nil)
+                let host = LayoutHost(MainView(installUpdate: {}, canInstallUpdate: false).environmentObject(state),
+                                      size: size, scale: scale)
+                defer { host.close() }
+
+                state.search = "релиз"
+                guard let sidebar = frames([.sidebarRecording(meeting.id), .sidebarSearchSnippet(meeting.id),
+                                            .sidebarRecording(titleOnly.id), .sidebarRecordingsScroll], in: host) else { continue }
+                check(sidebar[0].contains(sidebar[1]) && sidebar[3].contains(sidebar[1]),
+                      "snippet fits inside the sidebar card and the list viewport")
+                check(host.frames[.sidebarSearchSnippet(titleOnly.id)] == nil, "title-only result has no transcript snippet")
+                let result = CGPoint(x: sidebar[0].minX + PisaDesign.Spacing.related,
+                                     y: sidebar[0].minY + PisaDesign.Spacing.related)
+                host.click(result)
+                let controls: [InterfaceLayoutElement] = [
+                    .transcriptSearch, .transcriptSearchCount("1 из 2"), .transcriptSearchPrevious,
+                    .transcriptSearchNext, .transcriptSearchContext, .transcriptSearchMatches, .meetingContent
+                ]
+                guard let layout = frames(controls, in: host),
+                      let search = host.field(in: layout[0], placeholder: "Поиск внутри записи") else { continue }
+                func searchValue() -> String {
+                    (search.currentEditor() as? NSTextView)?.string ?? search.stringValue
+                }
+                check(state.selection == meeting.id && searchValue() == state.search,
+                      "clicking a result carries the library query into the selected meeting")
+                let navigation = Array(layout[1...5])
+                check(navigation.allSatisfy { layout[6].contains($0) && host.bounds.contains($0) },
+                      "all navigation controls fit inside the meeting column")
+                check(zip(navigation, navigation.dropFirst()).allSatisfy { $0.0.maxX <= $0.1.minX },
+                      "counter, arrows and mode buttons do not overlap")
+                check(navigation.allSatisfy { layout[0].maxY <= $0.minY }, "navigation stays below the unchanged search field")
+
+                func activeMatchVisible(_ id: UUID) -> Bool {
+                    guard let highlight = host.frames[.transcriptActiveMatch(id)],
+                          let scroll = host.frames[.transcriptScroll] else { return false }
+                    return scroll.minY <= highlight.midY && highlight.midY <= scroll.maxY
+                }
+                check(host.wait { activeMatchVisible(first.id) && host.frames[.transcriptSegment(context.id)] != nil },
+                      "the first active hit is visible along with its neighboring turn")
+                try saveScreenshot("transcript-search-context-\(suffix)", in: host)
+
+                state.focusTranscriptSearchTrigger &+= 1
+                check(host.wait { host.isEditing(search) }, "the Find command focuses the transcript search field")
+                host.pressReturn()
+                check(host.wait { host.frames[.transcriptSearchCount("2 из 2")] != nil && activeMatchVisible(next.id) },
+                      "Return advances to the distant hit and scrolls it into view")
+                if let nextButton = host.frames[.transcriptSearchNext] {
+                    equal(nextButton.minX, layout[3].minX, "changing the counter keeps the navigation position")
+                }
+                host.pressKey("\r", keyCode: 36, modifiers: .shift)
+                check(host.wait { host.frames[.transcriptSearchCount("1 из 2")] != nil && activeMatchVisible(first.id) },
+                      "Shift-Return goes to the previous hit")
+                host.click(layout[2].center)
+                check(host.wait { host.frames[.transcriptSearchCount("2 из 2")] != nil && activeMatchVisible(next.id) },
+                      "clicking the previous arrow at the first hit wraps to the last")
+                host.click(layout[5].center)
+                check(host.wait { host.frames[.transcriptSegment(neighbor.id)] == nil && activeMatchVisible(next.id) },
+                      "matches-only mode removes neighboring turns and retains the active hit")
+                try saveScreenshot("transcript-search-matches-\(suffix)", in: host)
+                host.click(layout[4].center)
+                check(host.wait { host.frames[.transcriptSegment(neighbor.id)] != nil && activeMatchVisible(next.id) },
+                      "returning to context restores adjacent turns at the current hit")
+
+                check(host.type("несуществующий запрос", into: search), "the transcript query can be edited independently")
+                check(host.wait { host.frames[.transcriptSearchCount("Нет совпадений")] != nil },
+                      "an unmatched query displays the empty counter")
+                host.click(result)
+                check(searchValue() == "несуществующий запрос", "reselecting the result keeps a manually entered query")
+                host.click(CGPoint(x: layout[0].maxX - PisaDesign.Spacing.related - PisaDesign.Spacing.inline, y: layout[0].midY))
+                check(host.wait { searchValue().isEmpty && host.frames[.transcriptSearchNext] == nil
+                    && host.frames[.sidebarSearchSnippet(meeting.id)] != nil },
+                      "clearing transcript search keeps the result snippet in the sidebar")
+                check(state.search == "релиз", "clearing transcript search keeps the library query")
+                if let clearedSearch = host.frames[.transcriptSearch] {
+                    equal(clearedSearch.minY, layout[0].minY, "the search field stays at the same height when navigation disappears")
+                    equal(clearedSearch.width, layout[0].width, "the search field does not resize when navigation disappears")
+                }
             }
         }
     }

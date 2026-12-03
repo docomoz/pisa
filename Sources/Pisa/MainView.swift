@@ -383,6 +383,11 @@ struct MeetingView: View {
     @State private var title = ""
     @State private var confirmDeleteAudio = false
     @State private var transcriptSearch = ""
+    @State private var hasEditedTranscriptSearch = false
+    @State private var transcriptMatches = TranscriptSearchNavigation(segments: [], query: "")
+    @State private var transcriptMatchIndex: Int?
+    @State private var transcriptMatchesOnly = false
+    @State private var transcriptScrollTrigger = 0
     @State private var selectedSpeakers: Set<String> = []
     @State private var reviewMarks: [UUID: TranscriptReviewReport.Mark] = [:]
     @State private var reviewRevision = 0
@@ -425,16 +430,52 @@ struct MeetingView: View {
     private var finishesRecording: Bool {
         !state.isReprocessing && (meeting.liveCommittedUntil != nil || meeting.source == state.source)
     }
-    private var transcriptQuery: String { showsTranscriptTools ? transcriptSearch : "" }
+    private var transcriptQuery: String {
+        showsTranscriptTools ? transcriptSearch.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    }
     private var isFilteringSpeakers: Bool { showsTranscriptTools && !selectedSpeakers.isEmpty }
-    private var visibleSegments: [TranscriptSegment] {
-        let query = transcriptQuery
-        guard isFilteringSpeakers || !query.isEmpty else { return meeting.segments }
-        return SpeakerTalkTime.filter(meeting.segments, selectedSpeakers: selectedSpeakers) { segment in
-            query.isEmpty
-                || !transcriptSearchRanges(in: typographicText(segment.text), query: query).isEmpty
-                || !transcriptSearchRanges(in: typographicText(segment.speaker), query: query).isEmpty
+    private var transcriptSearchInput: Binding<String> {
+        Binding(get: { transcriptSearch }, set: { value in
+            guard value != transcriptSearch else { return }
+            hasEditedTranscriptSearch = true
+            transcriptSearch = value
+        })
+    }
+    private struct TranscriptSearchScope: Equatable {
+        let query: String
+        let segments: [TranscriptSegment]
+    }
+    private var activeTranscriptMatch: UUID? {
+        guard let index = transcriptMatchIndex, transcriptMatches.segmentIDs.indices.contains(index) else { return nil }
+        return transcriptMatches.segmentIDs[index]
+    }
+    private func updateTranscriptMatches(_ scope: TranscriptSearchScope, preservingActiveMatch: Bool) {
+        let previous = preservingActiveMatch ? activeTranscriptMatch : nil
+        let matches = TranscriptSearchNavigation(segments: scope.segments, query: scope.query)
+        transcriptMatches = matches
+        transcriptMatchIndex = previous.flatMap { matches.segmentIDs.firstIndex(of: $0) } ?? matches.nextIndex(after: nil)
+        transcriptScrollTrigger &+= 1
+    }
+    private func moveTranscriptMatch(forward: Bool) {
+        guard !transcriptQuery.isEmpty else { return }
+        let next = forward ? transcriptMatches.nextIndex(after: transcriptMatchIndex)
+                           : transcriptMatches.previousIndex(before: transcriptMatchIndex)
+        guard let next else { return }
+        transcriptMatchIndex = next
+        transcriptScrollTrigger &+= 1
+    }
+    private func handleTranscriptSearchCommand(_ command: Selector) -> Bool {
+        guard !transcriptQuery.isEmpty else { return false }
+        switch command {
+        case #selector(NSResponder.insertNewline(_:)):
+            moveTranscriptMatch(forward: NSApp.currentEvent?.modifierFlags.contains(.shift) != true)
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),
+             #selector(NSResponder.insertLineBreak(_:)):
+            moveTranscriptMatch(forward: false)
+        default:
+            return false
         }
+        return true
     }
     private var titleInput: Binding<String> {
         Binding(get: { title }, set: { value in
@@ -631,7 +672,7 @@ struct MeetingView: View {
     private func savedAudioPlayer(sources: [RecordingAudioSource], isInline: Bool = false) -> some View {
         SavedAudioPlayer(meetingID: meeting.id, sources: sources, isInline: isInline,
                          transcript: playbackSync,
-                         searchMatches: transcriptQuery.isEmpty ? [] : Set(visibleSegments.map(\.id)),
+                         searchMatches: transcriptQuery.isEmpty ? [] : Set(transcriptMatches.segmentIDs),
                          request: $audioPlaybackRequest, activeSegmentID: $activePlaybackSegmentID,
                          isPlaying: $isPlayingSavedAudio, followsTranscript: $followsPlayback,
                          resumeFollowing: resumeFollowingPlayback)
@@ -651,7 +692,18 @@ struct MeetingView: View {
     private func transcriptColumn(showsDetailsButton: Bool, audioSources: [RecordingAudioSource],
                                   hasAudio: Bool, canPlaySegments: Bool) -> some View {
         let interruptedProgress = hasAudio && !isQueued ? meeting.interruptedTranscriptionProgress : nil
-        let segments = visibleSegments
+        let query = transcriptQuery
+        let activeMatch = query.isEmpty ? nil : activeTranscriptMatch
+        let speakerSegments = isFilteringSpeakers
+            ? SpeakerTalkTime.filter(meeting.segments, selectedSpeakers: selectedSpeakers) : meeting.segments
+        let searchScope = TranscriptSearchScope(query: query, segments: query.isEmpty ? [] : speakerSegments)
+        let segments: [TranscriptSegment]
+        if transcriptMatchesOnly && !query.isEmpty {
+            let matchingIDs = Set(transcriptMatches.segmentIDs)
+            segments = speakerSegments.filter { matchingIDs.contains($0.id) }
+        } else {
+            segments = speakerSegments
+        }
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
             if showsTranscriptTools {
                 transcriptTools(showsDetailsButton: showsDetailsButton, visibleCount: segments.count)
@@ -716,7 +768,7 @@ struct MeetingView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
                         ForEach(segments) { segment in
-                            transcriptSegmentRow(segment, canPlay: canPlaySegments)
+                            transcriptSegmentRow(segment, canPlay: canPlaySegments, isActiveMatch: activeMatch == segment.id, query: query)
                                 .id(segment.id)
                         }
                     }
@@ -754,6 +806,11 @@ struct MeetingView: View {
                 .padding(.leading, -PisaDesign.Spacing.inline)
                 .onAppear { revealSource(using: proxy) }
                 .onChange(of: state.sourceReveal) { _, _ in revealSource(using: proxy) }
+                .task(id: transcriptScrollTrigger) {
+                    await Task.yield()
+                    guard !Task.isCancelled, !transcriptQuery.isEmpty, let target = activeTranscriptMatch else { return }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { proxy.scrollTo(target, anchor: .center) }
+                }
                 .onChange(of: state.focusTranscriptSearchTrigger) { _, _ in
                     guard NSApp.keyWindow?.attachedSheet == nil,
                           showsTranscriptTools, !meeting.segments.isEmpty else { return }
@@ -764,11 +821,27 @@ struct MeetingView: View {
                 }
                 }
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: state.transcriptSearchRequest, initial: true) { _, request in
+            guard let request, request.meetingID == meeting.id, !hasEditedTranscriptSearch else { return }
+            if transcriptSearch == request.query {
+                transcriptMatchIndex = transcriptMatches.nextIndex(after: nil)
+                transcriptScrollTrigger &+= 1
+            } else {
+                transcriptSearch = request.query
+            }
+        }
+        .onChange(of: searchScope, initial: true) { previous, scope in
+            updateTranscriptMatches(scope, preservingActiveMatch: previous.query == scope.query)
+        }
+        .onChange(of: transcriptMatchesOnly) { _, _ in
+            transcriptScrollTrigger &+= 1
+        }
     }
 
     @ViewBuilder
-    private func transcriptSegmentRow(_ segment: TranscriptSegment, canPlay: Bool) -> some View {
+    private func transcriptSegmentRow(_ segment: TranscriptSegment, canPlay: Bool, isActiveMatch: Bool, query: String) -> some View {
         let timecodeWidth = 56 * max(1, textScale)
         let isActive = activePlaybackSegmentID == segment.id
         HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
@@ -797,8 +870,8 @@ struct MeetingView: View {
                 .measuredForInterfaceTest(.transcriptPlaybackButton(segment.id))
             }
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                screenText(segment.speaker, highlighting: transcriptQuery).textStyle(PisaDesign.Typography.detailStrong).foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
-                screenText(segment.displayText, highlighting: transcriptQuery).textStyle(PisaDesign.Typography.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                screenText(segment.speaker, highlighting: query).textStyle(PisaDesign.Typography.detailStrong).foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
+                screenText(segment.displayText, highlighting: query).textStyle(PisaDesign.Typography.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 if let mark = reviewMarks[segment.id], mark.matches(segment) {
                     TranscriptReviewNote(mark: mark)
                 }
@@ -809,7 +882,13 @@ struct MeetingView: View {
         }
         .measuredForInterfaceTest(.transcriptSegment(segment.id))
         .background {
-            if state.sourceReveal?.meetingID == meeting.id && state.sourceReveal?.segmentID == segment.id {
+            if isActiveMatch {
+                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                    .fill(PisaDesign.Colors.selection.opacity(0.65))
+                    .padding(-PisaDesign.Spacing.inline)
+                    .allowsHitTesting(false)
+                    .measuredForInterfaceTest(.transcriptActiveMatch(segment.id))
+            } else if state.sourceReveal?.meetingID == meeting.id && state.sourceReveal?.segmentID == segment.id {
                 Rectangle()
                     .fill(PisaDesign.Colors.actionInk.opacity(0.12))
                     .padding(-PisaDesign.Spacing.inline)
@@ -858,19 +937,26 @@ struct MeetingView: View {
         let uppercaseCount = count.uppercased(with: Locale(identifier: "ru_RU"))
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
             if !meeting.segments.isEmpty || showsDetailsButton {
-                HStack(spacing: PisaDesign.Spacing.inline) {
-                    if !meeting.segments.isEmpty {
-                        SearchField(title: "Поиск внутри записи", text: $transcriptSearch, isFocused: $transcriptSearchFocused)
-                            .measuredForInterfaceTest(.transcriptSearch)
+                VStack(alignment: .trailing, spacing: PisaDesign.Spacing.compact) {
+                    HStack(spacing: PisaDesign.Spacing.inline) {
+                        if !meeting.segments.isEmpty {
+                            SearchField(title: "Поиск внутри записи", text: transcriptSearchInput,
+                                        isFocused: $transcriptSearchFocused, onCommand: handleTranscriptSearchCommand)
+                                .measuredForInterfaceTest(.transcriptSearch)
+                        }
+                        if showsDetailsButton { detailsButton }
+                        if !state.demo && meeting.deletedAt == nil && !meeting.segments.isEmpty
+                            && state.preferences.showsSummaryOnboarding {
+                            screenButton("Саммари встречи") { showingSummaryOnboarding = true }
+                                .actionButton()
+                                .fixedSize()
+                        }
                     }
-                    if showsDetailsButton { detailsButton }
-                    if !state.demo && meeting.deletedAt == nil && !meeting.segments.isEmpty
-                        && state.preferences.showsSummaryOnboarding {
-                        screenButton("Саммари встречи") { showingSummaryOnboarding = true }
-                            .actionButton()
-                            .fixedSize()
+                    if !transcriptQuery.isEmpty, !meeting.segments.isEmpty {
+                        transcriptSearchNavigation
                     }
-                }.frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             HStack(spacing: PisaDesign.Spacing.inline) {
                 screenText("РАСШИФРОВКА")
@@ -892,6 +978,65 @@ struct MeetingView: View {
                 }
             }.textStyle(PisaDesign.Typography.transcriptHeading).foregroundStyle(Color.mutedInk)
         }.padding(.bottom, PisaDesign.Spacing.inline)
+    }
+
+    private var transcriptSearchNavigation: some View {
+        let count = transcriptMatchIndex.map { "\($0 + 1) из \(transcriptMatches.count)" } ?? "Нет совпадений"
+        return HStack(spacing: PisaDesign.Spacing.inline) {
+            screenText(count)
+                .textStyle(PisaDesign.Typography.caption)
+                .monospacedDigit()
+                .foregroundStyle(Color.mutedInk)
+                .fixedSize()
+                .measuredForInterfaceTest(.transcriptSearchCount(count))
+            HStack(spacing: PisaDesign.Spacing.none) {
+                transcriptMatchButton(forward: false)
+                transcriptMatchButton(forward: true)
+            }
+            HStack(spacing: PisaDesign.Spacing.none) {
+                transcriptSearchModeButton("В контексте", matchesOnly: false)
+                    .measuredForInterfaceTest(.transcriptSearchContext)
+                transcriptSearchModeButton("Только совпадения", matchesOnly: true)
+                    .measuredForInterfaceTest(.transcriptSearchMatches)
+            }
+            .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
+        }
+    }
+
+    private func transcriptMatchButton(forward: Bool) -> some View {
+        let label = forward ? "Следующее совпадение" : "Предыдущее совпадение"
+        return Button {
+            moveTranscriptMatch(forward: forward)
+        } label: {
+            Image(systemName: forward ? "chevron.down" : "chevron.up")
+                .font(PisaDesign.Typography.Icon.medium)
+                .frame(width: PisaDesign.Metrics.smallHeight, height: PisaDesign.Metrics.smallHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(AccentIconStyle())
+        .controlKeyboardFocus()
+        .disabled(transcriptMatches.count == 0)
+        .accessibilityLabel(screenText(label))
+        .screenHelp(forward ? "\(label) (Enter)" : "\(label) (⇧Enter)")
+        .measuredForInterfaceTest(forward ? .transcriptSearchNext : .transcriptSearchPrevious)
+    }
+
+    private func transcriptSearchModeButton(_ label: String, matchesOnly: Bool) -> some View {
+        let selected = transcriptMatchesOnly == matchesOnly
+        return Button {
+            transcriptMatchesOnly = matchesOnly
+        } label: {
+            screenText(label)
+                .textStyle(PisaDesign.Typography.captionMedium)
+                .fixedSize()
+                .padding(.horizontal, PisaDesign.Spacing.related)
+                .frame(minHeight: PisaDesign.Metrics.smallHeight)
+                .foregroundStyle(Color.ink)
+                .contentShape(Rectangle())
+        }
+        .shapeAwarePlainButton()
+        .plainSelection(selected, radius: PisaDesign.Metrics.cornerRadius)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func resetSpeakerFilter(measurement: InterfaceLayoutElement) -> some View {

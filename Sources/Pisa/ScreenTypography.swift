@@ -4,7 +4,8 @@ import SwiftUI
 /// Editable values, persisted transcripts and copyable code/paths stay verbatim.
 func screenText(_ value: String) -> Text { Text(typographicText(value)) }
 func screenText(_ value: String, highlighting query: String) -> Text {
-    screenText(verbatim: typographicText(value), highlighting: query)
+    screenText(verbatim: typographicText(value),
+               highlighting: typographicText(query.trimmingCharacters(in: .whitespacesAndNewlines)))
 }
 func screenText(verbatim value: String, highlighting query: String) -> Text {
     guard !query.isEmpty else { return screenText(verbatim: value) }

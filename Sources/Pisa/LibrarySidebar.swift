@@ -197,7 +197,7 @@ struct LibrarySidebar: View {
                 } else {
                     next = direction == .down ? 0 : rows.count - 1
                 }
-                state.select(rows[next].id); proxy.scrollTo(rows[next].id)
+                state.selectLibraryResult(rows[next].id); proxy.scrollTo(rows[next].id)
             }
             .overlay {
                 if state.searchInProgress {
@@ -345,6 +345,7 @@ struct LibrarySidebar: View {
                         SidebarDateGrouping.rowDateLabel(for: meeting, in: dateSection, now: dateReference,
                                                          calendar: .current)))
                         .textStyle(PisaDesign.Typography.caption)
+                        .lineLimit(2)
                 } else {
                     recordingDate(meeting.date, prefix: meeting.headingTitle + " · ")
                         .textStyle(PisaDesign.Typography.caption)
@@ -355,16 +356,24 @@ struct LibrarySidebar: View {
             }
             recordingMetadata(meeting, showsDate: !isAutomatic, dateSection: dateSection)
                 .textStyle(PisaDesign.Typography.micro).foregroundStyle(Color.mutedInk).lineLimit(1)
+            if !state.search.isEmpty, let snippet = state.searchSnippets[meeting.id] {
+                screenText(snippet.text, highlighting: state.search)
+                    .textStyle(PisaDesign.Typography.micro)
+                    .foregroundStyle(Color.mutedInk)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .measuredForInterfaceTest(.sidebarSearchSnippet(meeting.id))
+            }
         }
         .padding(.vertical, PisaDesign.Spacing.related).padding(.horizontal, PisaDesign.Spacing.related)
         .frame(maxWidth: .infinity, alignment: .leading)
         .plainSelection(state.selection == meeting.id)
         .measuredForInterfaceTest(.sidebarRecording(meeting.id))
-        .contentShape(Rectangle()).onTapGesture { recordingsFocused = true; state.select(meeting.id) }.pointingHandCursor().id(meeting.id)
+        .contentShape(Rectangle()).onTapGesture { recordingsFocused = true; state.selectLibraryResult(meeting.id) }.pointingHandCursor().id(meeting.id)
         .accessibilityAddTraits(state.selection == meeting.id ? .isSelected : [])
-        .accessibilityAction { state.select(meeting.id) }
+        .accessibilityAction { state.selectLibraryResult(meeting.id) }
         .popupContextMenu(onOpen: {
-            if state.selection != meeting.id { state.select(meeting.id) }
+            if state.selection != meeting.id { state.selectLibraryResult(meeting.id) }
             recordingsFocused = true
         }) {
             MeetingActionSet(state: state, meeting: meeting).contextMenuItems

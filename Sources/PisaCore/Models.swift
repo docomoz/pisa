@@ -712,8 +712,8 @@ public func typographicText(_ value: String) -> String {
 /// UTF-16 ranges can be applied to both plain and typographically spaced text.
 public func transcriptSearchRanges(in text: String, query: String) -> [NSRange] {
     guard !query.isEmpty else { return [] }
-    let searchable = text.replacingOccurrences(of: "\u{00a0}", with: " ") as NSString
-    let needle = query.replacingOccurrences(of: "\u{00a0}", with: " ")
+    let searchable = normalizedTranscriptSearchText(text) as NSString
+    let needle = normalizedTranscriptSearchText(query)
     var remaining = NSRange(location: 0, length: searchable.length)
     var matches: [NSRange] = []
     while remaining.length > 0 {
@@ -724,6 +724,14 @@ public func transcriptSearchRanges(in text: String, query: String) -> [NSRange] 
         remaining = NSRange(location: next, length: searchable.length - next)
     }
     return matches
+}
+
+// Each literal replacement preserves UTF-16 offsets for the displayed text.
+func normalizedTranscriptSearchText(_ text: String) -> String {
+    text.replacingOccurrences(of: "\u{00a0}", with: " ", options: .literal)
+        .replacingOccurrences(of: "\u{202f}", with: " ", options: .literal)
+        .replacingOccurrences(of: "ё", with: "е", options: .literal)
+        .replacingOccurrences(of: "Ё", with: "Е", options: .literal)
 }
 
 /// UI meters advance only from successfully written audio buffers, never synthetic activity.
