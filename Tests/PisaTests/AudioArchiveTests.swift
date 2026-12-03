@@ -116,6 +116,7 @@ enum AudioArchiveTests {
 
         try await checkDeletedTrack(in: reopened)
         try await checkPendingAfterLaunch(in: reopened)
+        try await checkBulkAudioCleanup(in: root)
         if CommandLine.arguments.contains("--with-recognition") { try await checkRecognition(in: root) }
     }
 
@@ -333,7 +334,7 @@ enum AudioArchiveTests {
             try check(track.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC,
                       "Startup marked the archive complete without compressing both files")
         }
-        state.deleteAudio(archived)
+        await state.deleteAudio(archived)
         if let afterDelete = state.meetings.first(where: { $0.id == archived.id }) {
             try check(!state.hasAudio(afterDelete) && !state.canExportAudio(afterDelete)
                       && state.playbackSources(for: afterDelete).isEmpty,
@@ -342,6 +343,59 @@ enum AudioArchiveTests {
         try check(!FileManager.default.fileExists(atPath: state.library.waveformCacheURL(archived.id).path)
                   && state.cachedWaveform(for: archived.id, sources: archivedSources) == nil,
                   "Deleting audio did not clear cached waveform")
+    }
+
+    @MainActor
+    private static func checkBulkAudioCleanup(in root: URL) async throws {
+        let cleanupRoot = root.appendingPathComponent("BulkCleanup", isDirectory: true)
+        let library = try MeetingLibrary(root: cleanupRoot)
+        var oldMeetings: [Meeting] = []
+        for index in 0..<2 {
+            var meeting = try makeRecording(in: library)
+            meeting.title = "Old meeting \(index + 1)"
+            meeting.date = Date(timeIntervalSinceNow: -Double(20 + index) * 86_400)
+            meeting.finishTranscription()
+            meeting.audioArchive = .complete
+            try library.save(meeting)
+            oldMeetings.append(meeting)
+        }
+        var recentMeeting = try makeRecording(in: library)
+        recentMeeting.title = "Recent meeting"
+        recentMeeting.date = Date()
+        recentMeeting.finishTranscription()
+        recentMeeting.audioArchive = .complete
+        try library.save(recentMeeting)
+
+        let state = AppState(rootURL: cleanupRoot)
+        let usage = try state.library.storageUsage()
+        let cutoff = Date(timeIntervalSinceNow: -7 * 86_400)
+        let plan = state.audioCleanupPlan(olderThan: cutoff, usage: usage)
+        try check(plan.filesByMeeting.count == oldMeetings.count,
+                  "Cleanup plan did not match expected old meetings")
+
+        let initialRevision = state.audioCleanupRevision
+        let result = await state.cleanUpAudio(plan, usage: usage)
+        try check(result.meetings == oldMeetings.count && result.failedMeetings == 0 && result.bytes > 0,
+                  "Async bulk cleanup did not remove old meeting audio")
+        try check(state.lastAudioCleanupResult == result,
+                  "Async bulk cleanup did not publish its final result")
+        try check(state.audioCleanupProgress == nil && state.deletingAudioMeetingIDs.isEmpty,
+                  "Async bulk cleanup left active progress or deletion locks behind")
+        try check(state.audioCleanupRevision == initialRevision &+ 1,
+                  "Async bulk cleanup did not increment audioCleanupRevision")
+
+        for old in oldMeetings {
+            let reloaded = try state.library.read(old.id)
+            try check(reloaded.audioFiles.isEmpty && !state.hasAudio(reloaded),
+                      "Old meeting still reported audio after bulk cleanup")
+            for name in old.audioFiles {
+                try check(!FileManager.default.fileExists(atPath: try state.library.audioURL(name).path),
+                          "Audio file remained on disk after bulk cleanup")
+            }
+        }
+        let reloadedRecent = try state.library.read(recentMeeting.id)
+        try check(reloadedRecent.audioFiles == recentMeeting.audioFiles && state.hasAudio(reloadedRecent),
+                  "Bulk cleanup removed audio from a recent meeting")
     }
 
     private static func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {

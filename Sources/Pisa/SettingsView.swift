@@ -1075,7 +1075,6 @@ private struct StorageSettings: View {
     @State private var scanFailed = false
     @State private var refreshID = 0
     @State private var confirmation: AudioCleanupPlan?
-    @State private var result: AudioCleanupResult?
 
     private var cleanupPlan: AudioCleanupPlan? {
         guard let usage, let cutoff = Calendar.current.date(byAdding: .day, value: -7 * weeks, to: .now) else { return nil }
@@ -1112,24 +1111,40 @@ private struct StorageSettings: View {
 
             FormSection("Очистка аудиозаписей", subtitle: "Удаляется звук обработанных встреч. Расшифровки и заметки остаются.", headingStyle: .settingsSection) {
                 let plan = cleanupPlan
-                let canCleanUp = plan?.filesByMeeting.isEmpty == false
+                let progress = state.audioCleanupProgress
+                let isCleaning = progress != nil
+                let canCleanUp = !isCleaning && plan?.filesByMeeting.isEmpty == false
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: PisaDesign.Spacing.related) { cleanupActions(canCleanUp: canCleanUp) }
-                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) { cleanupActions(canCleanUp: canCleanUp) }
+                    HStack(spacing: PisaDesign.Spacing.related) { cleanupActions(canCleanUp: canCleanUp, isCleaning: isCleaning) }
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) { cleanupActions(canCleanUp: canCleanUp, isCleaning: isCleaning) }
                 }
-                if let result {
+                if let progress {
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                        ProgressView(value: Double(progress.completedMeetings), total: Double(max(progress.totalMeetings, 1)))
+                            .tint(Color.moss)
+                            .measuredForInterfaceTest(.settingsStorageProgress)
+                        SupportingText(cleanupProgressLabel(progress), style: PisaDesign.Typography.caption)
+                            .monospacedDigit()
+                            .measuredForInterfaceTest(.settingsStorageStatus)
+                    }
+                } else if let result = state.lastAudioCleanupResult {
                     if result.failedMeetings > 0 {
                         SupportingText("Не удалось полностью очистить аудио. Встреч с ошибками: \(result.failedMeetings). Освобождено \(storageSize(result.bytes)).", style: PisaDesign.Typography.caption)
+                            .measuredForInterfaceTest(.settingsStorageStatus)
                     } else if result.meetings > 0 {
                         SupportingText("Освобождено \(storageSize(result.bytes)). Встреч очищено: \(result.meetings).", style: PisaDesign.Typography.caption)
+                            .measuredForInterfaceTest(.settingsStorageStatus)
                     } else {
                         SupportingText("Подходящих аудиозаписей больше нет", style: PisaDesign.Typography.caption)
+                            .measuredForInterfaceTest(.settingsStorageStatus)
                     }
                 } else if let plan {
                     if plan.filesByMeeting.isEmpty {
                         SupportingText("Подходящих аудиозаписей нет", style: PisaDesign.Typography.caption)
+                            .measuredForInterfaceTest(.settingsStorageStatus)
                     } else {
                         SupportingText("К удалению: \(meetingCount(plan.filesByMeeting.count)) · \(storageSize(plan.bytes))", style: PisaDesign.Typography.caption)
+                            .measuredForInterfaceTest(.settingsStorageStatus)
                     }
                 }
             }
@@ -1142,20 +1157,21 @@ private struct StorageSettings: View {
                 role: .destructive
             ) {
                 guard let usage else { return }
-                result = state.cleanUpAudio(plan, usage: usage)
-                refreshID += 1
+                state.startAudioCleanup(plan, usage: usage)
             }
         }
+        .onChange(of: state.audioCleanupRevision) { _, _ in refreshID += 1 }
+        .onDisappear { if state.audioCleanupProgress == nil { state.clearAudioCleanupResult() } }
         .task(id: refreshID) { await refreshStorage() }
     }
 
     @ViewBuilder
-    private func cleanupActions(canCleanUp: Bool) -> some View {
+    private func cleanupActions(canCleanUp: Bool, isCleaning: Bool) -> some View {
         NativeActionMenu {
             [1, 2, 4, 8, 12].map { value in
                 NativeActionMenuItem(ageLabel(value)) {
                     weeks = value
-                    result = nil
+                    state.clearAudioCleanupResult()
                 }
             }
         } label: {
@@ -1166,15 +1182,23 @@ private struct StorageSettings: View {
         }
         .actionButton(size: .small)
         .fixedSize(horizontal: true, vertical: false)
+        .disabled(isCleaning)
         .accessibilityLabel("Возраст аудиозаписей")
         .accessibilityValue(typographicText(ageLabel(weeks)))
         .measuredForInterfaceTest(.settingsStorageAge)
 
-        screenButton("Освободить место") { confirmation = cleanupPlan }
+        screenButton(isCleaning ? "Удаляем…" : "Освободить место") { confirmation = cleanupPlan }
             .actionButton(size: .small)
             .fixedSize(horizontal: true, vertical: false)
             .disabled(!canCleanUp)
             .measuredForInterfaceTest(.settingsStorageAction)
+    }
+
+    private func cleanupProgressLabel(_ progress: AudioCleanupProgress) -> String {
+        if progress.freedBytes > 0 {
+            return "Удаляем аудио… \(progress.completedMeetings)\u{00a0}из\u{00a0}\(progress.totalMeetings) · освобождено \(storageSize(progress.freedBytes))"
+        }
+        return "Удаляем аудио… \(progress.completedMeetings)\u{00a0}из\u{00a0}\(progress.totalMeetings)"
     }
 
     private func storageRow(_ label: String, bytes: Int64, emphasized: Bool = false) -> some View {

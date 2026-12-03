@@ -83,6 +83,160 @@ final class LibraryStorageTests: XCTestCase {
         XCTAssertNil(library.audioSize(for: meeting))
     }
 
+    func testAudioFileReferenceSnapshotProtectsSharedAndTrashedMeetings() throws {
+        let library = try temporaryLibrary()
+        let target = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: ["target-only.caf", "shared-active.caf", "shared-trashed.caf"]
+        )
+        let activeSharing = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: ["shared-active.caf", "active-only.caf"]
+        )
+        let trashed = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: ["shared-trashed.caf", "trashed-only.caf"],
+            deletedAt: Date(timeIntervalSince1970: 5_000)
+        )
+        for file in Set([target, activeSharing, trashed].flatMap(\.audioFiles)) {
+            try writeFile(to: library.audioURL(file))
+        }
+
+        let targetOnlyURL = try library.audioURL("target-only.caf")
+        let sharedActiveURL = try library.audioURL("shared-active.caf")
+        let sharedTrashedURL = try library.audioURL("shared-trashed.caf")
+        let activeOnlyURL = try library.audioURL("active-only.caf")
+        let trashedOnlyURL = try library.audioURL("trashed-only.caf")
+        let expectedBytes = try allocatedBytes(targetOnlyURL)
+
+        let snapshot = try library.audioFileReferenceSnapshot()
+        XCTAssertFalse(snapshot.protectsAllCandidates)
+        XCTAssertEqual(
+            snapshot.protectedFiles(
+                excluding: target.id,
+                candidates: ["target-only.caf", "shared-active.caf", "shared-trashed.caf"]
+            ),
+            ["shared-active.caf", "shared-trashed.caf"]
+        )
+
+        let result = try library.removeAudio(
+            from: target,
+            names: Set(target.audioFiles),
+            referenceSnapshot: snapshot
+        )
+        XCTAssertEqual(result.bytes, expectedBytes)
+        XCTAssertEqual(result.failedFiles, 0)
+        XCTAssertTrue(result.meeting.audioFiles.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: targetOnlyURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sharedActiveURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sharedTrashedURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: activeOnlyURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: trashedOnlyURL.path))
+    }
+
+    func testAudioFileReferenceSnapshotProtectsAllCandidatesOnCorruptMeetingFile() throws {
+        let library = try temporaryLibrary()
+        let meeting = try saveMeeting(in: library, date: .distantPast, files: ["protected.caf"])
+        let protectedURL = try library.audioURL("protected.caf")
+        try writeFile(to: protectedURL)
+        try Data("{corrupt".utf8).write(
+            to: library.meetingsDirectory.appendingPathComponent("corrupt.json")
+        )
+
+        let snapshot = try library.audioFileReferenceSnapshot()
+        XCTAssertTrue(snapshot.protectsAllCandidates)
+        XCTAssertEqual(
+            snapshot.protectedFiles(excluding: meeting.id, candidates: ["protected.caf"]),
+            ["protected.caf"]
+        )
+
+        let result = try library.removeAudio(from: meeting, names: ["protected.caf"])
+        XCTAssertEqual(result.bytes, 0)
+        XCTAssertEqual(result.failedFiles, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: protectedURL.path))
+    }
+
+    func testAudioFileReferenceSnapshotHandlesPartialMeetingMissingSegments() throws {
+        let library = try temporaryLibrary()
+        let meeting = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: ["shared-partial.caf", "unrelated.caf"]
+        )
+        let sharedURL = try library.audioURL("shared-partial.caf")
+        let unrelatedURL = try library.audioURL("unrelated.caf")
+        try writeFile(to: sharedURL)
+        try writeFile(to: unrelatedURL)
+        let expectedBytes = try allocatedBytes(unrelatedURL)
+
+        let partialID = UUID()
+        let partialPayload: [String: Any] = [
+            "id": partialID.uuidString,
+            "audioFiles": ["shared-partial.caf"]
+        ]
+        let partialData = try JSONSerialization.data(withJSONObject: partialPayload)
+        try partialData.write(
+            to: library.meetingsDirectory.appendingPathComponent(partialID.uuidString + ".json")
+        )
+
+        let snapshot = try library.audioFileReferenceSnapshot()
+        XCTAssertFalse(snapshot.protectsAllCandidates)
+        XCTAssertEqual(
+            snapshot.protectedFiles(excluding: meeting.id, candidates: ["shared-partial.caf", "unrelated.caf"]),
+            ["shared-partial.caf"]
+        )
+
+        let result = try library.removeAudio(
+            from: meeting,
+            names: ["shared-partial.caf", "unrelated.caf"],
+            referenceSnapshot: snapshot
+        )
+        XCTAssertEqual(result.bytes, expectedBytes)
+        XCTAssertEqual(result.failedFiles, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sharedURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: unrelatedURL.path))
+    }
+
+    func testAudioFileReferenceSnapshotFallbackEdgeCases() throws {
+        let library = try temporaryLibrary()
+        let meeting = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: ["ownerless.caf", "deletable.caf"]
+        )
+        let ownerlessURL = try library.audioURL("ownerless.caf")
+        let deletableURL = try library.audioURL("deletable.caf")
+        try writeFile(to: ownerlessURL)
+        try writeFile(to: deletableURL)
+
+        try Data().write(to: library.meetingsDirectory.appendingPathComponent("empty.json"))
+        let ownerlessData = try JSONSerialization.data(withJSONObject: ["audioFiles": ["ownerless.caf"]])
+        try ownerlessData.write(to: library.meetingsDirectory.appendingPathComponent("ownerless.json"))
+
+        let snapshot = try library.audioFileReferenceSnapshot()
+        XCTAssertFalse(snapshot.protectsAllCandidates)
+        XCTAssertEqual(
+            snapshot.protectedFiles(excluding: meeting.id, candidates: ["ownerless.caf", "deletable.caf"]),
+            ["ownerless.caf"]
+        )
+
+        let malformedAudioFiles = try JSONSerialization.data(withJSONObject: [
+            "id": UUID().uuidString,
+            "audioFiles": "not-an-array"
+        ])
+        try malformedAudioFiles.write(to: library.meetingsDirectory.appendingPathComponent("malformed-audio.json"))
+
+        let conservativeSnapshot = try library.audioFileReferenceSnapshot()
+        XCTAssertTrue(conservativeSnapshot.protectsAllCandidates)
+        XCTAssertEqual(
+            conservativeSnapshot.protectedFiles(excluding: meeting.id, candidates: ["ownerless.caf", "deletable.caf"]),
+            ["ownerless.caf", "deletable.caf"]
+        )
+    }
+
     private func temporaryLibrary() throws -> MeetingLibrary {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try FileManager.default.removeItem(at: root) }
@@ -90,7 +244,8 @@ final class LibraryStorageTests: XCTestCase {
     }
 
     private func saveMeeting(in library: MeetingLibrary, date: Date, files: [String],
-                             status: MeetingStatus = .ready, text: String = "Текст") throws -> Meeting {
+                             status: MeetingStatus = .ready, text: String = "Текст",
+                             deletedAt: Date? = nil) throws -> Meeting {
         var meeting = Meeting(title: "Встреча", source: "Test")
         meeting.date = date
         meeting.status = status
@@ -98,6 +253,7 @@ final class LibraryStorageTests: XCTestCase {
         meeting.audioOffsets = Dictionary(uniqueKeysWithValues: files.map { ($0, 3) })
         meeting.notes = "Заметки"
         meeting.folderID = UUID()
+        meeting.deletedAt = deletedAt
         var segment = TranscriptSegment(start: 3, end: 4, speaker: "Я", text: text)
         segment.audioFile = files.first
         meeting.segments = [segment]

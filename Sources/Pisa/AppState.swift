@@ -120,6 +120,11 @@ final class AppState: ObservableObject {
     var segmentAudioPreviews: Set<UUID> = []
     private var audioArchiveTask: Task<Void, Never>?
     private var audioArchiveRetryAfter: [UUID: Date] = [:]
+    @Published private(set) var audioCleanupProgress: AudioCleanupProgress?
+    @Published private(set) var lastAudioCleanupResult: AudioCleanupResult?
+    @Published private(set) var audioCleanupRevision: UInt64 = 0
+    @Published private(set) var deletingAudioMeetingIDs: Set<UUID> = []
+    private var audioCleanupTask: Task<AudioCleanupResult, Never>?
     private(set) var meetingsGeneration: UInt64 = 0
     private(set) var voiceProfilesGeneration: UInt64 = 0
     private var cachedAudioStatus: [UUID: MeetingAudioStatus] = [:]
@@ -327,14 +332,14 @@ final class AppState: ObservableObject {
         selectFirstMatching()
     }
     func canModify(_ m: Meeting, allowQueued: Bool = false) -> Bool {
-        !demo && activeMeeting?.id != m.id && processingID != m.id && (allowQueued || !isQueued(m.id))
+        !demo && activeMeeting?.id != m.id && processingID != m.id && !deletingAudioMeetingIDs.contains(m.id) && (allowQueued || !isQueued(m.id))
     }
     func canTrash(_ m: Meeting) -> Bool {
         canModify(m, allowQueued: m.deletedAt == nil && m.status != .ready)
     }
-    func canRename(_ m: Meeting) -> Bool { !demo }
+    func canRename(_ m: Meeting) -> Bool { !demo && !deletingAudioMeetingIDs.contains(m.id) }
     func canMove(_ m: Meeting) -> Bool {
-        !demo && m.deletedAt == nil && savingMeetingID != m.id
+        !demo && m.deletedAt == nil && savingMeetingID != m.id && !deletingAudioMeetingIDs.contains(m.id)
     }
     func isQueued(_ id: UUID) -> Bool { pending.contains { $0.id == id } }
     func stageRecordingTitle(_ title: String, for meeting: Meeting) {
@@ -1272,7 +1277,7 @@ final class AppState: ObservableObject {
     }
 
     private func audioArchiveIsInUse(_ meeting: Meeting) -> Bool {
-        audioExports.contains(meeting.id) || segmentAudioPreviews.contains(meeting.id) || voiceAssignmentRequests[meeting.id] != nil ||
+        deletingAudioMeetingIDs.contains(meeting.id) || audioExports.contains(meeting.id) || segmentAudioPreviews.contains(meeting.id) || voiceAssignmentRequests[meeting.id] != nil ||
             (selection == meeting.id && savedAudioPlayer.timeControlStatus != .paused) ||
             meeting.segments.contains { $0.id == playingSegmentID }
     }
@@ -2084,37 +2089,156 @@ final class AppState: ObservableObject {
         canModify(meeting) && meeting.status == .ready && !audioExports.contains(meeting.id)
     }
 
+    private func canPerformAudioDeletion(_ meeting: Meeting) -> Bool {
+        !demo && activeMeeting?.id != meeting.id && processingID != meeting.id && !isQueued(meeting.id) && meeting.status == .ready && !audioExports.contains(meeting.id)
+    }
+
+    func clearAudioCleanupResult() {
+        lastAudioCleanupResult = nil
+    }
+
+#if PISA_TESTS
+    func setAudioCleanupProgressForTest(_ progress: AudioCleanupProgress?) {
+        audioCleanupProgress = progress
+    }
+#endif
+
     func audioCleanupPlan(olderThan cutoff: Date, usage: LibraryStorageUsage) -> AudioCleanupPlan {
         let excluded = Set(meetings.filter { !canDeleteAudio($0) }.map(\.id))
         return usage.cleanupPlan(olderThan: cutoff, meetings: meetings, excluding: excluded)
     }
 
-    func cleanUpAudio(_ approved: AudioCleanupPlan, usage: LibraryStorageUsage) -> AudioCleanupResult {
+    @discardableResult
+    func startAudioCleanup(_ approved: AudioCleanupPlan, usage: LibraryStorageUsage) -> Task<AudioCleanupResult, Never>? {
+        guard audioCleanupTask == nil else { return nil }
         let current = audioCleanupPlan(olderThan: approved.cutoff, usage: usage)
-        var result = AudioCleanupResult()
+        var targets: [(meeting: Meeting, names: Set<String>, expectedBytes: Int64)] = []
         for meeting in meetings {
             guard let approvedNames = approved.filesByMeeting[meeting.id],
                   let currentNames = current.filesByMeeting[meeting.id] else { continue }
             let names = Set(approvedNames).intersection(currentNames)
             guard !names.isEmpty else { continue }
+            let expectedBytes = names.reduce(Int64(0)) { $0 + (usage.audioFiles[$1] ?? 0) }
+            targets.append((meeting: meeting, names: names, expectedBytes: expectedBytes))
+        }
+        guard !targets.isEmpty else {
+            lastAudioCleanupResult = AudioCleanupResult()
+            return nil
+        }
+        lastAudioCleanupResult = nil
+        let totalBytes = targets.reduce(Int64(0)) { $0 + $1.expectedBytes }
+        let targetIDs = Set(targets.map(\.meeting.id))
+        deletingAudioMeetingIDs.formUnion(targetIDs)
+        audioCleanupProgress = AudioCleanupProgress(
+            completedMeetings: 0,
+            totalMeetings: targets.count,
+            freedBytes: 0,
+            totalBytes: totalBytes
+        )
+        let task = Task<AudioCleanupResult, Never> { @MainActor [weak self] in
+            guard let self else { return AudioCleanupResult() }
+            defer {
+                self.deletingAudioMeetingIDs.subtract(targetIDs)
+                self.audioCleanupProgress = nil
+                self.audioCleanupTask = nil
+            }
+            return await self.performAudioCleanup(targets: targets, totalBytes: totalBytes)
+        }
+        audioCleanupTask = task
+        return task
+    }
+
+    @discardableResult
+    func cleanUpAudio(_ approved: AudioCleanupPlan, usage: LibraryStorageUsage) async -> AudioCleanupResult {
+        if let existing = audioCleanupTask { return await existing.value }
+        guard let task = startAudioCleanup(approved, usage: usage) else {
+            return lastAudioCleanupResult ?? AudioCleanupResult()
+        }
+        return await task.value
+    }
+
+    private func performAudioCleanup(
+        targets: [(meeting: Meeting, names: Set<String>, expectedBytes: Int64)],
+        totalBytes: Int64
+    ) async -> AudioCleanupResult {
+        let library = self.library
+        let snapshot: AudioFileReferenceSnapshot
+        do {
+            snapshot = try await Task.detached(priority: .userInitiated) {
+                try library.audioFileReferenceSnapshot()
+            }.value
+        } catch {
+            let result = AudioCleanupResult(meetings: 0, bytes: 0, failedMeetings: targets.count)
+            lastAudioCleanupResult = result
+            audioCleanupRevision &+= 1
+            return result
+        }
+
+        var result = AudioCleanupResult()
+        for (index, target) in targets.enumerated() {
+            let id = target.meeting.id
+            guard let current = meetings.first(where: { $0.id == id }),
+                  canPerformAudioDeletion(current) else {
+                deletingAudioMeetingIDs.remove(id)
+                audioCleanupProgress = AudioCleanupProgress(
+                    completedMeetings: index + 1,
+                    totalMeetings: targets.count,
+                    freedBytes: result.bytes,
+                    totalBytes: totalBytes
+                )
+                continue
+            }
+            stopPlaybackIfNeeded(for: current)
             do {
-                let removal = try removeAudio(from: meeting, names: names)
-                if removal.meeting.audioFiles != meeting.audioFiles { result.meetings += 1 }
+                let names = target.names
+                let removal = try await Task.detached(priority: .userInitiated) {
+                    try library.removeAudio(from: current, names: names, referenceSnapshot: snapshot)
+                }.value
+                invalidateAudioStatus(for: current.id)
+                if removal.meeting != current { upsert(removal.meeting) }
+                if selection == current.id { prewarmAudioStatus(for: removal.meeting) }
+                if removal.meeting.audioFiles != current.audioFiles { result.meetings += 1 }
                 result.bytes += removal.bytes
                 if removal.failedFiles > 0 { result.failedMeetings += 1 }
             } catch {
                 result.failedMeetings += 1
             }
+            deletingAudioMeetingIDs.remove(id)
+            audioCleanupProgress = AudioCleanupProgress(
+                completedMeetings: index + 1,
+                totalMeetings: targets.count,
+                freedBytes: result.bytes,
+                totalBytes: totalBytes
+            )
         }
         if result.meetings > 0 { Analytics.feature(.audioCleanedUp) }
+        lastAudioCleanupResult = result
+        audioCleanupRevision &+= 1
         return result
     }
 
-    func deleteAudio(_ meeting: Meeting) {
+    func startDeletingAudio(_ meeting: Meeting) {
+        Task { @MainActor [weak self] in
+            await self?.deleteAudio(meeting)
+        }
+    }
+
+    func deleteAudio(_ meeting: Meeting) async {
         guard let current = meetings.first(where: { $0.id == meeting.id }), canDeleteAudio(current) else { return }
+        deletingAudioMeetingIDs.insert(current.id)
+        defer { deletingAudioMeetingIDs.remove(current.id) }
+        stopPlaybackIfNeeded(for: current)
         let shared = Set(meetings.filter { $0.id != current.id }.flatMap(\.audioFiles))
+        let names = Set(current.audioFiles)
+        let library = self.library
         do {
-            let result = try removeAudio(from: current, names: Set(current.audioFiles), keepingFiles: shared)
+            let result = try await Task.detached(priority: .userInitiated) {
+                try library.removeAudio(from: current, names: names, keepingFiles: shared)
+            }.value
+            invalidateAudioStatus(for: current.id)
+            if result.meeting != current { upsert(result.meeting) }
+            if selection == current.id { prewarmAudioStatus(for: result.meeting) }
+            audioCleanupRevision &+= 1
             if result.meeting.audioFiles != current.audioFiles { Analytics.feature(.audioDeleted) }
             if result.failedFiles > 0 {
                 message = "Не всё аудио удалось удалить"
@@ -2124,18 +2248,12 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func removeAudio(from meeting: Meeting, names: Set<String>, keepingFiles shared: Set<String> = []) throws
-        -> (meeting: Meeting, bytes: Int64, failedFiles: Int) {
+    private func stopPlaybackIfNeeded(for meeting: Meeting) {
         if selection == meeting.id || meeting.segments.contains(where: { $0.id == playingSegmentID }) {
             stopPlayback()
             player = nil
             savedAudioPlayer.replaceCurrentItem(with: nil)
         }
-        let result = try library.removeAudio(from: meeting, names: names, keepingFiles: shared)
-        invalidateAudioStatus(for: meeting.id)
-        if result.meeting != meeting { upsert(result.meeting) }
-        if selection == meeting.id { prewarmAudioStatus(for: result.meeting) }
-        return result
     }
     func canExport(_ meeting: Meeting) -> Bool {
         canModify(meeting) && !meeting.segments.isEmpty
@@ -2197,7 +2315,14 @@ final class AppState: ObservableObject {
 }
 
 
-struct AudioCleanupResult {
+struct AudioCleanupProgress: Equatable, Sendable {
+    let completedMeetings: Int
+    let totalMeetings: Int
+    let freedBytes: Int64
+    let totalBytes: Int64
+}
+
+struct AudioCleanupResult: Equatable, Sendable {
     var meetings = 0
     var bytes: Int64 = 0
     var failedMeetings = 0

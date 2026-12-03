@@ -378,7 +378,7 @@ struct MeetingView: View {
                 message: "Аудио удалится навсегда. Текст и сохранённые голосовые признаки останутся. Прослушать запись или расшифровать её заново будет нельзя.",
                 actionTitle: "Удалить аудио",
                 role: .destructive
-            ) { state.deleteAudio(meeting) }
+            ) { state.startDeletingAudio(meeting) }
         }
         .sheet(item: $editing) { segment in
             SegmentEditor(segment: segment, meeting: meeting) { text in

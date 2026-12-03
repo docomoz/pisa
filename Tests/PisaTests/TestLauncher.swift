@@ -438,7 +438,7 @@ enum TestLauncher {
                     state.trash(state.meetings[0], restore: true)
                     state.removeFolder(folder)
                     try check(state.meetings[0].folderID == nil, "Folder removal lost record")
-                    state.deleteAudio(state.meetings[0])
+                    await state.deleteAudio(state.meetings[0])
                     try check(FileManager.default.fileExists(atPath: clipURL.path), "Voice example removed with meeting audio")
                     try check(try state.library.voices().contains { $0.name == "Corrected" }, "Voice profile not persisted")
                     var automaticMeeting = Meeting(title: "Automatic sample", source: "Synthetic")

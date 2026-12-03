@@ -1973,6 +1973,37 @@ private final class LayoutSuite {
                             equal(button.height, PisaDesign.Metrics.smallHeight, "cleanup button labels stay on one line")
                         }
                     }
+                    state.setAudioCleanupProgressForTest(
+                        AudioCleanupProgress(
+                            completedMeetings: 12,
+                            totalMeetings: 30,
+                            freedBytes: 1_800_000_000,
+                            totalBytes: 4_700_000_000
+                        )
+                    )
+                    defer {
+                        state.setAudioCleanupProgressForTest(nil)
+                        _ = host.wait { host.frames[.settingsStorageProgress] == nil }
+                    }
+                    check(host.wait { host.frames[.settingsStorageProgress] != nil && host.frames[.settingsStorageStatus] != nil },
+                          "cleanup progress and status appear during active audio cleanup")
+                    _ = host.scrollToBottom()
+                    if let cleaning = frames([.settingsStorageAge, .settingsStorageAction, .settingsStorageProgress, .settingsStorageStatus], in: host) {
+                        let (ageButton, actionButton, progressBar, statusLabel) = (cleaning[0], cleaning[1], cleaning[2], cleaning[3])
+                        check([ageButton, actionButton].allSatisfy { $0.maxX <= content.maxX + 0.5 },
+                              "cleanup buttons fit inside the storage column while cleaning")
+                        check(!ageButton.intersects(actionButton), "cleanup buttons do not overlap while cleaning")
+                        for button in [ageButton, actionButton] {
+                            equal(button.height, PisaDesign.Metrics.smallHeight, "cleanup button labels stay on one line while cleaning")
+                        }
+                        check(progressBar.maxX <= content.maxX + 0.5 && statusLabel.maxX <= content.maxX + 0.5,
+                              "cleanup progress and status fit inside the storage column")
+                        check(progressBar.height > 0 && statusLabel.height > 0,
+                              "cleanup progress and status have non-zero height")
+                        check(max(ageButton.maxY, actionButton.maxY) < progressBar.minY && progressBar.maxY < statusLabel.minY,
+                              "cleanup progress and status stack below the buttons without overlapping")
+                    }
+                    try saveScreenshot("settings-storage-cleaning-\(percent)", in: host)
                 default:
                     break
                 }

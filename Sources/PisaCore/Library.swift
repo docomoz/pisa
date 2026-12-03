@@ -190,6 +190,33 @@ struct AudioCleanupPlan: Identifiable {
     var id: Date { cutoff }
 }
 
+struct AudioFileReferenceSnapshot: Sendable {
+    let ownersByFile: [String: Set<UUID>]
+    let protectsAllCandidates: Bool
+    let protectedFilesWithoutOwner: Set<String>
+
+    func protectedFiles(excluding meetingID: UUID, candidates: Set<String>) -> Set<String> {
+        guard !candidates.isEmpty else { return [] }
+        if protectsAllCandidates { return candidates }
+        var protected: Set<String> = []
+        for name in candidates {
+            if protectedFilesWithoutOwner.contains(name) {
+                protected.insert(name)
+                continue
+            }
+            if let owners = ownersByFile[name], owners.contains(where: { $0 != meetingID }) {
+                protected.insert(name)
+            }
+        }
+        return protected
+    }
+}
+
+private struct MeetingAudioReference: Decodable {
+    let id: UUID
+    let audioFiles: [String]?
+}
+
 extension MeetingLibrary {
     func audioSize(for meeting: Meeting) -> Int64? {
         var total: Int64 = 0
@@ -241,8 +268,59 @@ extension MeetingLibrary {
         return LibraryStorageUsage(audioFiles: audioFiles, audioBytes: audioBytes, meetingBytes: meetingBytes, otherBytes: otherBytes)
     }
 
-    func removeAudio(from meeting: Meeting, names: Set<String>, keepingFiles shared: Set<String> = []) throws
-        -> (meeting: Meeting, bytes: Int64, failedFiles: Int) {
+    func audioFileReferenceSnapshot() throws -> AudioFileReferenceSnapshot {
+        let urls = try FileManager.default.contentsOfDirectory(at: meetingsDirectory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let decoder = JSONDecoder()
+        var ownersByFile: [String: Set<UUID>] = [:]
+        var protectedFilesWithoutOwner: Set<String> = []
+        for url in urls {
+            try Task.checkCancellation()
+            let data: Data
+            do {
+                data = try Data(contentsOf: url)
+            } catch where Self.fileIsMissing(error) {
+                continue
+            }
+            if data.isEmpty { continue }
+            do {
+                let reference = try decoder.decode(MeetingAudioReference.self, from: data)
+                for name in reference.audioFiles ?? [] {
+                    ownersByFile[name, default: []].insert(reference.id)
+                }
+            } catch {
+                if Self.isPermissionDenied(error) { throw error }
+                guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let audioFiles = object["audioFiles"] as? [String] else {
+                    return AudioFileReferenceSnapshot(
+                        ownersByFile: ownersByFile,
+                        protectsAllCandidates: true,
+                        protectedFilesWithoutOwner: protectedFilesWithoutOwner
+                    )
+                }
+                if let rawID = object["id"] as? String, let uuid = UUID(uuidString: rawID) {
+                    for name in audioFiles {
+                        ownersByFile[name, default: []].insert(uuid)
+                    }
+                } else {
+                    protectedFilesWithoutOwner.formUnion(audioFiles)
+                }
+            }
+        }
+        return AudioFileReferenceSnapshot(
+            ownersByFile: ownersByFile,
+            protectsAllCandidates: false,
+            protectedFilesWithoutOwner: protectedFilesWithoutOwner
+        )
+    }
+
+    func removeAudio(
+        from meeting: Meeting,
+        names: Set<String>,
+        keepingFiles shared: Set<String> = [],
+        referenceSnapshot: AudioFileReferenceSnapshot? = nil
+    ) throws -> (meeting: Meeting, bytes: Int64, failedFiles: Int) {
         let latest = try read(meeting.id)
         guard latest.audioFiles == meeting.audioFiles else {
             throw PisaError.message("Список аудиофайлов встречи изменился")
@@ -255,9 +333,8 @@ extension MeetingLibrary {
         let candidates = requested.subtracting(shared)
         var protected = shared
         if !candidates.isEmpty {
-            let report = try loadAll(includeDeleted: true)
-            protected.formUnion(report.meetings.filter { $0.id != latest.id }.flatMap(\.audioFiles))
-            protected.formUnion(try skippedMeetingAudioFiles(from: report.skippedFiles, excluding: latest.id, candidateNames: candidates))
+            let snapshot = try referenceSnapshot ?? audioFileReferenceSnapshot()
+            protected.formUnion(snapshot.protectedFiles(excluding: latest.id, candidates: candidates))
         }
         var removed = requested.intersection(protected)
         var bytes: Int64 = 0
