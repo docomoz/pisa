@@ -125,6 +125,9 @@ final class AppState: ObservableObject {
     @Published private(set) var audioCleanupRevision: UInt64 = 0
     @Published private(set) var deletingAudioMeetingIDs: Set<UUID> = []
     private var audioCleanupTask: Task<AudioCleanupResult, Never>?
+    @Published private(set) var trashPurgeProgress: TrashPurgeProgress?
+    @Published private(set) var purgingMeetingIDs: Set<UUID> = []
+    private var emptyTrashTask: Task<Void, Never>?
     private(set) var meetingsGeneration: UInt64 = 0
     private(set) var voiceProfilesGeneration: UInt64 = 0
     private var cachedAudioStatus: [UUID: MeetingAudioStatus] = [:]
@@ -332,14 +335,14 @@ final class AppState: ObservableObject {
         selectFirstMatching()
     }
     func canModify(_ m: Meeting, allowQueued: Bool = false) -> Bool {
-        !demo && activeMeeting?.id != m.id && processingID != m.id && !deletingAudioMeetingIDs.contains(m.id) && (allowQueued || !isQueued(m.id))
+        !demo && activeMeeting?.id != m.id && processingID != m.id && !deletingAudioMeetingIDs.contains(m.id) && !purgingMeetingIDs.contains(m.id) && (allowQueued || !isQueued(m.id))
     }
     func canTrash(_ m: Meeting) -> Bool {
         canModify(m, allowQueued: m.deletedAt == nil && m.status != .ready)
     }
-    func canRename(_ m: Meeting) -> Bool { !demo && !deletingAudioMeetingIDs.contains(m.id) }
+    func canRename(_ m: Meeting) -> Bool { !demo && !deletingAudioMeetingIDs.contains(m.id) && !purgingMeetingIDs.contains(m.id) }
     func canMove(_ m: Meeting) -> Bool {
-        !demo && m.deletedAt == nil && savingMeetingID != m.id && !deletingAudioMeetingIDs.contains(m.id)
+        !demo && m.deletedAt == nil && savingMeetingID != m.id && !deletingAudioMeetingIDs.contains(m.id) && !purgingMeetingIDs.contains(m.id)
     }
     func isQueued(_ id: UUID) -> Bool { pending.contains { $0.id == id } }
     func stageRecordingTitle(_ title: String, for meeting: Meeting) {
@@ -393,44 +396,120 @@ final class AppState: ObservableObject {
         }
     }
     var canEmptyTrash: Bool {
-        !demo && meetings.contains { $0.deletedAt != nil } && meetings.filter { $0.deletedAt != nil }.allSatisfy { canModify($0) }
+        !demo && emptyTrashTask == nil && trashPurgeProgress == nil &&
+        meetings.contains { $0.deletedAt != nil } &&
+        meetings.filter { $0.deletedAt != nil }.allSatisfy { canModify($0) }
     }
-    func deletePermanently(_ meeting: Meeting) {
+    func startDeletingPermanently(_ meeting: Meeting) {
+        Task { @MainActor [weak self] in
+            await self?.deletePermanently(meeting)
+        }
+    }
+    func deletePermanently(_ meeting: Meeting) async {
         guard let latest = meetings.first(where: { $0.id == meeting.id }),
               latest.deletedAt != nil, canModify(latest) else { return }
-        stopPlayback()
+        purgingMeetingIDs.insert(latest.id)
+        defer { purgingMeetingIDs.remove(latest.id) }
+        stopPlaybackIfNeeded(for: latest)
+        let library = self.library
+        let id = latest.id
         do {
-            try library.purgeTrashed(latest.id)
-            termReplacementUndo[latest.id] = nil
-            invalidateAudioStatus(for: latest.id)
-            audioGenerations[latest.id] = nil
-            meetings.removeAll { $0.id == latest.id }
+            try await Task.detached(priority: .userInitiated) {
+                try library.purgeTrashed(id)
+            }.value
+            termReplacementUndo[id] = nil
+            invalidateAudioStatus(for: id)
+            audioGenerations[id] = nil
+            meetings.removeAll { $0.id == id }
             replaceSearchIndex()
-            if selection == latest.id { selectFirstMatching() }
-        } catch { message = error.localizedDescription }
+            audioCleanupRevision &+= 1
+            if selection == id { selectFirstMatching() }
+        } catch {
+            message = error.localizedDescription
+        }
     }
-    func emptyTrash() {
-        guard canEmptyTrash else { return }
-        stopPlayback()
-        do {
-            for m in meetings where m.deletedAt != nil {
-                try library.purgeTrashed(m.id)
-                termReplacementUndo[m.id] = nil
+    @discardableResult
+    func startEmptyTrash() -> Task<Void, Never>? {
+        guard canEmptyTrash else { return nil }
+        let targetIDs = meetings.filter { $0.deletedAt != nil }.map(\.id)
+        guard !targetIDs.isEmpty else { return nil }
+        let targetSet = Set(targetIDs)
+        purgingMeetingIDs.formUnion(targetSet)
+        trashPurgeProgress = TrashPurgeProgress(completedMeetings: 0, totalMeetings: targetIDs.count)
+        for target in meetings where targetSet.contains(target.id) {
+            stopPlaybackIfNeeded(for: target)
+        }
+        let task = Task<Void, Never> { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.purgingMeetingIDs.subtract(targetSet)
+                self.trashPurgeProgress = nil
+                self.emptyTrashTask = nil
             }
-        } catch { message = error.localizedDescription }
+            await self.performEmptyTrash(targetIDs: targetIDs)
+        }
+        emptyTrashTask = task
+        return task
+    }
+    func emptyTrash() async {
+        if let existing = emptyTrashTask {
+            await existing.value
+            return
+        }
+        if let task = startEmptyTrash() {
+            await task.value
+        }
+    }
+    private func performEmptyTrash(targetIDs: [UUID]) async {
+        let library = self.library
+        var snapshot: AudioFileReferenceSnapshot
         do {
-            meetings = try library.all(includeDeleted: true)
-            invalidateAllAudioStatuses()
-            for index in meetings.indices {
-                if meetings[index].refreshAutomaticTitle() {
-                    do { try library.save(meetings[index]) }
-                    catch { message = "Не удалось сохранить новое название: " + error.localizedDescription }
-                }
+            snapshot = try await Task.detached(priority: .userInitiated) {
+                try library.audioFileReferenceSnapshot()
+            }.value
+        } catch {
+            message = error.localizedDescription
+            return
+        }
+
+        var purgedCount = 0
+        var firstError: Error?
+        for (index, id) in targetIDs.enumerated() {
+            guard let current = meetings.first(where: { $0.id == id }),
+                  current.deletedAt != nil else {
+                purgingMeetingIDs.remove(id)
+                trashPurgeProgress = TrashPurgeProgress(completedMeetings: index + 1, totalMeetings: targetIDs.count)
+                continue
             }
+            stopPlaybackIfNeeded(for: current)
+            do {
+                let currentSnapshot = snapshot
+                try await Task.detached(priority: .userInitiated) {
+                    try library.purgeTrashed(id, referenceSnapshot: currentSnapshot)
+                }.value
+                snapshot.removeOwner(id)
+                termReplacementUndo[id] = nil
+                invalidateAudioStatus(for: id)
+                audioGenerations[id] = nil
+                meetings.removeAll { $0.id == id }
+                purgedCount += 1
+                if selection == id { selectFirstMatching() }
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+            purgingMeetingIDs.remove(id)
+            trashPurgeProgress = TrashPurgeProgress(completedMeetings: index + 1, totalMeetings: targetIDs.count)
+        }
+        if purgedCount > 0 {
             replaceSearchIndex()
-            selectFirstMatching()
-            prewarmAudioStatus(for: selected)
-        } catch { message = error.localizedDescription }
+            audioCleanupRevision &+= 1
+            if showingTrash || (selection != nil && !meetings.contains(where: { $0.id == selection })) {
+                selectFirstMatching()
+            }
+        }
+        if let firstError {
+            message = firstError.localizedDescription
+        }
     }
     @discardableResult
     func saveFolder(_ name: String, id: UUID? = nil, symbol: String? = nil) -> UUID? {
@@ -1318,7 +1397,7 @@ final class AppState: ObservableObject {
     }
 
     private func audioArchiveIsInUse(_ meeting: Meeting) -> Bool {
-        deletingAudioMeetingIDs.contains(meeting.id) || audioExports.contains(meeting.id) || segmentAudioPreviews.contains(meeting.id) || voiceAssignmentRequests[meeting.id] != nil ||
+        purgingMeetingIDs.contains(meeting.id) || deletingAudioMeetingIDs.contains(meeting.id) || audioExports.contains(meeting.id) || segmentAudioPreviews.contains(meeting.id) || voiceAssignmentRequests[meeting.id] != nil ||
             (selection == meeting.id && savedAudioPlayer.timeControlStatus != .paused) ||
             meeting.segments.contains { $0.id == playingSegmentID }
     }
@@ -2131,7 +2210,7 @@ final class AppState: ObservableObject {
     }
 
     private func canPerformAudioDeletion(_ meeting: Meeting) -> Bool {
-        !demo && activeMeeting?.id != meeting.id && processingID != meeting.id && !isQueued(meeting.id) && meeting.status == .ready && !audioExports.contains(meeting.id)
+        !demo && activeMeeting?.id != meeting.id && processingID != meeting.id && !isQueued(meeting.id) && !purgingMeetingIDs.contains(meeting.id) && meeting.status == .ready && !audioExports.contains(meeting.id)
     }
 
     func clearAudioCleanupResult() {
@@ -2141,6 +2220,10 @@ final class AppState: ObservableObject {
 #if PISA_TESTS
     func setAudioCleanupProgressForTest(_ progress: AudioCleanupProgress?) {
         audioCleanupProgress = progress
+    }
+
+    func setTrashPurgeProgressForTest(_ progress: TrashPurgeProgress?) {
+        trashPurgeProgress = progress
     }
 #endif
 
@@ -2355,6 +2438,11 @@ final class AppState: ObservableObject {
     }
 }
 
+
+struct TrashPurgeProgress: Equatable, Sendable {
+    let completedMeetings: Int
+    let totalMeetings: Int
+}
 
 struct AudioCleanupProgress: Equatable, Sendable {
     let completedMeetings: Int

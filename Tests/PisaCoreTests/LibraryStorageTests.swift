@@ -237,6 +237,78 @@ final class LibraryStorageTests: XCTestCase {
         )
     }
 
+    func testPurgeTrashedWithSnapshotRemovesSharedAudioOnlyWhenLastTrashedOwnerPurged() throws {
+        let library = try temporaryLibrary()
+        let trashDate = Date(timeIntervalSince1970: 5_000)
+        _ = try saveMeeting(in: library, date: .distantPast, files: ["shared-active.caf"])
+        let trashed1 = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: ["shared-trash.caf", "shared-active.caf", "only-one.caf"],
+            deletedAt: trashDate
+        )
+        let trashed2 = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: ["shared-trash.caf", "only-two.caf"],
+            deletedAt: trashDate
+        )
+
+        let sharedActiveURL = try library.audioURL("shared-active.caf")
+        let sharedTrashURL = try library.audioURL("shared-trash.caf")
+        let onlyOneURL = try library.audioURL("only-one.caf")
+        let onlyTwoURL = try library.audioURL("only-two.caf")
+        for url in [sharedActiveURL, sharedTrashURL, onlyOneURL, onlyTwoURL] {
+            try writeFile(to: url)
+        }
+
+        var snapshot = try library.audioFileReferenceSnapshot()
+        try library.purgeTrashed(trashed1.id, referenceSnapshot: snapshot)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: onlyOneURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sharedTrashURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sharedActiveURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: onlyTwoURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: library.meetingsDirectory.appendingPathComponent(trashed1.id.uuidString + ".json").path
+        ))
+
+        snapshot.removeOwner(trashed1.id)
+        try library.purgeTrashed(trashed2.id, referenceSnapshot: snapshot)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: onlyTwoURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sharedTrashURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sharedActiveURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: library.meetingsDirectory.appendingPathComponent(trashed2.id.uuidString + ".json").path
+        ))
+    }
+
+    func testPurgeTrashedWithSnapshotProtectsAudioOnCorruptMeetingFile() throws {
+        let library = try temporaryLibrary()
+        let trashed = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: ["protected.caf"],
+            deletedAt: Date(timeIntervalSince1970: 5_000)
+        )
+        let protectedURL = try library.audioURL("protected.caf")
+        try writeFile(to: protectedURL)
+        try Data("{corrupt".utf8).write(
+            to: library.meetingsDirectory.appendingPathComponent("corrupt.json")
+        )
+
+        let snapshot = try library.audioFileReferenceSnapshot()
+        XCTAssertTrue(snapshot.protectsAllCandidates)
+
+        try library.purgeTrashed(trashed.id, referenceSnapshot: snapshot)
+
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: library.meetingsDirectory.appendingPathComponent(trashed.id.uuidString + ".json").path
+        ))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: protectedURL.path))
+    }
+
     private func temporaryLibrary() throws -> MeetingLibrary {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try FileManager.default.removeItem(at: root) }

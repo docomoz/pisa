@@ -270,26 +270,74 @@ final class InterfacePreview: NSObject {
         }
     }
 
-    static func testTrashActions() throws {
+    static func testTrashActions() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Trash-Test-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let state = AppState(rootURL: root)
         var deleted = Meeting(title: "Удалённая", source: "Аудио")
         deleted.deletedAt = Date()
-        let active = Meeting(title: "Сохранённая", source: "Аудио")
+        var active = Meeting(title: "Сохранённая", source: "Аудио")
         state.update(deleted); state.update(active)
         state.openFolder(trash: true); state.select(deleted.id)
         let items = MeetingActionSet(state: state, meeting: deleted).contextMenuItems
         guard items.map(\.title) == ["Восстановить", "Удалить"], items.allSatisfy(\.isEnabled) else {
             throw PisaError.message("Неверное меню удалённой записи")
         }
-        state.deletePermanently(active)
+        await state.deletePermanently(active)
         guard state.meetings.contains(where: { $0.id == active.id }) else { throw PisaError.message("Удалена запись вне корзины") }
-        state.deletePermanently(deleted)
+        await state.deletePermanently(deleted)
         guard !state.meetings.contains(where: { $0.id == deleted.id }), state.selection != deleted.id else {
             throw PisaError.message("Удалённая запись осталась в библиотеке: \(state.message ?? "нет ошибки"), записей: \(state.meetings.count), выбрана: \(state.selection == deleted.id)")
         }
         guard (try? state.library.read(deleted.id)) == nil else { throw PisaError.message("Запись осталась на диске") }
+
+        active.audioFiles = ["shared-active.caf"]
+        state.update(active)
+        var trashed1 = Meeting(title: "Удалённая 1", source: "Аудио")
+        trashed1.deletedAt = Date()
+        trashed1.audioFiles = ["only-one.caf", "shared-trash.caf", "shared-active.caf"]
+        var trashed2 = Meeting(title: "Удалённая 2", source: "Аудио")
+        trashed2.deletedAt = Date()
+        trashed2.audioFiles = ["only-two.caf", "shared-trash.caf"]
+        for name in ["only-one.caf", "only-two.caf", "shared-trash.caf", "shared-active.caf"] {
+            try Data("audio".utf8).write(to: try state.library.audioURL(name))
+        }
+        state.update(trashed1)
+        state.update(trashed2)
+        state.openFolder(trash: true)
+        state.select(trashed1.id)
+
+        let revisionBefore = state.audioCleanupRevision
+        let task = state.startEmptyTrash()
+        guard task != nil,
+              state.trashPurgeProgress == TrashPurgeProgress(completedMeetings: 0, totalMeetings: 2),
+              !state.canEmptyTrash,
+              !state.canModify(trashed1),
+              !state.canTrash(trashed1),
+              state.startEmptyTrash() == nil else {
+            throw PisaError.message("Неверное начальное состояние асинхронной очистки корзины")
+        }
+        await task?.value
+
+        guard state.trashPurgeProgress == nil,
+              state.purgingMeetingIDs.isEmpty,
+              state.audioCleanupRevision > revisionBefore,
+              !state.meetings.contains(where: { $0.id == trashed1.id || $0.id == trashed2.id }),
+              (try? state.library.read(trashed1.id)) == nil,
+              (try? state.library.read(trashed2.id)) == nil else {
+            throw PisaError.message("Удалённые записи остались после очистки корзины: \(state.message ?? "нет ошибки")")
+        }
+        let files = FileManager.default
+        for removed in ["only-one.caf", "only-two.caf", "shared-trash.caf"] {
+            if files.fileExists(atPath: try state.library.audioURL(removed).path) {
+                throw PisaError.message("Неиспользуемый аудиофайл \(removed) остался на диске после очистки корзины")
+            }
+        }
+        guard files.fileExists(atPath: try state.library.audioURL("shared-active.caf").path),
+              state.meetings.contains(where: { $0.id == active.id }),
+              (try? state.library.read(active.id)) != nil else {
+            throw PisaError.message("Активная запись или её общее аудио были удалены при очистке корзины")
+        }
     }
 
     static func testFolderMenuSelection() throws {

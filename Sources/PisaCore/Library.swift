@@ -92,14 +92,21 @@ public final class MeetingLibrary: @unchecked Sendable {
     }
     /// Only trashed meetings may be purged; shared audio remains available to other meetings.
     public func purgeTrashed(_ id: UUID) throws {
+        try purgeTrashed(id, referenceSnapshot: nil)
+    }
+
+    func purgeTrashed(_ id: UUID, referenceSnapshot: AudioFileReferenceSnapshot?) throws {
         let meeting = try read(id)
         guard meeting.deletedAt != nil else { throw PisaError.message("Запись не находится в корзине") }
-        let report = try loadAll(includeDeleted: true)
-        var shared = Set(report.meetings.filter { $0.id != id }.flatMap(\.audioFiles))
-        shared.formUnion(try skippedMeetingAudioFiles(from: report.skippedFiles, excluding: id, candidateNames: Set(meeting.audioFiles)))
-        for name in meeting.audioFiles where !shared.contains(name) {
-            let url = try audioURL(name)
-            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        let candidates = Set(meeting.audioFiles)
+        if !candidates.isEmpty {
+            let snapshot = try referenceSnapshot ?? audioFileReferenceSnapshot()
+            let shared = snapshot.protectedFiles(excluding: id, candidates: candidates)
+            for name in candidates where !shared.contains(name) {
+                let url = try audioURL(name)
+                do { try FileManager.default.removeItem(at: url) }
+                catch where Self.fileIsMissing(error) {}
+            }
         }
         try discardBatchTranscription(id)
         discardCachedWaveform(id)
@@ -191,9 +198,20 @@ struct AudioCleanupPlan: Identifiable {
 }
 
 struct AudioFileReferenceSnapshot: Sendable {
-    let ownersByFile: [String: Set<UUID>]
+    private(set) var ownersByFile: [String: Set<UUID>]
     let protectsAllCandidates: Bool
     let protectedFilesWithoutOwner: Set<String>
+
+    mutating func removeOwner(_ meetingID: UUID) {
+        for key in Array(ownersByFile.keys) {
+            guard var owners = ownersByFile[key], owners.remove(meetingID) != nil else { continue }
+            if owners.isEmpty {
+                ownersByFile.removeValue(forKey: key)
+            } else {
+                ownersByFile[key] = owners
+            }
+        }
+    }
 
     func protectedFiles(excluding meetingID: UUID, candidates: Set<String>) -> Set<String> {
         guard !candidates.isEmpty else { return [] }
@@ -370,35 +388,6 @@ extension MeetingLibrary {
             }
         }
         return (updated, bytes, failedFiles)
-    }
-
-    private func skippedMeetingAudioFiles(
-        from skippedFiles: [String],
-        excluding id: UUID,
-        candidateNames: Set<String>
-    ) throws -> Set<String> {
-        guard !skippedFiles.isEmpty, !candidateNames.isEmpty else { return [] }
-        var protected: Set<String> = []
-        for fileName in skippedFiles {
-            let url = meetingsDirectory.appendingPathComponent(fileName)
-            let data: Data
-            do {
-                data = try Data(contentsOf: url)
-            } catch where Self.fileIsMissing(error) {
-                continue
-            }
-            if data.isEmpty { continue }
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                // Non-empty unparseable JSON may still reference audio files; retain all candidates.
-                return candidateNames
-            }
-            if let rawID = object["id"] as? String, UUID(uuidString: rawID) == id { continue }
-            guard let audioFiles = object["audioFiles"] as? [String] else {
-                return candidateNames
-            }
-            protected.formUnion(audioFiles)
-        }
-        return protected
     }
 
     private static func allocatedBytes(_ values: URLResourceValues) -> Int64 {

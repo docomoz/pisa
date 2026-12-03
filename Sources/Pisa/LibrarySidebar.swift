@@ -63,10 +63,26 @@ struct LibrarySidebar: View {
                     .padding(.bottom, PisaDesign.Spacing.inline)
             }
 
+            if state.showingTrash, let progress = state.trashPurgeProgress {
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                    ProgressView(value: Double(progress.completedMeetings), total: Double(max(progress.totalMeetings, 1)))
+                        .tint(Color.moss)
+                        .measuredForInterfaceTest(.sidebarTrashPurgeProgress)
+                    screenText("Очищаем корзину… \(progress.completedMeetings)\u{00a0}из\u{00a0}\(progress.totalMeetings)")
+                        .textStyle(PisaDesign.Typography.footnote)
+                        .foregroundStyle(Color.mutedInk)
+                        .monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                        .measuredForInterfaceTest(.sidebarTrashPurgeStatus)
+                }
+                .padding(.horizontal, PisaDesign.Spacing.content)
+                .padding(.bottom, PisaDesign.Spacing.inline)
+            }
+
             recordingsList
                 .padding(.top, state.isScopedFolderSearch ? PisaDesign.Spacing.related : PisaDesign.Spacing.none)
 
-            scope("Корзина", icon: "trash", selected: state.showingTrash, labelElement: .sidebarTrashLabel) { state.openFolder(trash: true) }
+            trashScopeButton
                 .textStyle(PisaDesign.Typography.footnote)
                 .popupContextMenu { [NativeActionMenuItem("Очистить корзину", enabled: state.canEmptyTrash) { confirmEmptyTrash = true }] }
                 .measuredForInterfaceTest(.sidebarTrash)
@@ -84,7 +100,7 @@ struct LibrarySidebar: View {
                 message: "Все записи и их аудио будут удалены навсегда",
                 actionTitle: "Очистить корзину",
                 role: .destructive
-            ) { state.emptyTrash() }
+            ) { state.startEmptyTrash() }
         }
         .sheet(isPresented: $folderEditor) {
             FolderEditor(folder: editingFolder) { name, symbol in state.saveFolder(name, id: editingFolder?.id, symbol: symbol) }
@@ -186,7 +202,7 @@ struct LibrarySidebar: View {
             .overlay {
                 if state.searchInProgress {
                     ProgressView().controlSize(.small)
-                } else if state.visibleMeetings.isEmpty {
+                } else if state.visibleMeetings.isEmpty && !(state.showingTrash && state.trashPurgeProgress != nil) {
                     screenText(state.showingTrash ? "Корзина пуста" : "Записи не найдены")
                         .textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.mutedInk)
                 }
@@ -511,6 +527,38 @@ struct LibrarySidebar: View {
     }
     private func scope(_ name: String, icon: String, selected: Bool, labelElement: InterfaceLayoutElement? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) { navigationLabel(name, icon: icon, labelElement: labelElement).frame(maxWidth: .infinity, alignment: .leading).padding(PisaDesign.Spacing.inline).plainSelection(selected, radius: PisaDesign.Metrics.navigationRadius).contentShape(Rectangle()) }.shapeAwarePlainButton()
+    }
+
+    private var trashScopeButton: some View {
+        let progress = state.trashPurgeProgress
+        return Button { state.openFolder(trash: true) } label: {
+            HStack(spacing: PisaDesign.Spacing.related) {
+                if progress != nil {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 20, height: PisaDesign.Metrics.navigationRowHeight)
+                } else {
+                    FolderIcon.image("trash", size: PisaDesign.Typography.footnote.size * textScale)
+                        .frame(width: 20, height: PisaDesign.Metrics.navigationRowHeight)
+                }
+                screenText(progress == nil ? "Корзина" : "Очищаем…")
+                    .lineLimit(1)
+                    .measuredForInterfaceTest(.sidebarTrashLabel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let progress {
+                    screenText("\(progress.completedMeetings)/\(progress.totalMeetings)")
+                        .foregroundStyle(Color.mutedInk)
+                        .monospacedDigit()
+                        .fixedSize()
+                        .measuredForInterfaceTest(.sidebarTrashProgressCount)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(PisaDesign.Spacing.inline)
+            .plainSelection(state.showingTrash, radius: PisaDesign.Metrics.navigationRadius)
+            .contentShape(Rectangle())
+        }
+        .shapeAwarePlainButton()
     }
 }
 

@@ -44,7 +44,7 @@ struct MainView: View {
                 message: "Запись и её аудио будут удалены навсегда",
                 actionTitle: "Удалить",
                 role: .destructive
-            ) { state.deletePermanently(meeting) }
+            ) { state.startDeletingPermanently(meeting) }
         }
         .sheet(item: $state.voiceMeeting) { meeting in VoiceManager(meetingID: meeting.id).environmentObject(state) }
         .sheet(item: $state.newFolderMeeting) { meeting in

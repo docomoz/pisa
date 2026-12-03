@@ -133,10 +133,11 @@ enum TestLauncher {
             MainActor.assumeIsolated { exit(InterfaceLayoutTests.run()) }
         }
         if CommandLine.arguments.contains("--trash-self-test") {
-            MainActor.assumeIsolated {
-                do { try InterfacePreview.testTrashActions(); print("TRASH_TEST_OK"); exit(0) }
+            Task { @MainActor in
+                do { try await InterfacePreview.testTrashActions(); print("TRASH_TEST_OK"); exit(0) }
                 catch { print("TRASH_TEST_FAILED", error.localizedDescription); exit(1) }
             }
+            dispatchMain()
         }
         if CommandLine.arguments.contains("--interface-preview") {
             MainActor.assumeIsolated {

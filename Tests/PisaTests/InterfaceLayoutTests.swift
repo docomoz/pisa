@@ -271,6 +271,7 @@ enum InterfaceLayoutTests {
         "about",
         "welcome",
         "main-window",
+        "sidebar-trash",
         "folder-menu",
         "transcript-review",
         "settings",
@@ -336,6 +337,7 @@ enum InterfaceLayoutTests {
             let runAll = tokens.contains("all")
             let runAbout = runAll || tokens.contains("about")
             let runMainWindow = runAll || tokens.contains("welcome") || tokens.contains("main-window")
+            let runSidebarTrash = runAll || tokens.contains("sidebar-trash")
             let runFolderMenu = runAll || runMainWindow || tokens.contains("folder-menu")
             let runTranscriptReview = runAll || tokens.contains("transcript-review")
             let runSettingsAll = tokens.contains("settings")
@@ -376,6 +378,9 @@ enum InterfaceLayoutTests {
                 try suite.checkActiveRecordingFolder(state: AppState(rootURL: root.appendingPathComponent("active-folder")))
                 try suite.checkRecordingHeaderSeparator(state: AppState(rootURL: root.appendingPathComponent("recording-header-separator")))
                 try suite.checkScreens(state: state, mainWindowOnly: !runAll)
+            }
+            if runSidebarTrash {
+                try suite.checkSidebarTrashEmptying(root: root)
             }
 
             if !runAll {
@@ -1454,6 +1459,60 @@ private final class LayoutSuite {
         state.search = ""
         check(host.wait { !state.searchInProgress && host.frames[.sidebarOtherFoldersHeading] == nil },
               "clearing search hides the other-folders section")
+    }
+
+    func checkSidebarTrashEmptying(root: URL) throws {
+        let trashRoot = root.appendingPathComponent("sidebar-trash", isDirectory: true)
+        let state = AppState(rootURL: trashRoot, launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()))
+        state.modelSetup.phase = .ready
+        var active = Meeting(title: "Активная встреча", source: "Тестовое аудио")
+        active.status = .ready
+        active.duration = 60
+        var trashed1 = Meeting(title: "Удалённая встреча 1", source: "Тестовое аудио")
+        trashed1.deletedAt = Date()
+        trashed1.duration = 45
+        var trashed2 = Meeting(title: "Удалённая встреча 2", source: "Тестовое аудио")
+        trashed2.deletedAt = Date()
+        trashed2.duration = 30
+        for meeting in [active, trashed1, trashed2] {
+            state.update(meeting)
+        }
+
+        for (size, scale) in [(CGSize(width: 980, height: 660), 1.2), (CGSize(width: 1200, height: 800), 1.0)] {
+            let percent = Int(scale * 100)
+            scenario = "sidebar trash \(Int(size.width))×\(Int(size.height)), \(percent)%"
+            state.setTrashPurgeProgressForTest(nil)
+            state.openFolder()
+            let host = LayoutHost(MainView().environmentObject(state), size: size, scale: scale)
+            defer { host.close() }
+
+            guard let idleTrashRow = frames([.sidebarTrash], in: host)?.first else { continue }
+            let idleHeight = idleTrashRow.height
+
+            state.setTrashPurgeProgressForTest(TrashPurgeProgress(completedMeetings: 12, totalMeetings: 30))
+            guard let outside = frames([.sidebarTrash, .sidebarTrashLabel, .sidebarTrashProgressCount], in: host) else { continue }
+            let (trashRow, label, count) = (outside[0], outside[1], outside[2])
+            equal(trashRow.height, idleHeight, "trash row keeps its idle height while emptying")
+            check(trashRow.contains(label) && trashRow.contains(count) && label.maxX <= count.minX,
+                  "trash label and progress counter fit inside the trash row without overlapping")
+            try saveScreenshot("sidebar-trash-emptying-outside-\(percent)", in: host)
+
+            state.openFolder(trash: true)
+            guard let inside = frames([.sidebarSectionHeading, .sidebarTrashPurgeProgress, .sidebarTrashPurgeStatus, .sidebarTrash], in: host) else { continue }
+            let (heading, progressBar, status, row) = (inside[0], inside[1], inside[2], inside[3])
+            check(progressBar.maxX <= row.maxX + 0.5 && status.maxX <= row.maxX + 0.5 &&
+                  progressBar.height > 0 && status.height > 0,
+                  "trash purge progress bar and status fit inside the sidebar width with positive height")
+            check(heading.maxY < progressBar.minY && progressBar.maxY < status.minY,
+                  "trash purge progress stacks cleanly below the sidebar section heading")
+            try saveScreenshot("sidebar-trash-emptying-inside-\(percent)", in: host)
+
+            state.setTrashPurgeProgressForTest(nil)
+            check(host.wait {
+                host.frames[.sidebarTrashPurgeProgress] == nil &&
+                host.frames[.sidebarTrashProgressCount] == nil
+            }, "clearing trash purge progress hides sidebar progress UI")
+        }
     }
 
     private func checkLargeLibrarySidebarStability(root: URL) throws {
