@@ -9,6 +9,7 @@ public enum TranscriptOrthography {
         "учёт", "учёта", "учёту", "учётом", "учёте",
         "отчёт", "отчёта", "отчёту", "отчётом", "отчёте", "отчёты", "отчётов", "отчётам", "отчётами", "отчётах",
         "расчёт", "расчёта", "расчёту", "расчётом", "расчёте", "расчёты", "расчётов", "расчётам", "расчётами", "расчётах",
+        "лёха", "лёхи", "лёхе", "лёху", "лёхой", "лёша", "серёга", "серёжа", "артём", "алёна", "фёдор", "пётр",
     ].map { ($0.replacingOccurrences(of: "ё", with: "е"), $0) })
 
     private static let yoSpellings: [String: String] = {
@@ -83,6 +84,12 @@ public enum TranscriptOrthography {
         "берет": [YoContext("берёт", after: #"\h+(?:на\h+себя|в\h+работу|под\h+контроль)\b"#)],
     ]
 
+    private static let vocativeYoSpellings = [
+        "лех": "лёх",
+        "леш": "лёш",
+        "сереж": "серёж",
+    ]
+
     // A hyphen only counts as punctuation when separated from words. An en or
     // figure dash can also be a numeric range separator or a signed number.
     private static let dashes = try! NSRegularExpression(pattern:
@@ -134,7 +141,9 @@ public enum TranscriptOrthography {
         let entireText = NSRange(text.startIndex..<text.endIndex, in: text)
         let matches = candidates.matches(in: text, range: entireText).filter { match in
             guard let word = Range(match.range(at: 3), in: text) else { return true }
-            return yoSpelling(for: text[word]) != nil || contextualYoSpellings[text[word].lowercased()] != nil
+            return yoSpelling(for: text[word]) != nil
+                || contextualYoSpellings[text[word].lowercased()] != nil
+                || vocativeYoSpelling(for: text[word]) != nil
         }
         guard !matches.isEmpty else { return text }
         let quoted = literalRanges(in: text)
@@ -192,6 +201,12 @@ public enum TranscriptOrthography {
                 if spelling == nil, let rules = contextualYoSpellings[word.lowercased()] {
                     let context = sentenceContext(around: match.range, source: source, evidence: evidence)
                     spelling = rules.first { $0.matches(before: context.before, after: context.after) }?.spelling
+                }
+                if spelling == nil, let vocative = vocativeYoSpelling(for: word) {
+                    let context = sentenceContext(around: match.range, source: source, evidence: evidence)
+                    if isVocativeAddress(before: context.before, after: context.after, contextEnd: NSMaxRange(context.range), in: source) {
+                        spelling = vocative
+                    }
                 }
                 guard let spelling else { continue }
                 let revised = zip(word, spelling).map { original, canonical in
@@ -252,6 +267,25 @@ public enum TranscriptOrthography {
         return canonical
     }
 
+    private static func vocativeYoSpelling(for word: Substring) -> String? {
+        guard word.first?.isUppercase == true else { return nil }
+        return vocativeYoSpellings[word.lowercased()]
+    }
+
+    private static func isVocativeAddress(before: String, after: String, contextEnd: Int, in source: NSString) -> Bool {
+        let leading = before.last { !$0.isWhitespace }
+        let trailing = after.first { !$0.isWhitespace }
+        if leading == ",", trailing == "," || trailing == nil {
+            return true
+        }
+        guard !before.contains(where: \.isLetter) else { return false }
+        if trailing == "," {
+            return true
+        }
+        guard trailing == nil, contextEnd < source.length else { return false }
+        return source.character(at: contextEnd) == 33
+    }
+
     private static func mask(_ range: NSRange, in text: NSMutableString) {
         text.replaceCharacters(in: range, with: String(repeating: " ", count: range.length))
     }
@@ -296,23 +330,33 @@ public enum TranscriptOrthography {
         let firstWordTokens: Set<String>
 
         init(vocabulary: String, minimumWordCount: Int) {
-            let terms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
-                .map(RussianRecognition.words).filter { $0.count >= minimumWordCount }
-            guard !terms.isEmpty else {
+            let rawTerms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+            var firsts = Set<String>()
+            var patterns = Set<String>()
+            for rawTerm in rawTerms {
+                let trimmed = rawTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+                let words = RussianRecognition.words(trimmed)
+                guard words.count >= minimumWordCount else { continue }
+                if let first = words.first { firsts.insert(first) }
+                patterns.insert(
+                    words.map { NSRegularExpression.escapedPattern(for: $0).replacingOccurrences(of: "е", with: "[её]") }
+                        .joined(separator: #"[^\p{L}\p{N}]+"#)
+                )
+                if words.count == 1 {
+                    for form in RecognitionVocabulary.cyrillicInflections(of: trimmed) {
+                        let folded = form.lowercased().replacingOccurrences(of: "ё", with: "е")
+                        firsts.insert(folded)
+                        patterns.insert(NSRegularExpression.escapedPattern(for: folded).replacingOccurrences(of: "е", with: "[её]"))
+                    }
+                }
+            }
+            guard !patterns.isEmpty else {
                 expression = nil
                 firstWordTokens = []
                 return
             }
-            var firsts = Set<String>()
-            firsts.reserveCapacity(terms.count)
-            for words in terms {
-                if let first = words.first { firsts.insert(first) }
-            }
             firstWordTokens = firsts
-            let alternatives = terms.map { words in
-                words.map { NSRegularExpression.escapedPattern(for: $0).replacingOccurrences(of: "е", with: "[её]") }
-                    .joined(separator: #"[^\p{L}\p{N}]+"#)
-            }.sorted { $0.count > $1.count }.joined(separator: "|")
+            let alternatives = patterns.sorted { $0.count == $1.count ? $0 < $1 : $0.count > $1.count }.joined(separator: "|")
             let pattern = #"(?i)(?=(?<![\p{L}\p{N}])("# + alternatives + #")(?![\p{L}\p{N}]))"#
             expression = try? NSRegularExpression(pattern: pattern)
         }

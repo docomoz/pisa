@@ -863,4 +863,118 @@ final class RussianRecognitionTests: XCTestCase {
         }
     }
 
+    func testGeneralDictionaryRepairHandlesNumericNearMissesShortNamesAndUtteranceEdges() {
+        // Numeric acronym near-misses (interior, leading edge, trailing edge) and negative controls.
+        for (original, agreed, vocabulary, expected) in [
+            ("Мы открыли 2GC на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS", "Мы открыли 2GIS на новом телефоне."),
+            ("Мы открыли 2GS на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS", "Мы открыли 2GIS на новом телефоне."),
+            ("Мы открыли VAGIS на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS", "Мы открыли 2GIS на новом телефоне."),
+            ("Мы открыли карту 2GC'а вчера.", "Мы открыли карту 2GIS'а вчера.", "2GIS", "Мы открыли карту 2GIS'а вчера."),
+            ("Мы открыли карту 2ГЕС'а вчера.", "Мы открыли карту 2ГИС'а вчера.", "2ГИС", "Мы открыли карту 2ГИС'а вчера."),
+            ("2GC работает стабильно каждый день.", "2GIS работает стабильно каждый день.", "2GIS", "2GIS работает стабильно каждый день."),
+            ("Мы каждый день открываем 2GC", "Мы каждый день открываем 2GIS", "2GIS", "Мы каждый день открываем 2GIS"),
+            ("Мы работали со Сбр над проектом.", "Мы работали со Сбер над проектом.", "Сбер", "Мы работали со Сбер над проектом."),
+            ("Сбр запустил новый сервис вчера.", "Сбер запустил новый сервис вчера.", "Сбер", "Сбер запустил новый сервис вчера."),
+            ("Мы сегодня открыли счет в Сбр", "Мы сегодня открыли счет в Сбер", "Сбер", "Мы сегодня открыли счет в Сбер")
+        ] {
+            XCTAssertEqual(
+                revisedText(original: original, candidate: agreed, corroboration: agreed,
+                            hypothesis: agreed, vocabulary: vocabulary, usesCyrillicHints: false),
+                expected,
+                original
+            )
+        }
+
+        // Negative controls: single-letter wireless standards, other numerals, explicit entries, literals, and common/entity words.
+        for (original, agreed, vocabulary) in [
+            ("Мы открыли 2G на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS"),
+            ("Мы открыли 2Gе на новом телефоне.", "Мы открыли 2ГИС на новом телефоне.", "2ГИС"),
+            ("Мы открыли 5G на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS"),
+            ("Мы открыли 3ГИС на новом телефоне.", "Мы открыли 2ГИС на новом телефоне.", "2ГИС"),
+            ("Мы открыли 2GC на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS, 2GC"),
+            ("«2GC» работает стабильно каждый день.", "2GIS работает стабильно каждый день.", "2GIS"),
+            ("/2GC работает стабильно каждый день.", "2GIS работает стабильно каждый день.", "2GIS"),
+            ("Мы вчера видели Бор на встрече.", "Мы вчера видели Сбер на встрече.", "Сбер"),
+            ("Мы вчера видели Аня на встрече.", "Мы вчера видели Ваня на встрече.", "Ваня")
+        ] {
+            XCTAssertNil(
+                RussianRecognition.generalDictionaryRepair(original: original, candidate: agreed,
+                    hypothesis: agreed, vocabulary: vocabulary),
+                original
+            )
+        }
+    }
+
+    func testGeneralDictionaryRepairResolvesCatch22AndLatinHallucinationsInRussianSpeech() {
+        // Numeric Catch-22: Parakeet "2 гидро", vocabulary-free GigaAM "два гид", Qwen "2ГИС".
+        XCTAssertEqual(
+            revisedText(
+                original: "Мы открыли 2 гидро на нашей карте.",
+                candidate: "Мы открыли 2ГИС на нашей карте.",
+                corroboration: "мы открыли два гид на нашей карте",
+                hypothesis: "мы открыли два гид на нашей карте",
+                vocabulary: "2ГИС",
+                usesCyrillicHints: false
+            ),
+            "Мы открыли 2ГИС на нашей карте."
+        )
+
+        // Latin hallucination in Russian speech: "White Lions" -> "YClients" (with and without Catch-22).
+        XCTAssertEqual(
+            revisedText(
+                original: "Мы подключили интеграцию White Lions для салона.",
+                candidate: "Мы подключили интеграцию YClients для салона.",
+                corroboration: "мы подключили интеграцию вайт лайнс для салона",
+                hypothesis: "мы подключили интеграцию вайт лайнс для салона",
+                vocabulary: "YClients",
+                usesCyrillicHints: false
+            ),
+            "Мы подключили интеграцию YClients для салона."
+        )
+        XCTAssertEqual(
+            revisedText(
+                original: "Мы подключили интеграцию White Lions для салона.",
+                candidate: "Мы подключили интеграцию YClients для салона.",
+                corroboration: "Мы подключили интеграцию YClients для салона.",
+                hypothesis: "Мы подключили интеграцию YClients для салона.",
+                vocabulary: "YClients",
+                usesCyrillicHints: false
+            ),
+            "Мы подключили интеграцию YClients для салона."
+        )
+
+        // Negative controls for Catch-22.
+        for (original, corroboration, candidate, vocabulary) in [
+            ("Мы ждали 2 года на нашем проекте.", "мы ждали два года на нашем проекте", "Мы ждали 2ГИС на нашем проекте.", "2ГИС"),
+            ("Мы открыли 2G на нашей карте.", "мы открыли два гид на нашей карте", "Мы открыли 2ГИС на нашей карте.", "2ГИС"),
+            ("Мы открыли 3 гис на нашей карте.", "мы открыли три гид на нашей карте", "Мы открыли 2ГИС на нашей карте.", "2ГИС"),
+            ("Мы обсудили это с Джон Смит на встрече.", "мы обсудили это с джон смит на встрече", "Мы обсудили это с YClients на встрече.", "YClients")
+        ] {
+            XCTAssertNil(
+                RussianRecognition.generalDictionaryRepair(original: original, candidate: candidate,
+                    hypothesis: corroboration, vocabulary: vocabulary),
+                original
+            )
+        }
+    }
+
+    func testCyrillicPhoneticRepairUsesPromptHypothesisAndPreservesExistingTerms() {
+        let vocabulary = "Маптех"
+        let original = "Мы вчера протестировали Моптех на сервере."
+        let candidate = "Мы вчера протестировали Маптех на сервере."
+        let hypothesis = SpokenVocabulary(vocabulary).promptHypothesis(original)
+        XCTAssertEqual(hypothesis, candidate)
+        XCTAssertEqual(
+            revisedText(original: original, candidate: candidate, corroboration: original,
+                        hypothesis: hypothesis, vocabulary: vocabulary, usesCyrillicHints: true,
+                        dictionaryCorroboration: original),
+            candidate
+        )
+        // Already-correct Cyrillic term must return nil rather than short-circuiting with original.
+        XCTAssertNil(
+            RussianRecognition.revisedText(original: candidate, candidate: candidate, corroboration: candidate,
+                hypothesis: candidate, vocabulary: vocabulary, usesCyrillicHints: true)
+        )
+    }
+
 }

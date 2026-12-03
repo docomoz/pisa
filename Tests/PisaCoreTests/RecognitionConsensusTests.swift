@@ -619,4 +619,57 @@ final class RecognitionConsensusTests: XCTestCase {
             dictionaryCorroboration: expected, rawCandidate: expected))
     }
 
+    func testConsensusRepairsVocabularyTermsOverNonDictionaryTokensAndGuardsNumericStandards() {
+        for (original, agreed, vocabulary, expected) in [
+            ("Мы открыли 2GC на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS", "Мы открыли 2GIS на новом телефоне."),
+            ("Мы открыли 2GS на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS", "Мы открыли 2GIS на новом телефоне."),
+            ("Мы открыли VAGIS на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS", "Мы открыли 2GIS на новом телефоне."),
+            ("Мы открыли карту 2GC'а вчера.", "Мы открыли карту 2GIS'а вчера.", "2GIS", "Мы открыли карту 2GIS'а вчера."),
+            ("2GC работает стабильно каждый день.", "2GIS работает стабильно каждый день.", "2GIS", "2GIS работает стабильно каждый день."),
+            ("Мы работали со Сбр над проектом.", "Мы работали со Сбер над проектом.", "Сбер", "Мы работали со Сбер над проектом."),
+            ("Мы подключили White Lions на новом сайте.", "Мы подключили YClients на новом сайте.", "YClients", "Мы подключили YClients на новом сайте."),
+            ("Мы настроили ЦДП для аналитики.", "Мы настроили CDP для аналитики.", "CDP", "Мы настроили CDP для аналитики.")
+        ] {
+            XCTAssertTrue(
+                RecognitionConsensus.hasRepairableDisagreement(
+                    original: original, corroboration: agreed, vocabulary: vocabulary),
+                original
+            )
+            XCTAssertEqual(
+                RecognitionConsensus.revisedText(
+                    original: original, candidate: agreed, corroboration: agreed, vocabulary: vocabulary),
+                expected,
+                original
+            )
+        }
+
+        // Dictionary corroboration preserves vocabulary casing when raw GigaAM is lowercase.
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(
+                original: "Мы работали со Сбр над проектом.",
+                candidate: "Мы работали со Сбер над проектом.",
+                corroboration: "мы работали со сбер над проектом",
+                vocabulary: "Сбер",
+                dictionaryCorroboration: "мы работали со Сбер над проектом"),
+            "Мы работали со Сбер над проектом."
+        )
+
+        // Negative controls: wireless standards, other numerals, literals, explicit terms, and common Russian words stay untouched.
+        for (original, agreed, vocabulary) in [
+            ("Мы открыли 2G на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS"),
+            ("Мы открыли 2Gе на новом телефоне.", "Мы открыли 2ГИС на новом телефоне.", "2ГИС"),
+            ("Мы открыли 5G на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS"),
+            ("Мы открыли 3ГИС на новом телефоне.", "Мы открыли 2ГИС на новом телефоне.", "2ГИС"),
+            ("Мы открыли «2GC» на новом телефоне.", "Мы открыли «2GIS» на новом телефоне.", "2GIS"),
+            ("Мы открыли 2GC на новом телефоне.", "Мы открыли 2GIS на новом телефоне.", "2GIS, 2GC"),
+            ("Мы открыли панель на новом экране.", "Мы открыли PNL на новом экране.", "PNL")
+        ] {
+            XCTAssertNil(
+                RecognitionConsensus.revisedText(
+                    original: original, candidate: agreed, corroboration: agreed, vocabulary: vocabulary),
+                original
+            )
+        }
+    }
+
 }

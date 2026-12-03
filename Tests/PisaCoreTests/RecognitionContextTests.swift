@@ -1669,4 +1669,129 @@ final class RecognitionContextTests: XCTestCase {
         XCTAssertTrue(unestablishedPlan?.glossaryNearMissTerms.isEmpty ?? true)
     }
 
+    func testNumericNearMissRepairs2GCAnd2GSWhilePreservingStandardsAndOtherNumerals() throws {
+        let original = "В Твагисе как некий пилотный проект появилось решение."
+        let observed = "В 2ГИС'е как некий пилотный проект появилось решение."
+        let unprompted = "В Тагисе как некий пилотный проект появилось решение."
+        let target = segment(100, 110, original)
+        let context = RecognitionContext(segments: [segment(70, 80, "Мы работаем с 2ГИС давно."), target])
+        let retry = try XCTUnwrap(context.plan(for: target, independent: observed, vocabulary: "2ГИС",
+            spokenVocabulary: SpokenVocabulary("2ГИС")))
+        for nearMiss in ["2GC'е", "2ГЕС'е"] {
+            XCTAssertEqual(
+                RecognitionContext.revisedText(
+                    original: original.replacingOccurrences(of: "Твагисе", with: nearMiss),
+                    candidate: observed, corroboration: unprompted, retry: retry, vocabulary: "2ГИС"),
+                observed,
+                nearMiss
+            )
+        }
+        let plainOriginal = "Мы открыли 2GC на новом телефоне вчера."
+        let plainObserved = "Мы открыли 2GIS на новом телефоне вчера."
+        let plainTarget = segment(120, 128, plainOriginal)
+        let plainContext = RecognitionContext(segments: [segment(70, 80, "Мы работаем с 2GIS давно."), plainTarget])
+        let plainRetry = try XCTUnwrap(plainContext.plan(for: plainTarget, independent: plainObserved,
+            vocabulary: "2GIS", spokenVocabulary: SpokenVocabulary("2GIS")))
+        for nearMiss in ["2GC", "2GS", "VAGIS"] {
+            XCTAssertEqual(
+                RecognitionContext.revisedText(
+                    original: plainOriginal.replacingOccurrences(of: "2GC", with: nearMiss),
+                    candidate: plainObserved, corroboration: plainObserved, retry: plainRetry, vocabulary: "2GIS"),
+                plainObserved,
+                nearMiss
+            )
+        }
+        for standard in ["2G", "2Gе", "5G", "3ГИС"] {
+            XCTAssertNil(
+                RecognitionContext.revisedText(
+                    original: plainOriginal.replacingOccurrences(of: "2GC", with: standard),
+                    candidate: plainObserved, corroboration: plainObserved, retry: plainRetry, vocabulary: "2GIS"),
+                standard
+            )
+        }
+    }
+
+    func testGlossaryNearMissHandlesShortCyrillicArticulatoryWildberriesAndBothYClientsReadings() throws {
+        // 1. Short Cyrillic near-miss: Сбр -> Сбер, while СБР and сбор stay untouched.
+        let sberSeg = segment(10, 16, "Мы вчера обсуждали проект со Сбр на встрече.")
+        let sberRetry = try XCTUnwrap(RecognitionContext(segments: [sberSeg]).plan(
+            for: sberSeg, independent: sberSeg.text, vocabulary: "Сбер", spokenVocabulary: SpokenVocabulary("Сбер")))
+        XCTAssertTrue(sberRetry.glossaryNearMissTerms.contains("Сбер"))
+        XCTAssertEqual(
+            RecognitionContext.revisedText(
+                original: sberSeg.text,
+                candidate: "Мы вчера обсуждали проект со Сбер на встрече.",
+                corroboration: sberSeg.text, retry: sberRetry, vocabulary: "Сбер", candidateIsAcoustic: true),
+            "Мы вчера обсуждали проект со Сбер на встрече."
+        )
+        for negative in [
+            "Мы вчера обсуждали проект со СБР на встрече.",
+            "Мы вчера обсуждали общий сбор на встрече."
+        ] {
+            let negSeg = segment(20, 26, negative)
+            let negPlan = RecognitionContext(segments: [negSeg]).plan(
+                for: negSeg, independent: negative, vocabulary: "Сбер", spokenVocabulary: SpokenVocabulary("Сбер"))
+            XCTAssertTrue(negPlan?.glossaryNearMissTerms.isEmpty ?? true, negative)
+        }
+
+        // 2. Unstressed vowel normalization in supportedEdit: Моптех / Моптехом -> Маптех / Маптехом.
+        let mapSeg = segment(30, 36, "Мы вчера подключили систему к Моптехом для теста.")
+        let mapRetry = try XCTUnwrap(RecognitionContext(segments: [mapSeg]).plan(
+            for: mapSeg, independent: mapSeg.text, vocabulary: "Маптех", spokenVocabulary: SpokenVocabulary("Маптех")))
+        XCTAssertTrue(mapRetry.glossaryNearMissTerms.contains("Маптех"))
+        XCTAssertEqual(
+            RecognitionContext.revisedText(
+                original: mapSeg.text,
+                candidate: "Мы вчера подключили систему к Моптехом для теста.",
+                corroboration: mapSeg.text, retry: mapRetry, vocabulary: "Маптех", candidateIsAcoustic: true),
+            "Мы вчера подключили систему к Маптехом для теста."
+        )
+        let mapDirect = segment(40, 46, "Мы вчера протестировали Моптех на новом стенде.")
+        let mapDirectRetry = try XCTUnwrap(RecognitionContext(segments: [mapDirect]).plan(
+            for: mapDirect, independent: mapDirect.text, vocabulary: "Маптех", spokenVocabulary: SpokenVocabulary("Маптех")))
+        XCTAssertEqual(
+            RecognitionContext.revisedText(
+                original: mapDirect.text,
+                candidate: "Мы вчера протестировали Маптех на новом стенде.",
+                corroboration: mapDirect.text, retry: mapDirectRetry, vocabulary: "Маптех", candidateIsAcoustic: true),
+            "Мы вчера протестировали Маптех на новом стенде."
+        )
+
+        // 3. Long articulatory folding: Валвельс -> Wildberries.
+        let wbSeg = segment(50, 56, "Мы вчера загрузили карточки на Валвельс после релиза.")
+        let wbRetry = try XCTUnwrap(RecognitionContext(segments: [wbSeg]).plan(
+            for: wbSeg, independent: wbSeg.text, vocabulary: "Wildberries", spokenVocabulary: SpokenVocabulary("Wildberries")))
+        XCTAssertTrue(wbRetry.glossaryNearMissTerms.contains("Wildberries"))
+        XCTAssertEqual(
+            RecognitionContext.revisedText(
+                original: wbSeg.text,
+                candidate: "Мы вчера загрузили карточки на Wildberries после релиза.",
+                corroboration: wbSeg.text, retry: wbRetry, vocabulary: "Wildberries", candidateIsAcoustic: true),
+            "Мы вчера загрузили карточки на Wildberries после релиза."
+        )
+
+        // 4. Both YClients readings: /waɪ/ ("White Lions") and /aɪ/ ("iCLIANS").
+        for source in [
+            "Мы сегодня подключили White Lions для новой записи.",
+            "Мы сегодня подключили iCLIANS для новой записи."
+        ] {
+            let ycSeg = segment(60, 66, source)
+            let ycRetry = try XCTUnwrap(RecognitionContext(segments: [ycSeg]).plan(
+                for: ycSeg, independent: source, vocabulary: "YClients", spokenVocabulary: SpokenVocabulary("YClients")), source)
+            XCTAssertTrue(ycRetry.glossaryNearMissTerms.contains("YClients"), source)
+            XCTAssertEqual(
+                RecognitionContext.revisedText(
+                    original: source,
+                    candidate: "Мы сегодня подключили YClients для новой записи.",
+                    corroboration: source, retry: ycRetry, vocabulary: "YClients", candidateIsAcoustic: true),
+                "Мы сегодня подключили YClients для новой записи.",
+                source
+            )
+        }
+        let ycNegSeg = segment(70, 76, "Эти клиенты просили перенести встречу на завтра.")
+        let ycNegPlan = RecognitionContext(segments: [ycNegSeg]).plan(
+            for: ycNegSeg, independent: ycNegSeg.text, vocabulary: "YClients", spokenVocabulary: SpokenVocabulary("YClients"))
+        XCTAssertTrue(ycNegPlan?.glossaryNearMissTerms.isEmpty ?? true)
+    }
+
 }

@@ -149,4 +149,30 @@ final class AbbreviationFamiliesTests: XCTestCase {
         let segment = TranscriptSegment(start: 0, end: 2, speaker: "А", text: "B2C'у и B2C'ом")
         XCTAssertEqual(TranscriptTerms.candidates(in: [segment], vocabulary: "").map(\.text), ["B2C"])
     }
+
+    func testNumericAcronymNearMissMatchesPlausibleShortOrReducedFormsAndRejectsSingleLetterStandards() {
+        let base2GIS = AbbreviationFamilies.Form(base: "2GIS", ending: "")
+        let gen2GIS = AbbreviationFamilies.Form(base: "2GIS", ending: "а")
+        let prep2GIS = AbbreviationFamilies.Form(base: "2GIS", ending: "е")
+        let base2CYR = AbbreviationFamilies.Form(base: "2ГИС", ending: "")
+
+        for hit in ["2GC", "2GS", "2GС", "2GI", "2ГС", "2ГИ", "2ГЕС", "2ГИЗ", "2ГЕЗ"] {
+            XCTAssertTrue(AbbreviationFamilies.isNumericAcronymNearMiss(hit, of: base2GIS), hit)
+            XCTAssertTrue(AbbreviationFamilies.isNumericAcronymNearMiss(hit, of: base2CYR), hit)
+        }
+        for hit in ["2GC'а", "2GCа", "2GS'а", "2 ГЕС'а", "2ГЕС'а", "2ГЕСа"] {
+            XCTAssertTrue(AbbreviationFamilies.isNumericAcronymNearMiss(hit, of: gen2GIS), hit)
+        }
+        for hit in ["2GS'е", "2GC-е", "2ГЕС'е"] {
+            XCTAssertTrue(AbbreviationFamilies.isNumericAcronymNearMiss(hit, of: prep2GIS), hit)
+        }
+
+        for rejected in ["2G", "2Gе", "3G", "4G", "5G", "3ГИС", "12ГИС", "2ВИС", "2ГБ", "2ГК", "2гес", "2GC"] {
+            if rejected != "2GC" {
+                XCTAssertFalse(AbbreviationFamilies.isNumericAcronymNearMiss(rejected, of: base2GIS), rejected)
+            }
+            XCTAssertFalse(AbbreviationFamilies.isNumericAcronymNearMiss(rejected, of: gen2GIS), rejected)
+        }
+        XCTAssertFalse(AbbreviationFamilies.isNumericAcronymNearMiss("2Gе", of: prep2GIS))
+    }
 }

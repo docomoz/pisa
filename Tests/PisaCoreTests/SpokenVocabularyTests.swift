@@ -671,4 +671,74 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertEqual(SpokenVocabulary("CLTV, ТВ").apply(to: "Есть некая Сил ТВ клиента."), "Есть некая Сил ТВ клиента.")
     }
 
+    func testArticulatoryMatchingNormalizesWildberriesAndYClientsWithoutFalsePositives() {
+        let wildberries = SpokenVocabulary("Wildberries")
+        XCTAssertEqual(wildberries.apply(to: "Заказали на Валвельс, в Валвельсе, через Валберис и у Валбериса."),
+                       "Заказали на Wildberries, в Wildberries, через Wildberries и у Wildberries.")
+        XCTAssertEqual(SpokenVocabulary("").apply(to: "Заказали через Валберис."), "Заказали через Wildberries.")
+        XCTAssertEqual(SpokenVocabulary("Гавермент").apply(to: "Гаверман ответил."), "Гаверман ответил.")
+        XCTAssertEqual(SpokenVocabulary("Visual Basic").apply(to: "вижу Басик"), "вижу Басик")
+        XCTAssertEqual(SpokenVocabulary("Product, Contact").apply(to: "О продукте и контакте."), "О продукте и контакте.")
+
+        for vocab in [SpokenVocabulary("YClients"), SpokenVocabulary("Yclients")] {
+            let expected = vocab.apply(to: "YClients") == "Yclients" ? "Yclients" : "YClients"
+            XCTAssertEqual(vocab.apply(to: "Подключили White Lions вчера."), "Подключили \(expected) вчера.")
+            XCTAssertEqual(vocab.apply(to: "Подключили вайт лайнс вчера."), "Подключили \(expected) вчера.")
+            XCTAssertEqual(vocab.apply(to: "Подключили iCLIANS вчера."), "Подключили \(expected) вчера.")
+            XCTAssertEqual(vocab.apply(to: "They saw white lions"), "They saw white lions")
+            XCTAssertEqual(vocab.apply(to: "We saw white lions in Africa."), "We saw white lions in Africa.")
+        }
+        XCTAssertEqual(SpokenVocabulary("").apply(to: "Подключили вайт лайнс вчера."), "Подключили YClients вчера.")
+        XCTAssertEqual(SpokenVocabulary("").apply(to: "They saw white lions"), "They saw white lions")
+    }
+
+    func testSberAdsDevoicingAndLeadsProtection() {
+        let sberAds = SpokenVocabulary("SberAds")
+        XCTAssertEqual(sberAds.apply(to: "Запустили Сберец, сберец, Сберац и Сбер эдс."),
+                       "Запустили SberAds, SberAds, SberAds и SberAds.")
+        XCTAssertEqual(SpokenVocabulary("Leads").apply(to: "для физических лиц"), "для физических лиц")
+    }
+
+    func testLatinInitialismsExpandSpokenCyrillicVariantsAndLeadingConsonantSpans() {
+        let cdp = SpokenVocabulary("CDP")
+        XCTAssertEqual(cdp.apply(to: "С Дп внедрили С ДП. СДП, ЦДП, эс дэ пэ и цэ дэ пэ."),
+                       "CDP внедрили CDP. CDP, CDP, CDP и CDP.")
+        XCTAssertEqual(cdp.apply(to: "работаем с ДП и с др и с другом"), "работаем с ДП и с др и с другом")
+        XCTAssertEqual(cdp.apply(to: "С ДП согласовали детали"), "С ДП согласовали детали")
+
+        XCTAssertEqual(SpokenVocabulary("CRM, VPN, SDK").apply(to: "СРМ, ЦРМ, В Пн и С Дк."),
+                       "CRM, CRM, VPN и SDK.")
+    }
+
+    func testNumericAcronymNearMissesAndNonInflectableTwoGisAliases() {
+        let twoGis = SpokenVocabulary("2GIS")
+        XCTAssertEqual(twoGis.apply(to: "2GC, 2GC'а, 2 ГЕС'а, 2 ГЕСа, 2 ГИС'а и ту джи си."),
+                       "2GIS, 2GIS'а, 2GIS'а, 2GIS'а, 2GIS'а и 2GIS.")
+        XCTAssertEqual(twoGis.apply(to: "VAGIS, в VAGIS'е и в вагисе."), "2GIS, в 2GIS'е и в 2GIS'е.")
+        XCTAssertEqual(twoGis.apply(to: "Открыли два гид и 2 гидро."), "Открыли 2GIS и 2GIS.")
+        XCTAssertEqual(SpokenVocabulary("2ГИС").apply(to: "два гид, 2 гидро и 2 ГЕС'а."),
+                       "2ГИС, 2ГИС и 2ГИС'а.")
+        for untouched in ["2G, 2Gе, 5G и 3ГИС", "2 ги данных", "два гида", "2 гидростанции"] {
+            XCTAssertEqual(twoGis.apply(to: untouched), untouched, untouched)
+        }
+        XCTAssertEqual(twoGis.promptHypothesis("2GC и 2GS'е"), "2GIS и 2GIS'е")
+        XCTAssertEqual(SpokenVocabulary("7АБВ, 7АБГ").promptHypothesis("С СемиАБДом."), "С СемиАБДом.")
+    }
+
+    func testCyrillicVowelDropAndAkanjeForRareDictionaryTerms() {
+        let sber = SpokenVocabulary("Сбер")
+        XCTAssertEqual(sber.apply(to: "Сбр, сбр, в Сбре, со Сбром, у Сбра."),
+                       "Сбер, Сбер, в Сбере, со Сбером, у Сбера.")
+        for untouched in ["СБР", "сбор", "тыс", "сбр."] {
+            XCTAssertEqual(sber.apply(to: untouched), untouched, untouched)
+        }
+
+        let maptech = SpokenVocabulary("Маптех")
+        XCTAssertEqual(maptech.apply(to: "Моптех, в Моптехе, у Моптеха, с Моптехом."),
+                       "Маптех, в Маптехе, у Маптеха, с Маптехом.")
+        XCTAssertEqual(SpokenVocabulary("Марина, Спутник").apply(to: "Марена и Спутнек"), "Марена и Спутнек")
+        XCTAssertEqual(SpokenVocabulary("Пелекан").apply(to: "пеликан"), "пеликан")
+        XCTAssertEqual(maptech.apply(to: "«Моптех»"), "«Моптех»")
+    }
+
 }

@@ -33,14 +33,45 @@ COLLOQUIAL_NAME_PARADIGMS = (
     (("а", "и", "е", "у", "ой", "ою", ""),
      "андёха андрюха антоха валюха ванюха васюха витюха димаха димоха димуха "
      "илёха илюха ильёха ильюха ироха катюха кирюха колюха костюха ксюха "
-     "максюха машуха мишуха настюха натаха петруха петюха сашуха танюха толяха тоха юлюха"),
+     "лёха максюха машуха мишуха настюха натаха петруха петюха сашуха серёга "
+     "танюха толяха тоха юлюха"),
     (("а", "и", "е", "у", "ой", "ою"),
-     "егорка ирка ксюшка лёшка ромка ромочка стёпка"),
-    (("а", "и", "е", "у", "ей", "ею"), "илюша ильюша максюша"),
-    (("я", "и", "е", "ю", "ей", "ею"), "мишаня сашуля"),
+     "алёшка егорка ирка ксюшка лёнька лёшка ромка ромочка стёпка тёмка"),
+    (("а", "и", "е", "у", "ей", "ею"), "алёша илюша ильюша лёша максюша серёжа"),
+    (("я", "и", "е", "ю", "ей", "ею"), "лёня мишаня сашуля"),
     (("", "а", "у", "ом", "е"),
      "вован вовчик владик димон жорик колян костик костян максик толик толян"),
+    (("", "а", "у", "ем", "е"), "тёмыч"),
+    (("",), "валерёк игорёк колёк санёк"),
 )
+
+# Unambiguous personal name and patronymic forms with «ё» whose «е»-folded
+# spellings have no common-word homographs. Excluded intentionally:
+# - oblique cases of Пётр (Петра, Петру, Петром, Петре, Петрович use «е»)
+# - Семён/Семёна (homograph «семена» and literal «Семен»), Тёма/Тёмы/Тёме/Тёму/Тёмой («тема»)
+# - Лёни/Лёне/Лёней/Лёнь («лень»), Лёна («Лена»), Лёва («лева»)
+UNAMBIGUOUS_YO_NAME_PARADIGMS = (
+    (("а", "и", "е", "у", "ой", "ою"),
+     "лёха лёшка алёшка лёнька стёпка тёмка тёмочка алёна алёнушка матрёна"),
+    (("а", "и", "е", "у", "ой", "ою", ""), "серёга"),
+    (("а", "и", "е", "у", "ей", "ею"), "лёша алёша серёжа"),
+    (("а", "и", "е", "у", "ой"), "лёшенька"),
+    (("",),
+     "алёшенька серёженька пётр лёня лёню санёк колёк игорёк валерёк"),
+    (("", "а", "у", "ом", "е"), "артём фёдор"),
+    (("", "а", "у", "ем", "е"),
+     "тёмыч артёмыч фёдорыч семёныч артёмович фёдорович семёнович"),
+    (("а", "ы", "е", "у", "ой"), "артёмовна фёдоровна семёновна"),
+)
+
+
+def expand_paradigms(paradigm_groups):
+    forms = set()
+    for endings, names in paradigm_groups:
+        for name in names.split():
+            stem = name.removesuffix(endings[0])
+            forms.update(stem + ending for ending in endings)
+    return forms
 
 
 def download(url, expected_sha256):
@@ -73,11 +104,18 @@ def select_forms(words, paradigms, tags):
         if allowed_tags[paradigm[len(paradigm) // 3 + index]]:
             eligible.add(word)
 
+    unambiguous_names = expand_paradigms(UNAMBIGUOUS_YO_NAME_PARADIGMS)
+    for word in unambiguous_names:
+        spellings[word.replace("ё", "е")].add(word)
+        eligible.add(word)
+
     result = []
     for folded, variants in spellings.items():
-        if len(variants) != 1 or folded in HELD_OUT or words.get(folded):
+        if len(variants) != 1 or folded in HELD_OUT:
             continue
         word, = variants
+        if word not in unambiguous_names and words.get(folded):
+            continue
         if word in eligible and re.fullmatch(r"[а-яё]+", word):
             result.append(word)
     return sorted(result)
@@ -100,10 +138,7 @@ def select_entity_forms(words, paradigms, tags):
             forms.add(word.replace("ё", "е"))
         if brand[tag]:
             competing.add(word.replace("ё", "е"))
-    for endings, names in COLLOQUIAL_NAME_PARADIGMS:
-        for name in names.split():
-            stem = name.removesuffix(endings[0]).replace("ё", "е")
-            forms.update(stem + ending for ending in endings)
+    forms.update(form.replace("ё", "е") for form in expand_paradigms(COLLOQUIAL_NAME_PARADIGMS))
     return sorted(forms - competing)
 
 

@@ -192,4 +192,56 @@ final class TranscriptOrthographyTests: XCTestCase {
         XCTAssertEqual(TranscriptOrthography.normalize(input, vocabulary: "Фокус-группа"),
                        "Мы обсудили фокус-группы, потом фокус-группы. Всё, сорри, тогда вопрос.")
     }
+
+    func testPersonalNamesRestoreUnambiguousYoForms() {
+        XCTAssertEqual(
+            TranscriptOrthography.normalize("Леха, Лехи, Лехе, Леху, Лехой, Лехою."),
+            "Лёха, Лёхи, Лёхе, Лёху, Лёхой, Лёхою."
+        )
+        XCTAssertEqual(
+            TranscriptOrthography.normalize("Леша с Лешей и Алеша с Серегой обсудили это с Сережей."),
+            "Лёша с Лёшей и Алёша с Серёгой обсудили это с Серёжей."
+        )
+        XCTAssertEqual(
+            TranscriptOrthography.normalize("Артем, Алена, Федор, Санек и Игорек созвонились с Семеновичем."),
+            "Артём, Алёна, Фёдор, Санёк и Игорёк созвонились с Семёновичем."
+        )
+        XCTAssertEqual(
+            TranscriptOrthography.normalize("Петр позвал Петра и с Петром не спорил."),
+            "Пётр позвал Петра и с Петром не спорил."
+        )
+        XCTAssertEqual(
+            TranscriptOrthography.normalize("Леня позвал Леню, но у меня нет лени и нет усталости."),
+            "Лёня позвал Лёню, но у меня нет лени и нет усталости."
+        )
+    }
+
+    func testVocativeNameFormsRestoreYoOnlyInAddressPosition() {
+        for (input, expected) in [
+            ("Лех, привет!", "Лёх, привет!"),
+            ("Лех! Заходи.", "Лёх! Заходи."),
+            ("Привет, Лех, как дела?", "Привет, Лёх, как дела?"),
+            ("Привет, Леш!", "Привет, Лёш!"),
+            ("Сереж, посмотри экран.", "Серёж, посмотри экран."),
+            ("лех, привет!", "лех, привет!"),
+            ("В магазине много сереж и Лех не пришёл.", "В магазине много сереж и Лех не пришёл."),
+            ("Лех. Много сереж.", "Лех. Много сереж."),
+        ] {
+            XCTAssertEqual(TranscriptOrthography.normalize(input), expected)
+        }
+    }
+
+    func testNameHomographsAndExplicitGlossaryInflectionsStayProtected() {
+        let homographs = "Лена и Тема встречи, а также семена и Семен."
+        XCTAssertEqual(TranscriptOrthography.normalize(homographs), homographs)
+
+        let glossaryInput = "Леха, Лехи, Лехе, Леху, Лехой, Артем, Артемом, Алена, Алены и Аленой, а Федор пришёл."
+        XCTAssertEqual(
+            TranscriptOrthography.normalize(glossaryInput, vocabulary: "Леха, Артем, Алена"),
+            "Леха, Лехи, Лехе, Леху, Лехой, Артем, Артемом, Алена, Алены и Аленой, а Фёдор пришёл."
+        )
+
+        let literal = "«Леха и Артем»; `Федор`; ```\nАлена\n```; https://example.org/Алена."
+        XCTAssertEqual(TranscriptOrthography.normalize(literal), literal)
+    }
 }

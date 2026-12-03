@@ -89,4 +89,19 @@ final class RecognitionVocabularyTests: XCTestCase {
         XCTAssertEqual(RecognitionVocabulary.apply(to: text, vocabulary: ""), text)
         XCTAssertEqual(RecognitionVocabulary.apply(to: "Двух Гисоном, до Гисе, двух проектов ГИС", vocabulary: "2ГИС"), "Двух Гисоном, до Гисе, двух проектов ГИС")
     }
+
+    func testCyrillicSoftStemDeclensionsAndSpacedNumericAcronyms() {
+        XCTAssertEqual(RecognitionVocabulary.apply(to: "Поговорили с Лешей и Сережей, передали Леню и Леней.", vocabulary: "Лёша, Серёжа, Лёня"),
+                       "Поговорили с Лёшей и Серёжей, передали Лёню и Лёней.")
+        XCTAssertTrue(RecognitionVocabulary.contains("Лёша", in: "с Лёшей"))
+        XCTAssertTrue(RecognitionVocabulary.contains("Лёня", in: "вижу Лёню"))
+
+        XCTAssertEqual(RecognitionVocabulary.apply(to: "Открыли 2 ГИС, у 2 ГИСа, в 2 ГИС'а и 2 GIS'а. «2 ГИС» и `2 ГИС'а`.", vocabulary: "2GIS"),
+                       "Открыли 2GIS, у 2GIS'а, в 2GIS'а и 2GIS'а. «2 ГИС» и `2 ГИС'а`.")
+        XCTAssertEqual(RecognitionVocabulary.apply(to: "2 ГИС и 2 ГИС'а", vocabulary: "2ГИС"),
+                       "2ГИС и 2ГИС'а")
+        XCTAssertEqual(RecognitionVocabulary.apply(to: "2 ГИС и 2 ГИСа", vocabulary: "2GIS, 2 ГИС"),
+                       "2 ГИС и 2 ГИСа")
+        XCTAssertTrue(RecognitionVocabulary.contains("2GIS", in: "в 2 ГИС'а"))
+    }
 }

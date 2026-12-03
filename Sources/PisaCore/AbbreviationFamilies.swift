@@ -178,6 +178,142 @@ struct AbbreviationFamilies {
         }
     }
 
+    static func isNumericAcronymNearMiss(_ source: String, of form: Form) -> Bool {
+        let digits = String(form.base.prefix(while: \.isNumber))
+        guard !digits.isEmpty, isBase(form.base) else { return false }
+        let targetAcronym = String(form.base.dropFirst(digits.count))
+        guard targetAcronym.count >= 3, targetAcronym.allSatisfy(\.isLetter) else { return false }
+
+        let sourceDigits = String(source.prefix(while: \.isNumber))
+        guard sourceDigits == digits else { return false }
+        var rest = String(source.dropFirst(digits.count))
+        rest = String(rest.drop(while: { $0 == " " || $0 == "\t" || $0 == "\u{00A0}" }))
+        guard !rest.isEmpty else { return false }
+
+        let sourceAcronym: String
+        let sourceEnding: String
+        if let separator = rest.firstIndex(where: { apostrophes.contains($0) || hyphens.contains($0) }) {
+            sourceAcronym = String(rest[..<separator])
+            let tail = String(rest[rest.index(after: separator)...])
+            guard let resolvedEnding = ending(tail, numeric: true, separator: nil) else { return false }
+            sourceEnding = resolvedEnding
+        } else if let suffix = (endings + Array(latinEndings.keys))
+            .sorted(by: { $0.count > $1.count })
+            .first(where: { rest.hasSuffix($0) && rest.count > $0.count }),
+            let resolvedEnding = ending(suffix, numeric: true, separator: nil) {
+            sourceAcronym = String(rest.dropLast(suffix.count))
+            sourceEnding = resolvedEnding
+        } else {
+            sourceAcronym = rest
+            sourceEnding = ""
+        }
+
+        guard sourceEnding == form.ending else { return false }
+        guard sourceAcronym.count >= 2, sourceAcronym.allSatisfy({ character in
+            character.isLetter && character.isUppercase && character.unicodeScalars.allSatisfy {
+                (65...90).contains($0.value) || (0x410...0x42F).contains($0.value) || $0.value == 0x401
+            }
+        }) else { return false }
+
+        guard let sourceFirst = sourceAcronym.first, let targetFirst = targetAcronym.first,
+              numericAcronymFirstLettersMatch(sourceFirst, targetFirst) else { return false }
+
+        let sourceVariants = cyrillicAcronymVariants(sourceAcronym)
+        let targetVariants = cyrillicAcronymVariants(targetAcronym)
+        for src in sourceVariants {
+            for dst in targetVariants {
+                if matchesNumericAcronymNearMiss(source: src, target: dst) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func numericAcronymFirstLettersMatch(_ lhs: Character, _ rhs: Character) -> Bool {
+        if lhs == rhs { return true }
+        let map: [Character: Set<Character>] = [
+            "A": ["А"], "А": ["А"],
+            "B": ["Б"], "Б": ["Б"],
+            "C": ["С", "К"], "С": ["С"], "S": ["С"], "K": ["К"], "К": ["К"],
+            "D": ["Д"], "Д": ["Д"],
+            "E": ["Е"], "Е": ["Е"], "Ё": ["Е"],
+            "F": ["Ф"], "Ф": ["Ф"],
+            "G": ["Г"], "Г": ["Г"],
+            "H": ["Х", "Н"], "Х": ["Х"],
+            "I": ["И"], "И": ["И"],
+            "L": ["Л"], "Л": ["Л"],
+            "M": ["М"], "М": ["М"],
+            "N": ["Н"], "Н": ["Н"],
+            "O": ["О"], "О": ["О"],
+            "P": ["П"], "П": ["П"],
+            "R": ["Р"], "Р": ["Р"],
+            "T": ["Т"], "Т": ["Т"],
+            "U": ["У"], "У": ["У"],
+            "V": ["В"], "W": ["В"], "В": ["В"],
+            "Z": ["З"], "З": ["З"]
+        ]
+        let left = map[lhs] ?? [lhs]
+        let right = map[rhs] ?? [rhs]
+        return !left.isDisjoint(with: right)
+    }
+
+    private static func cyrillicAcronymVariants(_ acronym: String) -> [String] {
+        let baseMap: [Character: Character] = [
+            "A": "А", "B": "Б", "D": "Д", "E": "Е", "F": "Ф", "G": "Г",
+            "H": "Х", "I": "И", "K": "К", "L": "Л", "M": "М", "N": "Н",
+            "O": "О", "P": "П", "Q": "К", "R": "Р", "S": "С", "T": "Т",
+            "U": "У", "V": "В", "W": "В", "X": "Х", "Y": "Й", "Z": "З",
+            "Ё": "Е"
+        ]
+        var variants = [""]
+        for ch in acronym {
+            let choices: [Character] = ch == "C" ? ["С", "К"] : [baseMap[ch] ?? ch]
+            variants = variants.flatMap { prefix in choices.map { prefix + String($0) } }
+        }
+        return Array(Set(variants))
+    }
+
+    private static func matchesNumericAcronymNearMiss(source: String, target: String) -> Bool {
+        // (а) omission of 1 internal/final letter
+        let targetChars = Array(target)
+        if source.count + 1 == target.count {
+            for idx in targetChars.indices.dropFirst() {
+                let shortened = String(targetChars[..<idx] + targetChars[(idx + 1)...])
+                if shortened == source { return true }
+            }
+        }
+        // (б) vowel reduction И<->Е/Э and voicing/devoicing С<->З
+        if source.count == target.count {
+            let fold: (String) -> String = { text in
+                String(text.map { ch -> Character in
+                    if ch == "Е" || ch == "Э" { return "И" }
+                    if ch == "З" { return "С" }
+                    return ch
+                })
+            }
+            if fold(source) == fold(target) { return true }
+        }
+        // (в) English phonetic fusion ИС -> С (e.g. 2GIS -> 2GC, 2GС)
+        if target.contains("ИС"), target.replacingOccurrences(of: "ИС", with: "С") == source {
+            return true
+        }
+        // (г) edit distance <= 1 for bases of length >= 3
+        if source.count >= 3 && target.count >= 3 {
+            let left = Array(source), right = targetChars
+            var row = Array(0...right.count)
+            for (i, ch) in left.enumerated() {
+                var next = [i + 1]
+                for (j, other) in right.enumerated() {
+                    next.append(min(next[j] + 1, row[j + 1] + 1, row[j] + (ch == other ? 0 : 1)))
+                }
+                row = next
+            }
+            if row.last! <= 1 { return true }
+        }
+        return false
+    }
+
     private static func parse(_ token: String, as base: String, aliases: [String]) -> Form? {
         for alias in aliases {
             guard token.count >= alias.count else { continue }

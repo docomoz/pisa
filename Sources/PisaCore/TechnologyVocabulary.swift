@@ -423,13 +423,13 @@ struct TechnologyVocabulary {
     }
 
     private static func mayHaveEnding(_ word: String) -> Bool {
-        word.count >= 3 && word.last.map(endingLastLetters.contains) == true
+        word.count >= 3 && (word.last.map(endingLastLetters.contains) == true || word.contains("'") || word.contains("’"))
     }
 
     private static func declinedForms(_ word: String, includeDerived: Bool = true, vowelStem: Bool = false) -> [(String, String)] {
         if !vowelStem, let separator = word.lastIndex(where: suffixSeparators.contains) {
             let tail = String(word[word.index(after: separator)...])
-            guard let ending = AbbreviationFamilies.ending(tail, numeric: false, separator: word[separator]) else { return [] }
+            guard let ending = AbbreviationFamilies.ending(tail, numeric: word.first?.isNumber == true, separator: word[separator]) else { return [] }
             if !includeDerived && !latinBrandCaseEndings.contains(ending) { return [] }
             return [(String(word[..<separator]), ending)]
         }
@@ -547,15 +547,21 @@ struct TechnologyVocabulary {
             let isAbbreviation = AbbreviationFamilies.isBase(term)
             let inflectable = isAbbreviation || mode.contains("i")
             let aliases = fields.count > 2 ? fields[2].split(separator: ";").map(String.init) : []
-            var spoken = aliases.filter { !$0.hasPrefix("=") }.map { alias in
-                let personalOnly = alias.hasPrefix("~")
-                let text = personalOnly ? String(alias.dropFirst()) : alias
-                return (syllables: text.split(separator: " ").map(String.init), personalOnly: personalOnly)
+            var spoken = aliases.filter { !$0.hasPrefix("=") }.map { alias -> (syllables: [String], personalOnly: Bool, noInflect: Bool) in
+                var rest = Substring(alias)
+                var personalOnly = false
+                var noInflect = false
+                while let first = rest.first, first == "~" || first == "!" {
+                    if first == "~" { personalOnly = true }
+                    if first == "!" { noInflect = true }
+                    rest.removeFirst()
+                }
+                return (syllables: rest.split(separator: " ").map(String.init), personalOnly: personalOnly, noInflect: noInflect)
             }
             if mode == "+" {
                 let letters = term.compactMap { letterNames[$0] }
                 if letters.count == term.count {
-                    spoken.append((letters.flatMap { $0.split(separator: " ").map(String.init) }, false))
+                    spoken.append((letters.flatMap { $0.split(separator: " ").map(String.init) }, false, false))
                 }
             }
             var patterns = ([term] + aliases.filter { $0.hasPrefix("=") }.map { String($0.dropFirst()) }).map { spelling in
@@ -566,16 +572,17 @@ struct TechnologyVocabulary {
             }
             var seen = Set<[String]>()
             var seenVowelStems = Set<[String]>()
-            for (syllables, personalOnly) in spoken where syllables.count <= 8 {
+            for (syllables, personalOnly, noInflect) in spoken where syllables.count <= 8 {
                 let needsCue = mode.contains("?") || (mode == "w" && syllables.joined().allSatisfy(\.isASCII))
+                let aliasInflectable = inflectable && !noInflect
                 for spelling in spellings(for: syllables) where seen.insert(spelling).inserted {
                     patterns.append(Pattern(term: term, words: spelling, spelling: "", spoken: true, personalOnly: personalOnly,
                                             requiresContext: needsCue,
                                             requiresCompanyCue: mode.contains("c"),
-                                            inflectable: inflectable, isAbbreviation: isAbbreviation, vowelStem: false))
+                                            inflectable: aliasInflectable, isAbbreviation: isAbbreviation, vowelStem: false))
                     // Register vowel-stripped stems for Russian -а/-я spoken brand aliases
                     // (e.g. джира -> джир + е/ы/у/ой, кафка -> кафк + и/е/у/ой, фигма -> фигм + ой/е/ы).
-                    if inflectable, !isAbbreviation, let last = spelling.last,
+                    if aliasInflectable, !isAbbreviation, let last = spelling.last,
                        last.count >= 5, last.hasSuffix("а") || last.hasSuffix("я") {
                         var stemmed = spelling
                         stemmed[stemmed.count - 1] = String(last.dropLast())

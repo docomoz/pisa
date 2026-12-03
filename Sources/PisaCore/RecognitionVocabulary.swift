@@ -58,7 +58,7 @@ enum RecognitionVocabulary {
                     let spoken = forms.map { form in
                         form.map { "ао".contains($0) ? "[ао]" : ($0 == "ё" || $0 == "е" ? "[её]" : NSRegularExpression.escapedPattern(for: String($0))) }.joined()
                     }.joined(separator: "|")
-                    pattern = "(?:\(NSRegularExpression.escapedPattern(for: digits))|\(spoken))[\\s-]*(\(stems))(\(AbbreviationFamilies.writtenEndingPattern(numeric: true)))?"
+                    pattern = "(?:\(NSRegularExpression.escapedPattern(for: digits))|\(spoken))[\\p{Zs}\\t\\-‐‑]*(\(stems))(\(AbbreviationFamilies.writtenEndingPattern(numeric: true)))?"
                     numericAcronym = true
                     required = aliasStems.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }.filter { !$0.isEmpty }
                 } else {
@@ -141,13 +141,28 @@ enum RecognitionVocabulary {
             }
             if acronym {
                 let rawAliases = AbbreviationFamilies.aliases(for: term)
-                let aliases = rawAliases.map(NSRegularExpression.escapedPattern).joined(separator: "|")
+                let aliases: String
+                if RecognitionVocabulary.numericForms(for: term) != nil {
+                    let digits = String(term.prefix(while: \.isNumber))
+                    let escapedDigits = NSRegularExpression.escapedPattern(for: digits)
+                    let stems = rawAliases.map { NSRegularExpression.escapedPattern(for: String($0.dropFirst(digits.count))) }
+                        .joined(separator: "|")
+                    aliases = escapedDigits + #"[\p{Zs}\t]*"# + "(?:" + stems + ")"
+                } else {
+                    aliases = rawAliases.map(NSRegularExpression.escapedPattern).joined(separator: "|")
+                }
                 let base = requiresExactCase ? "(?-i:\(aliases))" : "(?:\(aliases))"
                 body = base + AbbreviationFamilies.writtenEndingPattern(numeric: term.first?.isNumber == true) + "?"
                 if requiresExactCase {
                     if rawAliases.allSatisfy({ !$0.isEmpty }) { exactAny = rawAliases }
                 } else {
-                    let foldedAliases = rawAliases.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
+                    let foldedAliases: [String]
+                    if RecognitionVocabulary.numericForms(for: term) != nil {
+                        let digitsCount = term.prefix(while: \.isNumber).count
+                        foldedAliases = rawAliases.map { String($0.dropFirst(digitsCount)).lowercased().replacingOccurrences(of: "ё", with: "е") }
+                    } else {
+                        foldedAliases = rawAliases.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
+                    }
                     if !foldedAliases.isEmpty && foldedAliases.allSatisfy(isSimpleKey) {
                         foldedAny = foldedAliases
                     }
@@ -216,9 +231,11 @@ enum RecognitionVocabulary {
                 for match in matches.reversed()
                 where !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
                     let source = ns.substring(with: match.range)
-                    guard !vocab.families.isExplicit(source) || AbbreviationFamilies.key(source) == AbbreviationFamilies.key(rule.term) else { continue }
                     let range = match.range(at: 2)
                     let suffix = range.location == NSNotFound ? "" : ns.substring(with: range)
+                    let sourceBase = suffix.isEmpty ? source : String(source.dropLast(suffix.count))
+                    guard (!vocab.families.isExplicit(source) || AbbreviationFamilies.key(source) == AbbreviationFamilies.key(rule.term)),
+                          (!vocab.families.isExplicit(sourceBase) || AbbreviationFamilies.key(sourceBase) == AbbreviationFamilies.key(rule.term)) else { continue }
                     if suffix.first.map(AbbreviationFamilies.hyphens.contains) == true,
                        let span = Range(match.range, in: result),
                        result[span.upperBound...].first.map(AbbreviationFamilies.hyphens.contains) == true { continue }
@@ -310,7 +327,13 @@ enum RecognitionVocabulary {
         if !rule.acronym { return rule.expression.firstMatch(in: text, range: range) != nil }
         return rule.expression.matches(in: text, range: range).contains { match in
             guard let indices = Range(match.range, in: text) else { return false }
-            return AbbreviationFamilies.parse(String(text[indices]), as: term) != nil
+            var token = String(text[indices])
+            if numericForms(for: term) != nil {
+                let digits = token.prefix(while: \.isNumber)
+                let rest = token.dropFirst(digits.count).drop(while: { $0 == "\t" || $0.unicodeScalars.allSatisfy { CharacterSet.whitespaces.contains($0) } })
+                token = String(digits) + String(rest)
+            }
+            return AbbreviationFamilies.parse(token, as: term) != nil
         }
     }
 
@@ -353,7 +376,7 @@ enum RecognitionVocabulary {
         return endings.map { stem + $0 }
     }
 
-    private static func cyrillicForm(_ term: String) -> (stem: String, endings: [String])? {
+    static func cyrillicForm(_ term: String) -> (stem: String, endings: [String])? {
         guard term.count >= 3, term != term.uppercased(), term.unicodeScalars.allSatisfy({
             (0x410...0x44f).contains($0.value) || $0.value == 0x401 || $0.value == 0x451 || $0.value == 45 || $0.value == 46
         }) else { return nil }
@@ -361,7 +384,8 @@ enum RecognitionVocabulary {
             let parts = term.split(separator: ".", omittingEmptySubsequences: false)
             guard parts.count >= 2, parts.allSatisfy({ $0.count >= 3 && !$0.contains("-") }) else { return nil }
         }
-        if term.hasSuffix("а") { return (String(term.dropLast()), ["ами", "ам", "ах", "ою", "ой", "а", "ы", "и", "е", "у"]) }
+        if term.hasSuffix("а") { return (String(term.dropLast()), ["ами", "ам", "ах", "ою", "ой", "ею", "ей", "а", "ы", "и", "е", "у"]) }
+        if term.hasSuffix("я") { return (String(term.dropLast()), ["ями", "ям", "ях", "ею", "ей", "я", "и", "е", "ю"]) }
         if term.hasSuffix("ь") { return (String(term.dropLast()), ["ями", "ям", "ях", "ем", "ей", "ь", "я", "ю", "е", "и"]) }
         return (term, term.last.map { "бвгджзклмнпрстфхцчшщ".contains($0) } == true
                 ? ["ами", "ам", "ах", "ов", "ом", "а", "у", "е", "ы", "и", ""] : [""])

@@ -507,6 +507,8 @@ enum RecognitionConsensus {
         let evidence = consensusEvidenceTokens(corroboration, firstSourceWord: first.first)
         let heard = evidence.map(\.key)
         if heard.filter(isRussian).count * 2 > heard.count {
+            let vocabTerms = vocabularyTerms(in: vocabulary)
+            let families = AbbreviationFamilies(vocabulary)
             let originalLiterals = TranscriptOrthography.literalRanges(in: original)
             let evidenceLiterals = TranscriptOrthography.literalRanges(in: corroboration)
             func intersects(_ range: Range<String.Index>, in text: String, literals: [NSRange]) -> Bool {
@@ -544,11 +546,23 @@ enum RecognitionConsensus {
                         guard heardMatchCount == 1, let new = heardMatch else { continue }
                         let old = (leftIdx + 1)..<rightIdx
                         guard !first[old].elementsEqual(corrKeys[new]),
-                              canChange(first, range: old, protected: protected),
-                              corrKeys[new].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) }),
                               anchors(in: first, left: left, right: right) == [old],
                               corrTokens[new.upperBound].rawIndex - corrTokens[new.lowerBound - 1].rawIndex == new.count + 1 else { continue }
-                        if requireRawCorroboration, !new.isEmpty,
+                        let standardReplaceable = canChange(first, range: old, protected: protected)
+                            && corrKeys[new].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) })
+                        let vocabReplaceable: Bool
+                        if !standardReplaceable, !old.isEmpty, !new.isEmpty, !vocabTerms.isEmpty {
+                            let oldText = String(original[wordRange(old, tokens: source)])
+                            let newText = String(corrText[wordRange(new, tokens: corrTokens)])
+                            vocabReplaceable = canReplaceWithVocabularyTerm(
+                                oldRange: old, oldText: oldText, newText: newText,
+                                source: source, first: first, original: original,
+                                protected: protected, families: families, terms: vocabTerms) != nil
+                        } else {
+                            vocabReplaceable = false
+                        }
+                        guard standardReplaceable || vocabReplaceable else { continue }
+                        if requireRawCorroboration, !vocabReplaceable, !new.isEmpty,
                            !heard.indices.contains(where: { heard[$0...].starts(with: corrKeys[new]) }) {
                             continue
                         }
@@ -558,6 +572,31 @@ enum RecognitionConsensus {
                               !intersects(evidenceRange, in: corrText, literals: corrLiterals),
                               boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
                         return true
+                    }
+                }
+                if !vocabTerms.isEmpty, first.count >= 3, corrKeys.count >= 3 {
+                    for leading in [true, false] {
+                        for oldWidth in 1...min(2, first.count - 2) {
+                            let expectedOld = leading ? 0..<oldWidth : (first.count - oldWidth)..<first.count
+                            let anchor = leading
+                                ? [first[oldWidth], first[oldWidth + 1]]
+                                : [first[first.count - oldWidth - 2], first[first.count - oldWidth - 1]]
+                            guard uniqueEdgeSpan(in: first, anchor: anchor, leading: leading, maximumWidth: 2) == expectedOld,
+                                  let new = uniqueEdgeSpan(in: corrKeys, anchor: anchor, leading: leading, maximumWidth: 2),
+                                  !first[expectedOld].elementsEqual(corrKeys[new]) else { continue }
+                            let oldText = String(original[wordRange(expectedOld, tokens: source)])
+                            let newText = String(corrText[wordRange(new, tokens: corrTokens)])
+                            guard canReplaceWithVocabularyTerm(
+                                oldRange: expectedOld, oldText: oldText, newText: newText,
+                                source: source, first: first, original: original,
+                                protected: protected, families: families, terms: vocabTerms) != nil else { continue }
+                            let ctxOld = edgeContextRange(expectedOld, tokens: source, leading: leading)
+                            let ctxNew = edgeContextRange(new, tokens: corrTokens, leading: leading)
+                            guard !intersects(ctxOld, in: original, literals: originalLiterals),
+                                  !intersects(ctxNew, in: corrText, literals: corrLiterals),
+                                  boundaryMarks(original[ctxOld]) == boundaryMarks(corrText[ctxNew]) else { continue }
+                            return true
+                        }
                     }
                 }
                 return false
@@ -656,24 +695,50 @@ enum RecognitionConsensus {
         let evidence = expandedAudio ? rawEvidence : consensusEvidenceTokens(corroboration, firstSourceWord: first.first)
         let heard = evidence.map(\.key)
         if heard.filter(isRussian).count * 2 > heard.count {
+            let vocabTerms = vocabularyTerms(in: vocabulary)
+            let families = AbbreviationFamilies(vocabulary)
             func boundedLocalRevision(in corrText: String, tokens corrTokens: [Token],
                                       keys corrKeys: [String], checked: [String], requireRawCorroboration: Bool) -> String? {
                 // Either output can propose the local edit. Both must agree at the
                 // same anchors, even if one differs elsewhere on a glossary spelling.
                 for comparison in [corrKeys, checked] where comparison != first {
                     let (old, proposal) = differingWords(first, comparison)
-                    guard old.lowerBound > 0, old.upperBound < first.count, old.count <= 4, proposal.count <= 4,
-                          canChange(first, range: old, protected: protected) else { continue }
+                    guard old.lowerBound > 0, old.upperBound < first.count, old.count <= 4, proposal.count <= 4 else { continue }
                     let left = first[old.lowerBound - 1], right = first[old.upperBound]
                     let independent = anchors(in: corrKeys, left: left, right: right)
                     let confirmed = anchors(in: checked, left: left, right: right)
                     guard anchors(in: first, left: left, right: right) == [old],
                           independent.count == 1, let new = independent.first,
                           confirmed.count == 1, let position = confirmed.first,
-                          corrKeys[new].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) }),
                           checked[position].elementsEqual(corrKeys[new]),
                           corrTokens[new.upperBound].rawIndex - corrTokens[new.lowerBound - 1].rawIndex == new.count + 1 else { continue }
-                    if requireRawCorroboration, !new.isEmpty,
+                    let standardReplaceable = canChange(first, range: old, protected: protected)
+                        && corrKeys[new].allSatisfy({ isReplaceable($0) && !affirmations.contains($0) })
+                    let vocabReplaceable: Bool
+                    if !old.isEmpty, !new.isEmpty, !vocabTerms.isEmpty {
+                        let oldText = String(original[wordRange(old, tokens: source)])
+                        let evidenceText = String(corrText[wordRange(new, tokens: corrTokens)])
+                        let candidateText = String(candidate[wordRange(position, tokens: retry)])
+                        if !requireRawCorroboration,
+                           dictionaryCorroboration != nil, dictionaryCorroboration != corroboration,
+                           evidenceText != candidateText,
+                           matchedVocabularyTerm(for: candidateText, terms: vocabTerms) != nil {
+                            continue
+                        }
+                        if !standardReplaceable {
+                            vocabReplaceable = evidenceText == candidateText
+                                && canReplaceWithVocabularyTerm(
+                                    oldRange: old, oldText: oldText, newText: evidenceText,
+                                    source: source, first: first, original: original,
+                                    protected: protected, families: families, terms: vocabTerms) != nil
+                        } else {
+                            vocabReplaceable = false
+                        }
+                    } else {
+                        vocabReplaceable = false
+                    }
+                    guard standardReplaceable || vocabReplaceable else { continue }
+                    if requireRawCorroboration, !vocabReplaceable, !new.isEmpty,
                        !heard.indices.contains(where: { heard[$0...].starts(with: corrKeys[new]) }) {
                         continue
                     }
@@ -687,6 +752,44 @@ enum RecognitionConsensus {
                     // Avoid moving a sentence or opening quote across an anchor.
                     guard boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
                     return String(original[..<sourceRange.lowerBound]) + corrText[evidenceRange] + original[sourceRange.upperBound...]
+                }
+                if !vocabTerms.isEmpty, first.count >= 3, corrKeys.count >= 3, checked.count >= 3 {
+                    for leading in [true, false] {
+                        for oldWidth in 1...min(2, first.count - 2) {
+                            let expectedOld = leading ? 0..<oldWidth : (first.count - oldWidth)..<first.count
+                            let anchor = leading
+                                ? [first[oldWidth], first[oldWidth + 1]]
+                                : [first[first.count - oldWidth - 2], first[first.count - oldWidth - 1]]
+                            guard uniqueEdgeSpan(in: first, anchor: anchor, leading: leading, maximumWidth: 2) == expectedOld,
+                                  let new = uniqueEdgeSpan(in: corrKeys, anchor: anchor, leading: leading, maximumWidth: 2),
+                                  let position = uniqueEdgeSpan(in: checked, anchor: anchor, leading: leading, maximumWidth: 2),
+                                  !first[expectedOld].elementsEqual(corrKeys[new]),
+                                  checked[position].elementsEqual(corrKeys[new]) else { continue }
+                            let oldWordRange = wordRange(expectedOld, tokens: source)
+                            let oldText = String(original[oldWordRange])
+                            let evidenceText = String(corrText[wordRange(new, tokens: corrTokens)])
+                            let candidateText = String(candidate[wordRange(position, tokens: retry)])
+                            if !requireRawCorroboration,
+                               dictionaryCorroboration != nil, dictionaryCorroboration != corroboration,
+                               evidenceText != candidateText,
+                               matchedVocabularyTerm(for: candidateText, terms: vocabTerms) != nil {
+                                continue
+                            }
+                            guard evidenceText == candidateText,
+                                  canReplaceWithVocabularyTerm(
+                                    oldRange: expectedOld, oldText: oldText, newText: evidenceText,
+                                    source: source, first: first, original: original,
+                                    protected: protected, families: families, terms: vocabTerms) != nil else { continue }
+                            let ctxOld = edgeContextRange(expectedOld, tokens: source, leading: leading)
+                            let ctxNew = edgeContextRange(new, tokens: corrTokens, leading: leading)
+                            let ctxCand = edgeContextRange(position, tokens: retry, leading: leading)
+                            guard !intersectsLiteral(ctxOld, in: original),
+                                  !intersectsLiteral(ctxNew, in: corrText),
+                                  !intersectsLiteral(ctxCand, in: candidate),
+                                  boundaryMarks(original[ctxOld]) == boundaryMarks(corrText[ctxNew]) else { continue }
+                            return String(original[..<oldWordRange.lowerBound]) + evidenceText + original[oldWordRange.upperBound...]
+                        }
+                    }
                 }
                 return nil
             }
@@ -997,6 +1100,87 @@ enum RecognitionConsensus {
         "юань", "юаня", "юаню", "юанем", "юане", "юани", "юаней", "юаням", "юанями", "юанях",
         "процент", "процента", "проценту", "процентом", "проценте", "проценты", "процентов", "процентам", "процентами", "процентах", "промилле"
     ]
+
+    private static func vocabularyTerms(in vocabulary: String) -> [String] {
+        vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    private static func matchedVocabularyTerm(for spelling: String, terms: [String]) -> String? {
+        for term in terms {
+            if AbbreviationFamilies.isBase(term) || RecognitionVocabulary.numericForms(for: term) != nil || term == term.uppercased() {
+                if spelling == term { return term }
+                if let form = AbbreviationFamilies.parse(spelling, as: term), form.text == spelling { return term }
+            } else {
+                if spelling == term { return term }
+                if RecognitionVocabulary.cyrillicInflections(of: term).contains(spelling) { return term }
+                if spelling.hasPrefix(term + "'") || spelling.hasPrefix(term + "’") {
+                    if AbbreviationFamilies.caseEndings.contains(String(spelling.dropFirst(term.count + 1))) { return term }
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func uniqueEdgeSpan(in words: [String], anchor: [String], leading: Bool, maximumWidth: Int) -> Range<Int>? {
+        guard anchor.count == 2, words.count >= 3 else { return nil }
+        let occurrences = (0...(words.count - 2)).filter { words[$0] == anchor[0] && words[$0 + 1] == anchor[1] }
+        guard occurrences.count == 1, let k = occurrences.first else { return nil }
+        if leading {
+            guard (1...maximumWidth).contains(k) else { return nil }
+            return 0..<k
+        }
+        let start = k + 2
+        guard (1...maximumWidth).contains(words.count - start) else { return nil }
+        return start..<words.count
+    }
+
+    private static func edgeContextRange(_ span: Range<Int>, tokens: [Token], leading: Bool) -> Range<String.Index> {
+        if leading {
+            return tokens[0].range.lowerBound..<tokens[span.upperBound + 1].range.upperBound
+        }
+        return tokens[span.lowerBound - 2].range.lowerBound..<tokens[span.upperBound - 1].range.upperBound
+    }
+
+    private static func canReplaceWithVocabularyTerm(
+        oldRange: Range<Int>, oldText: String, newText: String,
+        source: [Token], first: [String], original: String,
+        protected: [Range<Int>], families: AbbreviationFamilies, terms: [String]
+    ) -> String? {
+        guard !oldRange.isEmpty, oldText != newText,
+              let term = matchedVocabularyTerm(for: newText, terms: terms),
+              !protected.contains(where: { $0.overlaps(oldRange) }),
+              !oldText.allSatisfy(\.isNumber),
+              !families.isExplicit(oldText), !families.hasKnownBase(oldText),
+              !oldRange.contains(where: {
+                  meaningMarkers.contains(first[$0]) || quantityUnits.contains(first[$0])
+                      || affirmations.contains(first[$0]) || isNumberWord(first[$0])
+                      || families.isExplicit(String(original[source[$0].range]))
+                      || families.hasKnownBase(String(original[source[$0].range]))
+              }),
+              !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: oldText) }) else { return nil }
+        let rawSpan = wordRange(oldRange, tokens: source)
+        let attached = "_/@\\-‐‑`«»“”\""
+        guard original[..<rawSpan.lowerBound].last.map(attached.contains) != true,
+              original[rawSpan.upperBound...].first.map(attached.contains) != true else { return nil }
+        if oldText.first?.isNumber == true {
+            guard let form = AbbreviationFamilies.parse(newText, as: term),
+                  AbbreviationFamilies.isNumericAcronymNearMiss(oldText, of: form) else { return nil }
+            return term
+        }
+        if !oldRange.allSatisfy({ isRussian(first[$0]) }) {
+            guard (1...2).contains(oldRange.count),
+                  !oldRange.contains(where: {
+                      TranscriptTerms.isKnownEntityForm(first[$0]) || TranscriptTerms.hasRussianSurnameEnding(first[$0])
+                  }) else { return nil }
+            return term
+        }
+        let newKey = newText.lowercased().replacingOccurrences(of: "ё", with: "е")
+        if !isRussian(newKey), oldRange.allSatisfy({ TranscriptTerms.isCommonRussianWord(first[$0]) }) {
+            return nil
+        }
+        return term
+    }
 
     private static func isReplaceable(_ word: String) -> Bool {
         isRussian(word) && !meaningMarkers.contains(word) && !quantityUnits.contains(word)
