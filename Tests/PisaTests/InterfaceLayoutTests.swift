@@ -2447,15 +2447,40 @@ private final class LayoutSuite {
                 let mutedInk = PisaDesign.Colors.nativeMutedInk.usingColorSpace(.sRGB)
                 check((ink?.redComponent ?? 0) > 0.9, "AppKit fields resolve the dark text color")
                 check((mutedInk?.redComponent ?? 0) > 0.65, "AppKit placeholders resolve the dark muted color")
+                for (name, color, expected) in [
+                    ("nativePaper", PisaDesign.Colors.nativePaper, [0x16, 0x1B, 0x21]),
+                    ("nativeBrandMarkTile", PisaDesign.Colors.nativeBrandMarkTile, [0x25, 0x2C, 0x33]),
+                    ("nativeBrandMarkBorder", PisaDesign.Colors.nativeBrandMarkBorder, [0x3C, 0x42, 0x48]),
+                ] {
+                    let srgb = color.usingColorSpace(.sRGB)
+                    let actual = srgb.map { [Int(($0.redComponent * 255).rounded()),
+                                             Int(($0.greenComponent * 255).rounded()),
+                                             Int(($0.blueComponent * 255).rounded())] }
+                    check(actual == expected, "AppKit \(name) resolves to Graphite RGB \(expected), got \(String(describing: actual))")
+                }
             }
         }
 
-        for (color, expected) in [(PisaDesign.Colors.paper, [0x11, 0x1C, 0x27]),
-                                  (PisaDesign.Colors.selection, [0x32, 0x49, 0x60]),
-                                  (PisaDesign.Colors.searchMatch, [0x62, 0x44, 0x1E])] {
+        typealias Colors = PisaDesign.Colors
+        for (name, color, expected) in [
+            ("paper", Colors.paper, [0x16, 0x1B, 0x21]),
+            ("sidebar", Colors.sidebar, [0x1D, 0x23, 0x2A]),
+            ("secondary", Colors.secondary, [0x25, 0x2C, 0x33]),
+            ("secondaryAction", Colors.secondaryAction, [0x2C, 0x35, 0x3D]),
+            ("sidebarHover", Colors.sidebarHover, [0x2C, 0x35, 0x3D]),
+            ("secondaryHover", Colors.secondaryHover, [0x36, 0x3F, 0x49]),
+            ("secondaryPressed", Colors.secondaryPressed, [0x41, 0x4B, 0x55]),
+            ("selection", Colors.selection, [0x39, 0x49, 0x59]),
+            ("segmentedSelection", Colors.segmentedSelection, [0x39, 0x49, 0x59]),
+            ("disabledSurface", Colors.disabledSurface, [0x1C, 0x20, 0x24]),
+            ("separator", Colors.separator, [0x2B, 0x31, 0x37]),
+            ("border", Colors.border, [0x3C, 0x42, 0x48]),
+            ("codeSurface", Colors.codeSurface, [0x10, 0x15, 0x1B]),
+            ("searchMatch", Colors.searchMatch, [0x62, 0x44, 0x1E]),
+        ] {
             let rgb = color.resolve(in: environment)
             let actual = [rgb.red, rgb.green, rgb.blue].map { Int(($0 * 255).rounded()) }
-            check(actual == expected, "dark color resolves to Deep Slate RGB \(expected), got \(actual)")
+            check(actual == expected, "dark \(name) resolves to Graphite RGB \(expected), got \(actual)")
         }
 
         func luminance(_ color: Color) -> Float {
@@ -2468,7 +2493,6 @@ private final class LayoutSuite {
             let ratio = (max(a, b) + 0.05) / (min(a, b) + 0.05)
             check(ratio >= minimum, "\(label): contrast \(ratio) is at least \(minimum)")
         }
-        typealias Colors = PisaDesign.Colors
         for surface in [Colors.paper, Colors.sidebar, Colors.secondary, Colors.selection, Colors.secondaryPressed] {
             checkContrast(Colors.ink, surface, minimum: 4.5, label: "ink on content surface")
             checkContrast(Colors.mutedInk, surface, minimum: 4.5, label: "muted ink on content surface")
@@ -2497,8 +2521,14 @@ private final class LayoutSuite {
             check(false, "offscreen renderer reads the rendered paper")
             return
         }
-        let expected = appearance == .dark ? CGFloat(0x11) / 255 : 1
-        check(abs(pixel.redComponent - expected) < 0.025, "paper renders in the selected appearance")
+        let expected: (r: CGFloat, g: CGFloat, b: CGFloat) = appearance == .dark
+            ? (CGFloat(0x16) / 255, CGFloat(0x1B) / 255, CGFloat(0x21) / 255)
+            : (1, 1, 1)
+        let tolerance: CGFloat = 0.015
+        check(abs(pixel.redComponent - expected.r) < tolerance
+              && abs(pixel.greenComponent - expected.g) < tolerance
+              && abs(pixel.blueComponent - expected.b) < tolerance,
+              "paper renders in the selected appearance")
     }
 
     func checkTextScaleLiveUpdate(state: AppState) throws {

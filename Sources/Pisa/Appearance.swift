@@ -3,8 +3,8 @@ import AppKit
 
 enum PisaDesign {
     enum Colors {
-        // The light values keep the Bronegis-derived palette. Deep Slate uses sRGB
-        // samples from the cool-slate scale approved for the dark appearance.
+        // The light values keep the Bronegis-derived palette. Graphite uses sRGB
+        // neutral samples approved for the dark appearance.
         private static let slateTintBase = NSColor(srgbRed: 0.14, green: 0.20, blue: 0.27, alpha: 1)
         private static let lightInk = NSColor(srgbRed: 0.08727, green: 0.09624, blue: 0.10585, alpha: 1)
         private static let lightMutedInk = NSColor(srgbRed: 0.29412, green: 0.31765, blue: 0.34510, alpha: 1)
@@ -16,10 +16,10 @@ enum PisaDesign {
         static let nativeInk = adaptive(lightInk, dark: 0xEDF2F8)
         static let nativeMutedInk = adaptive(lightMutedInk, dark: 0xB1BFCE)
         static let nativeDisabledInk = adaptive(NSColor(srgbRed: 0.41569, green: 0.43922, blue: 0.47059, alpha: 1), dark: 0x9BA9B8)
-        static let nativePaper = adaptive(.white, dark: 0x111C27)
+        static let nativePaper = adaptive(.white, dark: 0x161B21)
         static let nativeBrandMarkInk = adaptive(lightBrandMark, dark: 0xD1DEEB)
-        static let nativeBrandMarkTile = adaptive(0.965, 0.973, 0.980, dark: 0x1F2C3A)
-        static let nativeBrandMarkBorder = adaptive(0.859, 0.882, 0.910, dark: 0x364250)
+        static let nativeBrandMarkTile = adaptive(0.965, 0.973, 0.980, dark: 0x252C33)
+        static let nativeBrandMarkBorder = adaptive(0.859, 0.882, 0.910, dark: 0x3C4248)
 
         static let ink = Color(nsColor: nativeInk)
         static let mutedInk = Color(nsColor: nativeMutedInk)
@@ -31,24 +31,24 @@ enum PisaDesign {
         static let brandAccentInk = Color(nsColor: adaptive(.white, dark: 0x132917))
         static let primaryHover = pair(0.21844, 0.65153, 0.21485, dark: 0x83DB8C)
         static let primaryPressed = pair(0.18, 0.59, 0.18, dark: 0x61BE6B)
-        static let secondary = pair(0.95294, 0.96078, 0.96863, dark: 0x1F2C3A)
-        static let secondaryAction = pair(0.90, 0.92, 0.94, dark: 0x273544)
-        static let secondaryHover = pair(0.86275, 0.89020, 0.92157, dark: 0x304050)
-        static let secondaryPressed = pair(0.81176, 0.84706, 0.88627, dark: 0x3B4B5D)
+        static let secondary = pair(0.95294, 0.96078, 0.96863, dark: 0x252C33)
+        static let secondaryAction = pair(0.90, 0.92, 0.94, dark: 0x2C353D)
+        static let secondaryHover = pair(0.86275, 0.89020, 0.92157, dark: 0x363F49)
+        static let secondaryPressed = pair(0.81176, 0.84706, 0.88627, dark: 0x414B55)
         static let recording = Color(nsColor: adaptive(lightRecording, dark: 0xF48688))
         static let recordingInk = Color(nsColor: adaptive(.white, dark: 0x351418))
         static let recordingHover = pair(0.68, 0.11, 0.11, dark: 0xFF9A9C)
         static let recordingPressed = pair(0.60, 0.09, 0.09, dark: 0xE67479)
-        static let disabledSurface = pair(0.96471, 0.97255, 0.98039, dark: 0x17212B)
-        static let sidebar = pair(0.93417, 0.94068, 0.94773, dark: 0x172330)
-        static let selection = pair(0.85882, 0.88235, 0.90980, dark: 0x324960)
-        static let segmentedSelection = Color(nsColor: adaptive(.white, dark: 0x324960))
-        static let sidebarHover = Color(nsColor: adaptive(slateTintBase.withAlphaComponent(0.06), dark: 0x273544))
-        static let separator = Color(nsColor: adaptive(slateTintBase.withAlphaComponent(0.10), dark: 0x25313E))
-        static let border = Color(nsColor: adaptive(slateTintBase.withAlphaComponent(0.12), dark: 0x364250))
+        static let disabledSurface = pair(0.96471, 0.97255, 0.98039, dark: 0x1C2024)
+        static let sidebar = pair(0.93417, 0.94068, 0.94773, dark: 0x1D232A)
+        static let selection = pair(0.85882, 0.88235, 0.90980, dark: 0x394959)
+        static let segmentedSelection = Color(nsColor: adaptive(.white, dark: 0x394959))
+        static let sidebarHover = Color(nsColor: adaptive(slateTintBase.withAlphaComponent(0.06), dark: 0x2C353D))
+        static let separator = Color(nsColor: adaptive(slateTintBase.withAlphaComponent(0.10), dark: 0x2B3137))
+        static let border = Color(nsColor: adaptive(slateTintBase.withAlphaComponent(0.12), dark: 0x3C4248))
         static let searchMatch = pair(1, 0.90, 0.50, dark: 0x62441E)
         static let searchInk = Color(nsColor: adaptive(lightInk, dark: 0xFFE1A0))
-        static let codeSurface = Color(nsColor: adaptive(lightInk, dark: 0x0E161F))
+        static let codeSurface = Color(nsColor: adaptive(lightInk, dark: 0x10151B))
         static let codeInk = Color(nsColor: adaptive(.white, dark: 0xD1DEEB))
 
         static let positiveStatusInk = Color(nsColor: adaptive(lightActionInk, dark: 0xA4E0AD))
@@ -74,11 +74,11 @@ enum PisaDesign {
         }
 
         private static func adaptive(_ light: NSColor, dark: UInt32) -> NSColor {
-            let slate = NSColor(srgbRed: CGFloat((dark >> 16) & 0xFF) / 255,
-                                green: CGFloat((dark >> 8) & 0xFF) / 255,
-                                blue: CGFloat(dark & 0xFF) / 255, alpha: 1)
+            let darkColor = NSColor(srgbRed: CGFloat((dark >> 16) & 0xFF) / 255,
+                                    green: CGFloat((dark >> 8) & 0xFF) / 255,
+                                    blue: CGFloat(dark & 0xFF) / 255, alpha: 1)
             return NSColor(name: nil) { appearance in
-                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? slate : light
+                appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? darkColor : light
             }
         }
     }
