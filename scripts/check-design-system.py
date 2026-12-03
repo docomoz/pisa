@@ -34,6 +34,111 @@ def compact_actions_in_form_rows(source):
                 row['buttons'].append(match)
 
 
+def _matching_forward(text, start, open_char, close_char):
+    depth = 0
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if ch == open_char:
+            depth += 1
+        elif ch == close_char:
+            depth -= 1
+            if depth == 0:
+                return idx + 1
+    return len(text)
+
+
+def _matching_backward(text, close_idx, open_char, close_char):
+    depth = 0
+    for idx in range(close_idx, -1, -1):
+        ch = text[idx]
+        if ch == close_char:
+            depth += 1
+        elif ch == open_char:
+            depth -= 1
+            if depth == 0:
+                return idx
+    return 0
+
+
+def _modifier_chain_has_focusable_false(source, match):
+    chain_start = match.start()
+    pos = match.start()
+    while pos > 0:
+        while pos > 0 and source[pos - 1].isspace():
+            pos -= 1
+        if pos == 0:
+            break
+        if source[pos - 1] == '}':
+            pos = _matching_backward(source, pos - 1, '{', '}')
+            while pos > 0 and source[pos - 1].isspace():
+                pos -= 1
+            if pos > 0 and source[pos - 1] == ')':
+                pos = _matching_backward(source, pos - 1, '(', ')')
+        elif source[pos - 1] == ')':
+            pos = _matching_backward(source, pos - 1, '(', ')')
+        else:
+            break
+        while pos > 0 and source[pos - 1].isspace():
+            pos -= 1
+        ident_end = pos
+        while pos > 0 and (source[pos - 1].isalnum() or source[pos - 1] == '_'):
+            pos -= 1
+        if pos == ident_end or pos == 0 or source[pos - 1] != '.':
+            break
+        pos -= 1
+        chain_start = pos
+
+    chain_end = match.end()
+    pos = match.end()
+    n = len(source)
+    while pos < n:
+        while pos < n and source[pos].isspace():
+            pos += 1
+        if pos >= n or source[pos] != '.':
+            break
+        pos += 1
+        ident_start = pos
+        while pos < n and (source[pos].isalnum() or source[pos] == '_'):
+            pos += 1
+        if pos == ident_start:
+            break
+        while pos < n and source[pos].isspace():
+            pos += 1
+        if pos < n and source[pos] == '(':
+            pos = _matching_forward(source, pos, '(', ')')
+            while pos < n and source[pos].isspace():
+                pos += 1
+        if pos < n and source[pos] == '{':
+            pos = _matching_forward(source, pos, '{', '}')
+        chain_end = pos
+
+    return bool(re.search(r'\.focusable\(\s*false\s*\)', source[chain_start:chain_end]))
+
+
+def bare_plain_buttons(source):
+    for match in re.finditer(r'\.buttonStyle\(\s*(?:\.plain|PlainButtonStyle\(\s*\))\s*\)', source):
+        if not _modifier_chain_has_focusable_false(source, match):
+            yield match
+
+
+def form_suggestion_overlays_missing_tab_order(source):
+    for match in re.finditer(r'\bFormSuggestionOverlay(?:\s*\.init)?\s*\(', source):
+        open_idx = match.end() - 1
+        close_idx = _matching_forward(source, open_idx, '(', ')')
+        args = source[open_idx + 1:max(open_idx + 1, close_idx - 1)]
+        depth = 0
+        top_level_chars = []
+        for ch in args:
+            if ch in '([{':
+                depth += 1
+            elif ch in ')]}':
+                depth = max(0, depth - 1)
+            elif depth == 0:
+                top_level_chars.append(ch)
+        if not re.search(r'\btabOrder\s*:', ''.join(top_level_chars)):
+            yield match
+
+
 root = Path(__file__).resolve().parents[1]
 paths = [Path(value) for value in sys.argv[1:]] or sorted((root / 'Sources/Pisa').glob('*.swift'))
 failures = []
@@ -92,6 +197,18 @@ for path in paths:
     for match in compact_actions_in_form_rows(source):
         line = source.count('\n', 0, match.start()) + 1
         failures.append(f'{path}:{line}: error: Use a regular action button next to a form field')
+    if in_pisa_sources:
+        if path.name not in ('Appearance.swift', 'ScreenTypography.swift'):
+            for match in bare_plain_buttons(source):
+                line = source.count('\n', 0, match.start()) + 1
+                failures.append(
+                    f'{path}:{line}: error: Use .shapeAwarePlainButton(...) or .actionButton(...) instead of bare .buttonStyle(.plain) so keyboard focus stays visible (or mark non-focusable buttons with .focusable(false))'
+                )
+        for match in form_suggestion_overlays_missing_tab_order(source):
+            line = source.count('\n', 0, match.start()) + 1
+            failures.append(
+                f'{path}:{line}: error: Pass tabOrder: to FormSuggestionOverlay so Tab leaves suggestions in logical form order'
+            )
     for pattern, message in rules:
         for match in re.finditer(pattern, source):
             line = source.count('\n', 0, match.start()) + 1

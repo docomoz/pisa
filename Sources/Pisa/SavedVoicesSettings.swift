@@ -17,6 +17,7 @@ struct SavedVoicesSettings: View {
 #endif
     @EnvironmentObject private var state: AppState
     @Environment(\.appTextScale) private var textScale
+    @Environment(\.windowTabOrder) private var tabOrder
     let dateReference: Date
     let escapeCoordinator: SettingsEscapeCoordinator?
 
@@ -99,6 +100,7 @@ struct SavedVoicesSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             headerRow
+                .background(TabOrderRegion(order: tabOrder, role: .region(10)))
 
             if state.voiceProfiles.isEmpty {
                 emptyState
@@ -168,6 +170,7 @@ struct SavedVoicesSettings: View {
             voicesListColumn
                 .frame(width: listColumnWidth, alignment: .topLeading)
                 .frame(maxHeight: .infinity, alignment: .topLeading)
+                .background(TabOrderRegion(order: tabOrder, role: .region(15)))
 
             Rectangle()
                 .fill(PisaDesign.Colors.separator)
@@ -176,6 +179,7 @@ struct SavedVoicesSettings: View {
 
             detailColumn
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(TabOrderRegion(order: tabOrder, role: .region(20)))
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -190,6 +194,7 @@ struct SavedVoicesSettings: View {
                 surface: PisaDesign.Colors.secondary,
                 fontStyle: PisaDesign.Typography.caption,
                 onCommand: { command in
+                    tabOrder?.update(for: command)
                     if command == #selector(NSResponder.cancelOperation(_:)), !query.isEmpty {
                         query = ""
                         return true
@@ -238,6 +243,7 @@ struct SavedVoicesSettings: View {
                         .shapeAwarePlainButton()
                         .textStyle(PisaDesign.Typography.footnoteMedium)
                         .foregroundStyle(Color.moss)
+                        .measuredForInterfaceTest(.savedVoiceBatchReset)
                     }
                 }
                 .padding(.horizontal, PisaDesign.Spacing.compact)
@@ -428,6 +434,7 @@ struct SavedVoicesSettings: View {
         .disabled(meetings == 0)
         .fixedSize(horizontal: true, vertical: false)
         .screenHelp("Показать встречи с этим участником")
+        .measuredForInterfaceTest(.savedVoiceMeetings)
 
         screenButton("Объединить") {
             confirmingForgetID = nil
@@ -452,6 +459,7 @@ struct SavedVoicesSettings: View {
         }
         .actionButton(size: .small)
         .fixedSize(horizontal: true, vertical: false)
+        .measuredForInterfaceTest(.savedVoiceForget)
     }
 
     // MARK: - Inline Rename
@@ -472,6 +480,7 @@ struct SavedVoicesSettings: View {
                 accessibilityTitle: "Имя участника",
                 onSubmit: { if matches.isEmpty { commitInlineRename(profile) } },
                 onCommand: { command in
+                    tabOrder?.update(for: command)
                     if command == #selector(NSResponder.cancelOperation(_:)) {
                         cancelInlineRename()
                         return true
@@ -488,10 +497,12 @@ struct SavedVoicesSettings: View {
                 .actionButton(.primary, size: .small)
                 .disabled(!canSave)
                 .fixedSize(horizontal: true, vertical: false)
+                .measuredForInterfaceTest(.savedVoiceRenameSave)
 
                 screenButton("Отмена", action: cancelInlineRename)
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
+                    .measuredForInterfaceTest(.savedVoiceRenameCancel)
             }
 
             if let singleMatch {
@@ -532,6 +543,7 @@ struct SavedVoicesSettings: View {
                     surface: Color.paper,
                     fontStyle: PisaDesign.Typography.caption,
                     onCommand: { command in
+                        tabOrder?.update(for: command)
                         if command == #selector(NSResponder.cancelOperation(_:)), !quickMergeQuery.isEmpty {
                             quickMergeQuery = ""
                             return true
@@ -675,6 +687,7 @@ struct SavedVoicesSettings: View {
                                     }
                                     .shapeAwarePlainButton()
                                     .accessibilityAddTraits(isTarget ? .isSelected : [])
+                                    .measuredForInterfaceTest(.savedVoiceBatchTarget(candidate.id))
 
                                     if let candidatePlayable {
                                         voicePlayButton(
@@ -685,6 +698,7 @@ struct SavedVoicesSettings: View {
                                         ) {
                                             togglePlayback(candidatePlayable, isPlaying: candidatePlaying)
                                         }
+                                        .measuredForInterfaceTest(.savedVoiceBatchPlay(candidate.id))
                                     }
                                 }
                                 .padding(.horizontal, PisaDesign.Spacing.related)
@@ -718,9 +732,11 @@ struct SavedVoicesSettings: View {
                             }
                         }
                         .actionButton(.primary, size: .small)
+                        .measuredForInterfaceTest(.savedVoiceBatchConfirm)
 
                         screenButton("Отмена") { exitBatchMerge() }
                             .actionButton(size: .small)
+                            .measuredForInterfaceTest(.savedVoiceBatchCancel)
                     }
                 }
             }
@@ -786,12 +802,15 @@ struct SavedVoicesSettings: View {
             get: { transferPopoverExampleID == example.id },
             set: { open in
                 if open {
+#if PISA_TESTS
+                    if let observe = Self.interfaceTestTransferObserver {
+                        observe(example.id)
+                        return
+                    }
+#endif
                     confirmingDeleteExampleID = nil
                     showsTransferKeyboardFocus = PopupKeyboardNavigation.openedWithKeyboard
                     transferPopoverExampleID = example.id
-#if PISA_TESTS
-                    Self.interfaceTestTransferObserver?(example.id)
-#endif
                 } else if transferPopoverExampleID == example.id {
                     transferPopoverExampleID = nil
                 }
@@ -1109,6 +1128,7 @@ struct SavedVoicesSettings: View {
 }
 
 private struct SavedVoiceSampleCard: View {
+    @Environment(\.windowTabOrder) private var tabOrder
     let example: VoiceExample
     let number: Int
     let profileName: String
@@ -1151,6 +1171,7 @@ private struct SavedVoiceSampleCard: View {
                 )
                 .disabled(isRecording)
                 .focused(focusedControl, equals: .play(example.id))
+                .background(TabOrderRegion(order: tabOrder, role: .groupItem(0)))
                 .measuredForInterfaceTest(.savedVoiceSamplePlay(example.id))
 
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
@@ -1188,6 +1209,7 @@ private struct SavedVoiceSampleCard: View {
                             }
                             .shapeAwarePlainButton()
                             .focused(focusedControl, equals: .meeting(example.id))
+                            .background(TabOrderRegion(order: tabOrder, role: .groupItem(1)))
                             .screenHelp("Открыть реплику во встрече")
                             .accessibilityLabel(typographicText("Открыть встречу «\(meetingTitle)»"))
                             .measuredForInterfaceTest(.savedVoiceSampleMeeting(example.id))
@@ -1235,6 +1257,7 @@ private struct SavedVoiceSampleCard: View {
                         accessibility: "Перенести образец \(number) к другому голосу"
                     )
                     .focused(focusedControl, equals: .transfer(example.id))
+                    .background(TabOrderRegion(order: tabOrder, role: .groupItem(2)))
                     .measuredForInterfaceTest(.savedVoiceTransferSample(example.id))
                     .popover(isPresented: $isTransferPresented, arrowEdge: .bottom) {
                         VoiceSampleTransferPopover(
@@ -1257,6 +1280,7 @@ private struct SavedVoiceSampleCard: View {
                     }
                     .shapeAwarePlainButton()
                     .focused(focusedControl, equals: .remove(example.id))
+                    .background(TabOrderRegion(order: tabOrder, role: .groupItem(3)))
                     .screenHelp("Удалить образец")
                     .accessibilityLabel(typographicText("Удалить образец \(number), \(profileName)"))
                     .measuredForInterfaceTest(.savedVoiceDeleteSample(example.id))
@@ -1277,6 +1301,7 @@ private struct SavedVoiceSampleCard: View {
                 .screenHelp(isPlaying ? "Остановить образец" : "Послушать образец")
             }
             .onHover { hovered = $0 }
+            .background(TabOrderRegion(order: tabOrder, role: .group))
             .measuredForInterfaceTest(.savedVoiceSampleCard(example.id))
 
             if isConfirmingDelete {
@@ -1456,6 +1481,7 @@ struct VoiceSampleTransferPopover: View {
                     .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                 }
                 .shapeAwarePlainButton()
+                .measuredForInterfaceTest(.savedVoiceTransferPromptNew)
             }
 
             if willRemoveSourceProfile {
@@ -1513,6 +1539,11 @@ struct VoiceSampleTransferPopover: View {
             )
             .id(index)
             .measuredForInterfaceTest(.savedVoiceTransferTarget(target.id))
+            .background {
+                if highlightedIndex == index {
+                    Color.clear.measuredForInterfaceTest(.savedVoiceTransferHighlighted)
+                }
+            }
         }
         if showCreate {
             let createIndex = profiles.count
@@ -1523,12 +1554,20 @@ struct VoiceSampleTransferPopover: View {
             )
             .id(createIndex)
             .measuredForInterfaceTest(.savedVoiceTransferCreateNew)
+            .background {
+                if highlightedIndex == createIndex {
+                    Color.clear.measuredForInterfaceTest(.savedVoiceTransferHighlighted)
+                }
+            }
         }
     }
 
     private func handleFieldCommand(_ command: Selector) -> Bool {
         let count = totalItemCount
         switch command {
+        case #selector(NSResponder.insertTab(_:)), #selector(NSResponder.insertBacktab(_:)):
+            highlightedIndex = nil
+            return false
         case #selector(NSResponder.moveDown(_:)):
             guard count > 0 else { return false }
             highlightedIndex = min((highlightedIndex ?? -1) + 1, count - 1)

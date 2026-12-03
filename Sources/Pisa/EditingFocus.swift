@@ -38,11 +38,15 @@ struct ClickToUnfocus: NSViewRepresentable {
     }
 }
 
-/// The two review sheets have a logical column order independent of AppKit's
+extension EnvironmentValues {
+    @Entry var windowTabOrder: WindowTabOrder? = nil
+}
+
+/// Review sheets and Settings have a logical column order independent of AppKit's
 /// window-wide geometric traversal. The links still belong to AppKit so the
 /// shared field editor, including IME and text commands, can use them normally.
 @MainActor
-final class SheetTabOrder {
+final class WindowTabOrder {
 #if PISA_TESTS
     static var disabledForTesting = false
 #endif
@@ -51,6 +55,9 @@ final class SheetTabOrder {
     private weak var initialResponder: NSView?
     private var automaticOrder = true
     private var ordered: [NSView] = []
+    private var ranks: [ObjectIdentifier: Int] = [:]
+    private var regions: [Region] = []
+    private var textEditorMarkers: [TabOrderRegion.Marker] = []
     private var monitor: Any?
     private var scheduled = false
 
@@ -69,8 +76,22 @@ final class SheetTabOrder {
         return move(from: field, backwards: false)
     }
 
+    /// The dictionary's result target spans the result viewport but is
+    /// mounted as a sibling of its scroll view. The whole table and its
+    /// input belong to one region, followed by the status banner or sidebar.
+    func continueAfterResults(containing target: NSView) -> Bool {
+        synchronize()
+        guard let rank = regionRank(for: target),
+              let last = ordered.last(where: { ranks[ObjectIdentifier($0)] == rank }) else { return false }
+        return move(from: last, backwards: false)
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+    }
+
     fileprivate func attach(to window: NSWindow?) {
-        guard self.window !== window else { return }
+        guard self.window !== window || (window == nil && monitor != nil) else { return }
         if let monitor {
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
@@ -82,6 +103,9 @@ final class SheetTabOrder {
             if automaticOrder { previous.recalculateKeyViewLoop() }
         }
         ordered.removeAll()
+        ranks.removeAll()
+        regions.removeAll()
+        textEditorMarkers.removeAll()
 #if PISA_TESTS
         guard !Self.disabledForTesting else { self.window = nil; return }
 #endif
@@ -112,7 +136,12 @@ final class SheetTabOrder {
         synchronize()
         let responder = window.firstResponder
         let backwards = event.modifierFlags.contains(.shift)
-        if responder is NSTextView || responder is ListKeyboardFocus.Target { return false }
+        if let editor = responder as? NSTextView {
+            guard editor.isEditable, !editor.isFieldEditor, !editor.hasMarkedText(),
+                  textEditorMarkers.contains(where: { marksTextEditor($0, editor: editor) }) else { return false }
+            return move(from: editor, backwards: backwards)
+        }
+        if responder is ListKeyboardFocus.Target { return false }
         if responder === window {
             guard let target = backwards ? ordered.last : ordered.first else { return false }
             target.reveal()
@@ -143,9 +172,29 @@ final class SheetTabOrder {
         return window.makeFirstResponder(target)
     }
 
+    private struct Region {
+        let rank: Int
+        let rect: CGRect
+    }
+
+    private func regionRank(for view: NSView) -> Int? {
+        let regionView = (view as? NSScrollView) ?? view.enclosingScrollView ?? view
+        let rect = regionView.convert(regionView.bounds, to: nil)
+        return regions.first { $0.rect.contains(CGPoint(x: rect.midX, y: rect.midY)) }?.rank
+    }
+
+    private func marksTextEditor(_ marker: NSView, editor: NSTextView) -> Bool {
+        let viewport = editor.enclosingScrollView ?? editor
+        if let scroll = editor.enclosingScrollView, marker.isDescendant(of: scroll) { return true }
+        let rect = viewport.convert(viewport.bounds, to: nil)
+        return marker.convert(marker.bounds, to: nil).contains(CGPoint(x: rect.midX, y: rect.midY))
+    }
+
     private struct Entry {
         let view: NSView
-        let rect: CGRect
+        let rowY: CGFloat
+        let leadingX: CGFloat
+        let groupOrder: Int
         let rank: Int
         let index: Int
     }
@@ -161,24 +210,49 @@ final class SheetTabOrder {
         collect(content)
 
         let markers = views.compactMap { $0 as? TabOrderRegion.Marker }.filter { $0.order === self }
-        let regions = markers.compactMap { marker in
-            marker.rank.map { (rank: $0, rect: marker.convert(marker.bounds, to: nil)) }
-        }.sorted { $0.rank > $1.rank } // The banner sits over the right column.
-        let excludedScrollViews = Set(markers.filter { $0.rank == nil }.compactMap { marker in
+        regions = markers.compactMap { marker -> Region? in
+            guard case .region(let rank) = marker.role else { return nil }
+            return Region(rank: rank, rect: marker.convert(marker.bounds, to: nil))
+        }.sorted { $0.rank > $1.rank } // Nested columns and banners take precedence.
+        textEditorMarkers = markers.filter { $0.role == .tabExitsTextEditor }
+        let excludedScrollViews = Set(markers.filter { $0.role == .excludeScrollView }.compactMap { marker in
             marker.enclosingScrollView.map(ObjectIdentifier.init)
         })
+        let groups = markers.filter { $0.role == .group }.map { marker in
+            (rect: marker.convert(marker.bounds, to: nil), rank: regionRank(for: marker))
+        }
+        let groupItems = markers.compactMap { marker -> (index: Int, rect: CGRect)? in
+            guard case .groupItem(let index) = marker.role else { return nil }
+            return (index, marker.convert(marker.bounds, to: nil))
+        }
+        let markedEditors = views.compactMap { view -> NSTextView? in
+            guard let editor = view as? NSTextView, editor.isEditable, !editor.isFieldEditor,
+                  textEditorMarkers.contains(where: { marksTextEditor($0, editor: editor) }) else { return nil }
+            return editor
+        }
 
         let entries = views.enumerated().compactMap { index, view -> Entry? in
             guard view.canBecomeKeyView, !view.bounds.isEmpty, !(view is NSScroller),
                   (view as? NSControl)?.isEnabled != false,
-                  (view as? NSTextView)?.isFieldEditor != true else { return nil }
+                  (view as? NSTextView)?.isFieldEditor != true,
+                  (view as? NSTextView)?.isEditable != false,
+                  (view as? NSTextField)?.isEditable != false,
+                  view.accessibilityRole() != .staticText,
+                  !markedEditors.contains(where: { $0 !== view && $0.isDescendant(of: view) }) else { return nil }
             let scroll = (view as? NSScrollView) ?? view.enclosingScrollView
             if let scroll, excludedScrollViews.contains(ObjectIdentifier(scroll)) { return nil }
+            guard let rank = regionRank(for: view) else { return nil }
             let rect = view.convert(view.bounds, to: nil)
-            let regionView = scroll ?? view
-            let regionRect = regionView.convert(regionView.bounds, to: nil)
-            guard let rank = regions.first(where: { $0.rect.contains(CGPoint(x: regionRect.midX, y: regionRect.midY)) })?.rank else { return nil }
-            return Entry(view: view, rect: rect, rank: rank, index: index)
+            // A card can follow its content order even when its trailing actions
+            // sit above a link. Its position relative to other cards stays visual.
+            let center = CGPoint(x: rect.midX, y: rect.midY)
+            let group = groups.first { $0.rank == rank && $0.rect.contains(center) }
+            let item = group.flatMap { group in
+                groupItems.first { $0.rect.contains(center) && group.rect.contains($0.rect) }
+            }
+            return Entry(view: view, rowY: item == nil ? rect.midY : group?.rect.midY ?? rect.midY,
+                         leadingX: item == nil ? rect.minX : group?.rect.minX ?? rect.minX,
+                         groupOrder: item?.index ?? 0, rank: rank, index: index)
         }
 
         // Build visual rows before sorting by X. A pairwise Y tolerance is
@@ -186,16 +260,18 @@ final class SheetTabOrder {
         var next: [NSView] = []
         for rank in Set(entries.map(\.rank)).sorted() {
             let column = entries.filter { $0.rank == rank }.sorted {
-                $0.rect.midY == $1.rect.midY ? $0.index < $1.index : $0.rect.midY > $1.rect.midY
+                $0.rowY == $1.rowY ? $0.index < $1.index : $0.rowY > $1.rowY
             }
             var row: [Entry] = []
             func appendRow() {
                 next += row.sorted {
-                    $0.rect.minX == $1.rect.minX ? $0.index < $1.index : $0.rect.minX < $1.rect.minX
+                    if $0.leadingX != $1.leadingX { return $0.leadingX < $1.leadingX }
+                    if $0.groupOrder != $1.groupOrder { return $0.groupOrder < $1.groupOrder }
+                    return $0.index < $1.index
                 }.map(\.view)
             }
             for entry in column {
-                if let top = row.first, top.rect.midY - entry.rect.midY > 8 {
+                if let top = row.first, top.rowY - entry.rowY > 8 {
                     appendRow()
                     row.removeAll(keepingCapacity: true)
                 }
@@ -207,6 +283,7 @@ final class SheetTabOrder {
         let retained = Set(next.map(ObjectIdentifier.init))
         for item in ordered where !retained.contains(ObjectIdentifier(item)) { item.nextKeyView = nil }
         ordered = next
+        ranks = Dictionary(uniqueKeysWithValues: entries.map { (ObjectIdentifier($0.view), $0.rank) })
         for (index, item) in ordered.enumerated() {
             let following = ordered[(index + 1) % ordered.count]
             if item.nextKeyView !== following { item.nextKeyView = following }
@@ -222,10 +299,17 @@ private extension NSView {
 }
 
 struct TabOrderRegion: NSViewRepresentable {
-    let order: SheetTabOrder
-    /// nil excludes the containing scroll hierarchy from the cycle.
-    var rank: Int?
-    var installsOrder = false
+    enum Role: Equatable {
+        case installer
+        case region(Int)
+        case group
+        case groupItem(Int)
+        case excludeScrollView
+        case tabExitsTextEditor
+    }
+
+    let order: WindowTabOrder?
+    let role: Role
 
     func makeNSView(context: Context) -> Marker {
         let view = Marker()
@@ -234,27 +318,28 @@ struct TabOrderRegion: NSViewRepresentable {
     }
 
     func updateNSView(_ view: Marker, context: Context) {
+        if view.role == .installer, role != .installer || view.order !== order {
+            view.order?.attach(to: nil)
+        }
         view.order = order
-        view.rank = rank
-        view.installsOrder = installsOrder
-        if installsOrder { order.attach(to: view.window) }
-        order.scheduleUpdate()
+        view.role = role
+        if role == .installer { order?.attach(to: view.window) }
+        order?.scheduleUpdate()
     }
 
     static func dismantleNSView(_ view: Marker, coordinator: ()) {
-        if view.installsOrder { view.order?.attach(to: nil) }
+        if view.role == .installer { view.order?.attach(to: nil) }
     }
 
     final class Marker: NSView {
-        weak var order: SheetTabOrder?
-        var rank: Int?
-        var installsOrder = false
+        weak var order: WindowTabOrder?
+        var role: Role = .excludeScrollView
         override var canBecomeKeyView: Bool { false }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if installsOrder { order?.attach(to: window) }
+            if role == .installer { order?.attach(to: window) }
             order?.scheduleUpdate()
         }
     }
@@ -322,7 +407,8 @@ struct FormSuggestionFieldBounds: PreferenceKey {
 struct ListKeyboardFocus: NSViewRepresentable {
     @Binding var isFocused: Bool
     var resumesEditing = false
-    var tabOrder: SheetTabOrder?
+    var tabOrder: WindowTabOrder?
+    var onTabForward: ((NSView) -> Bool)?
     let onCommand: (Selector) -> Bool
 
     func makeNSView(context: Context) -> Target {
@@ -335,6 +421,7 @@ struct ListKeyboardFocus: NSViewRepresentable {
         view.focused = $isFocused
         view.resumesEditing = resumesEditing
         view.tabOrder = tabOrder
+        view.onTabForward = onTabForward
         view.onCommand = onCommand
         guard isFocused, view.window?.firstResponder !== view else { return }
         DispatchQueue.main.async { [weak view] in
@@ -350,7 +437,8 @@ struct ListKeyboardFocus: NSViewRepresentable {
     final class Target: NSView {
         var focused: Binding<Bool>?
         var resumesEditing = false
-        weak var tabOrder: SheetTabOrder?
+        weak var tabOrder: WindowTabOrder?
+        var onTabForward: ((NSView) -> Bool)?
         var onCommand: ((Selector) -> Bool)?
         weak var originatingField: NSTextField?
         var originatingSelection: NSRange?
@@ -390,6 +478,7 @@ struct ListKeyboardFocus: NSViewRepresentable {
                 super.keyDown(with: event)
                 return
             }
+            if onTabForward?(self) == true { return }
             if let originatingField, let window, originatingField.window === window {
                 if tabOrder?.continueFromSuggestions(after: originatingField) != true {
                     window.selectKeyView(following: originatingField)
@@ -427,7 +516,7 @@ struct FormSuggestionOverlay: View {
     let choose: (String) -> Void
     var keyboardFocus: Binding<Bool>?
     var onListCommand: ((Selector) -> Bool)?
-    var tabOrder: SheetTabOrder?
+    var tabOrder: WindowTabOrder?
 
     var body: some View {
         GeometryReader { geometry in
@@ -462,7 +551,7 @@ struct FormSuggestionOverlay: View {
                     }
                 }
                 .background {
-                    if let tabOrder { TabOrderRegion(order: tabOrder) }
+                    if let tabOrder { TabOrderRegion(order: tabOrder, role: .excludeScrollView) }
                 }
             }
             .frame(height: min(CGFloat(matches.count) * PisaDesign.Metrics.regularHeight,

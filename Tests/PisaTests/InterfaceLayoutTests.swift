@@ -298,7 +298,9 @@ enum InterfaceLayoutTests {
             for name in availableScenarios { print(name) }
             return 0
         }
-        SheetTabOrder.disabledForTesting = ProcessInfo.processInfo.environment["PISA_LAYOUT_DISABLE_SHEET_TAB_ORDER"] == "1"
+        let environment = ProcessInfo.processInfo.environment
+        WindowTabOrder.disabledForTesting = environment["PISA_LAYOUT_DISABLE_WINDOW_TAB_ORDER"] == "1" ||
+            environment["PISA_LAYOUT_DISABLE_SHEET_TAB_ORDER"] == "1"
         let app = NSApplication.shared
         guard NSScreen.main != nil else {
             fputs("BLOCKED: interface layout checks require a macOS WindowServer session\n", stderr)
@@ -307,6 +309,23 @@ enum InterfaceLayoutTests {
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
         let frontmostBefore = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let activationObserver = environment["PISA_LAYOUT_STOP_IF_FRONTMOST_CHANGES"] == "1"
+            ? NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            ) { notification in
+                let activated = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                if activated?.bundleIdentifier != frontmostBefore ||
+                    activated?.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+                    let destination = activated?.bundleIdentifier ?? "unknown"
+                    let testProcess = activated?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+                    fputs("BLOCKED: frontmost app changed from \(frontmostBefore ?? "unknown") to \(destination), PisaTests active: \(testProcess)\n", stderr)
+                    exit(77)
+                }
+            }
+            : nil
+        defer {
+            if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        }
         let previousHeadlessAbout = AboutWindowController.headlessTestMode
         let previousHeadlessSettings = SettingsWindowController.headlessTestMode
         let appearanceKey = AppAppearance.preferenceKey
@@ -368,7 +387,12 @@ enum InterfaceLayoutTests {
                                                           launchAtLogin: LaunchAtLogin(service: LayoutLoginItem())))
             }
             if runDictionarySearch {
+                try suite.checkSettingsDictionaryTabOrder(state: AppState(rootURL: root.appendingPathComponent("dictionary-focus")))
                 try suite.checkDictionarySearchNavigation(state: AppState(rootURL: root.appendingPathComponent("dictionary-search")))
+            }
+            if runAll || runSettingsAll || tokens.contains("voices") {
+                let state = AppState(rootURL: root.appendingPathComponent("saved-voices-focus"))
+                try suite.checkSettingsVoicesTabOrder(state: state, meeting: settingsMeeting)
             }
             if runTermReview {
                 try suite.checkTermSuggestions(state: AppState(rootURL: root.appendingPathComponent("term-suggestions")))
@@ -3850,6 +3874,123 @@ private final class LayoutSuite {
         }
     }
 
+    private var settingsSidebarFocusOrder: [InterfaceLayoutElement] {
+        SettingsSection.allCases.map { .settingsTab($0.rawValue) } + [.settingsVersionButton]
+    }
+
+    func checkSettingsDictionaryTabOrder(state: AppState) throws {
+        let vocabulary = "Альфа\nБаза звонков\nБаза знаний\nГамма"
+        let entries = VocabularyDictionary.entries(in: vocabulary)
+        let matching = entries.filter { $0.text.hasPrefix("База") }
+        let first = settingsSidebarFocusOrder[0]
+        let previousBannerDuration = VocabularyDictionaryView.removalBannerDuration
+        VocabularyDictionaryView.removalBannerDuration = .seconds(60)
+        defer { VocabularyDictionaryView.removalBannerDuration = previousBannerDuration }
+
+        for scale: CGFloat in [1, 1.2] {
+            let percent = Int((scale * 100).rounded())
+            scenario = "settings dictionary Tab order, \(percent)%"
+            state.preferences.vocabulary = vocabulary
+            let host = LayoutHost(SettingsView(initialSection: .dictionary).environmentObject(state),
+                                  size: SettingsWindowController.defaultSize, scale: scale)
+            defer { host.close() }
+
+            if WindowTabOrder.disabledForTesting {
+                try host.clickElement(.dictionaryListToggle)
+                let editor = try host.focusDictionaryListEditor()
+                let before = editor.string
+                host.pressKey("\t", keyCode: 48)
+                guard editor.string == before else {
+                    throw PisaError.message("Dictionary TextEditor inserted a literal Tab with the window tab order disabled")
+                }
+                try host.requireFocus(.dictionaryListCancel, line: #line)
+                continue
+            }
+
+            check(host.windowIsFirstResponder, "settings opens with no highlighted control")
+            host.blur()
+            try host.assertTabSequence([.dictionaryDelete(entries[3].id)], backwards: true)
+            host.blur()
+            try host.assertTabSequence(settingsSidebarFocusOrder + [.dictionaryListToggle, .dictionarySearch])
+            guard let search = host.field(in: .zero, placeholder: "Найти или добавить слово"),
+                  host.isEditing(search) else {
+                throw PisaError.message("Expected keyboard focus on the dictionary search field")
+            }
+            let termControls: [InterfaceLayoutElement] = entries.flatMap {
+                [.dictionaryTerm($0.id), .dictionaryDelete($0.id)]
+            }
+            try host.assertTabSequence(termControls + [first])
+            check(host.type("База", into: search), "the dictionary search accepts a partial match")
+            try host.assertTabToSearchClear(.dictionarySearch)
+            let matchingControls: [InterfaceLayoutElement] = matching.flatMap {
+                [.dictionaryTerm($0.id), .dictionaryDelete($0.id)]
+            }
+            try host.assertTabSequence([.dictionaryAdd] + matchingControls + [first])
+            check(host.focus(search), "the dictionary search can be refocused before arrow navigation")
+            host.pressKey("\u{f701}", keyCode: 125)
+            check(host.isSuggestionListFocused, "Down transfers focus into the dictionary results")
+            try host.assertTabSequence([first])
+            check(host.focus(search), "the query can be refocused before backwards navigation")
+            host.pressKey("\u{f701}", keyCode: 125)
+            try host.assertTabSequence([.dictionarySearch], backwards: true)
+            check(host.isEditing(search), "backwards navigation from the results returns to the editor")
+
+            host.pressKey("\u{f701}", keyCode: 125)
+            host.pressKey("\u{7f}", keyCode: 51)
+            guard host.wait(for: { host.frames[.dictionaryUndo] != nil }),
+                  let remaining = VocabularyDictionary.entries(in: state.preferences.vocabulary)
+                    .first(where: { $0.text == matching[1].text })?.id,
+                  !state.preferences.vocabulary.contains(matching[0].text) else {
+                throw PisaError.message("Deleting the first keyboard result did not leave the second result and undo banner")
+            }
+
+            host.blur()
+            let neutral = host.snapshotBitmap()
+            try host.assertTabSequence(settingsSidebarFocusOrder + [.dictionaryListToggle, .dictionarySearch])
+            try host.assertTabToSearchClear(.dictionarySearch)
+            try host.assertTabSequence([.dictionaryAdd, .dictionaryTerm(remaining)])
+            try host.requireFocusFill(.dictionaryTerm(remaining), from: neutral)
+            try host.assertTabSequence([.dictionaryDelete(remaining)])
+            try host.requireFocusFill(.dictionaryDelete(remaining), from: neutral)
+            try host.requireDeleteGlyph(.dictionaryDelete(remaining), from: neutral)
+            if percent == 100 { try host.saveSettingsFocusScreenshot("dict-row-delete-focus-100") }
+            try host.assertTabSequence([.dictionaryUndo])
+            try host.requireFocusFill(.dictionaryUndo, from: neutral)
+            try host.assertTabSequence([first])
+            try host.assertTabSequence([.dictionaryUndo, .dictionaryDelete(remaining), .dictionaryTerm(remaining), .dictionaryAdd],
+                                       backwards: true)
+            try host.assertTabToSearchClear(.dictionarySearch, backwards: true)
+            try host.assertTabSequence([.dictionarySearch, .dictionaryListToggle] + settingsSidebarFocusOrder.reversed(),
+                                       backwards: true)
+
+            check(host.focus(search), "the filtered search keeps its query")
+            host.pressKey("\u{f701}", keyCode: 125)
+            try host.assertTabSequence([.dictionaryUndo])
+
+            try host.clickElement(.dictionaryTerm(remaining))
+            guard let editFrame = host.frames[.dictionaryEdit],
+                  let edit = host.field(in: editFrame), host.type("База встреч", into: edit) else {
+                throw PisaError.message("The inline dictionary editor did not open")
+            }
+            try host.assertTabSequence([.dictionaryEditSave, .dictionaryEditCancel])
+            try host.assertTabSequence([.dictionaryEditSave, .dictionaryEdit], backwards: true)
+
+            try host.clickElement(.dictionaryEditCancel)
+            try host.clickElement(.dictionaryListToggle)
+            let editor = try host.focusDictionaryListEditor()
+            editor.insertText("Новый термин\n", replacementRange: NSRange(location: 0, length: 0))
+            guard host.wait(for: { host.hasKeyView(for: .dictionaryListSave) }) else {
+                throw PisaError.message("Dictionary draft changes did not enable Save list")
+            }
+            let draft = editor.string
+            try host.assertTabSequence([.dictionaryListCancel, .dictionaryListSave])
+            check(editor.string == draft, "forward Tab leaves dictionary draft text unchanged")
+            if percent == 120 { try host.saveSettingsFocusScreenshot("dict-list-save-focus-120") }
+            try host.assertTabSequence([.dictionaryListCancel, .dictionaryListEditor, .dictionaryListToggle], backwards: true)
+            check(editor.string == draft, "backwards Tab leaves dictionary draft text unchanged")
+        }
+    }
+
     func checkDictionarySearchNavigation(state: AppState) throws {
         let names = (1...30).map { "Термин \($0)" }
         let vocabulary = (["Другая запись"] + names).joined(separator: "\n")
@@ -4067,6 +4208,95 @@ private final class LayoutSuite {
         try checkSavedVoicesSettings(state: state, meeting: meeting, scale: scale)
     }
 
+    func checkSettingsVoicesTabOrder(state: AppState, meeting: Meeting) throws {
+        var anna = VoiceProfile(name: "Анна", samples: [[1, 0], [0.8, 0.2]])
+        var boris = VoiceProfile(name: "Борис", samples: [[0, 1]])
+        let maria = VoiceProfile(name: "Мария", samples: [])
+        guard let segmentID = meeting.segments.first?.id else { throw PisaError.message("Missing sample meeting segment") }
+        let samples = (1...3).map {
+            VoiceExample(file: "settings-focus-\($0).caf", meetingID: meeting.id,
+                         segmentID: segmentID, embedding: [1, 0])
+        }
+        anna.examples = Array(samples.prefix(2))
+        boris.examples = [samples[2]]
+        state.meetings = [meeting]
+        state.voiceProfiles = [anna, boris, maria]
+        let audioDirectory = state.library.root.appendingPathComponent("VoiceSamples", isDirectory: true)
+        try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
+        for sample in samples {
+            try writeSyntheticAudio(to: audioDirectory.appendingPathComponent(sample.file), durationSeconds: 1)
+        }
+
+        let sidebar = settingsSidebarFocusOrder
+        let first = sidebar[0]
+        let profiles: [InterfaceLayoutElement] = [anna, boris, maria].map { .savedVoiceRow($0.id) }
+        let header: [InterfaceLayoutElement] = [.savedVoiceBatchMergeToggle, .savedVoiceSearch]
+        let actions: [InterfaceLayoutElement] = [.savedVoiceRenameButton, .savedVoiceMeetings,
+                                                 .savedVoiceQuickMergeButton, .savedVoiceForget]
+        let sampleActions: [InterfaceLayoutElement] = samples.prefix(2).flatMap {
+            [.savedVoiceSamplePlay($0.id), .savedVoiceSampleMeeting($0.id),
+             .savedVoiceTransferSample($0.id), .savedVoiceDeleteSample($0.id)]
+        }
+
+        for scale: CGFloat in [1, 1.2] {
+            let percent = Int((scale * 100).rounded())
+            scenario = "settings saved voices Tab order, \(percent)%"
+            let host = LayoutHost(SettingsView(initialSection: .voices).environmentObject(state),
+                                  size: SettingsWindowController.defaultSize, scale: scale)
+            defer { host.close() }
+            host.blur()
+            if WindowTabOrder.disabledForTesting {
+                // Inspect AppKit's natural loop before the event test, where
+                // an offscreen window without the monitor may have no focus.
+                try host.assertTabSequence(sidebar + header, direct: true)
+                try host.assertTabSequence([profiles[0]])
+                try host.assertTabSequence(Array(profiles.dropFirst()) + actions + sampleActions + [first], direct: true)
+                host.blur()
+            }
+            try host.assertTabSequence(sidebar + header)
+            guard let search = host.field(in: .zero, placeholder: "Поиск по имени"), host.isEditing(search) else {
+                throw PisaError.message("Expected keyboard focus on saved voices search")
+            }
+            try host.assertTabSequence([profiles[0]])
+            if percent == 100 { try host.saveSettingsFocusScreenshot("voices-search-profile-focus-100") }
+            try host.assertTabSequence(Array(profiles.dropFirst()) + actions + sampleActions + [first])
+            try host.assertTabSequence(Array((Array(sidebar.dropFirst()) + header + profiles + actions + sampleActions).reversed()) + [first],
+                                       backwards: true)
+
+            guard host.type("Ан", into: search) else { throw PisaError.message("Could not filter saved voices") }
+            try host.assertTabToSearchClear(.savedVoiceSearch)
+            try host.assertTabSequence([profiles[0]])
+            try host.assertTabToSearchClear(.savedVoiceSearch, backwards: true)
+            try host.assertTabSequence([.savedVoiceSearch], backwards: true)
+            check(host.isEditing(search) && host.type("", into: search), "saved voice search resets before rename")
+
+            // The complete reverse loop scrolls the details back to the profile header before rename.
+            try host.assertTabSequence(profiles + [.savedVoiceRenameButton])
+            try host.clickElement(.savedVoiceRenameButton)
+            guard let renameFrame = host.frames[.savedVoiceName], let rename = host.field(in: renameFrame),
+                  host.type("Анна Смирнова", into: rename) else {
+                throw PisaError.message("Expected the inline voice rename editor to accept a new name")
+            }
+            try host.assertTabSequence([.savedVoiceRenameSave])
+            if percent == 120 { try host.saveSettingsFocusScreenshot("voices-rename-save-focus-120") }
+            try host.assertTabSequence([.savedVoiceRenameCancel, .savedVoiceMeetings])
+            try host.assertTabSequence([.savedVoiceRenameCancel, .savedVoiceRenameSave, .savedVoiceName], backwards: true)
+            try host.clickElement(.savedVoiceRenameCancel)
+
+            try host.clickElement(.savedVoiceBatchMergeToggle)
+            try host.clickElement(profiles[1])
+            let batchActions: [InterfaceLayoutElement] = [
+                .savedVoiceBatchReset, .savedVoiceBatchTarget(anna.id), .savedVoiceBatchPlay(anna.id),
+                .savedVoiceBatchTarget(boris.id), .savedVoiceBatchPlay(boris.id),
+                .savedVoiceBatchConfirm, .savedVoiceBatchCancel,
+            ]
+            let batchLoop = sidebar + header + profiles + batchActions
+            host.blur()
+            try host.assertTabSequence(batchLoop + [first])
+            try host.assertTabSequence(Array(batchLoop.dropFirst().reversed()) + [first], backwards: true)
+        }
+    }
+
     func checkSavedVoicesSettings(state: AppState, meeting: Meeting, scale: CGFloat) throws {
         let percent = Int((scale * 100).rounded())
         scenario = "saved voices master-detail, \(percent)%"
@@ -4204,7 +4434,7 @@ private final class LayoutSuite {
                         host.click(transferFrame.center)
                         check(!host.hasSheet, "sample transfer opens a popover without a modal sheet")
                         check(host.wait { openedTransferFor == excludedSample.id },
-                              "clicking Transfer opens the compact transfer popover for the clicked sample")
+                              "clicking Transfer requests the compact popover for the clicked sample")
                         host.pressKey("\u{1b}", keyCode: 53)
                     }
                 }
@@ -4262,6 +4492,26 @@ private final class LayoutSuite {
                                       .savedVoiceTransferTarget(smallTargets[2].id)], in: smallHost) {
                 check(measured[2].minY > measured[1].maxY, "transfer popover rows stack cleanly")
                 try saveScreenshot("saved-voices-transfer-popover-small-\(percent)", in: smallHost)
+                if let searchField = smallHost.field(in: measured[0], placeholder: "Имя участника") {
+                    let targets: [InterfaceLayoutElement] = smallTargets.map { .savedVoiceTransferTarget($0.id) }
+                    check(smallHost.focus(searchField), "transfer search can take keyboard focus")
+                    smallHost.pressKey("\u{f701}", keyCode: 125)
+                    check(smallHost.frames[.savedVoiceTransferHighlighted] != nil, "Down highlights a transfer target")
+                    try smallHost.assertTabSequence([targets[0]])
+                    check(smallHost.frames[.savedVoiceTransferHighlighted] == nil,
+                          "Tab clears the arrow highlight before a transfer row receives keyboard focus")
+                    try smallHost.assertTabSequence(Array(targets.dropFirst()) + [.savedVoiceTransferPromptNew], direct: true)
+                    try smallHost.assertTabSequence(Array(targets.reversed()) + [.savedVoiceTransferSearch],
+                                                    backwards: true, direct: true)
+                    check(smallHost.type("Бори", into: searchField), "transfer search accepts a partial name")
+                    smallHost.pressKey("\u{f701}", keyCode: 125)
+                    check(smallHost.frames[.savedVoiceTransferHighlighted] != nil, "Down highlights a filtered transfer target")
+                    try smallHost.assertTabToSearchClear(.savedVoiceTransferSearch)
+                    check(smallHost.frames[.savedVoiceTransferHighlighted] == nil,
+                          "Tab to the clear button also clears the arrow highlight")
+                    try smallHost.assertTabSequence([targets[0], .savedVoiceTransferCreateNew], direct: true)
+                    check(smallHost.type("", into: searchField), "transfer search can be reset")
+                }
                 if percent == 100, let searchField = smallHost.field(in: measured[0], placeholder: "Имя участника") {
                     check(smallHost.type("Ярослав", into: searchField), "transfer popover filters by name")
                     check(smallHost.wait {
@@ -4978,15 +5228,134 @@ private final class LayoutHost {
         // LayoutHost has no application key window. Deliver editing commands
         // to its field editor directly and exercise the local monitor at the
         // same points where a real window needs explicit navigation.
-        let usesMonitor = !(window.firstResponder is NSTextView) && !isSuggestionListFocused
+        let fieldEditor = (window.firstResponder as? NSTextView)?.isFieldEditor == true
+        let usesMonitor = !fieldEditor && !isSuggestionListFocused
         pressKey(backwards ? "\u{19}" : "\t", keyCode: 48, modifiers: backwards ? .shift : [],
                  throughApplication: usesMonitor)
     }
 
-    func requireFocus(_ expected: InterfaceLayoutElement, line: UInt) throws {
-        guard focusedElement == expected else {
-            throw PisaError.message("Expected Tab focus on \(expected) (fixture line \(line)), got \(String(describing: focusedElement)) (\(String(describing: window.firstResponder)))")
+    func assertTabSequence(_ expected: [InterfaceLayoutElement], backwards: Bool = false,
+                           direct: Bool = false, line: UInt = #line) throws {
+        for element in expected {
+            if direct {
+                if backwards { window.selectPreviousKeyView(nil) }
+                else { window.selectNextKeyView(nil) }
+                settle()
+            } else {
+                tab(backwards: backwards)
+            }
+            try requireFocus(element, line: line)
         }
+    }
+
+    func assertTabToSearchClear(_ search: InterfaceLayoutElement, backwards: Bool = false) throws {
+        tab(backwards: backwards)
+        guard let responder = window.firstResponder as? NSView,
+              !(responder is NSTextView), !(responder is NSTextField),
+              let frame = frames[search] else {
+            throw PisaError.message("Expected the clear button in \(search), got \(String(describing: window.firstResponder))")
+        }
+        let clear = layoutRect(for: responder)
+        guard clear.width <= 44, clear.midX > frame.midX, frame.contains(clear.center) else {
+            throw PisaError.message("Expected the clear button in \(search) at its trailing edge, got \(clear)")
+        }
+    }
+
+    func clickElement(_ element: InterfaceLayoutElement) throws {
+        guard let frame = frames[element], bounds.contains(frame.center) else {
+            throw PisaError.message("Cannot click \(element) in the offscreen fixture")
+        }
+        click(frame.center)
+    }
+
+    private func layoutRect(for control: NSView) -> CGRect {
+        let rect = view.convert(control.bounds, from: control)
+        return view.isFlipped ? rect : CGRect(x: rect.minX, y: view.bounds.maxY - rect.maxY,
+                                             width: rect.width, height: rect.height)
+    }
+
+    private func findView(_ predicate: (NSView) -> Bool, in node: NSView) -> NSView? {
+        if predicate(node) { return node }
+        for child in node.subviews {
+            if let result = findView(predicate, in: child) { return result }
+        }
+        return nil
+    }
+
+    func hasKeyView(for element: InterfaceLayoutElement) -> Bool {
+        guard let frame = frames[element] else { return false }
+        return findView({ $0.canBecomeKeyView && frame.contains(layoutRect(for: $0).center) }, in: view) != nil
+    }
+
+    func focusDictionaryListEditor() throws -> NSTextView {
+        guard let frame = frames[.dictionaryListEditor],
+              let editor = findView({ node in
+                  guard let text = node as? NSTextView, text.isEditable, !text.isFieldEditor else { return false }
+                  return frame.intersects(layoutRect(for: text))
+              }, in: view) as? NSTextView,
+              window.makeFirstResponder(editor), window.firstResponder === editor else {
+            throw PisaError.message("Could not focus the native dictionary list text editor")
+        }
+        settle()
+        return editor
+    }
+
+    func requireDeleteGlyph(_ element: InterfaceLayoutElement, from neutral: NSBitmapImageRep?) throws {
+        guard let frame = frames[element], let neutral, let focused = snapshotBitmap() else {
+            throw PisaError.message("Could not compare the dictionary delete icon before and after focus")
+        }
+        let glyph = frame.insetBy(dx: 4, dy: 4)
+        var newInk = 0
+        for y in stride(from: glyph.minY, to: glyph.maxY, by: 1) {
+            for x in stride(from: glyph.minX, to: glyph.maxX, by: 1) {
+                let point = CGPoint(x: x, y: y)
+                if let before = pixelColor(at: point, in: neutral), let after = pixelColor(at: point, in: focused),
+                   min(before.redComponent, before.greenComponent, before.blueComponent) > 0.8,
+                   max(after.redComponent, after.greenComponent, after.blueComponent) < 0.7 {
+                    newInk += 1
+                }
+            }
+        }
+        guard newInk >= 3 else { throw PisaError.message("The delete icon did not become visible on Tab focus") }
+    }
+
+    func saveSettingsFocusScreenshot(_ name: String) throws {
+        let environment = ProcessInfo.processInfo.environment
+        let root: URL
+        if let directory = environment["PISA_SETTINGS_FOCUS_SCREENSHOTS"] {
+            root = URL(fileURLWithPath: directory, isDirectory: true)
+        } else if let storage = environment["BB_THREAD_STORAGE"] {
+            root = URL(fileURLWithPath: storage, isDirectory: true)
+                .appendingPathComponent("screenshots-settings-focus", isDirectory: true)
+        } else {
+            return
+        }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try savePNG(to: root.appendingPathComponent(name + ".png"))
+    }
+
+    func requireFocus(_ expected: InterfaceLayoutElement, line: UInt) throws {
+        if let frame = frames[expected], let responder = window.firstResponder as? NSView {
+            let edit = responder as? NSTextView
+            let control = (edit?.isFieldEditor == true ? edit?.delegate as? NSTextField : nil) ?? responder
+            let rect = layoutRect(for: control)
+            let matches: Bool
+            switch expected {
+            case .dictionaryEntry, .dictionarySearch, .dictionaryEdit, .savedVoiceSearch, .savedVoiceName, .savedVoiceTransferSearch:
+                matches = control is NSTextField && frame.contains(rect.center)
+            case .dictionaryListEditor:
+                matches = edit?.isEditable == true && edit?.isFieldEditor == false && frame.intersects(rect)
+            case .settingsTab, .dictionaryTerm:
+                // The focus proxy may also overlap the measured caption or carry a second measurement ID.
+                matches = !(responder is NSTextView) && frame.contains(rect.center)
+            default:
+                matches = focusedElement == expected
+            }
+            if matches { return }
+        }
+        let responder = window.firstResponder
+        let preceding = (responder as? NSView)?.previousValidKeyView
+        throw PisaError.message("Expected Tab focus on \(expected) (fixture line \(line)), got \(String(describing: focusedElement)) (\(String(describing: responder))), previous key view: \(String(describing: preceding))")
     }
 
     func requireFocusFill(_ element: InterfaceLayoutElement, from neutral: NSBitmapImageRep?) throws {

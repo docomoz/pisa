@@ -183,6 +183,7 @@ struct SettingsView: View {
     private let bindsToState: Bool
     private let escapeCoordinator: SettingsEscapeCoordinator?
 
+    @State private var tabOrder = WindowTabOrder()
     @State private var showRecordingDetails = false
     @State private var showMCPDetails = false
     @State private var showModelFolder = false
@@ -238,12 +239,16 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: PisaDesign.Spacing.none) {
             sidebar
+                .background(TabOrderRegion(order: tabOrder, role: .region(0)))
             Rectangle()
                 .fill(PisaDesign.Colors.separator)
                 .frame(width: 1)
                 .ignoresSafeArea()
             detailPane
+                .background(TabOrderRegion(order: tabOrder, role: .region(10)))
         }
+        .environment(\.windowTabOrder, tabOrder)
+        .background(TabOrderRegion(order: tabOrder, role: .installer))
         .textStyle(PisaDesign.Typography.detail)
         .controlSize(.large)
         .actionControls()
@@ -315,6 +320,7 @@ struct SettingsView: View {
             .shapeAwarePlainButton()
             .screenHelp("О программе Pisa")
             .accessibilityLabel(typographicText("О программе Pisa, версия \(appVersion)"))
+            .measuredForInterfaceTest(.settingsVersionButton)
             .padding(.horizontal, PisaDesign.Spacing.inline)
             .padding(.bottom, PisaDesign.Spacing.content)
         }

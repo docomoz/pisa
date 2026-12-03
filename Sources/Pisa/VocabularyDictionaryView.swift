@@ -13,6 +13,7 @@ extension AppState {
 
 struct VocabularyDictionaryView: View {
     @EnvironmentObject private var state: AppState
+    @Environment(\.windowTabOrder) private var tabOrder
     let escapeCoordinator: SettingsEscapeCoordinator?
 
     @State private var query = ""
@@ -340,7 +341,16 @@ struct VocabularyDictionaryView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .scrollEdgeFade(.paper)
-                    .background(ListKeyboardFocus(isFocused: $resultsFocused, onCommand: handleResultCommand))
+                    .background(
+                        ListKeyboardFocus(
+                            isFocused: $resultsFocused,
+                            tabOrder: tabOrder,
+                            onTabForward: { target in
+                                tabOrder?.continueAfterResults(containing: target) == true
+                            },
+                            onCommand: handleResultCommand
+                        )
+                    )
                     .onChange(of: resultsFocused) { _, focused in
                         if focused, let id = keyboardResult ?? results.first?.id {
                             keyboardResult = id
@@ -359,6 +369,7 @@ struct VocabularyDictionaryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .overlay(alignment: .bottom) {
             floatingStatusOverlay
+                .background(TabOrderRegion(order: tabOrder, role: .region(30)))
         }
     }
 
@@ -500,6 +511,7 @@ struct VocabularyDictionaryView: View {
             TextEditor(text: $listDraft)
                 .textStyle(PisaDesign.Typography.detail)
                 .scrollContentBackground(.hidden)
+                .background(TabOrderRegion(order: tabOrder, role: .tabExitsTextEditor))
                 .padding(PisaDesign.Spacing.related)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
@@ -524,9 +536,11 @@ struct VocabularyDictionaryView: View {
                     screenButton("Сбросить") { exitListMode() }
                         .actionButton(.recording, size: .small)
                         .fixedSize(horizontal: true, vertical: false)
+                        .measuredForInterfaceTest(.dictionaryDiscard)
                     screenButton("Остаться") { confirmingDiscardList = false }
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
+                        .measuredForInterfaceTest(.dictionaryKeepEditing)
                 }
                 .padding(.horizontal, PisaDesign.Spacing.related)
                 .padding(.vertical, PisaDesign.Spacing.inline)
@@ -541,6 +555,7 @@ struct VocabularyDictionaryView: View {
                 screenButton("Отмена") { requestExitListMode() }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
+                    .measuredForInterfaceTest(.dictionaryListCancel)
 
                 screenButton("Сохранить список") { saveListDraft() }
                     .actionButton(.primary, size: .small)
@@ -736,6 +751,7 @@ struct VocabularyDictionaryView: View {
             resultsFocused = true
             return true
         default:
+            tabOrder?.update(for: command)
             return false
         }
     }
@@ -871,6 +887,7 @@ struct VocabularyDictionaryView: View {
 }
 
 private struct InlineDictionaryEditRow: View {
+    @Environment(\.windowTabOrder) private var tabOrder
     let entry: VocabularyDictionary.Entry
     let onSave: (String) -> String?
     let onCancel: () -> Void
@@ -910,6 +927,7 @@ private struct InlineDictionaryEditRow: View {
                             onCancel()
                             return true
                         }
+                        tabOrder?.update(for: command)
                         return false
                     }
                 )
@@ -927,6 +945,7 @@ private struct InlineDictionaryEditRow: View {
                 .disabled(!canSave)
                 .screenHelp("Сохранить изменение")
                 .accessibilityLabel("Сохранить изменение")
+                .measuredForInterfaceTest(.dictionaryEditSave)
 
                 Button(action: onCancel) {
                     Image(systemName: "xmark")
@@ -938,6 +957,7 @@ private struct InlineDictionaryEditRow: View {
                 .shapeAwarePlainButton()
                 .screenHelp("Отменить")
                 .accessibilityLabel("Отменить редактирование")
+                .measuredForInterfaceTest(.dictionaryEditCancel)
             }
             .padding(.horizontal, PisaDesign.Spacing.related)
             .padding(.vertical, PisaDesign.Spacing.compact)
@@ -973,10 +993,6 @@ private struct VocabularyTableRow: View {
     let onDelete: () -> Void
     @State private var hovered = false
 
-    private var showsDelete: Bool {
-        hovered || highlighted
-    }
-
     private var rowBackground: Color {
         if highlighted { return Color.moss.opacity(0.12) }
         return hovered ? PisaDesign.Colors.secondary : .clear
@@ -1003,22 +1019,16 @@ private struct VocabularyTableRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
+            .shapeAwarePlainButton()
             .accessibilityLabel(item.displayText)
             .accessibilityAddTraits(highlighted ? .isSelected : [])
             .measuredForInterfaceTest(.dictionaryResult)
+            .measuredForInterfaceTest(.dictionaryTerm(item.id))
 
             Button(action: onDelete) {
-                Image(systemName: "xmark")
-                    .font(PisaDesign.Typography.Icon.small)
-                    .foregroundStyle(hovered ? Color.ink : Color.mutedInk)
-                    .opacity(showsDelete ? 1 : 0)
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
+                VocabularyDeleteIcon(hovered: hovered, highlighted: highlighted)
             }
-            .buttonStyle(.plain)
-            .focusEffectDisabled()
+            .shapeAwarePlainButton(Circle())
             .help(Self.deleteHelp)
             .accessibilityLabel(item.deleteLabel)
             .measuredForInterfaceTest(.dictionaryDelete(item.id))
@@ -1040,6 +1050,21 @@ private struct VocabularyTableRow: View {
                 NSCursor.arrow.set()
             }
         }
+    }
+}
+
+private struct VocabularyDeleteIcon: View {
+    @Environment(\.controlFocused) private var focused
+    let hovered: Bool
+    let highlighted: Bool
+
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(PisaDesign.Typography.Icon.small)
+            .foregroundStyle(hovered ? Color.ink : Color.mutedInk)
+            .opacity(hovered || highlighted || focused ? 1 : 0)
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
     }
 }
 

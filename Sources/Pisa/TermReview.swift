@@ -157,7 +157,7 @@ struct TermReview: View {
     @State private var replacementFocused = false
     @State private var suggestionSelection = FormSuggestionSelection()
     @State private var suggestionListFocused = false
-    @State private var tabOrder = SheetTabOrder()
+    @State private var tabOrder = WindowTabOrder()
     @State private var caretEndRequest: UUID?
     @State private var lastReplacement: (source: String, label: String?, correctedSource: String)?
     @State private var dictionary: TranscriptTerms.DictionaryAdditions?
@@ -221,7 +221,7 @@ struct TermReview: View {
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .keyboardShortcut(.cancelAction)
-                    .background(TabOrderRegion(order: tabOrder, rank: 3))
+                    .background(TabOrderRegion(order: tabOrder, role: .region(3)))
                     .measuredForInterfaceTest(.termDone)
             }
             if let currentMeeting {
@@ -229,7 +229,7 @@ struct TermReview: View {
                     candidatePane(candidateSnapshot, input: input)
                         .frame(width: candidateColumnWidth, alignment: .topLeading)
                         .frame(maxHeight: .infinity, alignment: .topLeading)
-                        .background(TabOrderRegion(order: tabOrder, rank: 0))
+                        .background(TabOrderRegion(order: tabOrder, role: .region(0)))
 
                     Rectangle()
                         .fill(PisaDesign.Colors.separator)
@@ -256,7 +256,7 @@ struct TermReview: View {
         .padding(.bottom, PisaDesign.Spacing.content)
         .popupCanvas()
         .frame(width: 940, height: 660)
-        .background(TabOrderRegion(order: tabOrder, installsOrder: true))
+        .background(TabOrderRegion(order: tabOrder, role: .installer))
         .background(ClickToUnfocus(onEscape: {
             guard replacementFocused else { return false }
             return suggestionSelection.dismiss(matches: suggestions)
@@ -419,11 +419,6 @@ struct TermReview: View {
                                     }
                                 }
                                 .padding(.bottom, hasStatusBanner ? (PisaDesign.Metrics.regularHeight + PisaDesign.Spacing.content) : PisaDesign.Spacing.compact)
-                                .background {
-                                    if meeting.audioFiles.isEmpty || state.recording || state.demo {
-                                        TabOrderRegion(order: tabOrder)
-                                    }
-                                }
                             }
                             .scrollEdgeFade(.paper)
                             .id(selectionID)
@@ -462,7 +457,7 @@ struct TermReview: View {
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(TabOrderRegion(order: tabOrder, rank: 1))
+        .background(TabOrderRegion(order: tabOrder, role: .region(1)))
         .overlay(alignment: .bottom) {
             floatingStatusBanner(canUndo: canUndo)
         }
@@ -495,7 +490,7 @@ struct TermReview: View {
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
                         .keyboardShortcut("z", modifiers: .command)
-                        .background(TabOrderRegion(order: tabOrder, rank: 2))
+                        .background(TabOrderRegion(order: tabOrder, role: .region(2)))
                         .measuredForInterfaceTest(.termUndo)
                 }
             }

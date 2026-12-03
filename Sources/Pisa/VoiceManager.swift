@@ -186,7 +186,7 @@ struct VoiceManager: View {
     @State private var nameFocused = false
     @State private var suggestionSelection = FormSuggestionSelection()
     @State private var suggestionListFocused = false
-    @State private var tabOrder = SheetTabOrder()
+    @State private var tabOrder = WindowTabOrder()
     @State private var caretEndRequest: UUID?
     @State private var allMatching = true
     @State private var remember = true
@@ -275,14 +275,14 @@ struct VoiceManager: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .keyboardShortcut(.cancelAction)
                     .disabled(assignment != nil)
-                    .background(TabOrderRegion(order: tabOrder, rank: 2))
+                    .background(TabOrderRegion(order: tabOrder, role: .region(2)))
                     .measuredForInterfaceTest(.voiceDone)
             }
 
             HStack(alignment: .top, spacing: PisaDesign.Spacing.none) {
                 leftColumn
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(TabOrderRegion(order: tabOrder, rank: 0))
+                    .background(TabOrderRegion(order: tabOrder, role: .region(0)))
 
                 Rectangle()
                     .fill(PisaDesign.Colors.separator)
@@ -292,7 +292,7 @@ struct VoiceManager: View {
                 rightColumn
                     .frame(width: 340 * max(1, min(textScale, 1.15)), alignment: .topLeading)
                     .frame(maxHeight: .infinity, alignment: .topLeading)
-                    .background(TabOrderRegion(order: tabOrder, rank: 1))
+                    .background(TabOrderRegion(order: tabOrder, role: .region(1)))
                     .overlayPreferenceValue(FormSuggestionFieldBounds.self, alignment: .topLeading) { anchor in
                         FormSuggestionOverlay(
                             anchor: anchor,
@@ -317,7 +317,7 @@ struct VoiceManager: View {
         .padding(.bottom, PisaDesign.Spacing.content)
         .popupCanvas()
         .frame(width: 940, height: 660)
-        .background(TabOrderRegion(order: tabOrder, installsOrder: true))
+        .background(TabOrderRegion(order: tabOrder, role: .installer))
         .interactiveDismissDisabled(assignment != nil)
         .onChange(of: allMatching) { assignmentError = nil }
         .onChange(of: remember) { assignmentError = nil }

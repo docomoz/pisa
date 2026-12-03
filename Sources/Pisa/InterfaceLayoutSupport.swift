@@ -30,6 +30,7 @@ enum InterfaceLayoutElement: Hashable {
     case setupStatus, setupAction
     case microphoneLabel, microphoneDeviceName, systemAudioLabel, microphoneWarning, systemAudioWarning
     case settingsSidebar, settingsTab(String), settingsTabLabel(String), settingsTabCount(String), settingsContent(String)
+    case settingsVersionButton
     case settingsAppearanceOption(AppAppearance)
     case settingsPanelHeading, settingsTextScalePicker, settingsTextScaleOption(Int), settingsMicrophonePermission, settingsSystemAudioPermission
     case settingsModelHeading, settingsModelAction, settingsModelDownloadSize
@@ -41,6 +42,7 @@ enum InterfaceLayoutElement: Hashable {
     case mcpAccessNotice, mcpDisabledBanner, mcpCopyAndEnable, mcpCopyConfiguration, mcpCopyFeedback
     case dictionarySearch, dictionaryEntry, dictionaryAdd, dictionaryHint(String), dictionaryEmptySearch, dictionaryResult, dictionaryEdit, dictionaryRow(Int)
     case dictionaryListToggle, dictionaryListEditor, dictionaryListSave, dictionaryUndo, dictionaryDelete(Int)
+    case dictionaryTerm(Int), dictionaryEditSave, dictionaryEditCancel, dictionaryListCancel, dictionaryDiscard, dictionaryKeepEditing
     case termSearch, termFind, termReplacement, termApply, termAdd, termUndo, termDone
     case termCandidate(String), termSuggestion(String), termOccurrence(String)
     case renameField, folderName, voiceName, voiceSample(UUID), savedVoiceSearch, savedVoiceName
@@ -49,6 +51,9 @@ enum InterfaceLayoutElement: Hashable {
     case savedVoiceBatchMergeToggle, savedVoiceRenameButton, savedVoiceQuickMergeButton
     case savedVoiceQualityBadge(UUID), savedVoiceSampleQuote(UUID), savedVoiceSampleMeeting(UUID), savedVoiceTransferSample(UUID), savedVoiceDeleteSample(UUID)
     case savedVoiceTransferSearch, savedVoiceTransferTarget(UUID), savedVoiceTransferCreateNew
+    case savedVoiceRenameSave, savedVoiceRenameCancel, savedVoiceMeetings, savedVoiceForget
+    case savedVoiceBatchReset, savedVoiceBatchTarget(UUID), savedVoiceBatchPlay(UUID), savedVoiceBatchConfirm, savedVoiceBatchCancel
+    case savedVoiceTransferPromptNew, savedVoiceTransferHighlighted
     case voiceMergeCandidate(UUID)
     case voiceAllMatching, voiceRememberSample, voicePreviewSample, voiceSuggestion(String)
     case voiceDone, voiceApply, voiceExpand(String)
