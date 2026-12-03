@@ -1,19 +1,8 @@
 import SwiftUI
 import AppKit
 
-/// This view owns its slow timer, independently of capture and waveform updates.
+/// A small, independently timed bit of personality in the title bar.
 struct BrandMoodView: View {
-    private static let phrases = [
-        "приподнятая", "в хорошем настроении", "в полный рост", "радует глаз",
-        "держится бодро", "на высоте", "в своей стихии", "в прекрасной форме",
-        "довольна собой", "ловит момент", "готова к разговору", "вся во внимании",
-        "знает своё дело", "сегодня в ударе", "на позитиве", "с огоньком",
-        "не унывает", "держит марку", "выглядит отлично", "полна энтузиазма",
-        "заряжена на день", "в центре внимания", "с характером", "во всей красе",
-        "рада тебя видеть", "настроена серьёзно", "дышит полной грудью", "просто прелесть",
-        "полна сил", "всегда на связи", "излучает оптимизм", "готова к важному"
-    ]
-    private static let emojis = ["🙂", "😊", "😄", "😁", "😎", "🥳", "🤩", "😌", "😉", "🙃", "✨", "🌟", "☀️", "💚", "💛", "🎉", "🚀"]
     private static let colors: [Color] = [
         moodColor(light: (0.22, 0.35, 0.63), dark: (0.70, 0.79, 1.00)),
         moodColor(light: (0.40, 0.29, 0.59), dark: (0.83, 0.73, 0.98)),
@@ -23,27 +12,56 @@ struct BrandMoodView: View {
         moodColor(light: (0.18, 0.40, 0.43), dark: (0.62, 0.86, 0.88)),
         moodColor(light: (0.51, 0.28, 0.22), dark: (0.98, 0.75, 0.69))
     ]
-    @State private var phraseIndex = Int.random(in: 0..<BrandMoodView.phrases.count)
-    @State private var emojiIndex = Int.random(in: 0..<BrandMoodView.emojis.count)
-    @State private var colorIndex = Int.random(in: 0..<BrandMoodView.colors.count)
+
+    var isTranscribing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var mood: BrandMood
+    @State private var colorIndex = Int.random(in: 0..<Self.colors.count)
+    @State private var timerKey = UUID()
+
+    init(isTranscribing: Bool = false) {
+        self.isTranscribing = isTranscribing
+        let hour = Calendar.current.component(.hour, from: Date())
+        let context = BrandMoodContext.local(isTranscribing: isTranscribing, hour: hour)
+        _mood = State(initialValue: BrandMoodCatalog.mood(context: context))
+    }
 
     var body: some View {
-        HStack(spacing: PisaDesign.Spacing.inline) {
-            screenText("Pisa").textStyle(PisaDesign.Typography.detailStrong).fixedSize()
-            screenText("\(Self.phrases[phraseIndex]) \(Self.emojis[emojiIndex])")
-                .textStyle(PisaDesign.Typography.detail).foregroundStyle(Self.colors[colorIndex])
-                .lineLimit(1).truncationMode(.tail)
+        Button(action: advanceMood) {
+            HStack(spacing: PisaDesign.Spacing.inline) {
+                screenText("Pisa").textStyle(PisaDesign.Typography.detailStrong).fixedSize()
+                screenText("\(mood.phrase) \(mood.emoji)")
+                    .textStyle(PisaDesign.Typography.detail).foregroundStyle(Self.colors[colorIndex])
+                    .lineLimit(1).truncationMode(.tail).contentTransition(.opacity)
+            }
+            .contentShape(Rectangle())
         }
-        .screenHelp("Pisa \(Self.phrases[phraseIndex]) \(Self.emojis[emojiIndex])")
-        .task {
+        .shapeAwarePlainButton()
+        .screenHelp("Pisa \(mood.phrase) \(mood.emoji) · Нажмите, чтобы сменить настроение")
+        .accessibilityLabel(typographicText("Pisa \(mood.phrase) \(mood.emoji)"))
+        .accessibilityHint(typographicText("Нажмите, чтобы сменить настроение"))
+        .measuredForInterfaceTest(.brandMood)
+        .onChange(of: isTranscribing) { _, active in
+            if active { advanceMood() }
+        }
+        .task(id: timerKey) {
             while !Task.isCancelled {
-                let seconds = UInt64.random(in: 60...120)
-                do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) } catch { return }
-                phraseIndex = Self.nextIndex(after: phraseIndex, count: Self.phrases.count)
-                emojiIndex = Self.nextIndex(after: emojiIndex, count: Self.emojis.count)
-                colorIndex = Self.nextIndex(after: colorIndex, count: Self.colors.count)
+                do { try await Task.sleep(nanoseconds: UInt64.random(in: 60...120) * 1_000_000_000) } catch { return }
+                setNextMood()
             }
         }
+    }
+
+    private func advanceMood() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { setNextMood() }
+        timerKey = UUID()
+    }
+
+    private func setNextMood() {
+        let hour = Calendar.current.component(.hour, from: Date())
+        let context = BrandMoodContext.local(isTranscribing: isTranscribing, hour: hour)
+        mood = BrandMoodCatalog.mood(context: context, excluding: mood)
+        colorIndex = Self.nextIndex(after: colorIndex, count: Self.colors.count)
     }
 
     private static func nextIndex(after current: Int, count: Int) -> Int {

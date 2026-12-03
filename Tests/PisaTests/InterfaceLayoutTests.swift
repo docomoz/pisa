@@ -1799,8 +1799,8 @@ private final class LayoutSuite {
     }
 
     private func checkMainHeader(in host: LayoutHost) {
-        guard let measured = frames([.sidebarFolders, .sidebarAllRecordings, .librarySearch, .sidebarTrash, .mainToolbar, .mainToolbarLeading, .mainToolbarActions], in: host) else { return }
-        let (folders, allRecordings, search, trash, toolbar, leading, actions) = (measured[0], measured[1], measured[2], measured[3], measured[4], measured[5], measured[6])
+        guard let measured = frames([.sidebarFolders, .sidebarAllRecordings, .librarySearch, .sidebarTrash, .mainToolbar, .mainToolbarLeading, .brandMood, .mainToolbarActions], in: host) else { return }
+        let (folders, allRecordings, search, trash, toolbar, leading, brandMood, actions) = (measured[0], measured[1], measured[2], measured[3], measured[4], measured[5], measured[6], measured[7])
         equal(folders.minY, 8, "sidebar folders start eight points below the content edge")
         check(search.minY > folders.maxY, "library search sits below the folder list")
         check(trash.minY > search.maxY && host.bounds.contains(trash), "trash stays pinned at the bottom of the sidebar")
@@ -1815,6 +1815,8 @@ private final class LayoutSuite {
         equal(actions.midY - toolbar.minY, 26, "main toolbar actions align with the sidebar top inset")
         equal(toolbar.height, 64, "the toolbar keeps spacing below its buttons while aligning with the sidebar")
         check(toolbar.contains(leading) && toolbar.contains(actions), "main toolbar controls fit inside the toolbar")
+        check(leading.contains(brandMood), "brand mood button fits inside the leading toolbar area")
+        check(brandMood.width > 0 && brandMood.height > 0 && host.bounds.contains(brandMood), "brand mood button is fully visible without clipping")
     }
 
     private func checkWelcome(in host: LayoutHost) {

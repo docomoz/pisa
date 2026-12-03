@@ -3,7 +3,7 @@ import SwiftUI
 // Attach passive measurements only when a test host supplies the named space.
 enum InterfaceLayoutElement: Hashable {
     case welcomeContent, welcomeTitle, welcomeDescription, welcomeAction
-    case mainToolbar, mainToolbarLeading, mainToolbarActions, meetingMetadata, meetingTitle, meetingContent, meetingStatus, recordingHeaderSeparator, audioToggle, waveform
+    case mainToolbar, mainToolbarLeading, brandMood, mainToolbarActions, meetingMetadata, meetingTitle, meetingContent, meetingStatus, recordingHeaderSeparator, audioToggle, waveform
     case recognitionFooterLabel, recognitionFooterIcon, updateFooterLink, updateFooterIcon
     case transcriptionStatusHeading, transcriptionStatusAction, transcriptionStoppingAction
     case transcriptionProgressCaption, transcriptionProgressRow

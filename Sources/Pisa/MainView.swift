@@ -97,9 +97,8 @@ struct MainView: View {
                 } else {
                     HStack(spacing: PisaDesign.Spacing.inline) {
                         Image(nsImage: BrandMark.headerIcon).resizable().frame(width: 24, height: 24)
-                        BrandMoodView()
+                        BrandMoodView(isTranscribing: state.processingID != nil || state.hasQueuedTranscriptions)
                     }
-                    .accessibilityElement(children: .combine)
                     .measuredForInterfaceTest(.mainToolbarLeading)
                 }
             }

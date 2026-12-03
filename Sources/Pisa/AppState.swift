@@ -166,6 +166,7 @@ final class AppState: ObservableObject {
         var turbo = false
     }
     @Published private var pending: [QueuedTranscription] = []
+    var hasQueuedTranscriptions: Bool { !pending.isEmpty }
     var selected: Meeting? { meetings.first { $0.id == selection } }
     var isScopedFolderSearch: Bool {
         !showingTrash && (folderFilter != nil || unfiledOnly) && !search.isEmpty
