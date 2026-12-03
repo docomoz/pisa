@@ -78,6 +78,8 @@ enum DockIconProbe {
             state: state,
             bars: BrandMark.bars,
             baseIdleImage: baseIdleImage,
+            reduceMotionProvider: { false },
+            enablePulseTimer: false,
             applyIcon: { image in
                 appliedImages.append(image)
             }
@@ -161,7 +163,10 @@ enum DockIconProbe {
         state.liveStatus = "Готовлю черновик"
         state.recording = true
         settleMainQueue()
-        assertCondition(controller.currentKey == .recording, "recording must take priority over live transcription")
+        assertCondition(
+            controller.currentKey == .recording(pulseFrame: 0),
+            "recording must take priority over live transcription and start on pulse frame 0"
+        )
         assertCondition(appliedImages.count == 2, "expected applyIcon count 2 for .recording, got \(appliedImages.count)")
         let recRep = bitmap(from: appliedImages.last!)
         let recDot = srgbPixel(in: recRep, bottomLeftX: 774, y: 774)
@@ -230,6 +235,129 @@ enum DockIconProbe {
         settleMainQueue()
         assertCondition(appliedImages.count == 7, "invalidate() must stop future applyIcon calls")
 
+        // 10. Deterministic pulse cycle, pause deduplication, Reduce Motion, and stop/invalidate guards
+        let pulseState = AppState()
+        var reduceMotion = false
+        var pulseImages: [NSImage] = []
+        let pulseController = DockIconController(
+            state: pulseState,
+            bars: BrandMark.bars,
+            baseIdleImage: baseIdleImage,
+            reduceMotionProvider: { reduceMotion },
+            enablePulseTimer: false,
+            applyIcon: { image in
+                pulseImages.append(image)
+            }
+        )
+        assertCondition(pulseController.currentKey == .idle, "pulse probe must start in .idle")
+        assertCondition(pulseImages.count == 1, "expected 1 applyIcon call in initial .idle")
+
+        pulseState.recording = true
+        settleMainQueue()
+        assertCondition(pulseController.currentKey == .recording(pulseFrame: 0), "expected initial pulse frame 0")
+        assertCondition(pulseImages.count == 2, "expected applyIcon count 2 on recording start")
+
+        for expectedTick in 1...8 {
+            pulseController.advancePulseTick()
+            assertCondition(
+                pulseController.currentKey == .recording(pulseFrame: expectedTick),
+                "expected pulse frame \(expectedTick), got \(String(describing: pulseController.currentKey))"
+            )
+        }
+        assertCondition(pulseImages.count == 10, "expected 10 applyIcon calls at tick 8, got \(pulseImages.count)")
+
+        let frame8Ring = DockIconRecordingPulse.ringStyle(forFrame: 8)!
+        let ringSampleX = Int((774.0 - frame8Ring.radius).rounded())
+        let frame8Rep = bitmap(from: pulseImages.last!)
+        let frame8RingPixel = srgbPixel(in: frame8Rep, bottomLeftX: ringSampleX, y: 774)
+        assertCondition(
+            frame8RingPixel.redComponent > 0.85 && (frame8RingPixel.redComponent - frame8RingPixel.blueComponent) > 0.12,
+            "pulse frame 8 pixel (\(ringSampleX),774) must show red ring tint over light tile, got \(frame8RingPixel)"
+        )
+
+        for expectedTick in 9...17 {
+            pulseController.advancePulseTick()
+            assertCondition(
+                pulseController.currentKey == .recording(pulseFrame: expectedTick),
+                "expected pulse frame \(expectedTick)"
+            )
+        }
+        // Tick 18 enters pause (pulseFrame: nil)
+        pulseController.advancePulseTick()
+        assertCondition(pulseController.currentKey == .recording(pulseFrame: nil), "tick 18 must enter pause (nil)")
+        let countAtPause = pulseImages.count
+        let pauseRep = bitmap(from: pulseImages.last!)
+        let pauseRingPixel = srgbPixel(in: pauseRep, bottomLeftX: ringSampleX, y: 774)
+        assertCondition(
+            pauseRingPixel.redComponent > 0.95 && abs(pauseRingPixel.redComponent - pauseRingPixel.blueComponent) < 0.02,
+            "pause pixel (\(ringSampleX),774) must be neutral light tile, got \(pauseRingPixel)"
+        )
+
+        // Ticks 19..24 stay in pause and must NOT invoke applyIcon
+        for _ in 19...24 {
+            pulseController.advancePulseTick()
+            assertCondition(pulseController.currentKey == .recording(pulseFrame: nil), "pause ticks must keep nil frame")
+            assertCondition(pulseImages.count == countAtPause, "pause ticks must deduplicate applyIcon calls")
+        }
+
+        // Tick 25 wraps into a new cycle at frame 0
+        pulseController.advancePulseTick()
+        assertCondition(pulseController.currentKey == .recording(pulseFrame: 0), "tick 25 must wrap to pulse frame 0")
+        assertCondition(pulseImages.count == countAtPause + 1, "tick 25 must apply frame 0")
+
+        // Reduce Motion disables pulsing immediately and ignores advancePulseTick()
+        reduceMotion = true
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil
+        )
+        settleMainQueue()
+        assertCondition(
+            pulseController.currentKey == .recording(pulseFrame: nil),
+            "Reduce Motion must switch recording to static pulseFrame: nil"
+        )
+        let countAtReduceMotion = pulseImages.count
+        pulseController.advancePulseTick()
+        pulseController.advancePulseTick()
+        assertCondition(
+            pulseController.currentKey == .recording(pulseFrame: nil),
+            "advancePulseTick() must not change frame under Reduce Motion"
+        )
+        assertCondition(
+            pulseImages.count == countAtReduceMotion,
+            "advancePulseTick() must not call applyIcon under Reduce Motion"
+        )
+
+        // Leaving recording stops pulsing
+        reduceMotion = false
+        pulseState.recording = false
+        settleMainQueue()
+        assertCondition(pulseController.currentKey == .idle, "stopping recording must return to .idle")
+        let countAtIdle = pulseImages.count
+        pulseController.advancePulseTick()
+        assertCondition(pulseController.currentKey == .idle, "advancePulseTick() outside recording must stay .idle")
+        assertCondition(pulseImages.count == countAtIdle, "advancePulseTick() outside recording must not call applyIcon")
+
+        // Also check starting recording with Reduce Motion already enabled
+        reduceMotion = true
+        pulseState.recording = true
+        settleMainQueue()
+        assertCondition(
+            pulseController.currentKey == .recording(pulseFrame: nil),
+            "recording with Reduce Motion enabled must stay at pulseFrame: nil"
+        )
+        let countWhileReduced = pulseImages.count
+        pulseController.advancePulseTick()
+        assertCondition(pulseImages.count == countWhileReduced, "Reduce Motion must block ticks from start")
+
+        // invalidate() stops pulse and future updates
+        reduceMotion = false
+        pulseController.invalidate()
+        pulseController.advancePulseTick()
+        pulseState.recording = false
+        settleMainQueue()
+        assertCondition(pulseImages.count == countWhileReduced, "invalidate() must stop all pulse and state updates")
+
         if let index = CommandLine.arguments.firstIndex(of: "--render") {
             guard CommandLine.arguments.indices.contains(index + 1) else {
                 fputs("FAIL: --render requires an output directory argument\n", stderr)
@@ -239,7 +367,7 @@ enum DockIconProbe {
             renderPreviews(to: outputDir, baseIdleImage: baseIdleImage!, bitmapFrom: bitmap(from:))
         }
 
-        print("DOCK_ICON_PROBE_OK idle recording transcribing_dedup live_branch invalidate")
+        print("DOCK_ICON_PROBE_OK idle recording pulse transcribing_dedup live_branch invalidate")
     }
 
     @MainActor
@@ -261,7 +389,11 @@ enum DockIconProbe {
         }
 
         let idleImage = DockIconRenderer.image(for: .idle, bars: BrandMark.bars, baseIdleImage: baseIdleImage)
-        let recordingImage = DockIconRenderer.image(for: .recording, bars: BrandMark.bars, baseIdleImage: baseIdleImage)
+        let recordingImage = DockIconRenderer.image(
+            for: .recording(pulseFrame: nil),
+            bars: BrandMark.bars,
+            baseIdleImage: baseIdleImage
+        )
         let key25 = DockIconState.transcribing(progress: 0.25).renderKey
         let key65 = DockIconState.transcribing(progress: 0.65).renderKey
         let key70 = DockIconState.transcribing(progress: 0.70).renderKey
@@ -285,9 +417,40 @@ enum DockIconProbe {
             ("Расшифровка 70%", image70),
         ])
         writePNG(sheetRep, name: "sheet.png")
+
+        let pulseSpecs: [(String, Int?)] = [
+            ("Кадр 0", 0),
+            ("Кадр 4", 4),
+            ("Кадр 9", 9),
+            ("Кадр 14", 14),
+            ("Пауза", nil),
+        ]
+        let pulseFrames = pulseSpecs.map { label, frame in
+            (
+                label,
+                DockIconRenderer.image(
+                    for: .recording(pulseFrame: frame),
+                    bars: BrandMark.bars,
+                    baseIdleImage: baseIdleImage,
+                    pixelSize: 512
+                )
+            )
+        }
+        let pulseSheetRep = renderPreviewSheet(
+            items: pulseFrames,
+            largeSize: 160,
+            largeSpacing: 32,
+            largeY: 280
+        )
+        writePNG(pulseSheetRep, name: "pulse-sheet.png")
     }
 
-    private static func renderPreviewSheet(items: [(String, NSImage)]) -> NSBitmapImageRep {
+    private static func renderPreviewSheet(
+        items: [(String, NSImage)],
+        largeSize: CGFloat = 192,
+        largeSpacing: CGFloat = 44,
+        largeY: CGFloat = 264
+    ) -> NSBitmapImageRep {
         let widthPt: CGFloat = 1040
         let heightPt: CGFloat = 520
         let scale: CGFloat = 2
@@ -312,11 +475,8 @@ enum DockIconProbe {
             NSColor(srgbRed: 0.961, green: 0.969, blue: 0.980, alpha: 1.0).setFill()
             NSRect(x: 0, y: 0, width: widthPt, height: heightPt).fill()
 
-            let largeSize: CGFloat = 192
-            let largeSpacing: CGFloat = 44
             let totalLargeWidth = CGFloat(items.count) * largeSize + CGFloat(items.count - 1) * largeSpacing
             let startX = (widthPt - totalLargeWidth) / 2
-            let largeY: CGFloat = 264
 
             let labelStyle = NSMutableParagraphStyle()
             labelStyle.alignment = .center
