@@ -1,6 +1,53 @@
 import SwiftUI
 import AppKit
 
+enum GlobalSpacePlaybackPolicy {
+    static func shouldHandleGlobalSpacePlayback(firstResponder: NSResponder?) -> Bool {
+        guard let firstResponder else { return true }
+        if firstResponder is NSTextView || firstResponder is NSControl || firstResponder is NSTextField { return false }
+        let name = String(describing: type(of: firstResponder)).lowercased()
+        return !name.contains("button") && !name.contains("checkbox") && !name.contains("text")
+    }
+}
+
+private struct MainGlobalShortcuts: NSViewRepresentable {
+    let state: AppState
+    func makeNSView(context: Context) -> MonitorView { MonitorView() }
+    func updateNSView(_ view: MonitorView, context: Context) { view.state = state }
+
+    final class MonitorView: NSView {
+        weak var state: AppState?
+        private var monitor: Any?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window,
+                      window.attachedSheet == nil, let state = self.state else { return event }
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if flags == .command && event.keyCode == 3 {
+                    guard let meeting = state.selected, state.canModify(meeting), !meeting.segments.isEmpty,
+                          MeetingPresentation(meeting: meeting, recordingID: state.recordingMeetingID,
+                                              savingID: state.savingMeetingID, processingID: state.processingID,
+                                              isQueued: state.isQueued(meeting.id)).showsTranscriptTools else { return event }
+                    state.focusTranscriptSearchTrigger &+= 1
+                    return nil
+                }
+                guard event.keyCode == 49, flags.isEmpty,
+                      GlobalSpacePlaybackPolicy.shouldHandleGlobalSpacePlayback(firstResponder: window.firstResponder),
+                      let meeting = state.selected, !state.demo, !state.recording, !state.starting,
+                      state.hasAudio(meeting) else { return event }
+                if state.playingSegmentID != nil { state.stopPlayback() }
+                else { state.savedAudioPlaybackTrigger &+= 1 }
+                return nil
+            }
+        }
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+}
+
 struct MainView: View {
     @EnvironmentObject var state: AppState
     @State private var recordingDateReference = Date()
@@ -21,7 +68,24 @@ struct MainView: View {
                 if state.selected != nil || showsInstallUpdate { footer }
             }.background(Color.paper)
         }
+        .overlay(alignment: .bottomTrailing) {
+            if copyFeedbackVisible {
+                screenText("Расшифровка скопирована")
+                    .textStyle(PisaDesign.Typography.caption)
+                    .measuredForInterfaceTest(.transcriptCopyFeedback)
+                    .foregroundStyle(Color.moss)
+                    .padding(PisaDesign.Spacing.related)
+                    .background(Color.paper.opacity(0.96), in: Capsule())
+                    .overlay { Capsule().strokeBorder(PisaDesign.Colors.border, lineWidth: 1).allowsHitTesting(false) }
+                    .shadow(color: Color.ink.opacity(0.08), radius: PisaDesign.Spacing.inline, y: PisaDesign.Spacing.hairline)
+                    .padding(.bottom, PisaDesign.Metrics.navigationRowHeight + PisaDesign.Spacing.section)
+                    .padding(.trailing, PisaDesign.Spacing.page)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
         .background(SlimScrollbars().allowsHitTesting(false))
+        .background(MainGlobalShortcuts(state: state).allowsHitTesting(false))
         .background(ClickToUnfocus())
         .textStyle(PisaDesign.Typography.detail)
         .foregroundStyle(Color.ink)
@@ -30,6 +94,12 @@ struct MainView: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in recordingDateReference = Date() }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in recordingDateReference = Date() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in recordingDateReference = Date() }
+        .task(id: state.transcriptCopyFeedbackID) {
+            guard state.transcriptCopyFeedbackID > 0 else { return }
+            copyFeedbackVisible = true
+            try? await Task.sleep(for: .seconds(2.8))
+            if !Task.isCancelled { copyFeedbackVisible = false }
+        }
         .sheet(item: $state.reprocessTarget) { meeting in
             ConfirmationSheet(
                 title: "Расшифровать встречу заново?",
@@ -53,6 +123,7 @@ struct MainView: View {
             }
         }
     }
+    @State private var copyFeedbackVisible = false
     private var footer: some View {
         HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.related) {
             if state.selected != nil {
@@ -365,6 +436,13 @@ struct MeetingView: View {
                 showsMeetingDetails = false
             }
         }
+        .onChange(of: state.savedAudioPlaybackTrigger) { _, _ in
+            guard state.hasAudio(meeting), !state.demo, !state.recording, !state.starting else { return }
+            if !showsSavedAudio {
+                showsSavedAudio = true
+                state.pendingAutoPlayMeetingID = meeting.id
+            }
+        }
         .onExitCommand {
             showsMeetingDetails = false
             titleFocused = false
@@ -545,6 +623,14 @@ struct MeetingView: View {
                 .padding(.leading, -PisaDesign.Spacing.inline)
                 .onAppear { revealSource(using: proxy) }
                 .onChange(of: state.sourceReveal) { _, _ in revealSource(using: proxy) }
+                .onChange(of: state.focusTranscriptSearchTrigger) { _, _ in
+                    guard NSApp.keyWindow?.attachedSheet == nil,
+                          showsTranscriptTools, !meeting.segments.isEmpty else { return }
+                    transcriptSearchFocused = true
+                    DispatchQueue.main.async {
+                        (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+                    }
+                }
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

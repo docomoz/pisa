@@ -111,6 +111,11 @@ final class AppState: ObservableObject {
     @Published var sourceNotice: SourceNotice?
     private var sourceRequestID = UUID()
     @Published var sourceReveal: SourceReveal?
+    @Published var focusLibrarySearchTrigger = 0
+    @Published var focusTranscriptSearchTrigger = 0
+    @Published var transcriptCopyFeedbackID = 0
+    @Published var savedAudioPlaybackTrigger = 0
+    @Published var pendingAutoPlayMeetingID: UUID?
     @Published var playingSegmentID: UUID?
     let savedAudioPlayer = AVPlayer()
     private var player: AVAudioPlayer?
@@ -2382,6 +2387,14 @@ final class AppState: ObservableObject {
     }
     func canExport(_ meeting: Meeting) -> Bool {
         canModify(meeting) && !meeting.segments.isEmpty
+    }
+    @discardableResult
+    func copyTranscript(_ meeting: Meeting) -> Bool {
+        guard canExport(meeting) else { return false }
+        NSPasteboard.general.clearContents()
+        guard NSPasteboard.general.setString(MarkdownExporter.render(meeting), forType: .string) else { return false }
+        transcriptCopyFeedbackID &+= 1
+        return true
     }
     func exportTranscript(_ meeting: Meeting) {
         guard canExport(meeting) else { return }

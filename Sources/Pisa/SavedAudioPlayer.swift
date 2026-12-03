@@ -22,6 +22,7 @@ struct SavedAudioPlayer: View {
     @State private var playbackReported = false
     @State private var peaks: [Float]? // nil while loading, empty if samples could not be read
     @State private var playbackUnavailable = false
+    @State private var pendingGlobalPlayback = false
     @State private var timeObserver: Any?
     @GestureState private var dragPosition: TimeInterval?
 
@@ -70,6 +71,17 @@ struct SavedAudioPlayer: View {
             }
         }
         .task(id: PrepareKey(meetingID: meetingID, sources: sources)) { await prepare() }
+        .onAppear {
+            if state.pendingAutoPlayMeetingID == meetingID {
+                pendingGlobalPlayback = true
+                state.pendingAutoPlayMeetingID = nil
+            }
+        }
+        .onChange(of: state.savedAudioPlaybackTrigger) { _, _ in
+            guard meetingID == state.selected?.id else { return }
+            if let item, player.currentItem === item { togglePlayback() }
+            else { pendingGlobalPlayback = true }
+        }
         .onDisappear { reset() }
         .onReceive(player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)) { status in
             isPlaying = item != nil && player.currentItem === item && status != .paused
@@ -266,6 +278,10 @@ struct SavedAudioPlayer: View {
         duration = recording.duration
         item = preparedItem
         player.replaceCurrentItem(with: preparedItem)
+        if pendingGlobalPlayback {
+            pendingGlobalPlayback = false
+            player.playImmediately(atRate: playbackSpeed.rate)
+        }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { time in
             MainActor.assumeIsolated {
                 guard player.currentItem === preparedItem, time.seconds.isFinite else { return }

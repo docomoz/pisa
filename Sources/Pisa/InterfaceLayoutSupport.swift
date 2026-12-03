@@ -9,7 +9,7 @@ enum InterfaceLayoutElement: Hashable {
     case transcriptionProgressCaption, transcriptionProgressRow
     case savedAudioTranscriptionAction(String)
     case audioToggleLabel
-    case transcriptSearch, librarySearch, firstMeetingAction, detailsButton
+    case transcriptSearch, librarySearch, firstMeetingAction, detailsButton, transcriptCopyFeedback
     case transcriptHeading, transcriptFragmentCount, transcriptScroll, transcriptTopFade, transcriptBottomFade
     case reviewDisclosure(UUID), reviewReason(UUID), reviewDetails(UUID)
     case sidebarRecording(UUID), sidebarTranscriptionStatus(UUID, String)

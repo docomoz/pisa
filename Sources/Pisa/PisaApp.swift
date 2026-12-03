@@ -42,6 +42,23 @@ struct PisaApp: App {
                     .disabled(!updates.canCheck)
             }
             CommandGroup(replacing: .newItem) { screenButton("Импортировать аудио…") { state.importAudio() }.keyboardShortcut("o") }
+            CommandGroup(after: .textEditing) {
+                screenButton("Найти в записи") { state.focusTranscriptSearchTrigger &+= 1 }
+                    .keyboardShortcut("f", modifiers: .command)
+                    .disabled(!isMainWindowKey || state.selected.map {
+                        $0.status == .ready && !$0.segments.isEmpty && state.canModify($0)
+                    } != true)
+                screenButton("Найти в библиотеке") { state.focusLibrarySearchTrigger &+= 1 }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                    .disabled(!isMainWindowKey)
+                screenButton("Скопировать расшифровку") {
+                    if let meeting = state.selected { _ = state.copyTranscript(meeting) }
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(state.selected.map { state.canExport($0) } != true)
+                screenButton("Воспроизвести или приостановить (Пробел)") { togglePlaybackShortcut() }
+                    .disabled(!canHandlePlaybackShortcut)
+            }
             CommandGroup(after: .toolbar) {
                 screenButton("Увеличить текст") { changeTextSize(by: AppTextSize.step) }.keyboardShortcut("+")
                     .disabled(textSize >= AppTextSize.limits.upperBound)
@@ -67,6 +84,26 @@ struct PisaApp: App {
 
     private func changeTextSize(by step: Int) {
         textSize = AppTextSize.clamp(AppTextSize.clamp(textSize) + step)
+    }
+
+    private var isMainWindowKey: Bool {
+        guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return false }
+        return window.identifier != SettingsWindowController.windowIdentifier
+            && window.identifier != AboutWindowController.windowIdentifier
+    }
+
+    private var canHandlePlaybackShortcut: Bool {
+        guard isMainWindowKey, let window = NSApp.keyWindow,
+              GlobalSpacePlaybackPolicy.shouldHandleGlobalSpacePlayback(firstResponder: window.firstResponder),
+              let meeting = state.selected, !state.demo, !state.recording, !state.starting,
+              state.hasAudio(meeting) else { return false }
+        return true
+    }
+
+    private func togglePlaybackShortcut() {
+        guard canHandlePlaybackShortcut else { return }
+        if state.playingSegmentID != nil { state.stopPlayback() }
+        else { state.savedAudioPlaybackTrigger &+= 1 }
     }
 }
 struct SourceNoticeView: View {

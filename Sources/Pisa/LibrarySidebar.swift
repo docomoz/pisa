@@ -21,6 +21,7 @@ struct LibrarySidebar: View {
     @State private var folderScrollMetrics = FolderScrollMetrics()
     private static let folderViewport = "folder-sidebar"
     @FocusState private var recordingsFocused: Bool
+    @State private var librarySearchFocused = false
     var body: some View {
 #if PISA_TESTS
         let _ = Self.interfaceTestBodyObserver?()
@@ -49,7 +50,7 @@ struct LibrarySidebar: View {
             .measuredForInterfaceTest(.sidebarFolders)
             .padding(.top, PisaDesign.Spacing.inline)
 
-            SearchField(title: "Название, фраза, участник", text: $state.search, compact: true)
+            SearchField(title: "Название, фраза, участник", text: $state.search, compact: true, isFocused: $librarySearchFocused)
                 .measuredForInterfaceTest(.librarySearch)
                 .padding(.horizontal, PisaDesign.Spacing.content)
                 .padding(.top, PisaDesign.Spacing.related)
@@ -94,6 +95,13 @@ struct LibrarySidebar: View {
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .clipped()
         .background(Color.sidebarTint)
+        .onChange(of: state.focusLibrarySearchTrigger) { _, _ in
+            guard NSApp.keyWindow?.attachedSheet == nil else { return }
+            librarySearchFocused = true
+            DispatchQueue.main.async {
+                (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+            }
+        }
         .sheet(isPresented: $confirmEmptyTrash) {
             ConfirmationSheet(
                 title: "Очистить корзину?",
@@ -611,6 +619,10 @@ struct MeetingActionSet {
 
     func shareMenuItems(beforeExport: @escaping () -> Void) -> [NSMenuItem] {
         [
+            NativeActionMenuItem("Скопировать расшифровку", enabled: state.canExport(meeting)) {
+                beforeExport()
+                _ = state.copyTranscript(meeting)
+            },
             NativeActionMenuItem("Расшифровка…", enabled: state.canExport(meeting)) {
                 beforeExport()
                 state.exportTranscript(meeting)
