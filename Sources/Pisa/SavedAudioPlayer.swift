@@ -3,6 +3,11 @@ import Combine
 import SwiftUI
 
 struct SavedAudioPlayer: View {
+    enum Request: Equatable {
+        case toggle
+        case segment(id: UUID, time: TimeInterval)
+    }
+
     private struct PrepareKey: Equatable {
         let meetingID: UUID
         let sources: [RecordingAudioSource]
@@ -13,21 +18,33 @@ struct SavedAudioPlayer: View {
     let meetingID: UUID
     let sources: [RecordingAudioSource]
     var isInline = false
+    let transcript: TranscriptPlaybackSync
+    let searchMatches: Set<UUID>
+    @Binding var request: Request?
+    @Binding var activeSegmentID: UUID?
+    @Binding var isPlaying: Bool
+    @Binding var followsTranscript: Bool
+    let resumeFollowing: () -> Void
 
     @State private var item: AVPlayerItem?
     @State private var duration: TimeInterval = 0
     @State private var position: TimeInterval = 0
-    @State private var isPlaying = false
+    @State private var hasPlaybackPosition = false
+    @State private var pendingSeek: UUID?
     @State private var playbackSpeed: PlaybackSpeed = .normal
     @State private var playbackReported = false
     @State private var peaks: [Float]? // nil while loading, empty if samples could not be read
     @State private var playbackUnavailable = false
-    @State private var pendingGlobalPlayback = false
     @State private var timeObserver: Any?
-    @GestureState private var dragPosition: TimeInterval?
+    @State private var hoverFraction: Double?
+    @State private var dragPosition: TimeInterval?
 
     private var player: AVPlayer { state.savedAudioPlayer }
     private var shownPosition: TimeInterval { dragPosition ?? position }
+    private var currentSegmentID: UUID? {
+        guard let item, player.currentItem === item, hasPlaybackPosition || dragPosition != nil else { return nil }
+        return transcript.activeSegmentID(at: shownPosition)
+    }
     private var displayedPeaks: [Float]? {
         peaks ?? state.cachedWaveform(for: meetingID, sources: sources)?.peaks
     }
@@ -38,7 +55,7 @@ struct SavedAudioPlayer: View {
                 VStack(spacing: PisaDesign.Spacing.inline) {
                     timeline
                     HStack(spacing: PisaDesign.Spacing.inline) {
-                        HStack(spacing: PisaDesign.Spacing.section) {
+                        HStack(spacing: PisaDesign.Spacing.related) {
                             HStack(spacing: PisaDesign.Spacing.inline) {
                                 let playLabel = isPlaying ? "Пауза" : "Воспроизвести"
                                 Button(action: togglePlayback) {
@@ -53,6 +70,7 @@ struct SavedAudioPlayer: View {
                                 skipButton("Вперёд на 15 секунд", icon: "goforward.15", seconds: 15)
                             }
                             speedSelector
+                            if !transcript.isEmpty { followButton }
                         }
                         Spacer(minLength: PisaDesign.Spacing.inline)
                         HStack(spacing: PisaDesign.Spacing.compact) {
@@ -62,7 +80,9 @@ struct SavedAudioPlayer: View {
                         }
                         .textStyle(PisaDesign.Typography.code)
                         .foregroundStyle(Color.mutedInk)
+                        .fixedSize()
                         .accessibilityHidden(true)
+                        .measuredForInterfaceTest(.savedAudioTimecodes)
                     }
                 }
                 .padding(.vertical, isInline ? PisaDesign.Spacing.none : PisaDesign.Spacing.related)
@@ -71,19 +91,11 @@ struct SavedAudioPlayer: View {
             }
         }
         .task(id: PrepareKey(meetingID: meetingID, sources: sources)) { await prepare() }
-        .onAppear {
-            if state.pendingAutoPlayMeetingID == meetingID {
-                pendingGlobalPlayback = true
-                state.pendingAutoPlayMeetingID = nil
-            }
-        }
-        .onChange(of: state.savedAudioPlaybackTrigger) { _, _ in
-            guard meetingID == state.selected?.id else { return }
-            if let item, player.currentItem === item { togglePlayback() }
-            else { pendingGlobalPlayback = true }
-        }
+        .onChange(of: request, initial: true) { _, _ in handleRequest() }
+        .onChange(of: currentSegmentID, initial: true) { _, id in activeSegmentID = id }
         .onDisappear { reset() }
-        .onReceive(player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)) { status in
+        .onReceive(player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)) { _ in
+            let status = player.timeControlStatus
             isPlaying = item != nil && player.currentItem === item && status != .paused
             if status == .playing, isPlaying, !playbackReported {
                 playbackReported = true
@@ -91,8 +103,28 @@ struct SavedAudioPlayer: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime).receive(on: DispatchQueue.main)) { notification in
-            if let item, notification.object as? AVPlayerItem === item { position = duration }
+            if let item, notification.object as? AVPlayerItem === item, pendingSeek == nil { position = duration }
         }
+    }
+
+    private var followButton: some View {
+        let label = followsTranscript ? "Приостановить слежение за расшифровкой" : "Следить за расшифровкой"
+        return Button {
+            if followsTranscript { followsTranscript = false }
+            else { resumeFollowing() }
+        } label: {
+            Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                .textStyle(PisaDesign.Typography.detailMedium)
+                .foregroundStyle(followsTranscript ? PisaDesign.Colors.actionInk : PisaDesign.Colors.mutedInk)
+                .frame(width: PisaDesign.Metrics.smallHeight, height: PisaDesign.Metrics.smallHeight)
+                .background(followsTranscript ? PisaDesign.Colors.secondaryAction : .clear,
+                            in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+        }
+        .shapeAwarePlainButton()
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(followsTranscript ? .isSelected : [])
+        .screenHelp(label)
+        .measuredForInterfaceTest(.savedAudioFollow(followsTranscript))
     }
 
     private var speedSelector: some View {
@@ -123,40 +155,47 @@ struct SavedAudioPlayer: View {
     private var timeline: some View {
         let fraction = duration > 0 ? shownPosition / duration : 0
         let activePeaks = displayedPeaks
-        return GeometryReader { geometry in
-            ZStack {
-                if let activePeaks {
-                    Canvas { context, size in
-                        Self.drawWaveform(context, size: size, peaks: activePeaks, fraction: fraction, showsPlayhead: false)
-                    }
-                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
-                } else {
-                    LoadingWaveform()
-                        .transition(.asymmetric(insertion: .identity, removal: .opacity))
-                }
+        return ZStack {
+            if let activePeaks {
                 Canvas { context, size in
-                    Self.drawPlayhead(context, size: size, x: Self.playheadPosition(width: size.width, fraction: fraction))
+                    Self.drawWaveform(context, size: size, peaks: activePeaks, fraction: fraction, showsPlayhead: false)
                 }
-                .zIndex(1)
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            } else {
+                LoadingWaveform()
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
             }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: activePeaks != nil)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .updating($dragPosition) { value, position, _ in
-                    position = time(at: value.location.x, width: geometry.size.width)
-                }
-                .onEnded { seek(to: time(at: $0.location.x, width: geometry.size.width)) })
+            WaveformAnnotations(transcript: transcript, searchMatches: searchMatches, duration: duration)
+                .equatable()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            Canvas { context, size in
+                Self.drawPlayhead(context, size: size, x: Self.playheadPosition(width: size.width, fraction: fraction))
+            }
+            .allowsHitTesting(false)
+            if let hoverFraction, duration > 0 {
+                let hoverTime = hoverFraction * duration
+                WaveformHover(fraction: hoverFraction, time: hoverTime, speaker: transcript.activeSegment(at: hoverTime)?.speaker)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            WaveformScrubber(
+                onScrub: { fraction in dragPosition = fraction.map { $0 * duration } },
+                onSelect: { fraction in selectPosition(fraction * duration) },
+                onHover: { fraction in hoverFraction = fraction }
+            )
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: activePeaks != nil)
         .frame(height: 56)
         .measuredForInterfaceTest(.waveform)
         .focusable()
         .focusEffectDisabled()
-        .onKeyPress(.leftArrow) { seek(to: position - 5); return .handled }
-        .onKeyPress(.rightArrow) { seek(to: position + 5); return .handled }
+        .onKeyPress(.leftArrow) { selectPosition(position - 5); return .handled }
+        .onKeyPress(.rightArrow) { selectPosition(position + 5); return .handled }
         .pointingHandCursor()
         .accessibilityRepresentation {
             if duration > 0 {
-                Slider(value: Binding(get: { shownPosition }, set: seek(to:)), in: 0...duration) {
+                Slider(value: Binding(get: { shownPosition }, set: selectPosition), in: 0...duration) {
                     screenText("Позиция воспроизведения")
                 }
                 .accessibilityValue("\(recordingTimecode(shownPosition)) из \(recordingTimecode(duration))")
@@ -226,8 +265,40 @@ struct SavedAudioPlayer: View {
     }
 
     private func time(at x: CGFloat, width: CGFloat) -> TimeInterval {
+        Self.fraction(at: x, width: width) * duration
+    }
+
+    private static func fraction(at x: CGFloat, width: CGFloat) -> Double {
         guard width > 0 else { return 0 }
-        return min(1, max(0, x / width)) * duration
+        return min(1, max(0, x / width))
+    }
+
+    private func handleRequest() {
+        guard let request else { return }
+        if playbackUnavailable {
+            self.request = nil
+            if case .segment = request { state.message = "Аудио этой встречи недоступно" }
+            return
+        }
+        guard let item, player.currentItem === item else { return }
+        self.request = nil
+        guard !state.recording, !state.starting else { return }
+        switch request {
+        case .toggle:
+            togglePlayback()
+        case .segment(let id, let time):
+            guard time.isFinite, time < duration else {
+                state.message = "Аудио этого фрагмента недоступно"
+                return
+            }
+            if currentSegmentID == id, player.timeControlStatus != .paused {
+                player.pause()
+            } else {
+                seek(to: time)
+                startPlayback()
+                Analytics.feature(.segmentPlayed)
+            }
+        }
     }
 
     private func togglePlayback() {
@@ -235,16 +306,34 @@ struct SavedAudioPlayer: View {
         if player.timeControlStatus != .paused {
             player.pause()
         } else {
-            state.stopPlayback()
             if position >= duration { seek(to: 0) }
-            player.playImmediately(atRate: playbackSpeed.rate)
+            startPlayback()
         }
     }
 
+    private func startPlayback() {
+        state.stopPlayback()
+        hasPlaybackPosition = true
+        player.playImmediately(atRate: playbackSpeed.rate)
+    }
+
+    private func selectPosition(_ time: TimeInterval) {
+        seek(to: time)
+        resumeFollowing()
+    }
+
     private func seek(to time: TimeInterval) {
-        guard let item, player.currentItem === item, !state.recording, !state.starting else { return }
+        guard let item, player.currentItem === item, !state.recording, !state.starting, time.isFinite else { return }
+        let seekID = UUID()
+        pendingSeek = seekID
         position = min(duration, max(0, time))
-        player.seek(to: CMTime(seconds: position, preferredTimescale: 48_000), toleranceBefore: .zero, toleranceAfter: .zero)
+        hasPlaybackPosition = true
+        activeSegmentID = transcript.activeSegmentID(at: position)
+        player.seek(to: CMTime(seconds: position, preferredTimescale: 48_000), toleranceBefore: .zero, toleranceAfter: .zero) { _ in
+            Task { @MainActor in
+                if pendingSeek == seekID { pendingSeek = nil }
+            }
+        }
     }
 
     private func prepare() async {
@@ -272,19 +361,17 @@ struct SavedAudioPlayer: View {
         guard !Task.isCancelled else { return }
         guard let recording else {
             playbackUnavailable = true
+            handleRequest()
             return
         }
         let preparedItem = AVPlayerItem(asset: recording.asset)
         duration = recording.duration
         item = preparedItem
         player.replaceCurrentItem(with: preparedItem)
-        if pendingGlobalPlayback {
-            pendingGlobalPlayback = false
-            player.playImmediately(atRate: playbackSpeed.rate)
-        }
+        handleRequest()
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { time in
             MainActor.assumeIsolated {
-                guard player.currentItem === preparedItem, time.seconds.isFinite else { return }
+                guard player.currentItem === preparedItem, pendingSeek == nil, time.seconds.isFinite else { return }
                 position = min(duration, max(0, time.seconds))
             }
         }
@@ -320,11 +407,104 @@ struct SavedAudioPlayer: View {
         item = nil
         duration = 0
         position = 0
+        pendingSeek = nil
+        hasPlaybackPosition = false
+        activeSegmentID = nil
+        dragPosition = nil
+        hoverFraction = nil
         isPlaying = false
         playbackSpeed = .normal
         playbackReported = false
         peaks = initialPeaks
         playbackUnavailable = false
+    }
+}
+
+private struct WaveformAnnotations: View, Equatable {
+    let transcript: TranscriptPlaybackSync
+    let searchMatches: Set<UUID>
+    let duration: TimeInterval
+
+    var body: some View {
+        let projection = transcript.projection(duration: duration, matchingIDs: searchMatches)
+        Canvas { context, size in
+            let trackHeight: CGFloat = 3
+            var local = Path()
+            var other = Path()
+            for interval in projection.speakerIntervals {
+                let rect = CGRect(x: interval.range.lowerBound * size.width, y: size.height - trackHeight,
+                                  width: (interval.range.upperBound - interval.range.lowerBound) * size.width,
+                                  height: trackHeight)
+                if interval.isLocalSpeaker { local.addRect(rect) }
+                else { other.addRect(rect) }
+            }
+            context.fill(other, with: .color(PisaDesign.Colors.mutedInk.opacity(0.32)))
+            context.fill(local, with: .color(PisaDesign.Colors.actionInk.opacity(0.65)))
+            var matches = Path()
+            var caps = Path()
+            let capSize: CGFloat = 5
+            for position in projection.searchPositions {
+                let x = min(max(capSize / 2, position * size.width), size.width - capSize / 2)
+                caps.addEllipse(in: CGRect(x: x - capSize / 2, y: PisaDesign.Spacing.hairline,
+                                           width: capSize, height: capSize))
+                matches.move(to: CGPoint(x: x, y: PisaDesign.Spacing.hairline + capSize / 2))
+                matches.addLine(to: CGPoint(x: x, y: size.height - trackHeight - PisaDesign.Spacing.compact))
+            }
+            context.stroke(matches, with: .color(PisaDesign.Colors.warningStatusInk),
+                           style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            context.fill(caps, with: .color(PisaDesign.Colors.warningStatusInk))
+        }
+    }
+}
+
+struct WaveformHover: View {
+    let fraction: Double
+    let time: TimeInterval
+    let speaker: String?
+
+    var body: some View {
+        Canvas { context, size in
+            let x = min(max(0.5, fraction * size.width), size.width - 0.5)
+            var guide = Path()
+            guide.move(to: CGPoint(x: x, y: 0))
+            guide.addLine(to: CGPoint(x: x, y: size.height))
+            context.stroke(guide, with: .color(PisaDesign.Colors.mutedInk.opacity(0.75)), lineWidth: 1)
+        }
+        .overlay {
+            WaveformHoverLabelLayout(fraction: fraction) {
+                HStack(spacing: PisaDesign.Spacing.compact) {
+                    screenText(verbatim: recordingTimecode(time)).monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
+                    if let speaker, !speaker.isEmpty {
+                        screenText("·")
+                        screenText(speaker).lineLimit(1)
+                    }
+                }
+                .textStyle(PisaDesign.Typography.footnoteMedium)
+                .foregroundStyle(PisaDesign.Colors.ink)
+                .padding(.horizontal, PisaDesign.Spacing.inline)
+                .padding(.vertical, PisaDesign.Spacing.hairline)
+                .background(PisaDesign.Colors.paper, in: Capsule())
+                .overlay { Capsule().strokeBorder(PisaDesign.Colors.border) }
+                .measuredForInterfaceTest(.waveformHover)
+            }
+        }
+    }
+}
+
+private struct WaveformHoverLabelLayout: Layout {
+    let fraction: Double
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let label = subviews.first else { return }
+        let size = label.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        let x = min(max(0, fraction * bounds.width - size.width / 2), max(0, bounds.width - size.width))
+        label.place(at: CGPoint(x: bounds.minX + x, y: bounds.minY + PisaDesign.Spacing.hairline),
+                    anchor: .topLeading, proposal: ProposedViewSize(size))
     }
 }
 
@@ -371,5 +551,93 @@ private struct LoadingWaveform: View {
                 context.fill(Path(roundedRect: rect, cornerRadius: rect.width / 2), with: .color(ink))
             }
         }
+    }
+}
+
+private struct WaveformScrubber: NSViewRepresentable {
+    let onScrub: (Double?) -> Void
+    let onSelect: (Double) -> Void
+    let onHover: (Double?) -> Void
+
+    func makeNSView(context: Context) -> WaveformScrubberView {
+        let view = WaveformScrubberView()
+        view.onScrub = onScrub
+        view.onSelect = onSelect
+        view.onHover = onHover
+        return view
+    }
+
+    func updateNSView(_ view: WaveformScrubberView, context: Context) {
+        view.onScrub = onScrub
+        view.onSelect = onSelect
+        view.onHover = onHover
+    }
+}
+
+private final class WaveformScrubberView: NSView {
+    var onScrub: ((Double?) -> Void)?
+    var onSelect: ((Double) -> Void)?
+    var onHover: ((Double?) -> Void)?
+    private var trackingArea: NSTrackingArea?
+    private var isScrubbing = false
+    private var isHovered = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    private func fraction(for event: NSEvent) -> Double {
+        guard bounds.width > 0 else { return 0 }
+        let point = convert(event.locationInWindow, from: nil)
+        return min(1, max(0, Double(point.x / bounds.width)))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        onHover?(fraction(for: event))
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        isHovered = true
+        onHover?(fraction(for: event))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        if !isScrubbing { onHover?(nil) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isScrubbing = true
+        let f = fraction(for: event)
+        if isHovered { onHover?(f) }
+        onScrub?(f)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isScrubbing else { return }
+        let f = fraction(for: event)
+        onHover?(f)
+        onScrub?(f)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isScrubbing else { return }
+        isScrubbing = false
+        let f = fraction(for: event)
+        onScrub?(nil)
+        if !isHovered { onHover?(nil) }
+        onSelect?(f)
     }
 }

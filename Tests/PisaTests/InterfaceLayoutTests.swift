@@ -271,6 +271,7 @@ enum InterfaceLayoutTests {
         "about",
         "welcome",
         "main-window",
+        "transcript-playback",
         "sidebar-trash",
         "drag-and-drop",
         "large-sidebar",
@@ -344,6 +345,7 @@ enum InterfaceLayoutTests {
             let runAll = tokens.contains("all")
             let runAbout = runAll || tokens.contains("about")
             let runMainWindow = runAll || tokens.contains("welcome") || tokens.contains("main-window")
+            let runTranscriptPlayback = runAll || tokens.contains("transcript-playback")
             let runSidebarTrash = runAll || tokens.contains("sidebar-trash")
             let runLargeSidebar = runAll || tokens.contains("large-sidebar")
             let runFolderMenu = runAll || runMainWindow || tokens.contains("folder-menu")
@@ -448,13 +450,16 @@ enum InterfaceLayoutTests {
                 }
             }
 
-            if runTranscriptReview || runModelSettings {
+            if runTranscriptPlayback || runTranscriptReview || runModelSettings {
                 var result: Int32 = 1
                 // Keep the focus probes outside a MainActor task. The model actions
                 // suspend separately so the run loop can deliver their results.
                 Task { @MainActor in
                     defer { CFRunLoopStop(CFRunLoopGetMain()) }
                     do {
+                        if runTranscriptPlayback {
+                            try await suite.checkTranscriptPlayback(state: AppState(rootURL: root.appendingPathComponent("transcript-playback")))
+                        }
                         if runTranscriptReview {
                             try await suite.checkTranscriptReview(state: AppState(rootURL: root.appendingPathComponent("transcript-review")))
                         }
@@ -1932,6 +1937,140 @@ private final class LayoutSuite {
               "reopening Settings after close creates a fresh visible window")
         reopened?.close()
         check(!state.showingSettings, "closing the Settings window directly resets showingSettings without recursing")
+    }
+
+    func checkTranscriptPlayback(state: AppState) async throws {
+        let file = "transcript-playback-mic.caf"
+        let duration = 32.0
+        try writeSyntheticAudio(to: state.library.audioURL(file), durationSeconds: duration)
+        var meeting = Meeting(title: "Обсуждение макета", source: "Тестовое аудио")
+        meeting.status = .ready
+        meeting.audioFiles = [file]
+        meeting.duration = duration
+        let own = TranscriptSegment(start: 1, end: 4, speaker: "Я", text: "Посмотрим макет главного окна.")
+        let other = TranscriptSegment(start: 7, end: 12, speaker: "Паша", text: "Проверим, как читается макет.")
+        let later = (14..<30).map { start in
+            TranscriptSegment(start: Double(start), end: Double(start) + 0.8, speaker: "Анна",
+                              text: "Запишем результат обсуждения и проверим его на следующей встрече.")
+        }
+        meeting.segments = [own, other] + later
+        state.update(meeting)
+        state.select(meeting.id)
+        state.modelSetup.phase = .ready
+        state.savedAudioPlayer.isMuted = true
+        defer { state.stopPlayback() }
+
+        func wait(in host: LayoutHost, for condition: () -> Bool) async throws -> Bool {
+            let deadline = ContinuousClock.now + .seconds(5)
+            repeat {
+                host.settle()
+                if condition() { return true }
+                try await Task.sleep(for: .milliseconds(20))
+            } while ContinuousClock.now < deadline
+            return false
+        }
+
+        for appearance in [AppAppearance.light, .dark] {
+            for (width, height, scale) in [(980, 660, 1.2), (1200, 800, 1.0)] {
+                let suffix = "\(appearance.rawValue)-\(Int(scale * 100))"
+                scenario = "transcript playback \(suffix)"
+                let host = LayoutHost(MainView().environmentObject(state),
+                                      size: CGSize(width: width, height: height), scale: scale, appearance: appearance)
+                defer { host.close() }
+                guard let play = frames([.transcriptPlaybackButton(other.id)], in: host)?.first else { continue }
+                check(host.frames[.waveform] == nil, "the ready meeting starts with a collapsed player")
+                host.click(play.center)
+                let started = try await wait(in: host) {
+                    host.frames[.transcriptPlaybackHighlight(other.id)] != nil &&
+                        state.savedAudioPlayer.timeControlStatus == .playing
+                }
+                check(started, "a transcript timecode opens the meeting player and plays its turn")
+                guard started,
+                      let layout = frames([.waveform, .savedAudioFollow(true), .savedAudioTimecodes, .transcriptScroll,
+                                          .transcriptPlaybackButton(other.id)], in: host) else { continue }
+                let wave = layout[0], follow = layout[1], timecodes = layout[2], scroll = layout[3]
+                check(host.bounds.contains(wave) && host.bounds.contains(follow) && host.bounds.contains(timecodes),
+                      "the waveform and controls fit at the selected scale")
+                check(wave.maxY <= follow.minY && follow.maxX <= timecodes.minX && timecodes.maxY <= scroll.minY,
+                      "the follow control fits between the waveform, timecodes and transcript")
+
+                host.click(layout[4].center)
+                let pausedByTurn = try await wait(in: host) { state.savedAudioPlayer.timeControlStatus == .paused }
+                check(pausedByTurn, "clicking the playing turn pauses the meeting player")
+                state.savedAudioPlaybackTrigger &+= 1
+                let resumedBySpace = try await wait(in: host) { state.savedAudioPlayer.timeControlStatus == .playing }
+                check(resumedBySpace, "the Space shortcut trigger resumes the same player")
+                state.savedAudioPlaybackTrigger &+= 1
+                let pausedBySpace = try await wait(in: host) { state.savedAudioPlayer.timeControlStatus == .paused }
+                check(pausedBySpace, "the Space shortcut trigger pauses the same player")
+
+                host.click(follow.center)
+                check(host.frames[.savedAudioFollow(false)] != nil, "the follow button shows its paused state")
+                host.click(CGPoint(x: wave.minX + wave.width * 2.5 / duration, y: wave.midY))
+                let scrubbed = try await wait(in: host) {
+                    host.frames[.transcriptPlaybackHighlight(own.id)] != nil &&
+                        host.frames[.transcriptPlaybackHighlight(other.id)] == nil &&
+                        host.frames[.savedAudioFollow(true)] != nil
+                }
+                check(scrubbed, "scrubbing a paused recording changes the active turn and restores following")
+                check(state.savedAudioPlayer.timeControlStatus == .paused, "scrubbing keeps the recording paused")
+
+                if let last = later.last {
+                    host.click(CGPoint(x: wave.minX + wave.width * (last.start + 0.3) / duration, y: wave.midY))
+                    let followed = try await wait(in: host) {
+                        guard let highlight = host.frames[.transcriptPlaybackHighlight(last.id)] else { return false }
+                        return scroll.contains(highlight.center)
+                    }
+                    check(followed, "following brings an offscreen active turn into the transcript viewport")
+                    host.click(CGPoint(x: wave.minX + wave.width * 2.5 / duration, y: wave.midY))
+                    let followedBack = try await wait(in: host) {
+                        guard let highlight = host.frames[.transcriptPlaybackHighlight(own.id)] else { return false }
+                        return scroll.contains(highlight.center)
+                    }
+                    check(followedBack, "following also brings an earlier turn back into view")
+                }
+
+                if let search = frames([.transcriptSearch], in: host)?.first, let field = host.field(in: search) {
+                    check(host.type("макет", into: field), "the transcript search accepts a query")
+                    host.blur()
+                } else {
+                    check(false, "the transcript search field is available")
+                }
+                var environment = EnvironmentValues()
+                environment.colorScheme = appearance.colorScheme ?? .light
+                check(host.containsColor(PisaDesign.Colors.warningStatusInk.resolve(in: environment), in: wave),
+                      "search matches render as contrasting markers on the waveform")
+                if let bitmap = host.snapshotBitmap() {
+                    func trackColor(at time: TimeInterval) -> NSColor? {
+                        host.pixelColor(at: CGPoint(x: wave.minX + wave.width * time / duration, y: wave.maxY - 1.5),
+                                        in: bitmap)
+                    }
+                    func contrast(_ lhs: NSColor, _ rhs: NSColor) -> CGFloat {
+                        max(abs(lhs.redComponent - rhs.redComponent), abs(lhs.greenComponent - rhs.greenComponent),
+                            abs(lhs.blueComponent - rhs.blueComponent))
+                    }
+                    if let ownColor = trackColor(at: 3), let otherColor = trackColor(at: 9),
+                       let silenceColor = trackColor(at: 5.5) {
+                        check(contrast(ownColor, silenceColor) > 0.10 && contrast(otherColor, silenceColor) > 0.10 &&
+                              contrast(ownColor, otherColor) > 0.10,
+                              "both speaker bands differ from silence and from each other")
+                    } else { check(false, "the raster shows the waveform speaker band") }
+                } else { check(false, "the waveform can be rendered offscreen") }
+                try saveScreenshot("transcript-playback-\(suffix)", in: host)
+
+                for (edge, fraction, speaker) in [("left", 0.01, "Я"), ("right", 0.99, "Паша")] {
+                    let hover = LayoutHost(WaveformHover(fraction: fraction, time: fraction * duration, speaker: speaker),
+                                           size: wave.size, scale: scale, appearance: appearance)
+                    defer { hover.close() }
+                    if let tip = frames([.waveformHover], in: hover)?.first {
+                        check(hover.bounds.contains(tip), "the hover tooltip fits inside the \(edge) edge")
+                        equal(edge == "left" ? tip.minX : tip.maxX, edge == "left" ? 0 : hover.bounds.maxX,
+                              "the tooltip clamps to the \(edge) edge")
+                    }
+                    try saveScreenshot("transcript-playback-hover-\(edge)-\(suffix)", in: hover)
+                }
+            }
+        }
     }
 
     func checkAppearance(state: AppState) throws {

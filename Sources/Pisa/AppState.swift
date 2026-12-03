@@ -115,7 +115,6 @@ final class AppState: ObservableObject {
     @Published var focusTranscriptSearchTrigger = 0
     @Published var transcriptCopyFeedbackID = 0
     @Published var savedAudioPlaybackTrigger = 0
-    @Published var pendingAutoPlayMeetingID: UUID?
     @Published var playingSegmentID: UUID?
     let savedAudioPlayer = AVPlayer()
     private var player: AVAudioPlayer?
@@ -1621,6 +1620,9 @@ final class AppState: ObservableObject {
     }
     func stopPlayback() {
         savedAudioPlayer.pause()
+        stopPreviewPlayback()
+    }
+    private func stopPreviewPlayback() {
         player?.stop(); playingSegmentID = nil; playbackTimer?.invalidate(); playbackTimer = nil
     }
     func play(_ segment: TranscriptSegment, in meeting: Meeting) {
@@ -1660,10 +1662,12 @@ final class AppState: ObservableObject {
     }
     private func schedulePlaybackStop() {
         playbackTimer?.invalidate()
-        playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+        playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
             Task { @MainActor in
-                guard let self else { return }
-                if self.player?.isPlaying != true || (self.player?.currentTime ?? 0) >= self.playbackEnd { self.stopPlayback() }
+                guard let self, self.playbackTimer === timer else { return }
+                if self.player?.isPlaying != true || (self.player?.currentTime ?? 0) >= self.playbackEnd {
+                    self.stopPreviewPlayback()
+                }
             }
         }
     }

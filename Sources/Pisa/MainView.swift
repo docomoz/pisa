@@ -371,6 +371,7 @@ struct TitleBarZoom: NSViewRepresentable {
 
 struct MeetingView: View {
     @EnvironmentObject var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appTextScale) private var textScale
     @Environment(\.websiteScreenshotParticipantOrder) private var websiteScreenshotParticipantOrder
     let meeting: Meeting
@@ -386,6 +387,12 @@ struct MeetingView: View {
     @State private var reviewMarks: [UUID: TranscriptReviewReport.Mark] = [:]
     @State private var reviewRevision = 0
     @State private var showsSavedAudio = false
+    @State private var playbackSync = TranscriptPlaybackSync([])
+    @State private var audioPlaybackRequest: SavedAudioPlayer.Request?
+    @State private var activePlaybackSegmentID: UUID?
+    @State private var isPlayingSavedAudio = false
+    @State private var followsPlayback = true
+    @State private var followRequest = 0
     @State private var showsMeetingDetails = false
     @State private var showsDetailsKeyboardFocus = false
     @FocusState private var titleFocused: Bool
@@ -393,6 +400,14 @@ struct MeetingView: View {
     // Keep at least this much space for the transcript and the gap beside it.
     private static let transcriptWidthWithDetails: CGFloat = 529
     private static let detailsColumnWidth: CGFloat = 244
+    private struct FollowTarget: Equatable {
+        let segmentID: UUID
+        let request: Int
+    }
+    private var followTarget: FollowTarget? {
+        guard followsPlayback, let activePlaybackSegmentID else { return nil }
+        return FollowTarget(segmentID: activePlaybackSegmentID, request: followRequest)
+    }
     private var presentation: MeetingPresentation {
         MeetingPresentation(meeting: meeting, recordingID: state.recordingMeetingID,
                             savingID: state.savingMeetingID, processingID: state.processingID,
@@ -477,11 +492,12 @@ struct MeetingView: View {
                 let showsColumn = showsTranscriptTools && geometry.size.width >= Self.transcriptWidthWithDetails + detailsWidth
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
                     if showsTranscriptTools && !visibleAudioSources.isEmpty {
-                        SavedAudioPlayer(meetingID: meeting.id, sources: visibleAudioSources, isInline: true)
+                        savedAudioPlayer(sources: visibleAudioSources, isInline: true)
                             .padding(.bottom, PisaDesign.Spacing.related)
                     }
                     HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
-                        transcriptColumn(showsDetailsButton: !showsColumn, audioSources: visibleAudioSources, hasAudio: hasAudio)
+                        transcriptColumn(showsDetailsButton: !showsColumn, audioSources: visibleAudioSources,
+                                         hasAudio: hasAudio, canPlaySegments: !audioSources.isEmpty)
                         if showsColumn {
                             ScrollView {
                                 meetingDetails(buttonSize: .regular)
@@ -516,6 +532,9 @@ struct MeetingView: View {
         .onChange(of: canToggleAudio) { _, enabled in
             if !enabled { showsSavedAudio = false }
         }
+        .onChange(of: meeting.segments, initial: true) { _, segments in
+            playbackSync = TranscriptPlaybackSync(segments)
+        }
         .onChange(of: showsTranscriptTools) { _, visible in
             if !visible {
                 transcriptSearch = ""
@@ -524,11 +543,9 @@ struct MeetingView: View {
             }
         }
         .onChange(of: state.savedAudioPlaybackTrigger) { _, _ in
-            guard state.hasAudio(meeting), !state.demo, !state.recording, !state.starting else { return }
-            if !showsSavedAudio {
-                showsSavedAudio = true
-                state.pendingAutoPlayMeetingID = meeting.id
-            }
+            guard !audioSources.isEmpty, !state.recording, !state.starting else { return }
+            if !showsAutomaticPlayer { showsSavedAudio = true }
+            audioPlaybackRequest = audioPlaybackRequest == nil ? .toggle : nil
         }
         .onChange(of: selectedSpeakers.isEmpty ? [] : meeting.participantNames) { _, names in
             let remaining = selectedSpeakers.intersection(names)
@@ -568,7 +585,7 @@ struct MeetingView: View {
     @ViewBuilder
     private func audioStatus(hasAudio: Bool, canToggleAudio: Bool) -> some View {
         if canToggleAudio {
-            Button { showsSavedAudio.toggle() } label: {
+            Button(action: toggleSavedAudio) {
                 HStack(spacing: PisaDesign.Spacing.compact) {
                     screenLabel("Аудио сохранено", systemImage: "waveform")
                         .measuredForInterfaceTest(.audioToggleLabel)
@@ -582,7 +599,7 @@ struct MeetingView: View {
             }
             .buttonStyle(AccentIconStyle())
             .onKeyPress(.space) {
-                showsSavedAudio.toggle()
+                toggleSavedAudio()
                 return .handled
             }
             .controlKeyboardFocus()
@@ -596,6 +613,11 @@ struct MeetingView: View {
         }
     }
 
+    private func toggleSavedAudio() {
+        showsSavedAudio.toggle()
+        if !showsSavedAudio { audioPlaybackRequest = nil }
+    }
+
     private var savedAudioTranscriptionTitle: String {
         switch state.modelSetup.phase {
         case .checking: return "Проверяем модели…"
@@ -606,7 +628,28 @@ struct MeetingView: View {
         }
     }
 
-    private func transcriptColumn(showsDetailsButton: Bool, audioSources: [RecordingAudioSource], hasAudio: Bool) -> some View {
+    private func savedAudioPlayer(sources: [RecordingAudioSource], isInline: Bool = false) -> some View {
+        SavedAudioPlayer(meetingID: meeting.id, sources: sources, isInline: isInline,
+                         transcript: playbackSync,
+                         searchMatches: transcriptQuery.isEmpty ? [] : Set(visibleSegments.map(\.id)),
+                         request: $audioPlaybackRequest, activeSegmentID: $activePlaybackSegmentID,
+                         isPlaying: $isPlayingSavedAudio, followsTranscript: $followsPlayback,
+                         resumeFollowing: resumeFollowingPlayback)
+    }
+
+    private func resumeFollowingPlayback() {
+        followsPlayback = true
+        followRequest &+= 1
+    }
+
+    private func playFromTranscript(_ segment: TranscriptSegment) {
+        resumeFollowingPlayback()
+        showsSavedAudio = true
+        audioPlaybackRequest = .segment(id: segment.id, time: segment.start)
+    }
+
+    private func transcriptColumn(showsDetailsButton: Bool, audioSources: [RecordingAudioSource],
+                                  hasAudio: Bool, canPlaySegments: Bool) -> some View {
         let interruptedProgress = hasAudio && !isQueued ? meeting.interruptedTranscriptionProgress : nil
         let segments = visibleSegments
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
@@ -619,12 +662,12 @@ struct MeetingView: View {
                         .padding(.bottom, PisaDesign.Spacing.related)
                 }
                 if !showsAutomaticPlayer && !audioSources.isEmpty {
-                    SavedAudioPlayer(meetingID: meeting.id, sources: audioSources, isInline: true)
+                    savedAudioPlayer(sources: audioSources, isInline: true)
                         .padding(.bottom, PisaDesign.Spacing.related)
                 }
             }
             if showsAutomaticPlayer && !audioSources.isEmpty {
-                SavedAudioPlayer(meetingID: meeting.id, sources: audioSources)
+                savedAudioPlayer(sources: audioSources)
             }
             if isRecording {
                 Rectangle()
@@ -673,35 +716,8 @@ struct MeetingView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
                         ForEach(segments) { segment in
-                            let timecodeWidth = 56 * max(1, textScale)
-                            HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
-                                if isRecording {
-                                    screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
-                                        .frame(width: timecodeWidth, alignment: .leading).padding(.top, PisaDesign.Spacing.compact)
-                                } else {
-                                    Button { state.play(segment, in: meeting) } label: { VStack(spacing: PisaDesign.Spacing.inline) { screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption); Image(systemName: state.playingSegmentID == segment.id ? "stop.fill" : "play.fill").textStyle(PisaDesign.Typography.footnote) }.frame(width: timecodeWidth, alignment: .leading).padding(.top, PisaDesign.Spacing.compact) }.buttonStyle(AccentIconStyle()).controlKeyboardFocus().focusEffectDisabled().disabled(state.demo || state.recording || isSaving || meeting.audioFiles.isEmpty).screenHelp("Прослушать фрагмент")
-                                }
-                                VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                                    screenText(segment.speaker, highlighting: transcriptQuery).textStyle(PisaDesign.Typography.detailStrong).foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
-                                    screenText(segment.displayText, highlighting: transcriptQuery).textStyle(PisaDesign.Typography.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                                    if let mark = reviewMarks[segment.id], mark.matches(segment) {
-                                        TranscriptReviewNote(mark: mark)
-                                    }
-                                }
-                                if showsTranscriptTools {
-                                    Button { editing = segment } label: { Image(systemName: "pencil").textStyle(PisaDesign.Typography.detail) }.buttonStyle(AccentIconStyle()).controlKeyboardFocus().focusEffectDisabled().disabled(state.processingID == meeting.id).screenHelp("Исправить реплику…")
-                                }
-                            }
-                            .id(segment.id)
-                            .measuredForInterfaceTest(.transcriptSegment(segment.id))
-                            .background {
-                                if state.sourceReveal?.meetingID == meeting.id && state.sourceReveal?.segmentID == segment.id {
-                                    Rectangle()
-                                        .fill(Color.moss.opacity(0.12))
-                                        .padding(-PisaDesign.Spacing.inline)
-                                        .allowsHitTesting(false)
-                                }
-                            }
+                            transcriptSegmentRow(segment, canPlay: canPlaySegments)
+                                .id(segment.id)
                         }
                     }
                     .padding(.top, PisaDesign.Spacing.content)
@@ -709,6 +725,17 @@ struct MeetingView: View {
                     .padding(.trailing, PisaDesign.Spacing.related)
                     .padding(.leading, PisaDesign.Spacing.inline)
                     .opacity(isTranscribing && state.isReprocessing ? 0.6 : 1)
+                }
+                .onScrollPhaseChange { _, phase in
+                    if phase == .interacting, !audioSources.isEmpty { followsPlayback = false }
+                }
+                .task(id: followTarget) {
+                    await Task.yield()
+                    guard !Task.isCancelled, let target = followTarget,
+                          segments.contains(where: { $0.id == target.segmentID }) else { return }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                        proxy.scrollTo(target.segmentID, anchor: .center)
+                    }
                 }
                 .scrollEdgeFade(.paper, topElement: .transcriptTopFade, bottomElement: .transcriptBottomFade)
                 .measuredForInterfaceTest(.transcriptScroll)
@@ -738,6 +765,74 @@ struct MeetingView: View {
                 }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private func transcriptSegmentRow(_ segment: TranscriptSegment, canPlay: Bool) -> some View {
+        let timecodeWidth = 56 * max(1, textScale)
+        let isActive = activePlaybackSegmentID == segment.id
+        HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
+            if isRecording {
+                screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
+                    .frame(width: timecodeWidth, alignment: .leading).padding(.top, PisaDesign.Spacing.compact)
+            } else {
+                let isPlaying = isActive && isPlayingSavedAudio
+                let label = isPlaying ? "Пауза" : "Воспроизвести с этой реплики"
+                Button { playFromTranscript(segment) } label: {
+                    VStack(spacing: PisaDesign.Spacing.inline) {
+                        screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .textStyle(PisaDesign.Typography.footnote)
+                    }
+                    .frame(width: timecodeWidth, alignment: .leading)
+                    .padding(.top, PisaDesign.Spacing.compact)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(AccentIconStyle())
+                .controlKeyboardFocus()
+                .disabled(!canPlay || state.recording || state.starting || !segment.start.isFinite)
+                .accessibilityLabel(label)
+                .accessibilityValue(timecode(segment.start))
+                .screenHelp(label)
+                .measuredForInterfaceTest(.transcriptPlaybackButton(segment.id))
+            }
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                screenText(segment.speaker, highlighting: transcriptQuery).textStyle(PisaDesign.Typography.detailStrong).foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
+                screenText(segment.displayText, highlighting: transcriptQuery).textStyle(PisaDesign.Typography.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                if let mark = reviewMarks[segment.id], mark.matches(segment) {
+                    TranscriptReviewNote(mark: mark)
+                }
+            }
+            if showsTranscriptTools {
+                Button { editing = segment } label: { Image(systemName: "pencil").textStyle(PisaDesign.Typography.detail) }.buttonStyle(AccentIconStyle()).controlKeyboardFocus().focusEffectDisabled().disabled(state.processingID == meeting.id).screenHelp("Исправить реплику…")
+            }
+        }
+        .measuredForInterfaceTest(.transcriptSegment(segment.id))
+        .background {
+            if state.sourceReveal?.meetingID == meeting.id && state.sourceReveal?.segmentID == segment.id {
+                Rectangle()
+                    .fill(PisaDesign.Colors.actionInk.opacity(0.12))
+                    .padding(-PisaDesign.Spacing.inline)
+                    .allowsHitTesting(false)
+            }
+            RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                .fill(PisaDesign.Colors.actionInk.opacity(isActive ? 0.10 : 0))
+                .padding(-PisaDesign.Spacing.inline)
+                .allowsHitTesting(false)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isActive)
+        }
+        .overlay(alignment: .leading) {
+            if isActive {
+                Capsule()
+                    .fill(PisaDesign.Colors.actionInk.opacity(0.70))
+                    .frame(width: PisaDesign.Spacing.hairline)
+                    .padding(.vertical, PisaDesign.Spacing.compact)
+                    .offset(x: -PisaDesign.Spacing.compact)
+                    .measuredForInterfaceTest(.transcriptPlaybackHighlight(segment.id))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private func revealSource(using proxy: ScrollViewProxy) {
