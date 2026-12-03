@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 enum MeetingSpeechText {
@@ -623,7 +624,14 @@ public struct VoiceMatcher {
     public static func similarity(_ a: [Float], _ b: [Float]) -> Float {
         guard a.count == b.count, !a.isEmpty else { return -1 }
         var dot: Float = 0, aa: Float = 0, bb: Float = 0
-        for i in a.indices { dot += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i] }
+        if a.count >= 16 {
+            let n = vDSP_Length(a.count)
+            vDSP_dotpr(a, 1, b, 1, &dot, n)
+            vDSP_svesq(a, 1, &aa, n)
+            vDSP_svesq(b, 1, &bb, n)
+        } else {
+            for i in a.indices { dot += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i] }
+        }
         let product = aa * bb
         guard dot.isFinite, product.isFinite, product > 0 else { return -1 }
         return dot / product.squareRoot()

@@ -286,6 +286,194 @@ final class SpeakerClusteringTests: XCTestCase {
         XCTAssertNotEqual(result[0].speaker, result.last?.speaker)
     }
 
+    func testOrderIndependentSpectralCutPreventsLongBridgeFromMisgroupingSpeaker() {
+        let specs: [(angle: Double, duration: Double, start: Double)] = [
+            (-20.0, 4.0, 0.0),
+            (-8.0, 4.0, 5.0),
+            (4.0, 4.0, 10.0),
+            (18.0, 4.0, 15.0),
+            (26.0, 9.0, 20.0),
+            (62.0, 4.3, 30.0),
+            (64.0, 4.2, 35.0)
+        ]
+        let turns = specs.map { spec in
+            let radians = spec.angle * .pi / 180
+            return turn(start: spec.start, duration: spec.duration,
+                        embedding: [Float(cos(radians)), Float(sin(radians))])
+        }
+
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+
+        XCTAssertEqual(assigned.map(\.speaker), [
+            "Спикер 1", "Спикер 1", "Спикер 1", "Спикер 1", "Спикер 1", "Спикер 2", "Спикер 2"
+        ])
+    }
+
+    func testFewerThanSixFragmentsMergeWithoutArtificialAnchorBarrier() {
+        let specs: [(angle: Double, duration: Double, start: Double)] = [
+            (0.0, 4.0, 0.0),
+            (60.0, 4.0, 5.0),
+            (29.0, 3.5, 10.0),
+            (31.0, 3.5, 15.0)
+        ]
+        let turns = specs.map { spec in
+            let radians = spec.angle * .pi / 180
+            return turn(start: spec.start, duration: spec.duration,
+                        embedding: [Float(cos(radians)), Float(sin(radians))])
+        }
+
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+
+        XCTAssertEqual(assigned.map(\.speaker), Array(repeating: "Спикер 1", count: 4))
+    }
+
+    func testTwoTightSpeakersAboveBaseThresholdStillSeparateSpectrally() {
+        let angles = [0.0, 2.0, 4.0, 5.0, 44.0, 46.0, 48.0, 49.0]
+        let turns = angles.enumerated().map { index, angle in
+            let radians = angle * .pi / 180
+            return turn(start: Double(index * 5), duration: 4.0,
+                        embedding: [Float(cos(radians)), Float(sin(radians))])
+        }
+
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+
+        XCTAssertEqual(
+            assigned.map(\.speaker),
+            Array(repeating: "Спикер 1", count: 4) + Array(repeating: "Спикер 2", count: 4)
+        )
+    }
+
+    func testSmoothlyDriftingVoiceStaysCoherent() {
+        let angles = [0.0, 11.0, 22.0, 33.0, 44.0]
+        let turns = angles.enumerated().map { index, angle in
+            let radians = angle * .pi / 180
+            return turn(start: Double(index * 6), duration: 5.0,
+                        embedding: [Float(cos(radians)), Float(sin(radians))])
+        }
+
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+
+        XCTAssertEqual(assigned.map(\.speaker), Array(repeating: "Спикер 1", count: 5))
+    }
+
+    func testDeterministicAssignmentAcrossRepeatedRuns() {
+        let profiles = [VoiceProfile(name: "Анна", samples: [[1, 0, 0, 0]])]
+        let turns = [
+            turn(start: 0.0, duration: 4.5, embedding: [0.99, 0.08, 0.02, 0.0]),
+            turn(start: 5.0, duration: 4.0, embedding: [0.02, 0.99, 0.05, 0.0]),
+            turn(start: 10.0, duration: 1.8, embedding: [0.97, 0.12, 0.0, 0.05]),
+            turn(start: 13.0, duration: 4.2, embedding: [0.0, 0.04, 0.99, 0.06]),
+            turn(start: 18.0, duration: 2.0, embedding: [0.06, 0.96, 0.04, 0.02]),
+            turn(start: 21.0, duration: 4.8, embedding: [0.98, 0.05, 0.03, 0.01]),
+            turn(start: 27.0, duration: 1.7, embedding: [0.03, 0.05, 0.97, 0.04]),
+            turn(start: 30.0, duration: 4.0, embedding: [0.04, 0.98, 0.02, 0.03]),
+            turn(start: 35.0, duration: 4.3, embedding: [0.01, 0.02, 0.98, 0.05]),
+            turn(start: 40.0, duration: 2.1, embedding: [0.60, 0.60, 0.52, 0.0])
+        ]
+
+        let runs = (0..<5).map { _ in
+            SpeakerClustering.assign(turns, profiles: profiles).map(\.speaker)
+        }
+
+        XCTAssertTrue(runs[0].contains("Анна"))
+        for run in runs.dropFirst() {
+            XCTAssertEqual(run, runs[0])
+        }
+    }
+
+    func testSuperNodeCompressionHandlesLarge192DMeetingQuicklyAndAccurately() {
+        let dimension = 192
+        let blockSize = dimension / 4
+        let baseWeight = 1.0 / Float(blockSize).squareRoot()
+        let anchorCount = 700
+        let shortCount = 100
+        let totalCount = anchorCount + shortCount
+        var turns: [TranscriptSegment] = []
+        turns.reserveCapacity(totalCount)
+        var cursor = 0.0
+        for index in 0..<totalCount {
+            let speaker = index % 4
+            let duration = index < anchorCount ? 3.5 : 1.8
+            var vector = [Float](repeating: 0, count: dimension)
+            let blockStart = speaker * blockSize
+            for d in 0..<dimension {
+                if d >= blockStart && d < blockStart + blockSize {
+                    vector[d] = baseWeight
+                }
+                vector[d] += 0.02 * Float(sin(Double(index) * 0.73 + Double(d) * 1.19))
+            }
+            turns.append(turn(start: cursor, duration: duration, embedding: vector))
+            cursor += duration + 0.5
+        }
+
+        let start = ContinuousClock.now
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+        let elapsed = start.duration(to: .now)
+
+        XCTAssertLessThan(elapsed, .seconds(2))
+        XCTAssertFalse(assigned.contains { $0.speaker == TranscriptSegment.unidentifiedSpeaker })
+        for index in assigned.indices {
+            XCTAssertEqual(assigned[index].speaker, "Спикер \((index % 4) + 1)")
+        }
+    }
+
+    func testVectorizedMatrixPathSeparatesMultiple192DSpeakers() {
+        let dimension = 192
+        let blockSize = dimension / 4
+        let baseWeight = 1.0 / Float(blockSize).squareRoot()
+        let totalCount = 24
+        var turns: [TranscriptSegment] = []
+        turns.reserveCapacity(totalCount)
+        for index in 0..<totalCount {
+            let speaker = index % 4
+            var vector = [Float](repeating: 0, count: dimension)
+            let blockStart = speaker * blockSize
+            for d in 0..<dimension {
+                if d >= blockStart && d < blockStart + blockSize {
+                    vector[d] = baseWeight
+                }
+                vector[d] += 0.02 * Float(sin(Double(index) * 0.73 + Double(d) * 1.19))
+            }
+            turns.append(turn(start: Double(index * 5), duration: 4.0, embedding: vector))
+        }
+
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+
+        XCTAssertFalse(assigned.contains { $0.speaker == TranscriptSegment.unidentifiedSpeaker })
+        for index in assigned.indices {
+            XCTAssertEqual(assigned[index].speaker, "Спикер \((index % 4) + 1)")
+        }
+    }
+
+    func testDegenerateInputsNaNInfiniteTimestampsAndMixedDimensionsStaySafe() {
+        XCTAssertTrue(SpeakerClustering.assign([], profiles: []).isEmpty)
+
+        var infiniteEnd = turn(start: 30.0, duration: 4.0, embedding: [1.0, 0.0])
+        infiniteEnd.end = .infinity
+
+        let turns: [TranscriptSegment] = [
+            turn(start: 0.0, duration: 4.0, embedding: [.nan, 1.0]),
+            turn(start: 5.0, duration: 4.0, embedding: [.infinity, 0.0]),
+            turn(start: 10.0, duration: 4.0, embedding: [-.infinity, 0.5]),
+            turn(start: 15.0, duration: 4.0, embedding: [0.0, 0.0]),
+            turn(start: 20.0, duration: 4.0, embedding: []),
+            turn(start: 25.0, duration: 4.0, embedding: [1.0, 0.0]),
+            infiniteEnd,
+            turn(start: 40.0, duration: 4.0, embedding: [0.0, 0.0, 1.0, 0.0]),
+            turn(start: 45.0, duration: 4.0, embedding: [0.0, 0.0, 0.99, 0.14])
+        ]
+
+        let defaultResult = SpeakerClustering.assign(turns, profiles: [])
+        XCTAssertEqual(defaultResult.count, turns.count)
+        XCTAssertEqual(defaultResult.map(\.text), turns.map(\.text))
+        XCTAssertTrue(defaultResult.allSatisfy { !$0.speaker.isEmpty })
+
+        let negativeThresholdResult = SpeakerClustering.assign(turns, profiles: [], threshold: -1.5)
+        XCTAssertEqual(negativeThresholdResult.count, turns.count)
+        XCTAssertEqual(negativeThresholdResult.map(\.text), turns.map(\.text))
+        XCTAssertTrue(negativeThresholdResult.allSatisfy { !$0.speaker.isEmpty })
+    }
+
     private func turn(start: Double, duration: Double, embedding: [Float]) -> TranscriptSegment {
         var segment = TranscriptSegment(start: start, end: start + duration, speaker: "Собеседники", text: "Реплика")
         segment.embedding = embedding

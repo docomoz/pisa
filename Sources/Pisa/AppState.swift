@@ -921,13 +921,39 @@ final class AppState: ObservableObject {
                         await refreshSavedVoiceEmbeddings()
                         try Task.checkCancellation()
                         let availableNames = Set(tracks.map { $0.url.lastPathComponent })
-                        let latest = try await saveLiveMeeting(id) { meeting in
-                            guard meeting.segments.allSatisfy({ $0.audioFile.map(availableNames.contains) ?? true }) else {
+                        struct StaleSnapshotError: Error {}
+                        let latest: Meeting
+                        var attempt = 0
+                        while true {
+                            let snapshotSegments = try await withLiveMeetingAccess { try library.read(id).segments }
+                            guard snapshotSegments.allSatisfy({ $0.audioFile.map(availableNames.contains) ?? true }) else {
                                 throw PisaError.message("Аудио черновика недоступно")
                             }
-                            meeting.segments = SpeakerClustering.assign(meeting.segments.sorted { $0.start < $1.start }, profiles: voiceProfiles)
-                            meeting.duration = max(meeting.duration, available)
-                            meeting.finishTranscription()
+                            let sortedSnapshot = snapshotSegments.sorted { $0.start < $1.start }
+                            let currentProfiles = voiceProfiles
+                            let clusteredSnapshot = await Task.detached(executorPreference: transcriptionPerformance, priority: .utility) {
+                                SpeakerClustering.assign(sortedSnapshot, profiles: currentProfiles)
+                            }.value
+                            try Task.checkCancellation()
+                            do {
+                                latest = try await saveLiveMeeting(id) { meeting in
+                                    guard meeting.segments.allSatisfy({ $0.audioFile.map(availableNames.contains) ?? true }) else {
+                                        throw PisaError.message("Аудио черновика недоступно")
+                                    }
+                                    if meeting.segments == snapshotSegments && voiceProfiles == currentProfiles {
+                                        meeting.segments = clusteredSnapshot
+                                    } else if attempt == 0 {
+                                        throw StaleSnapshotError()
+                                    } else {
+                                        meeting.segments = SpeakerClustering.assign(meeting.segments.sorted { $0.start < $1.start }, profiles: voiceProfiles)
+                                    }
+                                    meeting.duration = max(meeting.duration, available)
+                                    meeting.finishTranscription()
+                                }
+                                break
+                            } catch is StaleSnapshotError {
+                                attempt += 1
+                            }
                         }
                         setTurboEnabled(false)
                         Analytics.transcriptionCompleted(mode: mode, reprocess: reprocess, duration: latest.duration)
@@ -1181,13 +1207,28 @@ final class AppState: ObservableObject {
                 defer { if !persisted { for url in generated { try? FileManager.default.removeItem(at: url) } } }
                 await refreshSavedVoiceEmbeddings()
                 try Task.checkCancellation()
+                // Use the current profiles even if a name changed during recognition.
+                let currentProfiles = voiceProfiles
+                let clustered = await Task.detached(executorPreference: transcriptionPerformance, priority: .utility) {
+                    SpeakerClustering.assign(result, profiles: currentProfiles)
+                }.value
+                try Task.checkCancellation()
                 var latest = try await ProtectedFileRead.waitForAccess(read: {
                     try library.read(id)
                 }, onDenied: {
                     updateProcessingProgress(1, "Жду доступа к записи")
                 })
-                // Use the current profiles even if a name changed during recognition.
-                latest.segments = SpeakerClustering.assign(result, profiles: voiceProfiles)
+                let finalClustered: [TranscriptSegment]
+                if voiceProfiles == currentProfiles {
+                    finalClustered = clustered
+                } else {
+                    let updatedProfiles = voiceProfiles
+                    finalClustered = await Task.detached(executorPreference: transcriptionPerformance, priority: .utility) {
+                        SpeakerClustering.assign(result, profiles: updatedProfiles)
+                    }.value
+                    try Task.checkCancellation()
+                }
+                latest.segments = finalClustered
                 latest.finishTranscription()
                 let referenced = Set(result.compactMap(\.audioFile))
                 let obsolete = latest.audioFiles.filter { $0.contains(".clean.") && !referenced.contains($0) }
