@@ -174,8 +174,11 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
         guard let state, openMain != nil else { return }
         guard !pendingURLs.isEmpty else { return }
         focusMainWindow()
-        let urls = pendingURLs; pendingURLs.removeAll()
-        for url in urls { state.openSource(url) }
+        let urls = pendingURLs
+        pendingURLs.removeAll()
+        let fileURLs = urls.filter(\.isFileURL)
+        if !fileURLs.isEmpty { state.importAudioURLs(fileURLs) }
+        for url in urls where !url.isFileURL { state.openSource(url) }
     }
     func connectSettings(_ state: AppState) {
         state.onOpenSettings = { [weak self, weak state] section in

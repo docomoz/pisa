@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct LibrarySidebar: View {
 #if PISA_TESTS
@@ -30,7 +31,10 @@ struct LibrarySidebar: View {
             ScrollView { VStack(spacing: PisaDesign.Spacing.hairline) {
                 scope("Все записи", icon: "tray", selected: !state.showingTrash && state.folderFilter == nil && !state.unfiledOnly) { state.openFolder() }
                     .measuredForInterfaceTest(.sidebarAllRecordings)
-                scope("Без папки", icon: "doc", selected: state.unfiledOnly && !state.showingTrash) { state.openFolder(unfiled: true) }
+                scope("Без папки", icon: "doc", selected: state.unfiledOnly && !state.showingTrash, destination: .folder(nil)) {
+                    state.openFolder(unfiled: true)
+                }
+                .measuredForInterfaceTest(.sidebarUnfiled)
                 if !state.folders.isEmpty { folderRows }
                 scope("Новая папка…", icon: "folder.badge.plus", selected: false) { editingFolder = nil; folderName = ""; folderEditor = true }
                     .disabled(state.demo)
@@ -241,7 +245,32 @@ struct LibrarySidebar: View {
         return "В ПАПКЕ"
     }
 
+    @ViewBuilder
     private func recordingRow(_ meeting: Meeting) -> some View {
+        let canMove = state.canMove(meeting)
+        let canTrash = meeting.deletedAt == nil && state.canTrash(meeting)
+        if !state.demo && (canMove || canTrash) {
+            recordingCard(meeting).onDrag {
+                let provider = NSItemProvider()
+                let id = Data(meeting.id.uuidString.utf8)
+                let types = [
+                    canMove ? RecordingDropDestination.folder(nil).contentType : nil,
+                    canTrash ? RecordingDropDestination.trash.contentType : nil
+                ].compactMap { $0 }
+                for type in types {
+                    provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .ownProcess) { completion in
+                        completion(id, nil)
+                        return nil
+                    }
+                }
+                return provider
+            }
+        } else {
+            recordingCard(meeting)
+        }
+    }
+
+    private func recordingCard(_ meeting: Meeting) -> some View {
         let isAutomatic = meeting.hasAutomaticTitle
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
             if isAutomatic {
@@ -401,9 +430,11 @@ struct LibrarySidebar: View {
     private var folderRows: some View {
         VStack(spacing: PisaDesign.Spacing.hairline) {
             ForEach(state.folders) { folder in
-                scope(folder.name, icon: folder.iconName, selected: state.folderFilter == folder.id && !state.showingTrash) {
+                scope(folder.name, icon: folder.iconName, selected: state.folderFilter == folder.id && !state.showingTrash,
+                      destination: .folder(folder.id)) {
                     state.openFolder(folder.id)
                 }
+                .measuredForInterfaceTest(.sidebarFolder(folder.id))
                 .popupContextMenu {
                     [NativeActionMenuItem("Изменить папку…") { editingFolder = folder; folderName = folder.name; folderEditor = true },
                      NativeActionMenuItem("Удалить папку") { deletingFolder = folder }]
@@ -533,40 +564,156 @@ struct LibrarySidebar: View {
             }
         }
     }
-    private func scope(_ name: String, icon: String, selected: Bool, labelElement: InterfaceLayoutElement? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) { navigationLabel(name, icon: icon, labelElement: labelElement).frame(maxWidth: .infinity, alignment: .leading).padding(PisaDesign.Spacing.inline).plainSelection(selected, radius: PisaDesign.Metrics.navigationRadius).contentShape(Rectangle()) }.shapeAwarePlainButton()
+    private func scope(_ name: String, icon: String, selected: Bool, destination: RecordingDropDestination? = nil,
+                       labelElement: InterfaceLayoutElement? = nil, action: @escaping () -> Void) -> some View {
+        RecordingDropZone(destination: destination) { highlighted in
+            Button(action: action) {
+                navigationLabel(name, icon: icon, labelElement: labelElement)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(PisaDesign.Spacing.inline)
+                    .plainSelection(selected && !highlighted, radius: PisaDesign.Metrics.navigationRadius)
+                    .background {
+                        if highlighted, let destination {
+                            RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius)
+                                .fill(destination.highlight)
+                                .measuredForInterfaceTest(.sidebarDropHighlight(destination))
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .shapeAwarePlainButton()
+        }
     }
 
     private var trashScopeButton: some View {
         let progress = state.trashPurgeProgress
-        return Button { state.openFolder(trash: true) } label: {
-            HStack(spacing: PisaDesign.Spacing.related) {
-                if progress != nil {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .frame(width: 20, height: PisaDesign.Metrics.navigationRowHeight)
-                } else {
-                    FolderIcon.image("trash", size: PisaDesign.Typography.footnote.size * textScale)
-                        .frame(width: 20, height: PisaDesign.Metrics.navigationRowHeight)
+        return RecordingDropZone(destination: .trash) { highlighted in
+            Button { state.openFolder(trash: true) } label: {
+                HStack(spacing: PisaDesign.Spacing.related) {
+                    if progress != nil {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .frame(width: 20, height: PisaDesign.Metrics.navigationRowHeight)
+                    } else {
+                        FolderIcon.image("trash", size: PisaDesign.Typography.footnote.size * textScale)
+                            .frame(width: 20, height: PisaDesign.Metrics.navigationRowHeight)
+                    }
+                    screenText(progress == nil ? "Корзина" : "Очищаем…")
+                        .lineLimit(1)
+                        .measuredForInterfaceTest(.sidebarTrashLabel)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let progress {
+                        screenText("\(progress.completedMeetings)/\(progress.totalMeetings)")
+                            .foregroundStyle(Color.mutedInk)
+                            .monospacedDigit()
+                            .fixedSize()
+                            .measuredForInterfaceTest(.sidebarTrashProgressCount)
+                    }
                 }
-                screenText(progress == nil ? "Корзина" : "Очищаем…")
-                    .lineLimit(1)
-                    .measuredForInterfaceTest(.sidebarTrashLabel)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let progress {
-                    screenText("\(progress.completedMeetings)/\(progress.totalMeetings)")
-                        .foregroundStyle(Color.mutedInk)
-                        .monospacedDigit()
-                        .fixedSize()
-                        .measuredForInterfaceTest(.sidebarTrashProgressCount)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(PisaDesign.Spacing.inline)
+                .plainSelection(state.showingTrash && !highlighted, radius: PisaDesign.Metrics.navigationRadius)
+                .background {
+                    if highlighted {
+                        RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius)
+                            .fill(RecordingDropDestination.trash.highlight)
+                            .measuredForInterfaceTest(.sidebarDropHighlight(.trash))
+                            .allowsHitTesting(false)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .shapeAwarePlainButton()
+        }
+    }
+}
+
+enum RecordingDropDestination: Hashable {
+    case folder(UUID?)
+    case trash
+
+    // Dynamic types work without Launch Services declarations and stay private to Pisa's drags.
+    private static let moveType = UTType(filenameExtension: "pisarecordingmove", conformingTo: .data)!
+    private static let trashType = UTType(filenameExtension: "pisarecordingtrash", conformingTo: .data)!
+
+    var contentType: UTType {
+        switch self {
+        case .folder: Self.moveType
+        case .trash: Self.trashType
+        }
+    }
+
+    var highlight: Color {
+        switch self {
+        case .folder: Color.moss.opacity(0.14)
+        case .trash: Color.recordingRed.opacity(0.12)
+        }
+    }
+}
+
+private struct RecordingDropZone<Content: View>: View {
+    @EnvironmentObject private var state: AppState
+    @State private var isTargeted = false
+#if PISA_TESTS
+    @Environment(\.recordingDropDestinationForTest) private var testDestination
+#endif
+    let destination: RecordingDropDestination?
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        if let destination, !state.demo {
+            content(isHighlighted(destination))
+                .onDrop(of: [destination.contentType], delegate: RecordingDropDelegate(
+                    contentType: destination.contentType,
+                    isTargeted: $isTargeted,
+                    onDrop: { receiveDrop($0, at: destination) }
+                ))
+        } else {
+            content(false)
+        }
+    }
+
+    private func isHighlighted(_ destination: RecordingDropDestination) -> Bool {
+#if PISA_TESTS
+        if testDestination == destination { return true }
+#endif
+        return isTargeted
+    }
+
+    private func receiveDrop(_ provider: NSItemProvider, at destination: RecordingDropDestination) {
+        provider.loadDataRepresentation(forTypeIdentifier: destination.contentType.identifier) { data, _ in
+            guard let data, let id = UUID(uuidString: String(decoding: data, as: UTF8.self)) else { return }
+            Task { @MainActor in
+                guard let meeting = state.meetings.first(where: { $0.id == id }) else { return }
+                switch destination {
+                case .folder(let folderID):
+                    guard state.canMove(meeting),
+                          folderID == nil || state.folders.contains(where: { $0.id == folderID }) else { return }
+                    state.move(meeting, to: folderID)
+                case .trash:
+                    guard meeting.deletedAt == nil, state.canTrash(meeting) else { return }
+                    state.trash(meeting)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(PisaDesign.Spacing.inline)
-            .plainSelection(state.showingTrash, radius: PisaDesign.Metrics.navigationRadius)
-            .contentShape(Rectangle())
         }
-        .shapeAwarePlainButton()
+    }
+}
+
+private struct RecordingDropDelegate: DropDelegate {
+    let contentType: UTType
+    @Binding var isTargeted: Bool
+    let onDrop: (NSItemProvider) -> Void
+
+    func dropEntered(info: DropInfo) { isTargeted = true }
+    func dropExited(info: DropInfo) { isTargeted = false }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isTargeted = false
+        guard let provider = info.itemProviders(for: [contentType]).first else { return false }
+        onDrop(provider)
+        return true
     }
 }
 

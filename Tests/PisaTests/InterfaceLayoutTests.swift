@@ -272,6 +272,7 @@ enum InterfaceLayoutTests {
         "welcome",
         "main-window",
         "sidebar-trash",
+        "drag-and-drop",
         "folder-menu",
         "transcript-review",
         "settings",
@@ -382,6 +383,9 @@ enum InterfaceLayoutTests {
             }
             if runSidebarTrash {
                 try suite.checkSidebarTrashEmptying(root: root)
+            }
+            if runAll || tokens.contains("drag-and-drop") {
+                try suite.checkDragAndDrop(state: AppState(rootURL: root.appendingPathComponent("drag-and-drop")))
             }
 
             if !runAll {
@@ -697,6 +701,72 @@ private final class LayoutSuite {
         guard let path = ProcessInfo.processInfo.environment["PISA_LAYOUT_SCREENSHOTS"] else { return }
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         try host.savePNG(to: directory.appendingPathComponent(name + ".png"))
+    }
+
+    func checkDragAndDrop(state: AppState) throws {
+        guard let folderID = state.saveFolder("Обсуждения с командой") else {
+            throw PisaError.message("Could not create the drag-and-drop folder fixture")
+        }
+        var meeting = Meeting(title: "Планирование", source: "Тестовое аудио")
+        meeting.status = .ready
+        state.update(meeting)
+
+        for (size, scale) in [(CGSize(width: 1200, height: 800), 1.0), (CGSize(width: 980, height: 660), 1.2)] {
+            let percent = Int(scale * 100)
+            state.select(nil)
+            scenario = "file drop overlay, \(percent)%"
+            let window = LayoutHost(MainView().environmentObject(state), size: size, scale: scale)
+            defer { window.close() }
+            window.settle()
+            check(window.frames[.audioImportOverlay] == nil, "normal window has no drop overlay")
+            let overlay = LayoutHost(
+                MainView().environmentObject(state).environment(\.showsAudioImportDropForTest, true),
+                size: size, scale: scale
+            )
+            defer { overlay.close() }
+            if let measured = frames([.audioImportOverlay, .audioImportOverlayIcon, .audioImportOverlayHeading], in: overlay) {
+                let (surface, icon, heading) = (measured[0], measured[1], measured[2])
+                check(overlay.bounds.contains(surface) && surface.contains(icon) && surface.contains(heading),
+                      "drop icon and heading fit inside the window overlay")
+                equal(surface.midX, overlay.bounds.midX, "overlay is horizontally centered")
+                equal(surface.midY, overlay.bounds.midY, "overlay is vertically centered")
+                equal(heading.minY - icon.maxY, PisaDesign.Spacing.content, "icon and heading use shared spacing")
+                equal(heading.midX, surface.midX, "heading is centered in the overlay")
+            }
+            try saveScreenshot("audio-import-drop-\(percent)", in: overlay)
+
+            scenario = "sidebar drop highlights, \(percent)%"
+            let targets: [(RecordingDropDestination, String, InterfaceLayoutElement)] = [
+                (.folder(folderID), "folder", .sidebarFolder(folderID)),
+                (.folder(nil), "unfiled", .sidebarUnfiled),
+                (.trash, "trash", .sidebarTrash)
+            ]
+            for (target, name, row) in targets {
+                let highlighted = LayoutHost(
+                    MainView().environmentObject(state).environment(\.recordingDropDestinationForTest, target),
+                    size: size, scale: scale
+                )
+                defer { highlighted.close() }
+                check(window.frames[.sidebarDropHighlight(target)] == nil, "ordinary row has no drop highlight")
+                if let baseline = frames([row], in: window)?.first,
+                   let measured = frames([row, .sidebarDropHighlight(target), .sidebarRecording(meeting.id)], in: highlighted) {
+                    let (targetRow, fill, recording) = (measured[0], measured[1], measured[2])
+                    check(targetRow == baseline, "drop highlight leaves the target row geometry unchanged")
+                    check(fill == targetRow, "drop highlight fills the target row")
+                    check(highlighted.bounds.contains(fill) && !fill.intersects(recording),
+                          "drop highlight fits its row without covering a recording")
+                }
+                try saveScreenshot("recording-drop-\(name)-\(percent)", in: highlighted)
+            }
+
+            if let row = frames([.sidebarRecording(meeting.id)], in: window)?.first {
+                window.click(row.center)
+                check(window.wait { state.selection == meeting.id }, "a click still selects a draggable recording")
+            }
+            state.demo = true
+            check(overlay.wait { overlay.frames[.audioImportOverlay] == nil }, "demo suppresses the targeted file overlay")
+            state.demo = false
+        }
     }
 
     func checkTranscriptReview(state: AppState) async throws {

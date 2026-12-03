@@ -122,6 +122,7 @@ final class AppState: ObservableObject {
     private var playbackEnd: Double = 0
     private var playbackTimer: Timer?
     private var audioExports: Set<UUID> = []
+    private var audioImportTask: Task<Void, Never>?
     var segmentAudioPreviews: Set<UUID> = []
     private var audioArchiveTask: Task<Void, Never>?
     private var audioArchiveRetryAfter: [UUID: Date] = [:]
@@ -927,23 +928,87 @@ final class AppState: ObservableObject {
     func importAudio() {
         guard !demo else { return }
         let panel = NSOpenPanel(); panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.audio, .movie]; panel.message = "Записи iPhone, M4A, WAV, MP3 и другие аудиофайлы"
+        panel.allowedContentTypes = AudioImportFilter.panelContentTypes
+        panel.message = "Записи iPhone, M4A, WAV, MP3 и другие аудиофайлы"
         guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
+        importAudioURLs(panel.urls)
+    }
+
+    func importAudioURLs(_ urls: [URL]) {
+        guard !demo else { return }
+        let previous = audioImportTask
+        audioImportTask = Task { [weak self] in
+            await previous?.value
+            await self?.importAudioBatch(urls)
+        }
+    }
+
+    private func importAudioBatch(_ urls: [URL]) async {
+        var foundMedia = false
+        var hadError = false
+        for url in urls {
+            guard !demo else { return }
             do {
-                let granted = url.startAccessingSecurityScopedResource(); defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                let file = try AVAudioFile(forReading: url)
-                var m = Meeting(title: "", source: "Аудиофайл")
-                m.title = m.defaultTitle; m.automaticTitle = m.title
-                m.duration = Double(file.length) / file.processingFormat.sampleRate
-                let name = "\(m.id.uuidString)-import.\(url.pathExtension)"
-                try FileManager.default.copyItem(at: url, to: library.audioURL(name))
-                m.audioFiles = [name]; try library.save(m); upsert(m); selectAfterSearch = false; selection = m.id
-                invalidateAudioStatus(for: m.id)
-                prewarmAudioStatus(for: m)
-                Analytics.audioImported(duration: m.duration)
-                if modelReady { enqueue(m.id) }
-            } catch { message = error.localizedDescription }
+                guard let meeting = try await Self.storeImportedAudio(url, in: library) else { continue }
+                guard !demo else { return }
+                foundMedia = true
+                upsert(meeting)
+                selectAfterSearch = false
+                selection = meeting.id
+                invalidateAudioStatus(for: meeting.id)
+                prewarmAudioStatus(for: meeting)
+                Analytics.audioImported(duration: meeting.duration)
+                if modelReady { enqueue(meeting.id) }
+            } catch {
+                guard !demo else { return }
+                hadError = true
+                message = "Не удалось импортировать «\(url.lastPathComponent)». \(error.localizedDescription)"
+            }
+        }
+        if !demo && !foundMedia && !hadError {
+            message = "Не найдено поддерживаемых записей. Выберите аудиофайл или видео со звуком."
+        }
+    }
+
+    private nonisolated static func storeImportedAudio(_ url: URL, in library: MeetingLibrary) async throws -> Meeting? {
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        guard AudioImportFilter.isSupported(url) else { return nil }
+
+        var meeting = Meeting(title: "", source: "Аудиофайл")
+        meeting.title = meeting.defaultTitle
+        meeting.automaticTitle = meeting.title
+        let readableAudio = try? AVAudioFile(forReading: url)
+        let fileExtension = readableAudio == nil ? "m4a" : url.pathExtension
+        let baseName = "\(meeting.id.uuidString)-import"
+        let name = fileExtension.isEmpty ? baseName : "\(baseName).\(fileExtension)"
+        let destination = try library.audioURL(name)
+        do {
+            let audio: AVAudioFile
+            if let readableAudio {
+                try FileManager.default.copyItem(at: url.resolvingSymlinksInPath(), to: destination)
+                audio = readableAudio
+            } else {
+                let asset = AVURLAsset(url: url)
+                let tracks = try await asset.loadTracks(withMediaType: .audio)
+                guard !tracks.isEmpty,
+                      let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+                    throw PisaError.message("Не удалось прочитать аудиодорожку")
+                }
+                try await exporter.export(to: destination, as: .m4a)
+                audio = try AVAudioFile(forReading: destination)
+            }
+            let duration = Double(audio.length) / audio.processingFormat.sampleRate
+            guard duration.isFinite, duration > 0 else {
+                throw PisaError.message("Аудиодорожка пуста")
+            }
+            meeting.duration = duration
+            meeting.audioFiles = [name]
+            try library.save(meeting)
+            return meeting
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
         }
     }
     private func runLiveTranscription(id: UUID, model: URL, committed: Double, mode: String, reprocess: Bool) async {

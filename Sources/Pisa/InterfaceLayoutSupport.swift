@@ -3,6 +3,7 @@ import SwiftUI
 // Attach passive measurements only when a test host supplies the named space.
 enum InterfaceLayoutElement: Hashable {
     case welcomeContent, welcomeTitle, welcomeDescription, welcomeAction
+    case audioImportOverlay, audioImportOverlayIcon, audioImportOverlayHeading
     case mainToolbar, mainToolbarLeading, brandMood, mainToolbarActions, meetingMetadata, meetingTitle, meetingContent, meetingStatus, recordingHeaderSeparator, audioToggle, waveform
     case recognitionFooterLabel, recognitionFooterIcon, updateFooterLink, updateFooterIcon
     case transcriptionStatusHeading, transcriptionStatusAction, transcriptionStoppingAction
@@ -18,6 +19,7 @@ enum InterfaceLayoutElement: Hashable {
     case sidebarRecording(UUID), sidebarTranscriptionStatus(UUID, String)
     case sidebarRecordingFolder(UUID)
     case sidebarFolders, sidebarAllRecordings, sidebarTrash, sidebarTrashLabel, sidebarTrashProgressCount, sidebarTrashPurgeProgress, sidebarTrashPurgeStatus, sidebarSectionHeading, sidebarOtherFoldersHeading
+    case sidebarFolder(UUID), sidebarUnfiled, sidebarDropHighlight(RecordingDropDestination)
     case sidebarRecordingsScroll, sidebarTopFade, sidebarBottomFade
     case setupStatus, setupAction
     case microphoneLabel, microphoneDeviceName, systemAudioLabel, microphoneWarning, systemAudioWarning
@@ -55,6 +57,8 @@ struct InterfaceFrames: PreferenceKey {
 
 extension EnvironmentValues {
     @Entry var measuresInterfaceLayout = false
+    @Entry var showsAudioImportDropForTest = false
+    @Entry var recordingDropDestinationForTest: RecordingDropDestination? = nil
     // Only the website renderer supplies this; ordinary meetings keep their normal order.
     @Entry var websiteScreenshotParticipantOrder: [String]? = nil
 }

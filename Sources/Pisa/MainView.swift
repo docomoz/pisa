@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 enum GlobalSpacePlaybackPolicy {
     static func shouldHandleGlobalSpacePlayback(firstResponder: NSResponder?) -> Bool {
@@ -51,9 +52,20 @@ private struct MainGlobalShortcuts: NSViewRepresentable {
 struct MainView: View {
     @EnvironmentObject var state: AppState
     @State private var recordingDateReference = Date()
+    @State private var isDropTargeted = false
+#if PISA_TESTS
+    @Environment(\.showsAudioImportDropForTest) private var showsAudioImportDropForTest
+#endif
     var installUpdate: () -> Void = {}
     var canInstallUpdate = false
     private var showsInstallUpdate: Bool { canInstallUpdate && !state.showingSettings }
+    private var showsAudioImportDrop: Bool {
+        guard !state.demo else { return false }
+#if PISA_TESTS
+        if showsAudioImportDropForTest { return true }
+#endif
+        return isDropTargeted
+    }
 
     var body: some View {
         HStack(spacing: PisaDesign.Spacing.none) {
@@ -83,6 +95,10 @@ struct MainView: View {
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
+        }
+        .onDrop(of: state.demo ? [] : [.fileURL], isTargeted: $isDropTargeted, perform: receiveAudioDrop)
+        .overlay {
+            if showsAudioImportDrop { audioImportOverlay }
         }
         .background(SlimScrollbars().allowsHitTesting(false))
         .background(MainGlobalShortcuts(state: state).allowsHitTesting(false))
@@ -124,6 +140,59 @@ struct MainView: View {
         }
     }
     @State private var copyFeedbackVisible = false
+
+    private var audioImportOverlay: some View {
+        let surface = RoundedRectangle(cornerRadius: PisaDesign.Metrics.surfaceRadius)
+        return VStack(spacing: PisaDesign.Spacing.content) {
+            Image(systemName: "tray.and.arrow.down")
+                .font(PisaDesign.Typography.Icon.emptyState)
+                .foregroundStyle(Color.moss)
+                .measuredForInterfaceTest(.audioImportOverlayIcon)
+            SectionHeading("Отпустите, чтобы импортировать аудио",
+                           subtitle: "M4A, WAV, MP3 и другие записи", style: .dialog)
+                .multilineTextAlignment(.center)
+                .measuredForInterfaceTest(.audioImportOverlayHeading)
+        }
+        .padding(PisaDesign.Spacing.section)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.paper.opacity(0.92), in: surface)
+        .overlay {
+            surface.strokeBorder(Color.moss, style: StrokeStyle(
+                lineWidth: PisaDesign.Spacing.hairline,
+                dash: [PisaDesign.Spacing.inline, PisaDesign.Spacing.compact]
+            ))
+        }
+        .measuredForInterfaceTest(.audioImportOverlay)
+        .padding(PisaDesign.Spacing.content)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func receiveAudioDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard !state.demo, !providers.isEmpty else { return false }
+        let pendingURLs = providers.map { provider in
+            // Start the loads during the drop callback and consume them in drop order.
+            AsyncStream<URL> { continuation in
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    if let url = item as? URL {
+                        continuation.yield(url)
+                    } else if let data = item as? Data,
+                              let url = URL(dataRepresentation: data, relativeTo: nil) {
+                        continuation.yield(url)
+                    }
+                    continuation.finish()
+                }
+            }
+        }
+        Task { @MainActor in
+            var urls: [URL] = []
+            for pending in pendingURLs {
+                for await url in pending { urls.append(url) }
+            }
+            state.importAudioURLs(urls)
+        }
+        return true
+    }
     private var footer: some View {
         HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.related) {
             if state.selected != nil {
