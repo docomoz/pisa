@@ -65,9 +65,65 @@ enum InterfaceLayoutTests {
         let participantOrder = fixture.dialogue.reduce(into: [String]()) { names, line in
             if !names.contains(line.speaker) { names.append(line.speaker) }
         }
+        let screenshotDateReference = dateParser.date(from: "2026-11-12T18:00:00+03:00")
+
+        func speechWaveformPeaks(count: Int) -> [Float] {
+            var seed: UInt64 = 0x5EED_C0DE_2026_1112
+            func nextUnit() -> Double {
+                seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+                return Double((seed >> 11) & 0x1F_FFFF) / Double(0x1F_FFFF)
+            }
+            var raw: [Double] = []
+            raw.reserveCapacity(count)
+            var level = 0.65
+            var pauseRemaining = 0
+            for index in 0..<count {
+                if pauseRemaining > 0 {
+                    pauseRemaining -= 1
+                    raw.append(0.03 + nextUnit() * 0.06)
+                    continue
+                }
+                if index > 4 && index < count - 4 && nextUnit() < 0.075 {
+                    pauseRemaining = 1 + Int(nextUnit() * 4)
+                    raw.append(0.04 + nextUnit() * 0.07)
+                    continue
+                }
+                let target = 0.22 + 0.78 * pow(nextUnit(), 0.75)
+                level = 0.35 * level + 0.65 * target
+                let accent = nextUnit() < 0.18 ? 1.15 : 1.0
+                raw.append(min(1.0, max(0.05, level * accent)))
+            }
+            let peakMax = raw.max() ?? 1.0
+            return raw.map { Float(min(1.0, max(0.0, $0 / max(peakMax, 0.001)))) }
+        }
+
+        func openPlayerAndSave(in host: LayoutHost, fileName: String) throws {
+            guard host.wait(seconds: 5, for: {
+                host.frames[.transcriptSearch]?.isEmpty == false &&
+                    host.frames[.meetingTitle]?.isEmpty == false &&
+                    host.frames[.audioToggle]?.isEmpty == false
+            }), let audioToggle = host.frames[.audioToggle] else {
+                throw PisaError.message("Расшифровка не отобразилась")
+            }
+            host.click(audioToggle.center)
+            guard host.wait(seconds: 5, for: {
+                host.frames[.waveform]?.isEmpty == false &&
+                    host.frames[.savedAudioTimecodes]?.isEmpty == false &&
+                    state.savedAudioPlayer.currentItem != nil
+            }) else {
+                throw PisaError.message("Плеер встречи не открылся")
+            }
+            host.blur()
+            for _ in 0..<5 { host.settle() }
+            try host.savePNG(to: output.appendingPathComponent(fileName))
+        }
+
+        let earlierMeetings: [Meeting]
+        let meeting: Meeting
         do {
             let host = LayoutHost(MainView().environmentObject(state)
                 .environment(\.websiteScreenshotParticipantOrder, participantOrder)
+                .environment(\.websiteScreenshotDateReference, screenshotDateReference)
                 .environment(\.showsControlKeyboardFocus, false),
                 size: CGSize(width: 1480, height: 900), scale: 1)
             defer { host.close() }
@@ -76,19 +132,25 @@ enum InterfaceLayoutTests {
             }
             try host.savePNG(to: output.appendingPathComponent("welcome.png"))
 
-            let audioName = "demo-meeting.caf"
-            try writeSilentAudio(to: state.library.audioURL(audioName), seconds: 45)
-            var meeting = try recording(title: fixture.title, date: fixture.date, duration: fixture.duration)
-            meeting.audioFiles = [audioName]
-            meeting.segments = try fixture.dialogue.map { line in
-                guard line.start >= 0, line.end > line.start, line.end <= meeting.duration else {
+            let audioStartName = "demo-meeting.caf"
+            let audioEndName = "demo-meeting-end.caf"
+            let clipSeconds = 2
+            try writeSilentAudio(to: state.library.audioURL(audioStartName), seconds: clipSeconds)
+            try writeSilentAudio(to: state.library.audioURL(audioEndName), seconds: clipSeconds)
+            var preparedMeeting = try recording(title: fixture.title, date: fixture.date, duration: fixture.duration)
+            preparedMeeting.audioFiles = [audioStartName, audioEndName]
+            if preparedMeeting.duration > Double(clipSeconds) {
+                preparedMeeting.audioOffsets = [audioEndName: preparedMeeting.duration - Double(clipSeconds)]
+            }
+            preparedMeeting.segments = try fixture.dialogue.map { line in
+                guard line.start >= 0, line.end > line.start, line.end <= preparedMeeting.duration else {
                     throw PisaError.message("Некорректное время демонстрационной реплики")
                 }
                 var segment = TranscriptSegment(start: line.start, end: line.end, speaker: line.speaker, text: line.text)
-                segment.audioFile = audioName
+                segment.audioFile = audioStartName
                 return segment
             }
-            var earlierMeetings: [Meeting] = []
+            var seededEarlier: [Meeting] = []
             for other in fixture.otherMeetings.reversed() {
                 var item = try recording(title: other.title, date: other.date, duration: other.duration)
                 if other.title == "Подгоняем оценку под обещания" {
@@ -98,81 +160,106 @@ enum InterfaceLayoutTests {
                     ]
                 }
                 state.update(item)
-                earlierMeetings.append(item)
+                seededEarlier.append(item)
             }
+            earlierMeetings = seededEarlier
+            meeting = preparedMeeting
             state.update(meeting)
+
+            let sources = MeetingAudioExport.playbackSources(for: meeting, in: state.library)
+            guard let fingerprints = AudioFileWaveform.cachedFingerprints(for: sources) else {
+                throw PisaError.message("Не удалось подготовить отпечатки демонстрационного аудио")
+            }
+            let waveform = CachedWaveform(
+                duration: meeting.duration,
+                sources: fingerprints,
+                peaks: speechWaveformPeaks(count: CachedWaveform.binCount)
+            )
+            try state.library.saveCachedWaveform(waveform, for: meeting.id)
+            state.storeCachedWaveform(waveform, for: meeting.id)
+
             state.select(meeting.id)
-            guard host.wait(for: { host.frames[.transcriptSearch]?.isEmpty == false && host.frames[.meetingTitle]?.isEmpty == false }) else {
-                throw PisaError.message("Расшифровка не отобразилась")
-            }
-            try host.savePNG(to: output.appendingPathComponent("transcript.png"))
+            try openPlayerAndSave(in: host, fileName: "transcript.png")
+        }
 
-            // Seed realistic voice profiles and vocabulary for the Settings screenshots.
-            let samplesDir = state.library.root.appendingPathComponent("VoiceSamples", isDirectory: true)
-            try FileManager.default.createDirectory(at: samplesDir, withIntermediateDirectories: true)
-            let sampleA = "sample-anya-1.caf", sampleB = "sample-anya-2.caf", sampleOther = "sample-colleague.caf"
-            try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleA), seconds: 6)
-            try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleB), seconds: 6)
-            try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleOther), seconds: 5)
-            let anyaMainSeg = meeting.segments.last { $0.speaker == "Аня" } ?? meeting.segments[0]
-            let secondMeeting = earlierMeetings.first { $0.title == "Подгоняем оценку под обещания" } ?? meeting
-            let anyaSecondSeg = secondMeeting.segments.first ?? anyaMainSeg
+        state.savedAudioPlayer.pause()
+        state.savedAudioPlayer.replaceCurrentItem(with: nil)
 
-            var profiles: [VoiceProfile] = []
-            for (idx, person) in ["Аня", "Дима", "Зоя", "Илья", "Паша"].enumerated() {
-                let emb: [Float] = [Float(idx + 1), 1]
-                var profile = VoiceProfile(name: person, samples: [emb])
-                if person == "Аня" {
-                    profile.examples = [
-                        VoiceExample(file: sampleA, meetingID: meeting.id, segmentID: anyaMainSeg.id, embedding: emb),
-                        VoiceExample(file: sampleB, meetingID: secondMeeting.id, segmentID: anyaSecondSeg.id, embedding: emb),
-                    ]
-                    profile.samples = [emb, emb]
-                } else {
-                    let seg = meeting.segments.first { $0.speaker == person } ?? anyaMainSeg
-                    profile.examples = [VoiceExample(file: sampleOther, meetingID: meeting.id, segmentID: seg.id, embedding: emb)]
-                }
-                profiles.append(profile)
-            }
-            try state.library.saveVoices(profiles)
-            state.voiceProfiles = profiles
-            try state.saveVocabulary(["2ГИС", "Claude Code", "Codex", "JTBD", "KPI", "north star", "Obsidian", "roadmap"].joined(separator: "\n"))
+        do {
+            let darkHost = LayoutHost(MainView().environmentObject(state)
+                .environment(\.websiteScreenshotParticipantOrder, participantOrder)
+                .environment(\.websiteScreenshotDateReference, screenshotDateReference)
+                .environment(\.showsControlKeyboardFocus, false),
+                size: CGSize(width: 1480, height: 900), scale: 1, appearance: .dark)
+            defer { darkHost.close() }
+            try openPlayerAndSave(in: darkHost, fileName: "transcript-dark.png")
+        }
 
-            let referenceDate = dateParser.date(from: "2026-11-14T12:00:00+03:00") ?? meeting.date
-            let settingsSize = SettingsWindowController.defaultSize
-            do {
-                let voicesHost = LayoutHost(SettingsView(initialSection: .voices, dateReference: referenceDate)
-                    .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
-                    size: settingsSize, scale: 1)
-                defer { voicesHost.close() }
-                _ = voicesHost.wait(for: { voicesHost.frames[.savedVoiceSearch] != nil })
-                voicesHost.blur()
-                try voicesHost.savePNG(to: output.appendingPathComponent("settings-voices.png"))
+        // Seed realistic voice profiles and vocabulary for the Settings screenshots.
+        let samplesDir = state.library.root.appendingPathComponent("VoiceSamples", isDirectory: true)
+        try FileManager.default.createDirectory(at: samplesDir, withIntermediateDirectories: true)
+        let sampleA = "sample-anya-1.caf", sampleB = "sample-anya-2.caf", sampleOther = "sample-colleague.caf"
+        try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleA), seconds: 6)
+        try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleB), seconds: 6)
+        try writeSilentAudio(to: samplesDir.appendingPathComponent(sampleOther), seconds: 5)
+        let anyaMainSeg = meeting.segments.last { $0.speaker == "Аня" } ?? meeting.segments[0]
+        let secondMeeting = earlierMeetings.first { $0.title == "Подгоняем оценку под обещания" } ?? meeting
+        let anyaSecondSeg = secondMeeting.segments.first ?? anyaMainSeg
+
+        var profiles: [VoiceProfile] = []
+        for (idx, person) in ["Аня", "Дима", "Зоя", "Илья", "Паша"].enumerated() {
+            let emb: [Float] = [Float(idx + 1), 1]
+            var profile = VoiceProfile(name: person, samples: [emb])
+            if person == "Аня" {
+                profile.examples = [
+                    VoiceExample(file: sampleA, meetingID: meeting.id, segmentID: anyaMainSeg.id, embedding: emb),
+                    VoiceExample(file: sampleB, meetingID: secondMeeting.id, segmentID: anyaSecondSeg.id, embedding: emb),
+                ]
+                profile.samples = [emb, emb]
+            } else {
+                let seg = meeting.segments.first { $0.speaker == person } ?? anyaMainSeg
+                profile.examples = [VoiceExample(file: sampleOther, meetingID: meeting.id, segmentID: seg.id, embedding: emb)]
             }
-            do {
-                let dictHost = LayoutHost(SettingsView(initialSection: .dictionary, dateReference: referenceDate)
-                    .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
-                    size: settingsSize, scale: 1)
-                defer { dictHost.close() }
-                _ = dictHost.wait(for: { dictHost.frames[.settingsContent(SettingsSection.dictionary.rawValue)] != nil })
-                dictHost.blur()
-                try dictHost.savePNG(to: output.appendingPathComponent("settings-dictionary.png"))
-            }
-            do {
-                let obsidianFolder = root.appendingPathComponent("Obsidian/Встречи", isDirectory: true)
-                try FileManager.default.createDirectory(at: obsidianFolder, withIntermediateDirectories: true)
-                try state.setExportFolder(obsidianFolder)
-                state.preferences.exportDisplayPath = "~/Documents/Obsidian/Встречи"
-                state.preferences.mcpEnabled = true
-                let mcpHost = LayoutHost(SettingsView(initialSection: .exportAndMCP, dateReference: referenceDate)
-                    .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
-                    size: settingsSize, scale: 1)
-                defer { mcpHost.close() }
-                _ = mcpHost.wait(for: { mcpHost.frames[.exportPath] != nil })
-                state.preferences.exportDisplayPath = "~/Documents/Obsidian/Встречи"
-                mcpHost.blur()
-                try mcpHost.savePNG(to: output.appendingPathComponent("settings-mcp.png"))
-            }
+            profiles.append(profile)
+        }
+        try state.library.saveVoices(profiles)
+        state.voiceProfiles = profiles
+        try state.saveVocabulary(["2ГИС", "Claude Code", "Codex", "JTBD", "KPI", "north star", "Obsidian", "roadmap"].joined(separator: "\n"))
+
+        let referenceDate = dateParser.date(from: "2026-11-14T12:00:00+03:00") ?? meeting.date
+        let settingsSize = SettingsWindowController.defaultSize
+        do {
+            let voicesHost = LayoutHost(SettingsView(initialSection: .voices, dateReference: referenceDate)
+                .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
+                size: settingsSize, scale: 1)
+            defer { voicesHost.close() }
+            _ = voicesHost.wait(for: { voicesHost.frames[.savedVoiceSearch] != nil })
+            voicesHost.blur()
+            try voicesHost.savePNG(to: output.appendingPathComponent("settings-voices.png"))
+        }
+        do {
+            let dictHost = LayoutHost(SettingsView(initialSection: .dictionary, dateReference: referenceDate)
+                .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
+                size: settingsSize, scale: 1)
+            defer { dictHost.close() }
+            _ = dictHost.wait(for: { dictHost.frames[.settingsContent(SettingsSection.dictionary.rawValue)] != nil })
+            dictHost.blur()
+            try dictHost.savePNG(to: output.appendingPathComponent("settings-dictionary.png"))
+        }
+        do {
+            let obsidianFolder = root.appendingPathComponent("Obsidian/Встречи", isDirectory: true)
+            try FileManager.default.createDirectory(at: obsidianFolder, withIntermediateDirectories: true)
+            try state.setExportFolder(obsidianFolder)
+            state.preferences.exportDisplayPath = "~/Documents/Obsidian/Встречи"
+            state.preferences.mcpEnabled = true
+            let mcpHost = LayoutHost(SettingsView(initialSection: .exportAndMCP, dateReference: referenceDate)
+                .environmentObject(state).environment(\.showsControlKeyboardFocus, false),
+                size: settingsSize, scale: 1)
+            defer { mcpHost.close() }
+            _ = mcpHost.wait(for: { mcpHost.frames[.exportPath] != nil })
+            state.preferences.exportDisplayPath = "~/Documents/Obsidian/Встречи"
+            mcpHost.blur()
+            try mcpHost.savePNG(to: output.appendingPathComponent("settings-mcp.png"))
         }
 
         // Render the in-meeting speaker and term labeling dialogs on a compact meeting.

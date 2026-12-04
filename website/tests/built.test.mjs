@@ -46,12 +46,14 @@ test('the built Worker serves the page and its assets', async () => {
   const css = await worker.fetch(request('/style.css'), {}, {});
   assert.match(css.headers.get('content-type'), /text\/css/);
   assert.match(await css.text(), /\.hero-product/);
-  for (const asset of ['/assets/meeting.png', '/assets/welcome.png']) {
+  for (const asset of ['/assets/meeting.png', '/assets/meeting-dark.png', '/assets/welcome.png']) {
     const image = await worker.fetch(request(asset), {}, {});
     assert.equal(image.status, 200);
     assert.equal(image.headers.get('content-type'), 'image/png');
     assert.deepEqual([...new Uint8Array(await image.arrayBuffer()).slice(0, 8)], [137,80,78,71,13,10,26,10]);
   }
+  assert.ok(html.includes('href="assets/meeting-dark.png"'));
+  assert.ok(html.includes('src="assets/meeting-dark.png"'));
   const favicon = await worker.fetch(request('/assets/favicon.svg'), {}, {});
   assert.equal(favicon.status, 200);
   assert.match(favicon.headers.get('content-type'), /image\/svg\+xml/);
@@ -102,9 +104,9 @@ test('download buttons lead to the installation steps, where Homebrew and DMG ar
 
 test('the MCP showcase and gallery expose wired tablists and the CLI connection command', async () => {
   const page = await (await worker.fetch(request('/'), {}, {})).text();
-  assert.ok((page.match(/role="tablist"/g) || []).length >= 2);
+  assert.ok((page.match(/role="tablist"/g) || []).length >= 3);
   const controls = [...page.matchAll(/role="tab"[^>]*aria-controls="([^"]*)"/g)].map(match => match[1]);
-  assert.ok(controls.length >= 2);
+  assert.ok(controls.length >= 3);
   for (const id of controls) {
     assert.ok(id.length > 0);
     assert.ok(page.includes(`id="${id}"`), `Missing tabpanel id=${id}`);
@@ -112,7 +114,7 @@ test('the MCP showcase and gallery expose wired tablists and the CLI connection 
   const selectedCount = (page.match(/role="tab"[^>]*aria-selected="true"/g) || []).length;
   const hiddenPanelCount = (page.match(/role="tabpanel"[^>]*\bhidden\b/g) || []).length;
   const totalPanelCount = (page.match(/role="tabpanel"/g) || []).length;
-  assert.ok(selectedCount >= 2);
+  assert.ok(selectedCount >= 3);
   assert.equal(totalPanelCount, controls.length);
   assert.equal(selectedCount + hiddenPanelCount, controls.length);
   assert.match(page, /claude mcp add pisa -- \/Applications\/Pisa\.app\/Contents\/Helpers\/pisa-mcp/);

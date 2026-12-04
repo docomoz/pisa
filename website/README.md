@@ -29,6 +29,8 @@ Pisa снимает интерфейс в изолированном режим
 ```sh
 cp /tmp/pisa-website-screenshots/transcript.png dist/assets/meeting.png
 cp /tmp/pisa-website-screenshots/transcript.png ../docs/images/transcript.png
+cp /tmp/pisa-website-screenshots/transcript-dark.png dist/assets/meeting-dark.png
+cp /tmp/pisa-website-screenshots/transcript-dark.png ../docs/images/transcript-dark.png
 cp /tmp/pisa-website-screenshots/welcome.png dist/assets/welcome.png
 cp /tmp/pisa-website-screenshots/welcome.png ../docs/images/welcome.png
 cp /tmp/pisa-website-screenshots/speaker-labeling.png dist/assets/speaker-labeling.png

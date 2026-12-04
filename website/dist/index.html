@@ -67,12 +67,29 @@
         <div class="hero-actions">
           <a class="button button-large" href="#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
         </div>
-        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
         <p class="works-with"><span>Работает с&nbsp;любым звонком на&nbsp;Mac</span> <span class="apps">Zoom · Контур.Толк · Телемост · Google Meet · Telegram · Браузер</span></p>
       </div>
-      <figure class="hero-product wrap">
-        <img src="assets/meeting.png" width="2960" height="1800" fetchpriority="high" alt="Вымышленная встреча «Новая стратегия на старых слайдах» в Pisa. Слева библиотека записей, в центре расшифровка с именами и отметками времени, справа список собеседников.">
-      </figure>
+      <div class="hero-product wrap">
+        <div class="hero-theme-head">
+          <div class="gallery-tabs" role="tablist" aria-label="Тема оформления окна Pisa">
+            <button class="gallery-tab" type="button" role="tab" id="tab-theme-light" aria-selected="true" aria-controls="panel-theme-light">Светлая тема</button>
+            <button class="gallery-tab" type="button" role="tab" id="tab-theme-dark" aria-selected="false" aria-controls="panel-theme-dark" tabindex="-1">Тёмная тема</button>
+          </div>
+        </div>
+        <figure class="hero-shot" role="tabpanel" id="panel-theme-light" aria-labelledby="tab-theme-light">
+          <a data-lightbox href="assets/meeting.png" aria-label="Открыть снимок главного окна Pisa в светлой теме в полном размере">
+            <img src="assets/meeting.png" width="2960" height="1800" fetchpriority="high" alt="Вымышленная встреча «Новая стратегия на старых слайдах» в светлой теме Pisa. Слева библиотека записей с группировкой по датам, в центре синхронный плеер с волной и расшифровка, справа баланс речи собеседников.">
+            <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
+          </a>
+        </figure>
+        <figure class="hero-shot hero-shot-dark" role="tabpanel" id="panel-theme-dark" aria-labelledby="tab-theme-dark" hidden>
+          <a data-lightbox href="assets/meeting-dark.png" aria-label="Открыть снимок главного окна Pisa в тёмной теме в полном размере">
+            <img src="assets/meeting-dark.png" width="2960" height="1800" loading="lazy" alt="Вымышленная встреча «Новая стратегия на старых слайдах» в тёмной теме Pisa. Слева библиотека записей с группировкой по датам, в центре синхронный плеер с волной и расшифровка, справа баланс речи собеседников.">
+            <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
+          </a>
+        </figure>
+      </div>
     </section>
 
     <section class="section wrap" id="mcp" aria-labelledby="mcp-title">
@@ -151,7 +168,7 @@
         <article class="feature-primary">
           <svg class="feature-icon" aria-hidden="true"><use href="#i-users"/></svg>
           <h3>Узнаёт собеседников</h3>
-          <p>Подпишите участника один раз после встречи&nbsp;— на&nbsp;следующих созвонах Pisa расставит имена сама, даже если звонок идёт в&nbsp;браузере. Список людей и&nbsp;образцы голосов можно править в&nbsp;разделе «Голоса».</p>
+          <p>Подпишите участника один раз после встречи&nbsp;— на&nbsp;следующих созвонах Pisa расставит имена сама, даже если звонок идёт в&nbsp;браузере. В&nbsp;каждой встрече виден баланс речи, а&nbsp;реплики можно отфильтровать по&nbsp;нужному человеку.</p>
         </article>
         <article class="feature-primary">
           <svg class="feature-icon" aria-hidden="true"><use href="#i-file"/></svg>
@@ -166,12 +183,12 @@
         <article>
           <svg class="feature-icon" aria-hidden="true"><use href="#i-mic"/></svg>
           <h3>Запись и&nbsp;импорт аудио</h3>
-          <p>Микрофон и&nbsp;системный звук пишутся на&nbsp;отдельные дорожки прямо на&nbsp;Mac, без бота в&nbsp;звонке и&nbsp;с&nbsp;подавлением эха. Готовые файлы M4A, WAV и&nbsp;MP3 можно импортировать и&nbsp;расшифровать.</p>
+          <p>Микрофон и&nbsp;системный звук пишутся на&nbsp;отдельные дорожки прямо на&nbsp;Mac, без бота в&nbsp;звонке и&nbsp;с&nbsp;подавлением эха. Во&nbsp;время записи можно переключать микрофон и&nbsp;AirPods, а&nbsp;готовые M4A, WAV и&nbsp;MP3&nbsp;— просто перетащить в&nbsp;окно.</p>
         </article>
         <article>
           <svg class="feature-icon" aria-hidden="true"><use href="#i-search"/></svg>
           <h3>Поиск по&nbsp;всей библиотеке</h3>
-          <p>Ищите нужные фрагменты по&nbsp;фразе, участнику, дате или папке. Клик по&nbsp;любой реплике сразу включает аудио с&nbsp;этого места.</p>
+          <p>Сквозной поиск по&nbsp;фразе, участнику, дате или папке показывает совпадения со&nbsp;сниппетами и&nbsp;листает их прямо в&nbsp;контексте. Синхронный плеер с&nbsp;волной и&nbsp;клик по&nbsp;любой реплике сразу включают аудио с&nbsp;нужной секунды.</p>
         </article>
       </div>
       <div class="gallery-head">
@@ -225,7 +242,7 @@
       <div class="install-intro">
         <img src="assets/mark.svg" alt="" width="56" height="56">
         <h2 id="install-title">Попробуйте на&nbsp;ближайшей встрече</h2>
-        <p class="requirements">Бесплатно · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее · около&nbsp;5,5&nbsp;ГБ для моделей</p>
+        <p class="requirements">Бесплатно · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее · около&nbsp;5,5&nbsp;ГБ для моделей</p>
       </div>
 
       <div class="mobile-handoff">

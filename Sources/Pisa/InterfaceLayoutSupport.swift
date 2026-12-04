@@ -72,8 +72,9 @@ extension EnvironmentValues {
     @Entry var measuresInterfaceLayout = false
     @Entry var showsAudioImportDropForTest = false
     @Entry var recordingDropDestinationForTest: RecordingDropDestination? = nil
-    // Only the website renderer supplies this; ordinary meetings keep their normal order.
+    // Only the website renderer supplies these; ordinary meetings keep their normal order and dates.
     @Entry var websiteScreenshotParticipantOrder: [String]? = nil
+    @Entry var websiteScreenshotDateReference: Date? = nil
 }
 
 extension View {
@@ -110,6 +111,7 @@ private struct InterfaceMeasurement: ViewModifier {
 #else
 extension EnvironmentValues {
     var websiteScreenshotParticipantOrder: [String]? { nil }
+    var websiteScreenshotDateReference: Date? { nil }
 }
 
 extension View {

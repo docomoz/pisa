@@ -51,6 +51,7 @@ private struct MainGlobalShortcuts: NSViewRepresentable {
 
 struct MainView: View {
     @EnvironmentObject var state: AppState
+    @Environment(\.websiteScreenshotDateReference) private var websiteScreenshotDateReference
     @State private var recordingDateReference = Date()
     @State private var isDropTargeted = false
 #if PISA_TESTS
@@ -58,6 +59,7 @@ struct MainView: View {
 #endif
     var installUpdate: () -> Void = {}
     var canInstallUpdate = false
+    private var effectiveDateReference: Date { websiteScreenshotDateReference ?? recordingDateReference }
     private var showsInstallUpdate: Bool { canInstallUpdate && !state.showingSettings }
     private var showsAudioImportDrop: Bool {
         guard !state.demo else { return false }
@@ -75,7 +77,7 @@ struct MainView: View {
                 topbar
                 if state.demo { screenText("ДЕМОНСТРАЦИЯ · вымышленные реплики, не настоящая запись").textStyle(PisaDesign.Typography.microMedium).foregroundStyle(Color.moss).padding(PisaDesign.Spacing.related).frame(maxWidth: .infinity).background(Color.moss.opacity(0.08)) }
                 if let meeting = state.selected {
-                    MeetingView(meeting: meeting, dateReference: recordingDateReference).id(meeting.id)
+                    MeetingView(meeting: meeting, dateReference: effectiveDateReference).id(meeting.id)
                 } else { welcome }
                 if state.selected != nil || showsInstallUpdate { footer }
             }.background(Color.paper)
@@ -223,7 +225,7 @@ struct MainView: View {
         .padding(.bottom, PisaDesign.Spacing.content)
     }
 
-    private var sidebar: some View { LibrarySidebar(dateReference: recordingDateReference) }
+    private var sidebar: some View { LibrarySidebar(dateReference: effectiveDateReference) }
     private var topbar: some View {
         let panelHeight = PisaDesign.Metrics.regularHeight + 2 * PisaDesign.Spacing.inline
         return GeometryReader { geometry in
