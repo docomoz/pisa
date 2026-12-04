@@ -353,6 +353,26 @@ test('cases hub and pages reflect updated RAM requirements, MCP guidance, and re
       /в(?:\s|&nbsp;)+разделе(?:\s|&nbsp;)+«?MCP»?/iu,
       `Found stale "в разделе MCP" wording on ${route}`,
     );
+    assert.doesNotMatch(
+      html,
+      /с(?:\s|&nbsp;)локальной или корпоративной моделью тексты не(?:\s|&nbsp;)выходят за(?:\s|&nbsp;)пределы вашего контура/i,
+      `Found stale unconditional MCP perimeter wording on ${route}`,
+    );
+    assert.doesNotMatch(
+      html,
+      /бесшовно(?:\s|&nbsp;)+переключа|переключаются(?:\s|&nbsp;)+бесшовно|без(?:\s|&nbsp;)+остановки(?:\s|&nbsp;)+записи/i,
+      `Found stale unconditional AirPods handoff wording on ${route}`,
+    );
+    assert.doesNotMatch(
+      html,
+      /режим(?:\s|&nbsp;)+экономии(?:\s|&nbsp;)+памяти/i,
+      `Found stale 8 GB memory-saving mode wording on ${route}`,
+    );
+    assert.match(
+      html,
+      /маршрутизации моделей, синхронизации истории и(?:\s|&nbsp;)настроек логирования самого клиента/,
+      `Expected MCP client perimeter caveat on ${route}`,
+    );
     assert.match(
       html,
       /codex mcp add pisa -- \/Applications\/Pisa\.app\/Contents\/Helpers\/pisa-mcp/,
@@ -372,6 +392,24 @@ test('cases hub and pages reflect updated RAM requirements, MCP guidance, and re
       html,
       /Конфиденциальность и(?:\s|&nbsp;)безопасность → Файлы и(?:\s|&nbsp;)папки/,
       `Expected macOS Files & Folders permission hint on ${route}`,
+    );
+  }
+
+  for (const slug of ['corporate-security-local-ai', 'local-vs-cloud-transcription']) {
+    const html = await (await get(`/cases/${slug}/`)).text();
+    assert.match(
+      html,
+      /меньше(?:\s|&nbsp;)+12(?:\s|&nbsp;)+ГБ[\s\S]*?живая(?:\s|&nbsp;)+расшифровка[\s\S]*?турборежим/,
+      `Expected explicit < 12 GB mode explanation on /cases/${slug}/`,
+    );
+  }
+
+  for (const slug of ['yandex-telemost', 'zoom', 'google-meet', 'kontur-tolk', 'telegram-calls', 'hr-and-recruiting']) {
+    const html = await (await get(`/cases/${slug}/`)).text();
+    assert.match(
+      html,
+      /при(?:\s|&nbsp;)+переключении(?:\s|&nbsp;)+на(?:\s|&nbsp;)+AirPods[\s\S]*?переподключа/,
+      `Expected AirPods reconnection wording on /cases/${slug}/`,
     );
   }
 });

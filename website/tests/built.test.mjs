@@ -224,6 +224,10 @@ test('the built page includes Open Graph, Twitter, and canonical metadata and se
 test('privacy and MCP sections explain telemetry opt-out and macOS folder permission accurately', async () => {
   const page = await (await worker.fetch(request('/'), {}, {})).text();
   assert.doesNotMatch(page, /интернет нужен только для загрузки моделей и(?:\s|&nbsp;)обновлений/);
+  assert.doesNotMatch(page, /с(?:\s|&nbsp;)локальной или корпоративной моделью тексты не(?:\s|&nbsp;)выходят за(?:\s|&nbsp;)пределы вашего контура/);
+  assert.doesNotMatch(page, /остаётся внутри рабочего периметра/);
   assert.match(page, /обезличенной статистики использования, которую можно отключить в(?:\s|&nbsp;)настройках Pisa/);
   assert.match(page, /Конфиденциальность и(?:\s|&nbsp;)безопасность → Файлы и(?:\s|&nbsp;)папки/);
+  assert.match(page, /маршрутизации моделей, синхронизации истории и(?:\s|&nbsp;)настроек логирования самого клиента/);
+  assert.match(page, /автоматически переподключается/);
 });
