@@ -130,7 +130,8 @@ final class RecognitionWorkReductionTests: XCTestCase {
     }
 
     func testBatchCacheEvictsEncoderInputsAtBothLimitsAndReplaysArchivedText() {
-        let shortClips = Probe(cache: .batchVerification())
+        let memoryPolicy = SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+        let shortClips = Probe(cache: .batchVerification(memoryPolicy: memoryPolicy))
         for index in 0..<4 { XCTAssertEqual(shortClips.decode([Float(index)]), index + 1) }
         XCTAssertEqual(shortClips.decode([0]), 1)
         XCTAssertEqual(shortClips.decode([1], context: ""), 5)
@@ -138,7 +139,7 @@ final class RecognitionWorkReductionTests: XCTestCase {
         XCTAssertEqual(shortClips.decode([0], context: ""), 6)
         XCTAssertEqual(shortClips.preparations, 5)
 
-        let longClips = Probe(cache: .batchVerification())
+        let longClips = Probe(cache: .batchVerification(memoryPolicy: memoryPolicy))
         let first = [Float](repeating: 1, count: 14 * 16_000)
         let second = [Float](repeating: 2, count: 10 * 16_000)
         XCTAssertEqual(longClips.decode(first), 1)
