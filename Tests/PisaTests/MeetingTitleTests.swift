@@ -137,6 +137,230 @@ enum MeetingTitleTests {
         window.center(); window.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
         withExtendedLifetime((state, window)) { app.run() }
     }
+
+    static func backgroundNamingLifecycle() async throws {
+        func check(_ value: @autoclosure () throws -> Bool, _ message: String) throws {
+            guard try value() else { throw PisaError.message(message) }
+        }
+        func waitUntil(timeout: Duration = .seconds(5), _ condition: @MainActor () -> Bool) async throws {
+            let deadline = ContinuousClock.now + timeout
+            while !condition() {
+                guard ContinuousClock.now < deadline else {
+                    throw PisaError.message("Timed out waiting for background title condition")
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        func fixture(_ text: String) -> Meeting {
+            var meeting = Meeting(title: "", source: "Аудиофайл")
+            meeting.title = meeting.defaultTitle
+            meeting.automaticTitle = meeting.title
+            meeting.status = .ready
+            meeting.duration = 60
+            meeting.segments = [.init(start: 0, end: 15, speaker: "Анна", text: text)]
+            return meeting
+        }
+        func exportedMarkdowns(in folder: URL) throws -> [String] {
+            let paths = try FileManager.default.subpathsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".md") }
+            return try paths.map { try String(contentsOf: folder.appendingPathComponent($0), encoding: .utf8) }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Title-Background-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let exports = root.appendingPathComponent("Exports", isDirectory: true)
+        try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+
+        let state = AppState(rootURL: root)
+        try state.setExportFolder(exports)
+
+        let gate = TitleOverrideGate()
+        state.titleGeneratorOverride = { id, _ in
+            try await gate.generate(id: id)
+        }
+
+        // 1. Negative control: while processingID == meeting.id, modification and sharing are blocked.
+        let m1 = fixture("Сегодня обсуждаем запуск нового поиска в приложении и проверяем метрики.")
+        state.update(m1)
+        state.processingID = m1.id
+        try check(!state.canModify(m1), "Negative control failed: canModify should be false while processingID == m1.id")
+        try check(!MeetingActionSet(state: state, meeting: m1).canShare, "Negative control failed: canShare should be false while processingID == m1.id")
+        state.processingID = nil
+
+        // 2. Background naming leaves the meeting fully interactive and re-exports once named.
+        let initialExports = try exportedMarkdowns(in: exports)
+        try check(initialExports.count == 1 && initialExports[0].contains("# " + m1.title), "Initial export missing before background naming")
+
+        state.enqueueTitleGenerationForTest(m1.id)
+        await gate.waitUntilStarted(m1.id)
+
+        let presentation = MeetingPresentation(
+            meeting: m1,
+            recordingID: state.recordingMeetingID,
+            savingID: state.savingMeetingID,
+            processingID: state.processingID,
+            isQueued: state.isQueued(m1.id)
+        )
+        try check(state.processingID == nil, "processingID must be nil during background naming")
+        try check(state.titleGenerationMeetingID == m1.id, "titleGenerationMeetingID was not set to active meeting")
+        try check(state.canModify(m1), "canModify was blocked during background naming")
+        try check(state.canReviewTerms(m1), "canReviewTerms was blocked during background naming")
+        try check(state.canExport(m1), "canExport was blocked during background naming")
+        try check(MeetingActionSet(state: state, meeting: m1).canShare, "Share action was blocked during background naming")
+        try check(presentation.showsTranscriptTools, "Transcript tools were hidden during background naming")
+
+        let folderID = state.saveFolder("Проекты")!
+        state.move(m1, to: folderID)
+        try check(try state.library.read(m1.id).folderID == folderID, "Move failed during background naming")
+
+        gate.finish(m1.id, result: .success("Итоги запуска поиска"))
+        try await waitUntil { !state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil }
+        let named = try state.library.read(m1.id)
+        try check(named.titleOrigin == .generated && named.title == "Итоги запуска поиска", "Generated title was not applied: \(named.title)")
+        try check(named.folderID == folderID, "Folder move during background naming was lost")
+        let updatedExports = try exportedMarkdowns(in: exports)
+        try check(updatedExports.count == 1 && updatedExports[0].contains("# Итоги запуска поиска"), "Generated title was not re-exported")
+
+        // Editing transcript text on the active meeting works immediately without waiting for naming.
+        let mEdit = fixture("Черновой текст реплики до правки.")
+        state.update(mEdit)
+        state.enqueueTitleGenerationForTest(mEdit.id)
+        await gate.waitUntilStarted(mEdit.id)
+        state.editSegmentText("Отредактированный текст реплики.", from: mEdit.segments[0], meetingID: mEdit.id)
+        try check(try state.library.read(mEdit.id).segments[0].text == "Отредактированный текст реплики.", "editSegmentText was blocked during background naming")
+        gate.finish(mEdit.id, result: .success("Название по старому тексту"))
+        try await waitUntil { !state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil }
+        try check(try state.library.read(mEdit.id).segments[0].text == "Отредактированный текст реплики.", "Background naming overwrote edited segment text")
+
+        // 3. Manual rename during active titleGenerationTask cancels naming and keeps the manual title.
+        let m2 = fixture("Обсудили квартальный план и сроки релиза.")
+        state.update(m2)
+        state.enqueueTitleGenerationForTest(m2.id)
+        await gate.waitUntilStarted(m2.id)
+        state.rename(m2, to: "Ручное название")
+        await gate.waitUntilCancelled(m2.id)
+        try await waitUntil { !state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil }
+        let renamed = try state.library.read(m2.id)
+        try check(renamed.title == "Ручное название" && renamed.titleOrigin == .custom, "Manual rename did not persist")
+        try check(!state.pendingTitleIDsForTest.contains(m2.id), "Manual rename left meeting in pendingTitleIDs")
+        try check(state.message == nil, "Unexpected error on manual rename cancellation: \(state.message ?? "")")
+
+        // 4. Trashing during active titleGenerationTask cancels naming and does not apply a title.
+        let m3 = fixture("Лишняя запись, которую пользователь удаляет во время генерации.")
+        state.update(m3)
+        state.enqueueTitleGenerationForTest(m3.id)
+        await gate.waitUntilStarted(m3.id)
+        state.trash(m3)
+        await gate.waitUntilCancelled(m3.id)
+        try await waitUntil { !state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil }
+        let trashed = try state.library.read(m3.id)
+        try check(trashed.deletedAt != nil, "Meeting was not trashed")
+        try check(trashed.titleOrigin == nil && trashed.title == m3.defaultTitle, "Trashed meeting received a generated title")
+        try check(!state.pendingTitleIDsForTest.contains(m3.id), "Trashed meeting remained in pendingTitleIDs")
+        try check(state.message == nil, "Unexpected error on trash cancellation: \(state.message ?? "")")
+
+        // 5. Starting next MLX work cancels active title generation, waits for completion, and requeues the ID.
+        let m4 = fixture("Встреча для проверки строгой сериализации с MLX.")
+        state.update(m4)
+        gate.deferCompletionOnCancel(for: m4.id)
+        state.enqueueTitleGenerationForTest(m4.id)
+        await gate.waitUntilStarted(m4.id)
+
+        var waitCompleted = false
+        let waitTask = Task { @MainActor in
+            await state.cancelTitleGenerationAndWaitForTest(requeue: true)
+            waitCompleted = true
+        }
+        await gate.waitUntilCancelled(m4.id)
+        try await Task.sleep(for: .milliseconds(30))
+        try check(!waitCompleted, "cancelTitleGenerationAndWait returned before active title task finished")
+        try check(state.pendingTitleIDsForTest == [m4.id], "Requeued meeting ID missing from pendingTitleIDs")
+
+        gate.finish(m4.id, result: .failure(CancellationError()))
+        await waitTask.value
+        try check(waitCompleted, "cancelTitleGenerationAndWait did not complete after task exited")
+        try check(!state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil, "titleGenerationTask/ID not cleared after cancellation")
+        try check(state.pendingTitleIDsForTest == [m4.id], "pendingTitleIDs did not preserve requeued ID")
+        try check(state.message == nil, "Cancellation showed an error alert: \(state.message ?? "")")
+
+        // Entering demo mode requeues and cancels; exiting demo mode resumes pending title generation.
+        state.enqueueTitleGenerationForTest(m4.id)
+        await gate.waitUntilStarted(m4.id)
+        state.showDemo()
+        try check(state.demo, "Failed to enter demo mode")
+        await gate.waitUntilCancelled(m4.id)
+        try await waitUntil { !state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil }
+        try check(state.pendingTitleIDsForTest == [m4.id], "Demo mode did not requeue interrupted title")
+        state.showDemo()
+        try check(!state.demo, "Failed to exit demo mode")
+        try await waitUntil { gate.startedCount(for: m4.id) == 3 }
+        gate.finish(m4.id, result: .success("Сериализация MLX проверена"))
+        try await waitUntil { !state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil }
+        let resumed = try state.library.read(m4.id)
+        try check(resumed.titleOrigin == .generated && resumed.title == "Сериализация MLX проверена", "Requeued title was not generated after resuming")
+    }
+}
+
+@MainActor
+private final class TitleOverrideGate {
+    private var startWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private var cancelWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private var releaseWaiters: [UUID: CheckedContinuation<String?, Error>] = [:]
+    private var deferredCancelIDs: Set<UUID> = []
+    private var startedCounts: [UUID: Int] = [:]
+    private var cancelledIDs: Set<UUID> = []
+
+    func deferCompletionOnCancel(for id: UUID) {
+        deferredCancelIDs.insert(id)
+    }
+
+    func startedCount(for id: UUID) -> Int {
+        startedCounts[id] ?? 0
+    }
+
+    func waitUntilStarted(_ id: UUID) async {
+        if (startedCounts[id] ?? 0) > 0, releaseWaiters[id] != nil { return }
+        await withCheckedContinuation { continuation in
+            startWaiters[id] = continuation
+        }
+    }
+
+    func waitUntilCancelled(_ id: UUID) async {
+        if cancelledIDs.contains(id) { return }
+        await withCheckedContinuation { continuation in
+            cancelWaiters[id] = continuation
+        }
+    }
+
+    func generate(id: UUID) async throws -> String? {
+        startedCounts[id, default: 0] += 1
+        cancelledIDs.remove(id)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if Task.isCancelled {
+                    cancelledIDs.insert(id)
+                    startWaiters.removeValue(forKey: id)?.resume()
+                    cancelWaiters.removeValue(forKey: id)?.resume()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                releaseWaiters[id] = continuation
+                startWaiters.removeValue(forKey: id)?.resume()
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.cancelledIDs.insert(id)
+                self.cancelWaiters.removeValue(forKey: id)?.resume()
+                if !self.deferredCancelIDs.contains(id) {
+                    self.releaseWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+                }
+            }
+        }
+    }
+
+    func finish(_ id: UUID, result: Result<String?, Error>) {
+        deferredCancelIDs.remove(id)
+        releaseWaiters.removeValue(forKey: id)?.resume(with: result)
+    }
 }
 
 private actor TitleCancellationTrigger {

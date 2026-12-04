@@ -159,7 +159,10 @@ final class AppState: ObservableObject {
     private let transcriptionPerformance = TranscriptionPerformance(mode: .quiet)
     private var turboActivity: NSObjectProtocol?
     private let titleModel = MeetingTitleModel()
-    private var isGeneratingTitle = false
+    private var pendingTitleIDs: [UUID] = []
+    private var titleGenerationTask: Task<Void, Never>?
+    private var titleGenerationToken = UUID()
+    @Published private(set) var titleGenerationMeetingID: UUID?
     private var processingTask: Task<Void, Never>?
     private var liveTask: Task<Void, Never>?
     private var liveStopped = false
@@ -377,6 +380,9 @@ final class AppState: ObservableObject {
         let isRecording = recordingMeetingID == m.id
         if isRecording { recordingTitleDraft = nil }
         guard latest.rename(to: title, resetIfEmpty: isRecording && resetIfEmpty) else { return }
+        if latest.titleOrigin == .custom {
+            cancelTitleGeneration(for: latest.id)
+        }
         if isRecording {
             do { try library.save(latest); upsert(latest) }
             catch { message = error.localizedDescription }
@@ -401,7 +407,10 @@ final class AppState: ObservableObject {
         stopPlayback(); latest.deletedAt = restore ? nil : Date()
         do {
             try library.save(latest)
-            if !restore { cancelQueued(latest.id) }
+            if !restore {
+                cancelQueued(latest.id)
+                cancelTitleGeneration(for: latest.id)
+            }
             upsert(latest)
             selectFirstMatching()
         } catch {
@@ -431,6 +440,7 @@ final class AppState: ObservableObject {
     func deletePermanently(_ meeting: Meeting) async {
         guard let latest = meetings.first(where: { $0.id == meeting.id }),
               latest.deletedAt != nil, canModify(latest) else { return }
+        cancelTitleGeneration(for: latest.id)
         purgingMeetingIDs.insert(latest.id)
         defer { purgingMeetingIDs.remove(latest.id) }
         stopPlaybackIfNeeded(for: latest)
@@ -484,6 +494,9 @@ final class AppState: ObservableObject {
         }
     }
     private func performEmptyTrash(targetIDs: [UUID]) async {
+        for id in targetIDs {
+            cancelTitleGeneration(for: id)
+        }
         let library = self.library
         var snapshot: AudioFileReferenceSnapshot
         do {
@@ -608,6 +621,16 @@ final class AppState: ObservableObject {
     var mcpPath: String { mcpPathOverride ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
     var captureForTest: AudioCapture { capture }
     var startupCaptureFailureForTest: String? { startupCaptureFailure }
+    var titleGeneratorOverride: ((UUID, [TranscriptSegment]) async throws -> String?)?
+    var pendingTitleIDsForTest: [UUID] { pendingTitleIDs }
+    var isTitleGenerationActiveForTest: Bool { titleGenerationTask != nil }
+    func enqueueTitleGenerationForTest(_ id: UUID) {
+        enqueueTitleGeneration(id)
+        runNextTitleGeneration()
+    }
+    func cancelTitleGenerationAndWaitForTest(requeue: Bool) async {
+        await cancelTitleGenerationAndWait(requeue: requeue)
+    }
 #else
     var mcpPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
 #endif
@@ -848,7 +871,8 @@ final class AppState: ObservableObject {
         guard !recording, !starting, !demo else { return }
         guard !modelSetup.busy, !modelSetup.presented else { modelSetup.presented = true; return }
         stopPlayback()
-        starting = true; defer { starting = false }
+        starting = true; defer { starting = false; scheduleNextTitleGeneration() }
+        requeueAndCancelActiveTitleGeneration()
         AppUpdates.shared.checkAutomatically()
         let selectedSource = source
         var m = Meeting(title: "", source: selectedSource)
@@ -943,7 +967,7 @@ final class AppState: ObservableObject {
         if let title = recordingTitleDraft { rename(m, to: title) }
         meterTask?.cancel(); meterTask = nil
         offsetTask?.cancel(); offsetTask = nil
-        recording = false; starting = true; defer { starting = false }
+        recording = false; starting = true; defer { starting = false; scheduleNextTitleGeneration() }
         if manual { detector.manuallyStopped() }
         automaticallyStarted = false
         do {
@@ -1068,6 +1092,8 @@ final class AppState: ObservableObject {
         var failedDuringCapture = false
         var boundaryExhausted = false
         do {
+            await cancelTitleGenerationAndWait(requeue: true)
+            try Task.checkCancellation()
             while true {
                 try Task.checkCancellation()
                 let stopped = liveStopped
@@ -1157,7 +1183,8 @@ final class AppState: ObservableObject {
                         }
                         setTurboEnabled(false)
                         Analytics.transcriptionCompleted(mode: mode, reprocess: reprocess, duration: latest.duration)
-                        await nameCompletedMeeting(id, exportOnCompletion: true)
+                        exportIfConfigured(latest)
+                        enqueueTitleGeneration(id)
                         break
                     }
                     liveStatus = "Готовлю черновик"
@@ -1259,6 +1286,7 @@ final class AppState: ObservableObject {
         if granted { model.stopAccessingSecurityScopedResource() }
         stopLiveProgressPacer()
         liveTask = nil; liveStatus = ""; liveAudioDuration = nil; processingID = nil; phase = ""; runNext()
+        runNextTitleGeneration()
         runAudioArchive()
     }
 
@@ -1320,6 +1348,9 @@ final class AppState: ObservableObject {
               let saved = meetings.first(where: { $0.id == id }), saved.deletedAt == nil,
               !modelSetup.busy else { return }
         guard modelReady else { modelSetup.presented = true; return }
+        if reprocess {
+            cancelTitleGeneration(for: id)
+        }
         if id == recordingMeetingID {
             // An open recording can only be read through the capture boundaries.
             guard !reprocess, canStartLiveTranscription, let model = modelURL() else { return }
@@ -1389,9 +1420,12 @@ final class AppState: ObservableObject {
                 if granted { model.stopAccessingSecurityScopedResource() }
                 isReprocessing = false
                 processingID = nil; processingTask = nil; phase = ""; runNext()
+                runNextTitleGeneration()
                 runAudioArchive()
             }
             do {
+                await cancelTitleGenerationAndWait(requeue: true)
+                try Task.checkCancellation()
                 let files = try m.audioFiles.filter { !$0.contains(".clean.") }.map { (try library.audioURL($0), m.audioOffsets[$0] ?? 0) }
                     .filter { FileManager.default.fileExists(atPath: $0.0.path) }
                 guard !files.isEmpty else { throw PisaError.message("Аудио этой встречи недоступно") }
@@ -1451,7 +1485,8 @@ final class AppState: ObservableObject {
                 try? library.discardBatchTranscription(id)
                 setTurboEnabled(false)
                 Analytics.transcriptionCompleted(mode: "batch", reprocess: reprocess, duration: latest.duration)
-                await nameCompletedMeeting(id, exportOnCompletion: true)
+                exportIfConfigured(latest)
+                enqueueTitleGeneration(id)
                 let shared = Set(meetings.filter { $0.id != id }.flatMap(\.audioFiles))
                 for name in obsolete where !shared.contains(name) {
                     if let url = try? library.audioURL(name) { try? FileManager.default.removeItem(at: url) }
@@ -1644,30 +1679,112 @@ final class AppState: ObservableObject {
         liveProgressTotalDuration = 0
         liveWindowCommitted = nil
     }
+    private func enqueueTitleGeneration(_ id: UUID) {
+        guard !pendingTitleIDs.contains(id), titleGenerationMeetingID != id else { return }
+        pendingTitleIDs.append(id)
+    }
+
+    private func cancelTitleGeneration(for id: UUID) {
+        pendingTitleIDs.removeAll { $0 == id }
+        guard titleGenerationMeetingID == id, let task = titleGenerationTask else { return }
+        titleGenerationMeetingID = nil
+        task.cancel()
+        scheduleNextTitleGeneration()
+    }
+
+    private func scheduleNextTitleGeneration() {
+        if let active = titleGenerationTask {
+            Task { @MainActor [weak self] in
+                await active.value
+                self?.runNextTitleGeneration()
+            }
+        } else {
+            runNextTitleGeneration()
+        }
+    }
+
+    private func requeueAndCancelActiveTitleGeneration() {
+        guard let task = titleGenerationTask else { return }
+        if let id = titleGenerationMeetingID,
+           !pendingTitleIDs.contains(id),
+           meetings.contains(where: { $0.id == id && $0.deletedAt == nil && $0.needsGeneratedTitle }) {
+            pendingTitleIDs.insert(id, at: 0)
+        }
+        task.cancel()
+    }
+
+    private func cancelTitleGenerationAndWait(requeue: Bool) async {
+        guard let task = titleGenerationTask else { return }
+        if requeue {
+            requeueAndCancelActiveTitleGeneration()
+        } else {
+            task.cancel()
+        }
+        await task.value
+    }
+
+    private func runNextTitleGeneration() {
+        guard titleGenerationTask == nil, processingID == nil, pending.isEmpty, !recording, !starting, !demo else { return }
+        var nextID: UUID?
+        while !pendingTitleIDs.isEmpty {
+            let candidate = pendingTitleIDs.removeFirst()
+            if let meeting = meetings.first(where: { $0.id == candidate }),
+               meeting.deletedAt == nil,
+               meeting.needsGeneratedTitle {
+                nextID = candidate
+                break
+            }
+        }
+        guard let id = nextID else { return }
+        let token = UUID()
+        titleGenerationToken = token
+        titleGenerationMeetingID = id
+        titleGenerationTask = Task(priority: .utility) { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.titleGenerationToken == token {
+                    self.titleGenerationTask = nil
+                    self.titleGenerationMeetingID = nil
+                }
+                if !Task.isCancelled {
+                    self.runNextTitleGeneration()
+                }
+            }
+            await self.nameCompletedMeeting(id)
+        }
+    }
+
     /// Failure here never changes the successful transcription's status or text.
     func nameCompletedMeeting(_ id: UUID, exportOnCompletion: Bool = false) async {
         var needsExport = exportOnCompletion
         defer {
-            if needsExport, let meeting = try? library.read(id), meeting.status == .ready, meeting.deletedAt == nil {
+            if needsExport, !demo, let meeting = try? library.read(id), meeting.status == .ready, meeting.deletedAt == nil {
                 exportIfConfigured(meeting)
             }
         }
         do {
+            try Task.checkCancellation()
+            guard !demo else { return }
             let snapshot = try library.read(id)
             guard snapshot.deletedAt == nil, snapshot.needsGeneratedTitle else { return }
-            liveStatus = ""
-            isGeneratingTitle = true
-            defer { isGeneratingTitle = false }
-            let title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models")) { [weak self] description in
-                await self?.updateProcessingProgress(1, description)
+            let title: String?
+#if PISA_TESTS
+            if let titleGeneratorOverride {
+                title = try await titleGeneratorOverride(id, snapshot.segments)
+            } else {
+                title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models")) { _ in }
             }
+#else
+            title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models")) { _ in }
+#endif
             try Task.checkCancellation()
+            guard !demo else { return }
             guard let title, var latest = try? library.read(id), latest.deletedAt == nil,
                   latest.segments.map(\.text) == snapshot.segments.map(\.text),
                   latest.applyGeneratedTitle(title) else { return }
             try library.save(latest); upsert(latest); needsExport = true
         } catch {
-            if !(error is CancellationError) {
+            if !(error is CancellationError), !Task.isCancelled {
                 message = "Расшифровка сохранена. Не удалось придумать название: " + error.localizedDescription
             }
         }
@@ -2578,8 +2695,10 @@ final class AppState: ObservableObject {
             replaceSearchIndex()
             selectFirstMatching()
             prewarmAudioStatus(for: selected)
+            scheduleNextTitleGeneration()
             return
         }
+        requeueAndCancelActiveTitleGeneration()
         var m = Meeting(title: "Планы на неделю", source: "Толк"); m.duration = 1842; m.status = .ready
         m.segments = [
             .init(start: 12, end: 28, speaker: "Я", text: "Давайте сверим планы на неделю. Хочется сначала проверить основной сценарий и только потом добавлять новые возможности."),

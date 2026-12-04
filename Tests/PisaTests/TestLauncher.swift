@@ -81,6 +81,13 @@ enum TestLauncher {
             }
             dispatchMain()
         }
+        if CommandLine.arguments.contains("--title-background-self-test") {
+            Task { @MainActor in
+                do { try await MeetingTitleTests.backgroundNamingLifecycle(); print("TITLE_BACKGROUND_TEST_OK"); exit(0) }
+                catch { print("TITLE_BACKGROUND_TEST_FAILED", error.localizedDescription); exit(1) }
+            }
+            dispatchMain()
+        }
         if CommandLine.arguments.contains("--meeting-title-preview") {
             MainActor.assumeIsolated {
                 do { try MeetingTitleTests.preview() }
