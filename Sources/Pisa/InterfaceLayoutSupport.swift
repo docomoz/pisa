@@ -38,11 +38,11 @@ enum InterfaceLayoutElement: Hashable {
     case settingsCheckbox(SettingsCheckbox), settingsCheckboxDetails(SettingsCheckbox)
     case settingsRecordingDisclosure, settingsRecordingDetails, settingsConstrainedMemoryNote, settingsMCPDisclosure
     case exportPath, exportChooseFolder, exportUnavailableNotice, exportCloudNotice
-    case mcpAccessNotice, mcpDisabledBanner, mcpCopyAndEnable, mcpCopyConfiguration, mcpCopyFeedback
+    case mcpAccessNotice, mcpCopyConfiguration, mcpCopyFeedback
     case dictionarySearch, dictionaryEntry, dictionaryAdd, dictionaryHint(String), dictionaryEmptySearch, dictionaryResult, dictionaryEdit, dictionaryRow(Int)
     case dictionaryListToggle, dictionaryListEditor, dictionaryListSave, dictionaryUndo, dictionaryDelete(Int)
     case dictionaryTerm(Int), dictionaryEditSave, dictionaryEditCancel, dictionaryListCancel, dictionaryDiscard, dictionaryKeepEditing
-    case termSearch, termFind, termReplacement, termApply, termAdd, termUndo, termDone
+    case termSearch, termReplacement, termApply, termAdd, termUndo, termDone
     case termCandidate(String), termSuggestion(String), termOccurrence(String)
     case renameField, folderName, voiceName, voiceSample(UUID), savedVoiceSearch, savedVoiceName
     case folderIcon(String), folderSave
@@ -54,7 +54,7 @@ enum InterfaceLayoutElement: Hashable {
     case savedVoiceBatchReset, savedVoiceBatchTarget(UUID), savedVoiceBatchPlay(UUID), savedVoiceBatchConfirm, savedVoiceBatchCancel
     case savedVoiceTransferPromptNew, savedVoiceTransferHighlighted
     case voiceMergeCandidate(UUID)
-    case voiceAllMatching, voiceRememberSample, voicePreviewSample, voiceSuggestion(String)
+    case voiceAllMatching, voiceRememberSample, voiceRememberSampleNote, voiceSuggestion(String)
     case voiceDone, voiceApply, voiceExpand(String)
     case aboutBrandMark, aboutHeading, aboutTagline, aboutVersionPill, aboutSeparator, aboutFooter, aboutAuthorCard
 }

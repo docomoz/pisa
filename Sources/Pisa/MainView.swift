@@ -1242,7 +1242,16 @@ struct MeetingView: View {
     private var meetingMenuItems: [NSMenuItem] {
         let actions = MeetingActionSet(state: state, meeting: meeting)
         var items = meeting.deletedAt == nil
-            ? [actions.rename.nativeItem, .separator(), actions.transcribe.nativeItem, .separator(), actions.trash.nativeItem]
+            ? [
+                NativeActionMenuItem("Переименовать", enabled: state.canRename(meeting)) {
+                    showsMeetingDetails = false
+                    DispatchQueue.main.async { titleFocused = true }
+                },
+                .separator(),
+                actions.transcribe.nativeItem,
+                .separator(),
+                actions.trash.nativeItem
+            ]
             : [actions.restore.nativeItem, actions.deletePermanently.nativeItem]
         if meeting.deletedAt == nil && !meeting.audioFiles.isEmpty {
             let size = state.library.audioSize(for: meeting).map { " (\(meetingAudioSizeLabel($0)))" } ?? ""
@@ -1534,7 +1543,7 @@ private struct SegmentEditor: View {
                 FormTextEditor(text: $text).accessibilityLabel("Текст реплики")
             }
             HStack(spacing: PisaDesign.Spacing.related) {
-                screenButton("Отмена") { dismiss() }.actionButton()
+                screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction)
                 Spacer()
                 screenButton("Сохранить") { save(text) }.actionButton(.primary)
             }

@@ -47,9 +47,6 @@ struct PisaApp: App {
                             screenText(blocker.message)
                         }
                 )
-                .sheet(item: $state.sourceNotice) { notice in
-                    SourceNoticeView(message: notice.message)
-                }
                 .sheet(isPresented: Binding(get: { state.modelSetup.presented }, set: { state.modelSetup.presented = $0 })) {
                     ModelSetupView(setup: state.modelSetup, onReady: { state.modelInstallationCompleted() })
                 }
@@ -130,25 +127,6 @@ struct PisaApp: App {
         guard canHandlePlaybackShortcut else { return }
         if state.playingSegmentID != nil { state.stopPlayback() }
         else { state.savedAudioPlaybackTrigger &+= 1 }
-    }
-}
-struct SourceNoticeView: View {
-    let message: String
-    @Environment(\.dismiss) private var dismiss
-    @FocusState private var buttonFocused: Bool
-    var body: some View {
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-            SectionHeading("Ссылка на фрагмент", subtitle: message, style: .dialog)
-            HStack(spacing: PisaDesign.Spacing.related) {
-                Spacer(minLength: PisaDesign.Spacing.none)
-                screenButton("Понятно") { dismiss() }
-                    .actionButton(.primary).focused($buttonFocused)
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .dialogContent().frame(width: 480)
-        .defaultFocus($buttonFocused, true)
-        .onExitCommand { dismiss() }
     }
 }
 private struct MainWindowConnection: View {

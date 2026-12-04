@@ -41,7 +41,7 @@ final class SourceLinkPreview: NSObject {
         TranscriptLink(meetingID: meeting.id, segmentID: id ?? segment.id, time: segment.start)!.url
     }
     @objc func showLink(_ sender: NSMenuItem) {
-        state.sourceNotice = nil
+        state.message = nil
         var fixture = meeting
         if sender.tag == 2 { fixture.audioFiles = [] }
         state.update(fixture)
@@ -60,28 +60,28 @@ final class SourceLinkPreview: NSObject {
               state.search.isEmpty, !state.showingTrash, state.playingSegmentID == segment.id else { throw PisaError.message("Source link did not reveal and play") }
         state.openSource(fixture.link(segment))
         guard state.playingSegmentID == segment.id else { throw PisaError.message("Repeated link stopped playback") }
-        state.sourceNotice = nil
+        state.message = nil
         state.openSource(fixture.link(segment, id: UUID()))
-        guard state.sourceReveal?.segmentID == segment.id, state.sourceNotice?.message.contains("ближайший") == true,
+        guard state.sourceReveal?.segmentID == segment.id, state.message?.contains("ближайший") == true,
               state.playingSegmentID == nil else { throw PisaError.message("Approximate link did not warn") }
         var missingTrack = meeting
         missingTrack.segments[20].audioFile = "missing-mic.caf"
         state.update(missingTrack)
-        state.sourceNotice = nil; state.openSource(fixture.link(segment))
-        guard state.sourceNotice?.message.contains("недоступно") == true, state.playingSegmentID == nil else { throw PisaError.message("Missing target track was not reported") }
+        state.message = nil; state.openSource(fixture.link(segment))
+        guard state.message?.contains("недоступно") == true, state.playingSegmentID == nil else { throw PisaError.message("Missing target track was not reported") }
         var invalidTime = meeting
         invalidTime.segments[20].audioFile = meeting.audioFiles.first
         invalidTime.segments[20].start = 30; invalidTime.segments[20].end = 31
         state.update(invalidTime)
-        state.sourceNotice = nil; state.openSource(fixture.link(segment))
-        guard state.sourceNotice?.message.contains("недоступно") == true, state.playingSegmentID == nil else { throw PisaError.message("Invalid target time was not reported") }
+        state.message = nil; state.openSource(fixture.link(segment))
+        guard state.message?.contains("недоступно") == true, state.playingSegmentID == nil else { throw PisaError.message("Invalid target time was not reported") }
         var withoutAudio = meeting; withoutAudio.audioFiles = []; state.update(withoutAudio)
-        state.sourceNotice = nil; state.openSource(fixture.link(segment))
-        guard state.sourceNotice?.message.contains("недоступно") == true else { throw PisaError.message("Missing audio was not reported") }
+        state.message = nil; state.openSource(fixture.link(segment))
+        guard state.message?.contains("недоступно") == true else { throw PisaError.message("Missing audio was not reported") }
         state.trash(withoutAudio)
-        state.sourceNotice = nil
+        state.message = nil
         state.openSource(fixture.link(segment))
-        guard state.sourceNotice?.message.contains("корзине") == true, state.playingSegmentID == nil else { throw PisaError.message("Trashed meeting opened") }
+        guard state.message?.contains("корзине") == true, state.playingSegmentID == nil else { throw PisaError.message("Trashed meeting opened") }
     }
     static func run() throws {
         let app = NSApplication.shared
@@ -109,8 +109,10 @@ private struct SourceLinkPreviewRoot: View {
     @ObservedObject var state: AppState
     var body: some View {
         MainView().environmentObject(state).preferredColorScheme(.light)
-            .sheet(item: $state.sourceNotice) { notice in
-                SourceNoticeView(message: notice.message)
+            .alert("Pisa", isPresented: Binding(get: { state.message != nil }, set: { if !$0 { state.message = nil } })) {
+                screenButton("Понятно", role: .cancel) { }
+            } message: {
+                screenText(state.message ?? "")
             }
     }
 }

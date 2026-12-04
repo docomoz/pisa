@@ -726,12 +726,16 @@ enum InterfaceLayoutTests {
             _ = host.type("", into: search)
             for element in rows + [.termReplacement] { try await tab(element) }
             try await tab(rows.last!, backwards: true)
-            _ = host.type("справочник", into: search)
+            _ = host.type("MapKit", into: search)
+            guard host.isEditing(search) else {
+                throw PisaError.message("Live search must keep keyboard focus in the search field")
+            }
             try await tab(.termSearch)
             guard !host.isEditing(search) else { throw PisaError.message("Tab must focus the search clear button") }
-            for element in [.termFind] + rows + [.termReplacement] { try await tab(element) }
+            for element in rows + [.termReplacement] { try await tab(element) }
 
             _ = host.type("Лунограф", into: field)
+            try await wait { occurrences.allSatisfy { host.frames[$0] != nil } }
             let beforeApply = host.snapshotBitmap()
             try await tab(.termApply)
             try focusFill(.termApply, from: beforeApply, named: percent == 100 ? "term-apply" : nil)
@@ -2602,12 +2606,12 @@ private final class LayoutSuite {
             try saveScreenshot("appearance-meeting-\(suffix)", in: main)
 
             scenario = "appearance: MCP \(suffix)"
-            state.preferences.mcpEnabled = false
+            state.preferences.mcpEnabled = true
             let mcp = LayoutHost(SettingsView(initialSection: .exportAndMCP).environmentObject(state),
                                  size: SettingsWindowController.defaultSize, scale: 1, appearance: appearance)
             defer { mcp.close() }
             _ = mcp.scrollToBottom()
-            _ = frames([.mcpDisabledBanner, .mcpCopyAndEnable], in: mcp)
+            _ = frames([.settingsCheckbox(.mcpAccess), .mcpCopyConfiguration], in: mcp)
             try saveScreenshot("appearance-mcp-\(suffix)", in: mcp)
 
             scenario = "appearance: voices \(suffix)"
@@ -2837,29 +2841,42 @@ private final class LayoutSuite {
         state.preferences.mcpEnabled = false
         host.settle()
         _ = host.scrollToBottom()
-        guard let measured = frames([.settingsCheckbox(.mcpAccess), .mcpAccessNotice, .mcpDisabledBanner, .mcpCopyAndEnable, .mcpCopyConfiguration], in: host) else { return }
-        let (toggle, notice, banner, copyAndEnable, copy) = (measured[0], measured[1], measured[2], measured[3], measured[4])
-        check(host.bounds.contains(copyAndEnable) && host.bounds.contains(copy), "MCP configuration actions fit in the window")
+        guard let offMeasured = frames([.settingsCheckbox(.mcpAccess), .mcpAccessNotice, .settingsMCPDisclosure], in: host) else { return }
+        let (toggle, notice) = (offMeasured[0], offMeasured[1])
         equal(notice.minY - toggle.maxY, 8, "MCP data access notice has an 8-point gap below the checkbox")
         equal(notice.minX, toggle.minX, "MCP data access notice and checkbox share a left edge")
-        check(!copyAndEnable.intersects(copy), "MCP copy actions do not overlap")
-        check(banner.height > 0, "MCP disabled warning banner is visible when access is off")
+        check(host.frames[.mcpCopyConfiguration] == nil && host.frames[.mcpCopyFeedback] == nil,
+              "MCP configuration and copy action stay hidden when access is off")
         try saveScreenshot("mcp-off-\(Int(scale * 100))", in: host)
 
         if scale == 1 {
-            host.click(copyAndEnable.center)
-            let enabledViaCopy = try state.library.preferences().mcpEnabled
-            check(enabledViaCopy, "Copy and enable button enables MCP access in the saved library settings")
-            check(host.wait { host.frames[.mcpDisabledBanner] == nil && host.frames[.mcpCopyFeedback] != nil },
-                  "enabling MCP hides the warning banner and shows copy confirmation")
-            try saveScreenshot("mcp-on-\(Int(scale * 100))", in: host)
+            host.click(toggle.center)
+            let enabledViaToggle = try state.library.preferences().mcpEnabled
+            check(enabledViaToggle, "MCP checkbox enables access in the saved library settings")
+        } else {
+            state.preferences.mcpEnabled = true
+            host.settle()
+        }
+        _ = host.scrollToBottom()
+        guard let onMeasured = frames([.settingsCheckbox(.mcpAccess), .mcpAccessNotice, .mcpCopyConfiguration], in: host) else { return }
+        let copy = onMeasured[2]
+        check(host.bounds.contains(copy), "MCP configuration action fits in the window")
+        try saveScreenshot("mcp-on-\(Int(scale * 100))", in: host)
+
+        if scale == 1 {
+            host.click(copy.center)
+            check(host.wait { host.frames[.mcpCopyFeedback] != nil },
+                  "clicking Copy configuration shows copy confirmation")
 
             if let refreshedToggle = frames([.settingsCheckbox(.mcpAccess)], in: host)?.first {
                 host.click(refreshedToggle.center)
                 let disabled = try !state.library.preferences().mcpEnabled
                 check(disabled, "MCP checkbox disables access in the saved library settings")
-                check(host.wait { host.frames[.mcpAccessNotice] != nil && host.frames[.mcpDisabledBanner] != nil },
-                      "MCP data access notice stays visible and warning banner returns when disabling access")
+                check(host.wait {
+                    host.frames[.mcpAccessNotice] != nil &&
+                    host.frames[.mcpCopyConfiguration] == nil &&
+                    host.frames[.mcpCopyFeedback] == nil
+                }, "disabling MCP hides the configuration block, clears copy feedback and keeps access notice visible")
             }
         }
     }
@@ -3974,13 +3991,23 @@ private final class LayoutSuite {
             let host = LayoutHost(TermReview(meeting: meeting).environmentObject(state),
                                   size: CGSize(width: 940, height: 660), scale: scale)
             defer { host.close() }
-            if let searchRow = frames([.termSearch, .termFind], in: host) {
+            if let searchRow = frames([.termSearch], in: host) {
                 checkFormRow(searchRow[...])
                 checkField(.termSearch, placeholder: true, value: "Pisa", nativePlaceholder: "Слово или фраза", in: host)
             }
             guard let search = host.field(in: .zero, placeholder: "Слово или фраза"),
                   host.type("справочник", into: search) else {
                 check(false, "the term search accepts a source word")
+                continue
+            }
+            check(host.isEditing(search), "live term search keeps keyboard focus in the search field")
+            check(host.wait { host.frames[.termReplacement] != nil },
+                  "live term search opens the correction form without pressing Return")
+            check(host.type("", into: search), "clearing the term search clears the live selection")
+            check(host.wait { host.frames[.termReplacement] == nil },
+                  "clearing the term search returns to the empty selection prompt")
+            guard host.type("справочник", into: search) else {
+                check(false, "the term search accepts a source word after clearing")
                 continue
             }
             host.pressReturn()
@@ -4236,8 +4263,10 @@ private final class LayoutSuite {
             defer { host.close() }
             if WindowTabOrder.disabledForTesting { continue }
 
+            state.preferences.mcpEnabled = false
             host.blur()
             let neutral = host.snapshotBitmap()
+            check(host.frames[.mcpCopyConfiguration] == nil, "MCP copy button is hidden when MCP is disabled")
             try host.assertTabSequence(settingsSidebarFocusOrder)
 
             try host.assertTabSequence([.settingsCheckbox(.autoExport)])
@@ -4254,11 +4283,26 @@ private final class LayoutSuite {
             try host.requireScrolledFocusFill(.settingsMCPDisclosure)
             if percent == 100 { try host.saveSettingsFocusScreenshot("settings-export-mcp-disclosure-100") }
 
-            try host.assertTabSequence([.mcpCopyAndEnable, .mcpCopyConfiguration, first])
+            try host.assertTabSequence([first])
             try host.assertTabSequence(
-                [.mcpCopyConfiguration, .mcpCopyAndEnable, .settingsMCPDisclosure,
-                 .settingsCheckbox(.mcpAccess), .exportChooseFolder, .settingsCheckbox(.autoExport),
-                 .settingsVersionButton],
+                [.settingsMCPDisclosure, .settingsCheckbox(.mcpAccess), .exportChooseFolder,
+                 .settingsCheckbox(.autoExport), .settingsVersionButton],
+                backwards: true
+            )
+
+            state.preferences.mcpEnabled = true
+            check(host.wait { host.frames[.mcpCopyConfiguration] != nil },
+                  "MCP copy button becomes visible when MCP is enabled")
+            host.blur()
+            try host.assertTabSequence(
+                settingsSidebarFocusOrder + [
+                    .settingsCheckbox(.autoExport), .exportChooseFolder, .settingsCheckbox(.mcpAccess),
+                    .settingsMCPDisclosure, .mcpCopyConfiguration, first
+                ]
+            )
+            try host.assertTabSequence(
+                [.mcpCopyConfiguration, .settingsMCPDisclosure, .settingsCheckbox(.mcpAccess),
+                 .exportChooseFolder, .settingsCheckbox(.autoExport), .settingsVersionButton],
                 backwards: true
             )
         }
@@ -5016,23 +5060,12 @@ private final class LayoutSuite {
             guard let sample = frames([.voiceSample(reply.id)], in: host)?.first else { continue }
             host.click(sample.center)
             check(host.wait { state.playingSegmentID == reply.id }, "clicking voice fragment card starts playback")
-            guard let form = frames([.voiceName, .voiceRememberSample, .voicePreviewSample], in: host) else { continue }
+            guard let form = frames([.voiceName, .voiceRememberSample, .voiceRememberSampleNote], in: host) else { continue }
             guard let field = host.field(in: form[0], placeholder: "Имя участника") else {
                 check(false, "voice name field is available")
                 continue
             }
             try saveScreenshot("voice-sample-checked-\(percent)", in: host)
-            let fieldCenter = host.center(of: field)
-            // HSplitView reports these frames relative to the right pane.
-            let previewBottomRight = CGPoint(x: fieldCenter.x + (form[2].maxX - 24) - form[0].midX,
-                                             y: fieldCenter.y + (form[2].maxY - 14) - form[0].midY)
-            host.click(previewBottomRight)
-            check(host.wait { state.playingSegmentID != nil && state.playingSegmentID != reply.id },
-                  "clicking the bottom-right area of voice sample preview card starts playback")
-            try saveScreenshot("voice-sample-preview-playing-\(percent)", in: host)
-            host.click(previewBottomRight)
-            check(host.wait { state.playingSegmentID == nil },
-                  "clicking the bottom-right area of voice sample preview card again stops playback")
 
             let draftName = "Анна Черновик"
             check(host.type(draftName, into: field), "voice name accepts a draft before toggling fragment playback")
@@ -5049,13 +5082,14 @@ private final class LayoutSuite {
                   "stopping playback on the same voice fragment preserves the entered name draft")
             state.stopPlayback()
 
+            let fieldCenter = host.center(of: field)
             let toggle = CGPoint(x: fieldCenter.x + form[1].midX - form[0].midX,
                                   y: fieldCenter.y + form[1].midY - form[0].midY)
             host.click(toggle)
-            check(host.wait { host.frames[.voicePreviewSample] == nil }, "clearing the checkbox hides the sample preview")
+            check(host.wait { host.frames[.voiceRememberSampleNote] == nil }, "clearing the checkbox hides the sample saving caption")
             try saveScreenshot("voice-sample-unchecked-\(percent)", in: host)
             host.click(toggle)
-            check(host.wait { host.frames[.voicePreviewSample] != nil }, "checking the checkbox restores the sample preview")
+            check(host.wait { host.frames[.voiceRememberSampleNote] != nil }, "checking the checkbox restores the sample saving caption")
 
             host.click(toggle)
             guard let secondReply = frames([.voiceSample(sameSpeaker.id)], in: host)?.first else { continue }
@@ -5065,7 +5099,7 @@ private final class LayoutSuite {
                 check(false, "voice name field is available for the second reply")
                 continue
             }
-            check(host.frames[.voicePreviewSample] == nil, "another reply from the same speaker keeps the checkbox cleared")
+            check(host.frames[.voiceRememberSampleNote] == nil, "another reply from the same speaker keeps the checkbox cleared")
             check(host.type("Анна Крылова", into: nameField), "voice name accepts a new value")
             host.pressReturn()
             check(host.wait {
@@ -5080,8 +5114,11 @@ private final class LayoutSuite {
                 check(false, "voice name field is available for the next speaker")
                 continue
             }
+            check(host.frames[.voiceRememberSampleNote] == nil && !host.hasKeyView(for: .voiceRememberSample),
+                  "an automatic speaker name disables the sample checkbox")
             check(host.type("Борис", into: nextNameField), "the next speaker accepts a name")
-            check(host.wait { host.frames[.voicePreviewSample] != nil }, "a new speaker starts with the checkbox checked")
+            check(host.wait { host.frames[.voiceRememberSampleNote] != nil && host.hasKeyView(for: .voiceRememberSample) },
+                  "a new speaker starts with the checkbox checked and enabled")
             try saveScreenshot("voice-sample-next-speaker-\(percent)", in: host)
 
             if ProcessInfo.processInfo.environment["PISA_LAYOUT_SCREENSHOTS"] != nil {
@@ -5143,7 +5180,6 @@ private final class LayoutSuite {
             try tab(.voiceRememberSample)
             try host.requireBleedFocusPadding(.voiceRememberSample)
             try host.requireFocusFill(.voiceRememberSample, from: beforeToggle)
-            try tab(.voicePreviewSample)
             let beforeApply = host.snapshotBitmap()
             try tab(.voiceApply)
             guard host.focusedViewIsVisible else { throw PisaError.message("The focused Apply Name button is clipped") }
@@ -5152,7 +5188,7 @@ private final class LayoutSuite {
             let beforeDone = host.snapshotBitmap()
             try tab(.voiceDone)
             try host.requireFocusFill(.voiceDone, from: beforeDone)
-            for element in [InterfaceLayoutElement.voiceApply, .voicePreviewSample, .voiceRememberSample,
+            for element in [InterfaceLayoutElement.voiceApply, .voiceRememberSample,
                             .voiceAllMatching, .voiceName, fragments[3]] {
                 try tab(element, backwards: true)
             }

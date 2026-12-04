@@ -193,7 +193,6 @@ struct VoiceManager: View {
     @State private var assignment: Task<Void, Never>?
     @State private var assignmentError: String?
     @State private var expandedGroups: Set<String> = []
-    @State private var samplePreviewID = UUID()
     @State private var cache = VoiceManagerCache()
     private var meeting: Meeting? { state.meetings.first { $0.id == meetingID } }
     private var sample: TranscriptSegment? {
@@ -377,16 +376,12 @@ struct VoiceManager: View {
 
                         if automaticName, automaticSample != nil {
                             SupportingText("Введите имя участника, чтобы сохранить образец голоса", style: PisaDesign.Typography.caption)
-                        } else if let automaticSample, remember, let meeting {
-                            VoiceSamplePreviewCard(
-                                sample: automaticSample,
-                                canPlay: !meeting.audioFiles.isEmpty && !state.recording && !state.demo,
-                                isPlaying: state.playingSegmentID == samplePreviewID
-                            ) {
-                                var previewClip = automaticSample
-                                previewClip.id = samplePreviewID
-                                state.preview(previewClip, in: meeting)
-                            }
+                        } else if remember, automaticSample != nil {
+                            SupportingText(
+                                "Образец сохранится в настройках и поможет узнавать участника на новых встречах",
+                                style: PisaDesign.Typography.caption
+                            )
+                            .measuredForInterfaceTest(.voiceRememberSampleNote)
                         } else if automaticSample == nil {
                             SupportingText(
                                 "В выбранном фрагменте нет 2 секунд доступного аудио без отмеченных наложений. Имя можно применить без сохранения образца.",
@@ -589,55 +584,6 @@ private struct VoiceFragmentCard: View {
         .measuredForInterfaceTest(.voiceSample(segment.id))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .screenHelp(canPlay ? (isPlaying ? "Остановить фрагмент" : "Прослушать до 8 секунд") : "Выбрать фрагмент")
-    }
-}
-
-private struct VoiceSamplePreviewCard: View {
-    let sample: TranscriptSegment
-    let canPlay: Bool
-    let isPlaying: Bool
-    let action: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                HStack(spacing: PisaDesign.Spacing.inline) {
-                    AudioPlayIndicator(
-                        isPlaying: isPlaying,
-                        size: 28,
-                        isEnabled: canPlay
-                    )
-                    .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
-                        screenText(isPlaying ? "Остановить образец" : "Послушать образец")
-                            .textStyle(PisaDesign.Typography.detailMedium)
-                            .foregroundStyle(canPlay ? Color.ink : Color.disabledInk)
-                        screenText("\(timecode(sample.start))–\(timecode(sample.end)) · без наложений")
-                            .textStyle(PisaDesign.Typography.footnote)
-                            .monospacedDigit()
-                            .foregroundStyle(Color.mutedInk)
-                    }
-                    Spacer(minLength: PisaDesign.Spacing.none)
-                }
-
-                SupportingText(
-                    "Образец и голосовой слепок останутся в настройках после удаления аудио встречи",
-                    style: PisaDesign.Typography.footnote
-                )
-            }
-            .multilineTextAlignment(.leading)
-            .padding(PisaDesign.Spacing.related)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(hovered && canPlay ? PisaDesign.Colors.secondaryAction : PisaDesign.Colors.secondary, in: shape)
-            .contentShape(shape)
-        }
-        .onHover { hovered = $0 }
-        .shapeAwarePlainButton(shape)
-        .disabled(!canPlay)
-        .screenHelp(isPlaying ? "Остановить образец" : "Послушать образец")
-        .measuredForInterfaceTest(.voicePreviewSample)
     }
 }
 

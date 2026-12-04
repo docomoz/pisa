@@ -149,6 +149,7 @@ struct TermReview: View {
     @State private var matchResult: Matches?
     @State private var selectionID = UUID()
     @State private var query = ""
+    @State private var isSearchSelection = false
     @State private var source: String?
     @State private var sourceLabel: String?
     @State private var replacement = ""
@@ -292,23 +293,17 @@ struct TermReview: View {
             suggestionSelection.close()
         }
         .task(id: request) { await refreshMatches(request) }
+        .onChange(of: query) { updateLiveSearch() }
         .onDisappear { state.stopPlayback() }
     }
 
     @ViewBuilder private func candidatePane(_ snapshot: CandidateList.Snapshot?, input: ReviewInput) -> some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
-            HStack(spacing: PisaDesign.Spacing.inline) {
-                SearchField(title: "Слово или фраза", text: $query, onSubmit: search, onCommand: { command in
-                    tabOrder.update(for: command)
-                    return false
-                })
-                    .measuredForInterfaceTest(.termSearch)
-                screenButton("Найти", action: search)
-                    .actionButton()
-                    .fixedSize(horizontal: true, vertical: false)
-                    .disabled(searchTerm.isEmpty)
-                    .measuredForInterfaceTest(.termFind)
-            }
+            SearchField(title: "Слово или фраза", text: $query, onSubmit: submitSearch, onCommand: { command in
+                tabOrder.update(for: command)
+                return false
+            })
+                .measuredForInterfaceTest(.termSearch)
 
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                 SectionHeading("Кандидаты", subtitle: "Названия и необычные слова из этой расшифровки", style: .settingsSection)
@@ -341,6 +336,7 @@ struct TermReview: View {
     private func candidateRow(_ candidate: TermCandidate, snapshot: CandidateList.Snapshot, input: ReviewInput) -> some View {
         let isSelected = source == candidate.text
         return Button {
+            isSearchSelection = false
             select(candidate.text, label: candidate.observedLabel)
             guard input == self.input else { return }
             let request = MatchRequest(input: input, source: candidate.text, selectionID: selectionID)
@@ -402,7 +398,7 @@ struct TermReview: View {
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                         SectionHeading(
                             "Правильное написание",
-                            subtitle: "В тексте: «\(sourceLabel ?? source)». При замене основы аббревиатуры окончания сохраняются.",
+                            subtitle: "В тексте: «\(sourceLabel ?? source)»",
                             style: .settingsSection
                         )
                         replacementEditor
@@ -650,9 +646,39 @@ struct TermReview: View {
         return Text("\(screenText(left))\(word)\(screenText(right))")
     }
 
-    private func search() {
+    private func updateLiveSearch() {
+        guard currentMeeting != nil else { return }
+        if searchTerm.isEmpty {
+            if isSearchSelection {
+                clearSelection()
+            }
+            return
+        }
+        if !isSearchSelection || source != searchTerm {
+            isSearchSelection = true
+            select(searchTerm)
+        }
+    }
+
+    private func submitSearch() {
         guard currentMeeting != nil, !searchTerm.isEmpty else { return }
-        select(searchTerm)
+        if !isSearchSelection || source != searchTerm {
+            isSearchSelection = true
+            select(searchTerm)
+        }
+        replacementFocused = true
+    }
+
+    private func clearSelection() {
+        isSearchSelection = false
+        suggestionSelection.close()
+        selectionID = UUID()
+        source = nil
+        sourceLabel = nil
+        replacement = ""
+        matchResult = nil
+        notice = nil
+        noticeIsError = false
     }
 
     private func select(_ text: String, label: String? = nil) {

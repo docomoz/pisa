@@ -87,7 +87,7 @@ enum SavedVoiceAudio {
             samples = Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
         }
         guard let embedding = try vector(samples), VoiceMatcher.similarity(embedding, embedding) > 0 else {
-            throw PisaError.message("Не удалось получить голосовой слепок из выбранного аудио")
+            throw PisaError.message("Не удалось получить образец голоса из выбранного аудио")
         }
         return embedding
     }

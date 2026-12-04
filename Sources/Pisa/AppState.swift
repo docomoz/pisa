@@ -113,11 +113,6 @@ final class AppState: ObservableObject {
         let segmentID: UUID
         let requestID = UUID()
     }
-    struct SourceNotice: Identifiable {
-        let id = UUID()
-        let message: String
-    }
-    @Published var sourceNotice: SourceNotice?
     private var sourceRequestID = UUID()
     @Published var sourceReveal: SourceReveal?
     @Published var focusLibrarySearchTrigger = 0
@@ -312,9 +307,9 @@ final class AppState: ObservableObject {
 
     func openSource(_ url: URL) {
         sourceRequestID = UUID()
-        sourceNotice = nil
+        message = nil
         func notice(_ text: String) {
-            sourceNotice = SourceNotice(message: text)
+            message = text
         }
         guard let link = TranscriptLink(url: url) else { stopPlayback(); notice("Некорректная ссылка на фрагмент"); return }
         guard let meeting = try? library.read(link.meetingID), meeting.id == link.meetingID, meeting.deletedAt == nil else {

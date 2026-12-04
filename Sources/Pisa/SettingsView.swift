@@ -678,7 +678,12 @@ struct SettingsView: View {
         return FormSection("Доступ к встречам через MCP", headingStyle: .settingsSection) {
             settingsCheckboxGroup(.mcpAccess) {
                 screenToggle("Разрешить MCP читать библиотеку", isOn: $state.preferences.mcpEnabled)
-                    .onChange(of: state.preferences.mcpEnabled) { state.saveMCPSetting() }
+                    .onChange(of: state.preferences.mcpEnabled) { _, enabled in
+                        state.saveMCPSetting()
+                        if !enabled {
+                            mcpCopyFeedback = nil
+                        }
+                    }
             } details: {
                 SupportingText("Подключённый клиент может искать реплики и читать расшифровки. Облачная модель клиента может получить прочитанный текст.", style: PisaDesign.Typography.caption)
                     .measuredForInterfaceTest(.mcpAccessNotice)
@@ -699,85 +704,46 @@ struct SettingsView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                if !state.preferences.mcpEnabled {
-                    HStack(alignment: .top, spacing: PisaDesign.Spacing.inline) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(PisaDesign.Typography.Icon.small)
-                            .foregroundStyle(SettingsStatusTone.warning.foreground)
-                            .padding(.top, PisaDesign.Spacing.hairline)
-                            .accessibilityHidden(true)
-                        screenText("Доступ через MCP сейчас выключен. Включите его, чтобы подключённый клиент мог читать встречи.")
-                            .textStyle(PisaDesign.Typography.caption)
-                            .foregroundStyle(Color.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(PisaDesign.Spacing.related)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(SettingsStatusTone.warning.background, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-                    .measuredForInterfaceTest(.mcpDisabledBanner)
-                }
-
-                SupportingText("Добавьте локальный сервер в настройки клиента (TOML)", style: PisaDesign.Typography.caption)
-                screenText(verbatim: configuration)
-                    .textStyle(PisaDesign.Typography.footnoteCode)
-                    .foregroundStyle(PisaDesign.Colors.codeInk)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .padding(PisaDesign.Spacing.related)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(PisaDesign.Colors.codeSurface, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                            .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
-                            .allowsHitTesting(false)
-                    }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: PisaDesign.Spacing.related) {
-                        mcpActions(configuration: configuration)
-                    }
-                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                        mcpActions(configuration: configuration)
-                    }
-                }
-
-                if let mcpCopyFeedback {
-                    screenText(mcpCopyFeedback)
-                        .textStyle(PisaDesign.Typography.caption)
-                        .foregroundStyle(Color.moss)
+            if state.preferences.mcpEnabled {
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                    SupportingText("Добавьте локальный сервер в настройки клиента (TOML)", style: PisaDesign.Typography.caption)
+                    screenText(verbatim: configuration)
+                        .textStyle(PisaDesign.Typography.footnoteCode)
+                        .foregroundStyle(PisaDesign.Colors.codeInk)
                         .fixedSize(horizontal: false, vertical: true)
-                        .measuredForInterfaceTest(.mcpCopyFeedback)
+                        .textSelection(.enabled)
+                        .padding(PisaDesign.Spacing.related)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(PisaDesign.Colors.codeSurface, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                                .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
+                                .allowsHitTesting(false)
+                        }
+
+                    screenButton("Скопировать конфигурацию") {
+                        copyMCPConfiguration(configuration)
+                        showMCPFeedback("Скопировано")
+                    }
+                    .actionButton(size: .small)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .measuredForInterfaceTest(.mcpCopyConfiguration)
+
+                    if let mcpCopyFeedback {
+                        screenText(mcpCopyFeedback)
+                            .textStyle(PisaDesign.Typography.caption)
+                            .foregroundStyle(Color.moss)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .measuredForInterfaceTest(.mcpCopyFeedback)
+                    }
+                }
+                .task(id: mcpCopyFeedbackID) {
+                    guard mcpCopyFeedback != nil else { return }
+                    try? await Task.sleep(for: .seconds(3))
+                    if !Task.isCancelled { mcpCopyFeedback = nil }
                 }
             }
-            .task(id: mcpCopyFeedbackID) {
-                guard mcpCopyFeedback != nil else { return }
-                try? await Task.sleep(for: .seconds(3))
-                if !Task.isCancelled { mcpCopyFeedback = nil }
-            }
         }
-    }
-
-    @ViewBuilder
-    private func mcpActions(configuration: String) -> some View {
-        if !state.preferences.mcpEnabled {
-            screenButton("Скопировать и включить доступ") {
-                copyMCPConfiguration(configuration)
-                state.preferences.mcpEnabled = true
-                state.saveMCPSetting()
-                showMCPFeedback("Конфигурация скопирована, доступ включён")
-            }
-            .actionButton(.primary, size: .small)
-            .fixedSize(horizontal: true, vertical: false)
-            .measuredForInterfaceTest(.mcpCopyAndEnable)
-        }
-        screenButton("Скопировать конфигурацию") {
-            copyMCPConfiguration(configuration)
-            showMCPFeedback("Скопировано")
-        }
-        .actionButton(size: .small)
-        .fixedSize(horizontal: true, vertical: false)
-        .measuredForInterfaceTest(.mcpCopyConfiguration)
     }
 
     private func copyMCPConfiguration(_ configuration: String) {
