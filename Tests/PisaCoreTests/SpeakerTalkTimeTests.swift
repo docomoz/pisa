@@ -72,12 +72,12 @@ final class SpeakerTalkTimeTests: XCTestCase {
         let segments = [first, second, third, other]
         let matchesSearch: (TranscriptSegment) -> Bool = { $0.text.contains("Решение") }
 
-        XCTAssertEqual(SpeakerTalkTime.filter(segments, selectedSpeakers: []), segments)
-        XCTAssertEqual(SpeakerTalkTime.filter(segments, selectedSpeakers: ["Зоя"]), [first, third])
-        XCTAssertEqual(SpeakerTalkTime.filter(segments, selectedSpeakers: ["Я", "Зоя"]), [first, second, third])
-        XCTAssertEqual(SpeakerTalkTime.filter(segments, selectedSpeakers: [], matching: matchesSearch), [second, third, other])
-        XCTAssertEqual(SpeakerTalkTime.filter(segments, selectedSpeakers: ["Зоя"], matching: matchesSearch), [third])
-        XCTAssertTrue(SpeakerTalkTime.filter(segments, selectedSpeakers: ["Анна"], matching: matchesSearch).isEmpty)
+        XCTAssertEqual(SpeakerTalkTime.filter(segments, selectedSpeaker: nil), segments)
+        XCTAssertEqual(SpeakerTalkTime.filter(segments, selectedSpeaker: "Зоя"), [first, third])
+        XCTAssertEqual(SpeakerTalkTime.filter(segments, selectedSpeaker: "Я"), [second])
+        XCTAssertEqual(SpeakerTalkTime.filter(segments, selectedSpeaker: nil, matching: matchesSearch), [second, third, other])
+        XCTAssertEqual(SpeakerTalkTime.filter(segments, selectedSpeaker: "Зоя", matching: matchesSearch), [third])
+        XCTAssertTrue(SpeakerTalkTime.filter(segments, selectedSpeaker: "Анна", matching: matchesSearch).isEmpty)
     }
 
     private func segment(_ speaker: String, _ start: Double, _ end: Double, _ text: String = "") -> TranscriptSegment {

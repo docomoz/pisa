@@ -393,7 +393,7 @@ struct MeetingView: View {
     @State private var transcriptMatchIndex: Int?
     @State private var transcriptMatchesOnly = false
     @State private var transcriptScrollTrigger = 0
-    @State private var selectedSpeakers: Set<String> = []
+    @State private var selectedSpeaker: String?
     @State private var reviewMarks: [UUID: TranscriptReviewReport.Mark] = [:]
     @State private var reviewRevision = 0
     @State private var showsSavedAudio = false
@@ -408,18 +408,16 @@ struct MeetingView: View {
     @FocusState private var titleFocused: Bool
     @State private var transcriptSearchFocused = false
     // Keep at least this much space for the transcript and the gap beside it.
-    private static let transcriptWidthWithDetails: CGFloat = 480
-    private static let detailsColumnWidth: CGFloat = 304
-    private static let detailsColumnMinimumWidth: CGFloat = 326
-    private static let detailsPopoverBaseWidth: CGFloat = 296
-    private static let detailsPopoverMinimumWidth: CGFloat = 310
+    private static let transcriptWidthWithDetails: CGFloat = 529
+    private static let detailsColumnWidth: CGFloat = 244
+    private static let detailsPopoverBaseWidth: CGFloat = 256
 
     static func detailsColumnWidth(for textScale: CGFloat) -> CGFloat {
-        max(detailsColumnMinimumWidth, detailsColumnWidth * max(1, textScale))
+        detailsColumnWidth * max(1, textScale)
     }
 
     static func detailsPopoverWidth(for textScale: CGFloat) -> CGFloat {
-        max(detailsPopoverMinimumWidth, detailsPopoverBaseWidth * max(1, textScale))
+        detailsPopoverBaseWidth * max(1, textScale)
     }
     private struct ReviewMarksReloadKey: Equatable {
         let meetingID: UUID
@@ -460,7 +458,7 @@ struct MeetingView: View {
     private var transcriptQuery: String {
         showsTranscriptTools ? transcriptSearch.trimmingCharacters(in: .whitespacesAndNewlines) : ""
     }
-    private var isFilteringSpeakers: Bool { showsTranscriptTools && !selectedSpeakers.isEmpty }
+    private var isFilteringSpeakers: Bool { showsTranscriptTools && selectedSpeaker != nil }
     private var transcriptSearchInput: Binding<String> {
         Binding(get: { transcriptSearch }, set: { value in
             guard value != transcriptSearch else { return }
@@ -561,7 +559,7 @@ struct MeetingView: View {
         .onChange(of: showsTranscriptTools) { _, visible in
             if !visible {
                 transcriptSearch = ""
-                selectedSpeakers.removeAll()
+                selectedSpeaker = nil
                 showsMeetingDetails = false
             }
         }
@@ -570,9 +568,10 @@ struct MeetingView: View {
             if !showsAutomaticPlayer { showsSavedAudio = true }
             audioPlaybackRequest = audioPlaybackRequest == nil ? .toggle : nil
         }
-        .onChange(of: selectedSpeakers.isEmpty ? [] : meeting.participantNames) { _, names in
-            let remaining = selectedSpeakers.intersection(names)
-            if remaining != selectedSpeakers { selectedSpeakers = remaining }
+        .onChange(of: selectedSpeaker == nil ? [] : meeting.participantNames) { _, names in
+            if let selected = selectedSpeaker, !names.contains(selected) {
+                selectedSpeaker = nil
+            }
         }
         .onExitCommand {
             showsMeetingDetails = false
@@ -753,7 +752,7 @@ struct MeetingView: View {
         let query = transcriptQuery
         let activeMatch = query.isEmpty ? nil : activeTranscriptMatch
         let speakerSegments = isFilteringSpeakers
-            ? SpeakerTalkTime.filter(meeting.segments, selectedSpeakers: selectedSpeakers) : meeting.segments
+            ? SpeakerTalkTime.filter(meeting.segments, selectedSpeaker: selectedSpeaker) : meeting.segments
         let searchScope = TranscriptSearchScope(query: query, segments: query.isEmpty ? [] : speakerSegments)
         let segments: [TranscriptSegment]
         if transcriptMatchesOnly && !query.isEmpty {
@@ -976,8 +975,8 @@ struct MeetingView: View {
         guard let reveal = state.sourceReveal, reveal.meetingID == meeting.id else { return }
         transcriptSearch = ""
         if isFilteringSpeakers, let segment = meeting.segments.first(where: { $0.id == reveal.segmentID }),
-           !selectedSpeakers.contains(segment.speaker) {
-            selectedSpeakers.removeAll()
+           selectedSpeaker != segment.speaker {
+            selectedSpeaker = nil
         }
         titleFocused = false
         transcriptSearchFocused = false
@@ -1115,7 +1114,7 @@ struct MeetingView: View {
 
     private func resetSpeakerFilter(measurement: InterfaceLayoutElement) -> some View {
         Button {
-            selectedSpeakers.removeAll()
+            selectedSpeaker = nil
         } label: {
             screenText("Сбросить")
                 .textStyle(PisaDesign.Typography.footnoteMedium)
@@ -1123,7 +1122,7 @@ struct MeetingView: View {
         }
             .buttonStyle(AccentIconStyle())
             .controlKeyboardFocus()
-            .screenHelp("Сбросить фильтр по собеседникам")
+            .screenHelp("Сбросить фильтр по собеседнику")
             .fixedSize()
             .measuredForInterfaceTest(measurement)
     }
@@ -1349,10 +1348,8 @@ struct MeetingView: View {
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
                         ForEach(participants, id: \.speaker) { participant in
                             SpeakerTalkTimeRow(participant: participant,
-                                               selected: selectedSpeakers.contains(participant.speaker)) {
-                                if selectedSpeakers.remove(participant.speaker) == nil {
-                                    selectedSpeakers.insert(participant.speaker)
-                                }
+                                               selected: selectedSpeaker == participant.speaker) {
+                                selectedSpeaker = selectedSpeaker == participant.speaker ? nil : participant.speaker
                             }
                         }
                     }
@@ -1381,11 +1378,14 @@ struct MeetingView: View {
     private func detailsActionLabel(_ title: String, iconName: String, hasMenu: Bool = false,
                                     badgeCount: Int = 0, labelMeasurement: InterfaceLayoutElement? = nil) -> some View {
         HStack(spacing: PisaDesign.Spacing.inline) {
+            let titleLabel = screenText(title)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
             Label {
                 if let labelMeasurement {
-                    screenText(title).measuredForInterfaceTest(labelMeasurement)
+                    titleLabel.measuredForInterfaceTest(labelMeasurement)
                 } else {
-                    screenText(title)
+                    titleLabel
                 }
             } icon: {
                 let icon = FolderIcon.image(iconName, size: PisaDesign.Typography.detail.size * textScale)
@@ -1397,7 +1397,7 @@ struct MeetingView: View {
                 }
             }
             .labelStyle(AlignedIconLabelStyle())
-            .lineLimit(1).truncationMode(.tail)
+            .lineLimit(2).truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
             if badgeCount > 0 {
                 screenText(verbatim: String(badgeCount))
@@ -1416,6 +1416,7 @@ struct MeetingView: View {
                     .accessibilityHidden(true)
             }
         }
+        .padding(.vertical, PisaDesign.Spacing.compact)
     }
 }
 

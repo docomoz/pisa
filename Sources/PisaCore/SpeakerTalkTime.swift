@@ -48,8 +48,8 @@ struct SpeakerTalkTime {
         }
     }
 
-    static func filter(_ segments: [TranscriptSegment], selectedSpeakers: Set<String>,
+    static func filter(_ segments: [TranscriptSegment], selectedSpeaker: String?,
                        matching matches: (TranscriptSegment) -> Bool = { _ in true }) -> [TranscriptSegment] {
-        segments.filter { (selectedSpeakers.isEmpty || selectedSpeakers.contains($0.speaker)) && matches($0) }
+        segments.filter { (selectedSpeaker == nil || $0.speaker == selectedSpeaker) && matches($0) }
     }
 }

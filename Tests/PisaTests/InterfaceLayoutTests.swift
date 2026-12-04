@@ -1189,11 +1189,31 @@ private final class LayoutSuite {
             return probe.fittingSize.width
         }
 
+        func probeHeight<Content: View>(_ content: Content, width: CGFloat, scale: CGFloat) -> CGFloat {
+            let probe = NSHostingView(
+                rootView: content
+                    .frame(width: width, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .environment(\.appTextScale, scale)
+                    .environment(\.locale, Locale(identifier: "ru_RU"))
+            )
+            probe.sizingOptions = [.intrinsicContentSize]
+            probe.layoutSubtreeIfNeeded()
+            return probe.fittingSize.height
+        }
+
         func checkReviewButtonNotTruncated(in host: LayoutHost, scale: CGFloat, buttonSize: ActionButtonSize, context: String) {
             guard let measured = frames([.firstMeetingAction, .reviewTranscriptButton, .reviewTranscriptLabel, .reviewTranscriptBadge], in: host) else { return }
             let (firstAction, reviewBtn, labelFrame, badge) = (measured[0], measured[1], measured[2], measured[3])
             let titleStyle = buttonSize == .small ? PisaDesign.Typography.smallButton : PisaDesign.Typography.button
-            let idealTitleWidth = probeWidth(screenText("Проверить расшифровку").textStyle(titleStyle), scale: scale)
+            let longestWordWidth = probeWidth(screenText("расшифровку").textStyle(titleStyle), scale: scale)
+            let requiredHeight = probeHeight(
+                screenText("Проверить расшифровку")
+                    .textStyle(titleStyle)
+                    .multilineTextAlignment(.leading),
+                width: labelFrame.width,
+                scale: scale
+            )
             let twoDigitBadgeWidth = probeWidth(
                 screenText(verbatim: "99")
                     .textStyle(PisaDesign.Typography.footnoteMedium)
@@ -1206,13 +1226,23 @@ private final class LayoutSuite {
             check(host.bounds.contains(reviewBtn), "\(context): review button fits inside window without clipping")
             check(badge.width > 0 && badge.height > 0 && reviewBtn.insetBy(dx: -0.5, dy: -0.5).contains(badge),
                   "\(context): review count badge renders cleanly inside the review button without clipping")
-            check(labelFrame.width >= idealTitleWidth - 0.5,
-                  "\(context): review button title renders without truncation (\(labelFrame.width) >= \(idealTitleWidth))")
+            check(reviewBtn.insetBy(dx: -0.5, dy: -0.5).contains(labelFrame),
+                  "\(context): review button title renders inside the review button without clipping")
+            check(labelFrame.minY - reviewBtn.minY >= PisaDesign.Spacing.compact - 0.5
+                  && reviewBtn.maxY - labelFrame.maxY >= PisaDesign.Spacing.compact - 0.5,
+                  "\(context): review button title keeps vertical padding from button edges")
+            check(labelFrame.width >= longestWordWidth - 0.5,
+                  "\(context): review button fits longest word without mid-word truncation (\(labelFrame.width) >= \(longestWordWidth))")
+            check(labelFrame.height >= requiredHeight - 0.5,
+                  "\(context): review button title fits vertically without line truncation (\(labelFrame.height) >= \(requiredHeight))")
             check(labelFrame.maxX + PisaDesign.Spacing.inline <= badge.minX + 0.5,
                   "\(context): review button title and badge do not overlap")
-            check(badge.maxX - labelFrame.minX >= idealTitleWidth + PisaDesign.Spacing.inline + twoDigitBadgeWidth - 0.5,
-                  "\(context): review button fits title and 2-digit badge (\(badge.maxX - labelFrame.minX) >= \(idealTitleWidth + PisaDesign.Spacing.inline + twoDigitBadgeWidth))")
+            check(badge.maxX - labelFrame.minX >= longestWordWidth + PisaDesign.Spacing.inline + twoDigitBadgeWidth - 0.5,
+                  "\(context): review button fits longest word and 2-digit badge (\(badge.maxX - labelFrame.minX) >= \(longestWordWidth + PisaDesign.Spacing.inline + twoDigitBadgeWidth))")
         }
+
+        equal(MeetingView.detailsColumnWidth(for: 1.0), 244, "details column keeps pre-d71baec base width")
+        equal(MeetingView.detailsPopoverWidth(for: 1.0), 256, "details popover keeps pre-d71baec base width")
 
         // 1. Verify .reviewTranscriptButton + badge in MainView at 1200x800 (100%), 1200x800 (120%), and narrow 980x660 (120%) Details popover.
         for (size, scale, screenshotName) in [
@@ -2950,7 +2980,9 @@ private final class LayoutSuite {
             try saveScreenshot("speakers-\(percent)", in: host)
 
             host.click(longRow.center)
-            check(host.wait { host.frames[.transcriptSegment(colleague.id)] != nil && host.frames[.transcriptSegment(own.id)] == nil },
+            check(host.wait { host.frames[.transcriptSegment(colleague.id)] != nil && host.frames[.transcriptSegment(own.id)] == nil
+                && host.frames[.transcriptSegment(unidentified.id)] == nil && host.frames[.participantsReset] != nil
+                && host.frames[.transcriptSpeakerReset] != nil },
                   "clicking a row hides the other participants' turns")
             if let active = frames([.participantsHeading, .participantsReset, .transcriptHeading,
                                     .transcriptFragmentCount, .transcriptSpeakerReset], in: host) {
@@ -2963,11 +2995,19 @@ private final class LayoutSuite {
             try saveScreenshot("speakers-filtered-\(percent)", in: host)
 
             host.click(ownRow.center)
-            check(host.wait { host.frames[.transcriptSegment(own.id)] != nil && host.frames[.transcriptSegment(colleague.id)] != nil
-                && host.frames[.transcriptSegment(unidentified.id)] == nil }, "multiple selected rows show both participants")
+            check(host.wait { host.frames[.transcriptSegment(own.id)] != nil && host.frames[.transcriptSegment(colleague.id)] == nil
+                && host.frames[.transcriptSegment(unidentified.id)] == nil && host.frames[.participantsReset] != nil
+                && host.frames[.transcriptSpeakerReset] != nil },
+                  "clicking another speaker switches selection instead of multi-selecting")
             host.click(ownRow.center)
-            check(host.wait { host.frames[.transcriptSegment(own.id)] == nil && host.frames[.transcriptSegment(colleague.id)] != nil },
-                  "clicking a selected row deselects only that participant")
+            check(host.wait { host.frames[.transcriptSegment(colleague.id)] != nil && host.frames[.transcriptSegment(own.id)] != nil
+                && host.frames[.transcriptSegment(unidentified.id)] != nil && host.frames[.participantsReset] == nil
+                && host.frames[.transcriptSpeakerReset] == nil },
+                  "clicking the selected row again clears the speaker filter")
+            host.click(longRow.center)
+            check(host.wait { host.frames[.transcriptSegment(colleague.id)] != nil && host.frames[.transcriptSegment(own.id)] == nil
+                && host.frames[.transcriptSegment(unidentified.id)] == nil },
+                  "clicking the colleague row filters the transcript before search")
 
             if let search = host.field(in: baseline[5], placeholder: "Поиск внутри записи") {
                 check(host.type("решение", into: search), "transcript search accepts a query with a speaker selected")
