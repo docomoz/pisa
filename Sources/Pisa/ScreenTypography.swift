@@ -48,6 +48,7 @@ private struct FocusFillToggle: View {
     let alignment: VerticalAlignment
     @FocusState private var focused: Bool
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.showsControlKeyboardFocus) private var showsFocus
     var body: some View {
         Button { isOn.toggle() } label: {
             HStack(alignment: alignment, spacing: PisaDesign.Spacing.inline) {
@@ -67,14 +68,18 @@ private struct FocusFillToggle: View {
                     .frame(width: 18, height: 18)
                     .opacity(enabled ? 1 : 0.45)
                 screenText(title)
+                    .multilineTextAlignment(.leading)
                     .foregroundStyle(enabled ? Color.ink : Color.disabledInk)
-            }.contentShape(Rectangle())
+            }
+            .padding(.horizontal, PisaDesign.Spacing.inline)
+            .padding(.vertical, PisaDesign.Spacing.compact)
+            .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
         }
             .buttonStyle(.plain)
             .pointingHandCursor()
             .focused($focused)
             .background {
-                if focused && enabled {
+                if focused && enabled && showsFocus {
                     RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
                         .fill(Color.moss.opacity(0.12)).allowsHitTesting(false)
                 }
@@ -83,6 +88,8 @@ private struct FocusFillToggle: View {
             .accessibilityRepresentation {
                 Toggle(isOn: $isOn) { screenText(title) }.toggleStyle(.checkbox)
             }
+            .padding(.horizontal, -PisaDesign.Spacing.inline)
+            .padding(.vertical, -PisaDesign.Spacing.compact)
     }
 }
 extension View {

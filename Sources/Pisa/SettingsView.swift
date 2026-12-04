@@ -304,23 +304,9 @@ struct SettingsView: View {
 
             Spacer(minLength: PisaDesign.Spacing.content)
 
-            Button { state.openAbout() } label: {
-                HStack(spacing: PisaDesign.Spacing.inline) {
-                    BrandMark.headerIcon(size: 18)
-                        .accessibilityHidden(true)
-                    screenText("Pisa \(appVersion)")
-                        .textStyle(PisaDesign.Typography.footnote)
-                        .foregroundStyle(Color.mutedInk)
-                        .lineLimit(1)
-                    Spacer(minLength: PisaDesign.Spacing.none)
-                }
-                .padding(.horizontal, PisaDesign.Spacing.inline)
-                .padding(.vertical, PisaDesign.Spacing.compact)
-                .contentShape(Rectangle())
+            SettingsVersionButton(version: appVersion) {
+                state.openAbout()
             }
-            .shapeAwarePlainButton()
-            .screenHelp("О программе Pisa")
-            .accessibilityLabel(typographicText("О программе Pisa, версия \(appVersion)"))
             .measuredForInterfaceTest(.settingsVersionButton)
             .padding(.horizontal, PisaDesign.Spacing.inline)
             .padding(.bottom, PisaDesign.Spacing.content)
@@ -471,21 +457,13 @@ struct SettingsView: View {
                     // Keep the disclosure and its text together so the section's row spacing
                     // cannot add a second gap between the heading and its content.
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                        Button { showRecordingDetails.toggle() } label: {
-                            HStack(spacing: PisaDesign.Spacing.inline) {
-                                Image(systemName: showRecordingDetails ? "chevron.down" : "chevron.right")
-                                    .font(PisaDesign.Typography.Icon.disclosure)
-                                    .frame(width: 12)
-                                screenText("Как работает и ограничения")
-                                    .textStyle(PisaDesign.Typography.captionMedium)
-                                Spacer(minLength: PisaDesign.Spacing.none)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                        settingsDisclosureButton(
+                            "Как работает и ограничения",
+                            isExpanded: showRecordingDetails,
+                            foreground: Color.moss
+                        ) {
+                            showRecordingDetails.toggle()
                         }
-                        .shapeAwarePlainButton()
-                        .foregroundStyle(Color.moss)
-                        .accessibilityValue(showRecordingDetails ? "Развёрнуто" : "Свёрнуто")
                         .measuredForInterfaceTest(.settingsRecordingDisclosure)
                         if showRecordingDetails {
                             SupportingText("Диктовка и тест микрофона тоже могут запустить запись. Звонки без доступа к микрофону не определяются. Отключение микрофона в приложении может вызвать автостоп. Если вы начали запись вручную до встречи, автостоп включится только после обнаружения звонка.", style: PisaDesign.Typography.caption)
@@ -703,21 +681,14 @@ struct SettingsView: View {
                     .measuredForInterfaceTest(.mcpAccessNotice)
 
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                    Button { showMCPDetails.toggle() } label: {
-                        HStack(spacing: PisaDesign.Spacing.inline) {
-                            Image(systemName: showMCPDetails ? "chevron.down" : "chevron.right")
-                                .font(PisaDesign.Typography.Icon.disclosure)
-                                .frame(width: 12)
-                            screenText("Что доступно клиенту")
-                                .textStyle(PisaDesign.Typography.captionMedium)
-                            Spacer(minLength: PisaDesign.Spacing.none)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                    settingsDisclosureButton(
+                        "Что доступно клиенту",
+                        isExpanded: showMCPDetails,
+                        foreground: Color.moss
+                    ) {
+                        showMCPDetails.toggle()
                     }
-                    .shapeAwarePlainButton()
-                    .foregroundStyle(Color.moss)
-                    .accessibilityValue(showMCPDetails ? "Развёрнуто" : "Свёрнуто")
+                    .measuredForInterfaceTest(.settingsMCPDisclosure)
 
                     if showMCPDetails {
                         SupportingText("Клиент также видит папки и сведения о полноте расшифровки. Ссылки открывают нужные фрагменты в Pisa. Аудиофайлы и изменение библиотеки через MCP недоступны. Сервер работает на этом Mac без сетевого порта, а выключатель отзывает доступ и у уже запущенного клиента.", style: PisaDesign.Typography.caption)
@@ -868,21 +839,13 @@ struct SettingsView: View {
                 Divider()
 
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                    Button { showModelFolder.toggle() } label: {
-                        HStack(spacing: PisaDesign.Spacing.inline) {
-                            Image(systemName: showModelFolder ? "chevron.down" : "chevron.right")
-                                .font(PisaDesign.Typography.Icon.disclosure)
-                                .frame(width: 12)
-                            screenText("Папка модели")
-                                .textStyle(PisaDesign.Typography.captionMedium)
-                            Spacer(minLength: PisaDesign.Spacing.none)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
+                    settingsDisclosureButton(
+                        "Папка модели",
+                        isExpanded: showModelFolder,
+                        foreground: Color.ink
+                    ) {
+                        showModelFolder.toggle()
                     }
-                    .shapeAwarePlainButton()
-                    .foregroundStyle(Color.ink)
-                    .accessibilityValue(showModelFolder ? "Развёрнуто" : "Свёрнуто")
                     .measuredForInterfaceTest(.settingsModelFolder)
 
                     if showModelFolder {
@@ -924,6 +887,31 @@ struct SettingsView: View {
                 setup.check(presentWhenNeeded: false)
             }
         }
+    }
+
+    private func settingsDisclosureButton(
+        _ title: String,
+        isExpanded: Bool,
+        foreground: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: PisaDesign.Spacing.inline) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(PisaDesign.Typography.Icon.disclosure)
+                    .frame(width: 12)
+                screenText(title)
+                    .textStyle(PisaDesign.Typography.captionMedium)
+            }
+            .padding(.horizontal, PisaDesign.Spacing.inline)
+            .padding(.vertical, PisaDesign.Spacing.compact)
+            .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+        }
+        .shapeAwarePlainButton()
+        .foregroundStyle(foreground)
+        .accessibilityValue(isExpanded ? "Развёрнуто" : "Свёрнуто")
+        .padding(.horizontal, -PisaDesign.Spacing.inline)
+        .padding(.vertical, -PisaDesign.Spacing.compact)
     }
 
     private func syncModelFolderDisclosure() {
@@ -1093,6 +1081,38 @@ private struct SettingsSegmentedPicker<Option: Hashable>: View {
         .background(PisaDesign.Colors.secondary, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.surfaceRadius))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(typographicText(title))
+    }
+}
+
+private struct SettingsVersionButton: View {
+    let version: String
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: PisaDesign.Spacing.inline) {
+                BrandMark.headerIcon(size: 18)
+                    .accessibilityHidden(true)
+                screenText("Pisa \(version)")
+                    .textStyle(PisaDesign.Typography.footnote)
+                    .foregroundStyle(Color.mutedInk)
+                    .lineLimit(1)
+                Spacer(minLength: PisaDesign.Spacing.none)
+            }
+            .padding(.horizontal, PisaDesign.Spacing.inline)
+            .padding(.vertical, PisaDesign.Spacing.compact)
+            .frame(maxWidth: .infinity, minHeight: PisaDesign.Metrics.smallHeight, alignment: .leading)
+            .background(
+                hovered ? PisaDesign.Colors.sidebarHover : .clear,
+                in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius))
+        }
+        .shapeAwarePlainButton(RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius))
+        .onHover { hovered = $0 }
+        .screenHelp("О программе Pisa")
+        .accessibilityLabel(typographicText("О программе Pisa, версия \(version)"))
     }
 }
 

@@ -483,6 +483,24 @@ enum InterfaceLayoutTests {
                 let state = AppState(rootURL: root.appendingPathComponent("saved-voices-focus"))
                 try suite.checkSettingsVoicesTabOrder(state: state, meeting: settingsMeeting)
             }
+            if runAll || runSettingsAll || tokens.contains("settings-general") {
+                let state = AppState(rootURL: root.appendingPathComponent("settings-general-focus"),
+                                     launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()))
+                try suite.checkSettingsGeneralTabOrder(state: state)
+            }
+            if runAll || runSettingsAll || tokens.contains("settings-recording") {
+                let state = AppState(rootURL: root.appendingPathComponent("settings-recording-focus"))
+                try suite.checkSettingsRecordingTabOrder(state: state)
+            }
+            if runAll || runSettingsAll || tokens.contains("settings-export") {
+                let state = AppState(rootURL: root.appendingPathComponent("settings-export-focus"))
+                try suite.checkSettingsExportTabOrder(state: state)
+            }
+            if runAll || runSettingsAll || tokens.contains("settings-storage") {
+                let state = AppState(rootURL: root.appendingPathComponent("settings-storage-focus"))
+                state.modelSetup.phase = .ready
+                try suite.checkSettingsStorageTabOrder(state: state)
+            }
             if runTermReview {
                 try suite.checkTermSuggestions(state: AppState(rootURL: root.appendingPathComponent("term-suggestions")))
                 // Run in AppKit's event loop so the candidate and occurrence tasks can resume.
@@ -3998,6 +4016,174 @@ private final class LayoutSuite {
         SettingsSection.allCases.map { .settingsTab($0.rawValue) } + [.settingsVersionButton]
     }
 
+    func checkSettingsGeneralTabOrder(state: AppState) throws {
+        let first = settingsSidebarFocusOrder[0]
+        let updatesReady = AppUpdates.shared.isReady
+        let canCheckUpdates = AppUpdates.shared.canCheck
+        for scale: CGFloat in [1, 1.2] {
+            let percent = Int((scale * 100).rounded())
+            scenario = "settings general Tab order, \(percent)%"
+            let host = LayoutHost(SettingsView(initialSection: .general).environmentObject(state),
+                                  size: SettingsWindowController.defaultSize, scale: scale)
+            defer { host.close() }
+            if WindowTabOrder.disabledForTesting { continue }
+
+            check(host.windowIsFirstResponder, "settings general opens with no highlighted control")
+            host.blur()
+            let neutral = host.snapshotBitmap()
+            try host.assertTabSequence(settingsSidebarFocusOrder)
+            try host.requireFocusFill(.settingsVersionButton, from: neutral)
+            if percent == 100 { try host.saveSettingsFocusScreenshot("settings-version-focus-100") }
+
+            try host.assertTabSequence([.settingsCheckbox(.launchAtLogin)])
+            try host.requireBleedFocusPadding(.settingsCheckbox(.launchAtLogin))
+            try host.requireFocusFill(.settingsCheckbox(.launchAtLogin), from: neutral)
+            if percent == 100 { try host.saveSettingsFocusScreenshot("settings-checkbox-focus-100") }
+
+            var detailControls: [InterfaceLayoutElement] = [
+                .settingsAppearanceOption(.system),
+                .settingsAppearanceOption(.light),
+                .settingsAppearanceOption(.dark),
+                .settingsTextScaleOption(80),
+                .settingsTextScaleOption(90),
+                .settingsTextScaleOption(100),
+                .settingsTextScaleOption(110),
+                .settingsTextScaleOption(120),
+            ]
+            if updatesReady { detailControls.append(.settingsCheckbox(.automaticUpdates)) }
+            try host.assertTabSequence(detailControls)
+            if canCheckUpdates { host.tab() }
+            try host.assertTabSequence([.settingsCheckbox(.usageAnalytics), first])
+
+            if !canCheckUpdates {
+                let reversed: [InterfaceLayoutElement] = ([.settingsCheckbox(.launchAtLogin)] + detailControls + [.settingsCheckbox(.usageAnalytics)]).reversed()
+                try host.assertTabSequence(reversed + [.settingsVersionButton], backwards: true)
+            }
+        }
+    }
+
+    func checkSettingsRecordingTabOrder(state: AppState) throws {
+        let first = settingsSidebarFocusOrder[0]
+        for scale: CGFloat in [1, 1.2] {
+            let percent = Int((scale * 100).rounded())
+            scenario = "settings recording Tab order, \(percent)%"
+            let host = LayoutHost(SettingsView(initialSection: .recording).environmentObject(state),
+                                  size: SettingsWindowController.defaultSize, scale: scale)
+            defer { host.close() }
+            if WindowTabOrder.disabledForTesting { continue }
+
+            host.blur()
+            let neutral = host.snapshotBitmap()
+            try host.assertTabSequence(settingsSidebarFocusOrder)
+
+            if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+                try host.assertTabSequence([.settingsMicrophonePermission])
+            }
+            switch state.systemAudioPermission {
+            case .unknown:
+                try host.assertTabSequence([.settingsSystemAudioPermission])
+            case .denied:
+                try host.assertTabSequence([.settingsSystemAudioPermission, .settingsSystemAudioPermission])
+            case .granted:
+                break
+            }
+
+            try host.assertTabSequence([.settingsCheckbox(.automaticRecording)])
+            try host.requireBleedFocusPadding(.settingsCheckbox(.automaticRecording))
+            try host.requireFocusFill(.settingsCheckbox(.automaticRecording), from: neutral)
+
+            try host.assertTabSequence([.settingsRecordingDisclosure])
+            try host.requireBleedFocusPadding(.settingsRecordingDisclosure)
+            try host.requireFocusFill(.settingsRecordingDisclosure, from: neutral)
+            if percent == 100 { try host.saveSettingsFocusScreenshot("settings-disclosure-focus-100") }
+
+            try host.assertTabSequence([.settingsCheckbox(.backgroundTranscription), .settingsCheckbox(.quietProcessing), first])
+            try host.assertTabSequence(
+                [.settingsCheckbox(.quietProcessing), .settingsCheckbox(.backgroundTranscription),
+                 .settingsRecordingDisclosure, .settingsCheckbox(.automaticRecording)],
+                backwards: true
+            )
+        }
+    }
+
+    func checkSettingsExportTabOrder(state: AppState) throws {
+        let first = settingsSidebarFocusOrder[0]
+        let exportFolder = state.library.root.appendingPathComponent("Экспорт Tab", isDirectory: true)
+        try FileManager.default.createDirectory(at: exportFolder, withIntermediateDirectories: true)
+        let previousMCP = state.preferences.mcpEnabled
+        try state.setExportFolder(exportFolder)
+        state.preferences.mcpEnabled = false
+        defer {
+            try? state.setExportFolder(nil)
+            state.preferences.mcpEnabled = previousMCP
+        }
+
+        for scale: CGFloat in [1, 1.2] {
+            let percent = Int((scale * 100).rounded())
+            scenario = "settings export Tab order, \(percent)%"
+            let host = LayoutHost(SettingsView(initialSection: .exportAndMCP).environmentObject(state),
+                                  size: SettingsWindowController.defaultSize, scale: scale)
+            defer { host.close() }
+            if WindowTabOrder.disabledForTesting { continue }
+
+            host.blur()
+            let neutral = host.snapshotBitmap()
+            try host.assertTabSequence(settingsSidebarFocusOrder)
+
+            try host.assertTabSequence([.settingsCheckbox(.autoExport)])
+            try host.requireBleedFocusPadding(.settingsCheckbox(.autoExport))
+            try host.requireFocusFill(.settingsCheckbox(.autoExport), from: neutral)
+
+            // Skip non-editable .textSelection(.enabled) exportPath and TOML configuration blocks.
+            try host.assertTabSequence([.exportChooseFolder, .settingsCheckbox(.mcpAccess)])
+            try host.requireBleedFocusPadding(.settingsCheckbox(.mcpAccess))
+            try host.requireScrolledFocusFill(.settingsCheckbox(.mcpAccess))
+
+            try host.assertTabSequence([.settingsMCPDisclosure])
+            try host.requireBleedFocusPadding(.settingsMCPDisclosure)
+            try host.requireScrolledFocusFill(.settingsMCPDisclosure)
+            if percent == 100 { try host.saveSettingsFocusScreenshot("settings-export-mcp-disclosure-100") }
+
+            try host.assertTabSequence([.mcpCopyAndEnable, .mcpCopyConfiguration, first])
+            try host.assertTabSequence(
+                [.mcpCopyConfiguration, .mcpCopyAndEnable, .settingsMCPDisclosure,
+                 .settingsCheckbox(.mcpAccess), .exportChooseFolder, .settingsCheckbox(.autoExport),
+                 .settingsVersionButton],
+                backwards: true
+            )
+        }
+    }
+
+    func checkSettingsStorageTabOrder(state: AppState) throws {
+        let previousPath = state.preferences.parakeetModelDisplayPath
+        state.preferences.parakeetModelDisplayPath = "/Volumes/External Drive/Parakeet-TDT-v3"
+        state.modelSetup.phase = .ready
+        defer { state.preferences.parakeetModelDisplayPath = previousPath }
+
+        for scale: CGFloat in [1, 1.2] {
+            let percent = Int((scale * 100).rounded())
+            scenario = "settings storage Tab order, \(percent)%"
+            let host = LayoutHost(SettingsView(initialSection: .storage).environmentObject(state),
+                                  size: SettingsWindowController.defaultSize, scale: scale)
+            defer { host.close() }
+            if WindowTabOrder.disabledForTesting { continue }
+
+            host.blur()
+            let neutral = host.snapshotBitmap()
+            try host.assertTabSequence(settingsSidebarFocusOrder + [.settingsModelAction, .settingsModelFolder])
+            try host.requireBleedFocusPadding(.settingsModelFolder)
+            try host.requireFocusFill(.settingsModelFolder, from: neutral)
+            if percent == 120 { try host.saveSettingsFocusScreenshot("settings-storage-disclosure-focus-120") }
+
+            // Skip non-editable .textSelection(.enabled) model path.
+            try host.assertTabSequence([.settingsModelChooseFolder])
+            try host.assertTabSequence(
+                [.settingsModelFolder, .settingsModelAction, .settingsVersionButton],
+                backwards: true
+            )
+        }
+    }
+
     func checkSettingsDictionaryTabOrder(state: AppState) throws {
         let vocabulary = "Альфа\nБаза звонков\nБаза знаний\nГамма"
         let entries = VocabularyDictionary.entries(in: vocabulary)
@@ -4842,11 +5028,12 @@ private final class LayoutSuite {
             _ = host.type("Зинаида Соколова", into: field)
             let beforeToggle = host.snapshotBitmap()
             try tab(.voiceAllMatching)
+            try host.requireBleedFocusPadding(.voiceAllMatching)
             try host.requireFocusFill(.voiceAllMatching, from: beforeToggle)
             if percent == 100 { try host.saveFocusScreenshot("voice-all-matching-100") }
-            let beforeRemember = host.snapshotBitmap()
             try tab(.voiceRememberSample)
-            try host.requireFocusFill(.voiceRememberSample, from: beforeRemember)
+            try host.requireBleedFocusPadding(.voiceRememberSample)
+            try host.requireFocusFill(.voiceRememberSample, from: beforeToggle)
             try tab(.voicePreviewSample)
             let beforeApply = host.snapshotBitmap()
             try tab(.voiceApply)
@@ -5467,6 +5654,8 @@ private final class LayoutHost {
         let root: URL
         if let directory = environment["PISA_SETTINGS_FOCUS_SCREENSHOTS"] {
             root = URL(fileURLWithPath: directory, isDirectory: true)
+        } else if let directory = environment["PISA_LAYOUT_SCREENSHOTS"], !directory.isEmpty {
+            root = URL(fileURLWithPath: directory, isDirectory: true)
         } else if let storage = environment["BB_THREAD_STORAGE"] {
             root = URL(fileURLWithPath: storage, isDirectory: true)
                 .appendingPathComponent("screenshots-settings-focus", isDirectory: true)
@@ -5501,12 +5690,40 @@ private final class LayoutHost {
         throw PisaError.message("Expected Tab focus on \(expected) (fixture line \(line)), got \(String(describing: focusedElement)) (\(String(describing: responder))), previous key view: \(String(describing: preceding))")
     }
 
+    func requireBleedFocusPadding(_ element: InterfaceLayoutElement, line: UInt = #line) throws {
+        guard let layoutFrame = frames[element], let proxyFrame = focusedViewFrame else {
+            throw PisaError.message("Missing layout or focused proxy frame for \(element) (line \(line))")
+        }
+        let extraWidth = proxyFrame.width - layoutFrame.width
+        let extraHeight = proxyFrame.height - layoutFrame.height
+        guard extraWidth >= 12, extraHeight >= 6 else {
+            throw PisaError.message("Expected expanded focus fill bounds for \(element) (line \(line)), got extraWidth=\(extraWidth), extraHeight=\(extraHeight)")
+        }
+    }
+
+    func requireScrolledFocusFill(_ element: InterfaceLayoutElement) throws {
+        guard let responder = window.firstResponder as? NSView else {
+            throw PisaError.message("Could not capture scrolled focus fill for \(element)")
+        }
+        blur()
+        let neutral = snapshotBitmap()
+        _ = window.makeFirstResponder(responder)
+        settle()
+        try requireFocusFill(element, from: neutral)
+    }
+
     func requireFocusFill(_ element: InterfaceLayoutElement, from neutral: NSBitmapImageRep?) throws {
         guard let frame = frames[element], let neutral, let focused = snapshotBitmap() else {
             throw PisaError.message("Could not capture focus fill for \(element)")
         }
-        let exterior = Self.exteriorChanges(between: neutral, and: focused, around: frame, bounds: bounds)
-        let interior = frame.insetBy(dx: 4, dy: 3)
+        let focusRect: CGRect
+        if let proxyRect = focusedViewFrame, proxyRect.insetBy(dx: 0.5, dy: 0.5).contains(frame) {
+            focusRect = proxyRect
+        } else {
+            focusRect = frame
+        }
+        let exterior = Self.exteriorChanges(between: neutral, and: focused, around: focusRect, bounds: bounds)
+        let interior = focusRect.insetBy(dx: 4, dy: 3)
         var changed = 0
         for y in stride(from: interior.minY, to: interior.maxY, by: 3) {
             for x in stride(from: interior.minX, to: interior.maxX, by: 3) {
@@ -5528,6 +5745,12 @@ private final class LayoutHost {
         let root = URL(fileURLWithPath: directory, isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try savePNG(to: root.appendingPathComponent(name + ".png"))
+    }
+
+    var focusedViewFrame: CGRect? {
+        guard let responder = window.firstResponder as? NSView, !(responder is NSScroller) else { return nil }
+        let control = (responder as? NSTextView)?.delegate as? NSTextField ?? responder
+        return layoutRect(for: control)
     }
 
     var focusedElement: InterfaceLayoutElement? {

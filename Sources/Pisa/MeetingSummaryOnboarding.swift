@@ -28,7 +28,10 @@ struct MeetingSummaryOnboarding: View {
             }
             ViewThatFits(in: .vertical) {
                 instructions.fixedSize(horizontal: false, vertical: true)
-                ScrollView { instructions }
+                ScrollView {
+                    instructions.padding(.horizontal, PisaDesign.Spacing.inline)
+                }
+                .padding(.horizontal, -PisaDesign.Spacing.inline)
             }
             HStack(alignment: .center, spacing: PisaDesign.Spacing.section) {
                 SupportingText(saveError ?? "«Я понял» скроет кнопку во всех расшифровках", style: PisaDesign.Typography.detail)

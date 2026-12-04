@@ -426,9 +426,11 @@ struct VoiceManager: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, PisaDesign.Spacing.inline)
                 .padding(.bottom, PisaDesign.Spacing.compact)
             }
             .scrollEdgeFade(.paper)
+            .padding(.horizontal, -PisaDesign.Spacing.inline)
             .id(selected)
         } else {
             HStack(alignment: .top, spacing: PisaDesign.Spacing.content) {
