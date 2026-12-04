@@ -5,7 +5,7 @@ enum InterfaceLayoutElement: Hashable {
     case welcomeContent, welcomeTitle, welcomeDescription, welcomeAction
     case audioImportOverlay, audioImportOverlayIcon, audioImportOverlayHeading
     case mainToolbar, mainToolbarLeading, brandMood, mainToolbarActions, meetingMetadata, meetingTitle, meetingContent, meetingStatus, recordingHeaderSeparator, audioToggle, waveform
-    case recognitionFooterLabel, recognitionFooterIcon, updateFooterLink, updateFooterIcon
+    case updateFooterLink, updateFooterIcon
     case transcriptionStatusHeading, transcriptionStatusAction, transcriptionStoppingAction
     case transcriptionProgressCaption, transcriptionProgressRow
     case savedAudioTranscriptionAction(String)

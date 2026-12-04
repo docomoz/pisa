@@ -39,7 +39,6 @@ enum InterfaceLayoutTests {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let state = AppState(rootURL: root)
         state.modelSetup.phase = .ready
-        state.preferences.summaryOnboardingAcknowledged = true
         state.mcpPathOverride = "/Applications/Pisa.app/Contents/Helpers/pisa-mcp"
 
         func writeSilentAudio(to url: URL, seconds: Int = 12) throws {
@@ -1371,7 +1370,6 @@ private final class LayoutSuite {
     func checkRecordingHeaderSeparator(state: AppState) throws {
         var meeting = Meeting(title: "Созвон", source: "Системный звук")
         state.modelSetup.phase = .ready
-        state.preferences.summaryOnboardingAcknowledged = true
         state.update(meeting)
 
         for (size, scale) in [(CGSize(width: 980, height: 660), 1.2), (CGSize(width: 1200, height: 800), 1.0)] {
@@ -1572,7 +1570,7 @@ private final class LayoutSuite {
             }
             checkTranscript(in: host, wide: size.width > 980)
             try saveScreenshot("meeting-\(Int(size.width))-\(Int(scale * 100))", in: host)
-            check(host.frames[.updateFooterLink] == nil, "hide the unavailable update action beside the recognition footer")
+            check(host.frames[.updateFooterLink] == nil, "hide the unavailable update action when no update is available")
             try checkUpdateFooter(state: state, size: size, scale: scale)
 
             var processingPositions: (heading: CGRect, action: CGRect, progress: CGRect)?
@@ -1889,7 +1887,6 @@ private final class LayoutSuite {
         try FileManager.default.createDirectory(at: largeRoot, withIntermediateDirectories: true)
         let state = AppState(rootURL: largeRoot)
         state.modelSetup.phase = .ready
-        state.preferences.summaryOnboardingAcknowledged = true
         let folderIDs = (1...10).compactMap { state.saveFolder("Рабочая папка \($0) с длинным названием") }
         var meetings: [Meeting] = []
         for index in 0..<65 {
@@ -1991,24 +1988,26 @@ private final class LayoutSuite {
                 state.select(meetings[1].id)
                 host.settle()
                 check(host.frames[.transcriptTopFade] == nil, "top fade stays hidden while scrolled to the top")
+                check(host.frames[.updateFooterLink] == nil && host.frames[.updateFooterIcon] == nil,
+                      "no update footer is measured when no update is available")
                 if let measured = frames([
                     .sidebarBottomFade, .transcriptBottomFade,
                     .sidebarRecordingsScroll, .transcriptScroll,
-                    .sidebarTrashLabel, .recognitionFooterLabel,
+                    .sidebarTrashLabel,
                     .transcriptHeading, .transcriptFragmentCount
                 ], in: host) {
                     let (sidebarFade, transcriptFade, sidebarScroll, transcriptScroll,
-                         trashLabel, footerLabel, heading, count) = (
+                         trashLabel, heading, count) = (
                         measured[0], measured[1], measured[2], measured[3],
-                        measured[4], measured[5], measured[6], measured[7]
+                        measured[4], measured[5], measured[6]
                     )
                     equal(sidebarFade.height, PisaDesign.Spacing.related, "sidebar bottom fade keeps standard height")
                     equal(transcriptFade.height, sidebarFade.height, "transcript bottom fade matches the sidebar fade height")
-                    equal(transcriptFade.maxY, sidebarFade.maxY, "distance from window bottom to fade matches in sidebar and main window")
-                    equal(transcriptScroll.maxY, sidebarScroll.maxY, "transcript scroll bottom matches the sidebar list bottom")
-                    equal(footerLabel.midY, trashLabel.midY, "recognition footer shares the sidebar trash baseline")
-                    equal(footerLabel.maxY, trashLabel.maxY, "recognition footer matches the sidebar trash bottom edge")
-                    equal(footerLabel.height, trashLabel.height, "recognition footer matches the sidebar trash text height")
+                    equal(sidebarFade.maxY, sidebarScroll.maxY, "sidebar bottom fade sits at the bottom edge of the sidebar list")
+                    equal(transcriptFade.maxY, transcriptScroll.maxY, "transcript bottom fade sits at the bottom edge of the transcript scroll view")
+                    equal(transcriptScroll.maxY, size.height, "transcript scroll extends to the bottom of the window when no update is available")
+                    check(trashLabel.minY >= sidebarScroll.maxY && trashLabel.maxY <= size.height,
+                          "sidebar trash stays anchored below the sidebar list")
                     equal(count.midY, heading.midY, "fragment count shares the transcript heading baseline")
                     equal(count.height, heading.height, "fragment count matches the transcript heading height")
                     equal(transcriptScroll.minY - heading.maxY, PisaDesign.Spacing.inline, "transcript starts directly below its heading without a divider")
@@ -2019,7 +2018,7 @@ private final class LayoutSuite {
                     if let scrolled = frames([.transcriptTopFade, .transcriptBottomFade], in: host) {
                         equal(scrolled[0].minY, transcriptScroll.minY, "top fade sits at the top edge of the transcript scroll view")
                         equal(scrolled[0].height, PisaDesign.Spacing.related, "top fade matches the sidebar fade height")
-                        equal(scrolled[1].maxY, sidebarFade.maxY, "scrolled transcript keeps the bottom fade aligned with the sidebar")
+                        equal(scrolled[1].maxY, transcriptScroll.maxY, "scrolled transcript keeps the bottom fade at the bottom of the transcript scroll view")
                     }
                     try saveScreenshot("transcript-fades-\(Int(size.width))-\(Int(scale * 100))", in: host)
                 }
@@ -4497,17 +4496,16 @@ private final class LayoutSuite {
         let host = LayoutHost(MainView(installUpdate: { clicks += 1 }, canInstallUpdate: true).environmentObject(state),
                               size: size, scale: scale)
         defer { host.close() }
-        if let measured = frames([.recognitionFooterLabel, .recognitionFooterIcon, .updateFooterLink, .updateFooterIcon, .sidebarTrashLabel, .sidebarRecordingsScroll], in: host) {
-            let (label, recognitionIcon, link, icon, trashLabel, sidebarScroll) = (measured[0], measured[1], measured[2], measured[3], measured[4], measured[5])
-            equal(label.midY, trashLabel.midY, "recognition footer shares the sidebar trash baseline")
-            equal(label.maxY, trashLabel.maxY, "recognition footer matches the sidebar trash bottom edge")
-            equal(label.height, trashLabel.height, "recognition footer matches the sidebar trash text height")
-            equal(link.midY, label.midY, "update link shares the recognition footer's baseline")
-            equal(link.height, label.height, "update link uses the recognition footer's text size")
+        if let measured = frames([.updateFooterLink, .updateFooterIcon, .sidebarTrashLabel, .sidebarRecordingsScroll], in: host) {
+            let (link, icon, trashLabel, sidebarScroll) = (measured[0], measured[1], measured[2], measured[3])
+            equal(link.midY, trashLabel.midY, "update link shares the sidebar trash baseline")
+            equal(link.height, trashLabel.height, "update link matches the sidebar trash text height")
             equal(link.maxX, size.width - PisaDesign.Spacing.page, "update link is aligned to the right content edge")
             equal(link.maxY, trashLabel.maxY, "update link shares the sidebar trash baseline at the bottom of the window")
-            equal(link.minX - icon.maxX, label.minX - recognitionIcon.maxX, "both footer labels use the same icon-to-text spacing")
+            check(icon.maxX < link.minX, "update icon sits to the left of the link text")
             check(abs(icon.midY - link.midY) <= 1, "update icon is centered beside the link text")
+            check(!link.intersects(sidebarScroll) && !icon.intersects(sidebarScroll),
+                  "update footer does not overlap the sidebar recordings list")
             if let transcriptScroll = host.frames[.transcriptScroll] {
                 equal(transcriptScroll.maxY, sidebarScroll.maxY, "transcript bottom matches the sidebar list bottom")
             }

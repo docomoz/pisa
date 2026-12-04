@@ -79,7 +79,7 @@ struct MainView: View {
                 if let meeting = state.selected {
                     MeetingView(meeting: meeting, dateReference: effectiveDateReference).id(meeting.id)
                 } else { welcome }
-                if state.selected != nil || showsInstallUpdate { footer }
+                if showsInstallUpdate { footer }
             }.background(Color.paper)
         }
         .overlay(alignment: .bottomTrailing) {
@@ -203,20 +203,8 @@ struct MainView: View {
     }
     private var footer: some View {
         HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.related) {
-            if state.selected != nil {
-                Label {
-                    screenText("Распознавание на этом Mac")
-                        .measuredForInterfaceTest(.recognitionFooterLabel)
-                } icon: {
-                    Image(systemName: "lock.shield")
-                        .measuredForInterfaceTest(.recognitionFooterIcon)
-                }
-                .foregroundStyle(Color.mutedInk)
-            }
             Spacer(minLength: PisaDesign.Spacing.none)
-            if showsInstallUpdate {
-                UpdateInstallLink(action: installUpdate)
-            }
+            UpdateInstallLink(action: installUpdate)
         }
         .textStyle(PisaDesign.Typography.footnote)
         .frame(minHeight: PisaDesign.Metrics.navigationRowHeight)
@@ -381,7 +369,6 @@ struct MeetingView: View {
     @State private var editing: TranscriptSegment?
     @State private var reviewingTerms = false
     @State private var termCandidates = TermReview.CandidateList()
-    @State private var showingSummaryOnboarding = false
     @State private var title = ""
     @State private var confirmDeleteAudio = false
     @State private var transcriptSearch = ""
@@ -560,7 +547,6 @@ struct MeetingView: View {
         .sheet(isPresented: $reviewingTerms) {
             TermReview(meeting: meeting, candidateList: termCandidates).environmentObject(state)
         }
-        .sheet(isPresented: $showingSummaryOnboarding) { MeetingSummaryOnboarding().environmentObject(state) }
     }
 
     private func meetingBody(
@@ -583,7 +569,6 @@ struct MeetingView: View {
                     audioStatus(hasAudio: hasAudio, canToggleAudio: canToggleAudio)
                 }
                 Spacer(minLength: PisaDesign.Spacing.none)
-                if showsTranscriptTools { screenLabel("Готово", systemImage: "checkmark.circle") }
                 if state.demo { screenButton("Закрыть пример") { state.showDemo() }.actionButton(size: .small) }
             }
             .lineLimit(1)
@@ -957,12 +942,6 @@ struct MeetingView: View {
                                 .measuredForInterfaceTest(.transcriptSearch)
                         }
                         if showsDetailsButton { detailsButton }
-                        if !state.demo && meeting.deletedAt == nil && !meeting.segments.isEmpty
-                            && state.preferences.showsSummaryOnboarding {
-                            screenButton("Саммари встречи") { showingSummaryOnboarding = true }
-                                .actionButton()
-                                .fixedSize()
-                        }
                     }
                     if !transcriptQuery.isEmpty, !meeting.segments.isEmpty {
                         transcriptSearchNavigation

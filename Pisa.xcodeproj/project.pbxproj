@@ -73,7 +73,6 @@
 		2EBE21553CF42680DAFF063A /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7803AC9848D7A70B3A3C4096 /* Models.swift */; };
 		309A449EB682A105EFA29429 /* Library.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A5D2C49053F8B24C85FC899 /* Library.swift */; };
 		30C0B4EE1BD3C3726D769A97 /* RecognitionVocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 786046F58651B62B0F30E5BD /* RecognitionVocabulary.swift */; };
-		312154633BB5167EEC2D243F /* MeetingSummaryOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50CC8ED210829368C1FA349 /* MeetingSummaryOnboarding.swift */; };
 		3220D104F5A6EF428879057F /* RecognitionPromptEcho.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5520B1A444827B410D00C8FA /* RecognitionPromptEcho.swift */; };
 		3228A1C6182038DDA1585CBD /* MCPAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F945507AE7C0953D9172D0 /* MCPAnalytics.swift */; };
 		32F6136A7779C0B49B70D726 /* TechnologyVocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3F3D0B0073B28BFA7077E41 /* TechnologyVocabulary.swift */; };
@@ -249,7 +248,6 @@
 		A24D7735941F9290A6AA27D7 /* TranscriptPlaybackSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0AA68F8EF751B6CC5CEC7E /* TranscriptPlaybackSync.swift */; };
 		A2CB15DF851127FA28FBE900 /* VocabularyDictionaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C28EA28290822CFC9A82B4E8 /* VocabularyDictionaryView.swift */; };
 		A3266430B19264BBD26A8D01 /* ModelInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26B179D0C5A09CBBBF692B80 /* ModelInstaller.swift */; };
-		A3BBA623CBBDA05693457B9B /* MeetingSummaryOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = E50CC8ED210829368C1FA349 /* MeetingSummaryOnboarding.swift */; };
 		A51EABDC839B7D8328F22A2C /* SidebarDateGrouping.swift in Sources */ = {isa = PBXBuildFile; fileRef = E476FAA003201DBBC6C314B1 /* SidebarDateGrouping.swift */; };
 		A520CBEC455040B5C48C55E7 /* EchoDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9475082911CD34C65D7FEBA /* EchoDiagnostics.swift */; };
 		A65A88B5B390947497F8F9DE /* AudioImportFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FDC70F6AABC97EDC4564217 /* AudioImportFilter.swift */; };
@@ -550,7 +548,6 @@
 		E3F7CB609C7BC939DC58AAC3 /* RecognitionModelLocations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecognitionModelLocations.swift; sourceTree = "<group>"; };
 		E476FAA003201DBBC6C314B1 /* SidebarDateGrouping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarDateGrouping.swift; sourceTree = "<group>"; };
 		E4D7327E0618067A637D24DD /* MeetingTitleModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTitleModel.swift; sourceTree = "<group>"; };
-		E50CC8ED210829368C1FA349 /* MeetingSummaryOnboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingSummaryOnboarding.swift; sourceTree = "<group>"; };
 		E766938E4181D500740B5173 /* SpeechChunking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechChunking.swift; sourceTree = "<group>"; };
 		E98B392D76D70282F794112C /* TermReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TermReview.swift; sourceTree = "<group>"; };
 		E9EC25E600FF1EF0F5F28529 /* Launcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Launcher.swift; sourceTree = "<group>"; };
@@ -691,7 +688,6 @@
 				9F02F57444459CC5E2C6346D /* MainView.swift */,
 				5E0C6D268FE7B700EB176DE7 /* MeetingAudioArchive.swift */,
 				CF7EC9BC88334474E23D9EE2 /* MeetingAudioExport.swift */,
-				E50CC8ED210829368C1FA349 /* MeetingSummaryOnboarding.swift */,
 				E4D7327E0618067A637D24DD /* MeetingTitleModel.swift */,
 				1C15CB351413AB8A913001F5 /* ModelSetup.swift */,
 				E2647CDAE538E6CA25B31E56 /* ParakeetRecognitionSession.swift */,
@@ -1158,7 +1154,6 @@
 				7B2B0A0B72784A9DACD44CA3 /* MeetingAudioArchive.swift in Sources */,
 				C3BC0C3A20C33393248D2CD6 /* MeetingAudioExport.swift in Sources */,
 				775C3792D43F5553B09F4D1E /* MeetingSearch.swift in Sources */,
-				A3BBA623CBBDA05693457B9B /* MeetingSummaryOnboarding.swift in Sources */,
 				4E0997BC2E20F1C30886F5D9 /* MeetingTitleModel.swift in Sources */,
 				F0C2B654DD4BCC289B4264DC /* MeetingTitles.swift in Sources */,
 				B94D4D6354712D1AFD0AC7F3 /* MicrophoneLanguage.swift in Sources */,
@@ -1292,7 +1287,6 @@
 				D55A01C4E400DD0734305E92 /* MeetingAudioArchive.swift in Sources */,
 				621300BB2FD002BEB9F56173 /* MeetingAudioExport.swift in Sources */,
 				5B9FDCD7AC34FF70BC6DBD9C /* MeetingSearch.swift in Sources */,
-				312154633BB5167EEC2D243F /* MeetingSummaryOnboarding.swift in Sources */,
 				C9040AC40EA085A926EDA646 /* MeetingTitleModel.swift in Sources */,
 				9FC1F72D0C161FC6FDA04EC6 /* MeetingTitleTests.swift in Sources */,
 				AC3DAB359870203AD492C8DD /* MeetingTitles.swift in Sources */,

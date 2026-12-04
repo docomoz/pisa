@@ -474,8 +474,6 @@ public struct Preferences: Codable, Sendable {
     public var schemaVersion: Int = Preferences.currentSchemaVersion
     public var automaticRecording = false
     public var mcpEnabled = true
-    public var summaryOnboardingAcknowledged: Bool?
-    public var showsSummaryOnboarding: Bool { summaryOnboardingAcknowledged != true }
     public var exportBookmark: Data?
     public var exportDisplayPath: String?
     public var modelBookmark: Data?
@@ -498,7 +496,7 @@ public struct Preferences: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, automaticRecording, mcpEnabled, summaryOnboardingAcknowledged
+        case schemaVersion, automaticRecording, mcpEnabled
         case exportBookmark, exportDisplayPath, modelBookmark, modelDisplayPath
         case parakeetModelBookmark, parakeetModelDisplayPath, vocabulary
         case storedVocabularyVariants, keepAudio, quietProcessing, backgroundTranscription
@@ -509,7 +507,6 @@ public struct Preferences: Codable, Sendable {
         self.schemaVersion = (try? container.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? Self.currentSchemaVersion
         self.automaticRecording = try container.decodeIfPresent(Bool.self, forKey: .automaticRecording) ?? false
         self.mcpEnabled = try container.decodeIfPresent(Bool.self, forKey: .mcpEnabled) ?? true
-        self.summaryOnboardingAcknowledged = (try? container.decodeIfPresent(Bool.self, forKey: .summaryOnboardingAcknowledged)) ?? nil
         self.exportBookmark = (try? container.decodeIfPresent(Data.self, forKey: .exportBookmark)) ?? nil
         self.exportDisplayPath = (try? container.decodeIfPresent(String.self, forKey: .exportDisplayPath)) ?? nil
         self.modelBookmark = (try? container.decodeIfPresent(Data.self, forKey: .modelBookmark)) ?? nil
@@ -528,7 +525,6 @@ public struct Preferences: Codable, Sendable {
         try container.encode(max(schemaVersion, Self.currentSchemaVersion), forKey: .schemaVersion)
         try container.encode(automaticRecording, forKey: .automaticRecording)
         try container.encode(mcpEnabled, forKey: .mcpEnabled)
-        try container.encodeIfPresent(summaryOnboardingAcknowledged, forKey: .summaryOnboardingAcknowledged)
         try container.encodeIfPresent(exportBookmark, forKey: .exportBookmark)
         try container.encodeIfPresent(exportDisplayPath, forKey: .exportDisplayPath)
         try container.encodeIfPresent(modelBookmark, forKey: .modelBookmark)

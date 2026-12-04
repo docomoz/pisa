@@ -401,30 +401,21 @@ final class CoreTests: XCTestCase {
         prefs.mcpEnabled = true; try reopened.savePreferences(prefs)
         XCTAssertTrue(try lib.preferences().mcpEnabled)
     }
-    func testExistingPreferencesShowSummaryOnboardingWithoutResettingOtherSettings() throws {
-        var preferences = Preferences()
-        XCTAssertEqual(preferences.vocabulary, "")
-        preferences.mcpEnabled = false
-        preferences.vocabulary = "Свой словарь"
-        let data = try JSONEncoder().encode(preferences)
+    func testPreferencesIgnoreLegacySummaryOnboardingKeyAndPreserveOtherSettings() throws {
+        let legacy = Data("{\"mcpEnabled\":false,\"vocabulary\":\"Свой словарь\",\"summaryOnboardingAcknowledged\":true}".utf8)
+        let restored = try JSONDecoder().decode(Preferences.self, from: legacy)
+        XCTAssertFalse(restored.mcpEnabled)
+        XCTAssertEqual(restored.vocabulary, "Свой словарь")
+
+        let data = try JSONEncoder().encode(restored)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         XCTAssertNil(object["summaryOnboardingAcknowledged"])
-        let restored = try JSONDecoder().decode(Preferences.self, from: data)
-        XCTAssertTrue(restored.showsSummaryOnboarding)
-        XCTAssertFalse(restored.mcpEnabled)
-        XCTAssertEqual(restored.vocabulary, preferences.vocabulary)
-    }
-    func testSummaryOnboardingAcknowledgementSurvivesReopeningLibraryAndOtherPreferenceChanges() throws {
+
         let lib = try temporaryLibrary(); defer { try? FileManager.default.removeItem(at: lib.root) }
-        var preferences = try lib.preferences()
-        XCTAssertTrue(preferences.showsSummaryOnboarding)
-        preferences.summaryOnboardingAcknowledged = true
-        try lib.savePreferences(preferences)
+        try lib.savePreferences(restored)
         let reopened = try MeetingLibrary(root: lib.root)
-        preferences = try reopened.preferences()
-        XCTAssertFalse(preferences.showsSummaryOnboarding)
-        preferences.mcpEnabled = false
-        try reopened.savePreferences(preferences)
-        XCTAssertFalse(try lib.preferences().showsSummaryOnboarding)
+        let persisted = try reopened.preferences()
+        XCTAssertFalse(persisted.mcpEnabled)
+        XCTAssertEqual(persisted.vocabulary, "Свой словарь")
     }
 }
