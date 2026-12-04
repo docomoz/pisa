@@ -376,9 +376,6 @@ struct MeetingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appTextScale) private var textScale
     @Environment(\.websiteScreenshotParticipantOrder) private var websiteScreenshotParticipantOrder
-#if PISA_TESTS
-    @Environment(\.showsMeetingDetailsPopoverForTest) private var showsMeetingDetailsPopoverForTest
-#endif
     let meeting: Meeting
     let dateReference: Date
     @State private var editing: TranscriptSegment?
@@ -394,8 +391,6 @@ struct MeetingView: View {
     @State private var transcriptMatchesOnly = false
     @State private var transcriptScrollTrigger = 0
     @State private var selectedSpeaker: String?
-    @State private var reviewMarks: [UUID: TranscriptReviewReport.Mark] = [:]
-    @State private var reviewRevision = 0
     @State private var showsSavedAudio = false
     @State private var playbackSync = TranscriptPlaybackSync([])
     @State private var audioPlaybackRequest: SavedAudioPlayer.Request?
@@ -418,17 +413,6 @@ struct MeetingView: View {
 
     static func detailsPopoverWidth(for textScale: CGFloat) -> CGFloat {
         detailsPopoverBaseWidth * max(1, textScale)
-    }
-    private struct ReviewMarksReloadKey: Equatable {
-        let meetingID: UUID
-        let reviewRevision: Int
-        let transcriptReviewRevision: UInt64
-    }
-    private var activeReviewMarksCount: Int {
-        meeting.segments.reduce(0) { count, segment in
-            guard let mark = reviewMarks[segment.id], mark.matches(segment) else { return count }
-            return count + 1
-        }
     }
     private struct FollowTarget: Equatable {
         let segmentID: UUID
@@ -519,37 +503,12 @@ struct MeetingView: View {
         let termReviewInput = self.termReviewInput
         let canToggleAudio = !showsAutomaticPlayer && !audioSources.isEmpty
         let visibleAudioSources = showsAutomaticPlayer || (canToggleAudio && showsSavedAudio) ? audioSources : []
-        Group {
-#if PISA_TESTS
-            if showsMeetingDetailsPopoverForTest {
-                detailsPopoverContent
-            } else {
-                meetingBody(
-                    hasAudio: hasAudio,
-                    canToggleAudio: canToggleAudio,
-                    visibleAudioSources: visibleAudioSources,
-                    canPlaySegments: !audioSources.isEmpty
-                )
-            }
-#else
-            meetingBody(
-                hasAudio: hasAudio,
-                canToggleAudio: canToggleAudio,
-                visibleAudioSources: visibleAudioSources,
-                canPlaySegments: !audioSources.isEmpty
-            )
-#endif
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            reviewRevision += 1
-        }
-        .task(id: ReviewMarksReloadKey(meetingID: meeting.id,
-                                       reviewRevision: reviewRevision,
-                                       transcriptReviewRevision: state.transcriptReviewRevision)) {
-            let id = meeting.id, library = state.library
-            let marks = await Task.detached(priority: .utility) { library.transcriptReviewMarks(for: id) }.value
-            if !Task.isCancelled { reviewMarks = marks }
-        }
+        meetingBody(
+            hasAudio: hasAudio,
+            canToggleAudio: canToggleAudio,
+            visibleAudioSources: visibleAudioSources,
+            canPlaySegments: !audioSources.isEmpty
+        )
         .onChange(of: canToggleAudio) { _, enabled in
             if !enabled { showsSavedAudio = false }
         }
@@ -599,8 +558,7 @@ struct MeetingView: View {
             if let input { termCandidates.prepare(input) }
         }
         .sheet(isPresented: $reviewingTerms) {
-            TermReview(meeting: meeting, candidateList: termCandidates, initialReviewMarks: reviewMarks)
-                .environmentObject(state)
+            TermReview(meeting: meeting, candidateList: termCandidates).environmentObject(state)
         }
         .sheet(isPresented: $showingSummaryOnboarding) { MeetingSummaryOnboarding().environmentObject(state) }
     }
@@ -929,9 +887,6 @@ struct MeetingView: View {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                 screenText(segment.speaker, highlighting: query).textStyle(PisaDesign.Typography.detailStrong).foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
                 screenText(segment.displayText, highlighting: query).textStyle(PisaDesign.Typography.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                if let mark = reviewMarks[segment.id], mark.matches(segment) {
-                    TranscriptReviewNote(mark: mark)
-                }
             }
             if showsTranscriptTools {
                 Button { editing = segment } label: { Image(systemName: "pencil").textStyle(PisaDesign.Typography.detail) }.buttonStyle(AccentIconStyle()).controlKeyboardFocus().focusEffectDisabled().disabled(!state.canModify(meeting)).screenHelp("Исправить реплику…")
@@ -1301,12 +1256,10 @@ struct MeetingView: View {
                         showsMeetingDetails = false
                         reviewingTerms = true
                     } label: {
-                        detailsActionLabel("Проверить расшифровку", iconName: "text.magnifyingglass",
-                                           badgeCount: activeReviewMarksCount, labelMeasurement: .reviewTranscriptLabel)
+                        detailsActionLabel("Разметить термины", iconName: "text.magnifyingglass")
                     }
                     .actionButton(size: buttonSize)
                     .disabled(!state.canReviewTerms(meeting))
-                    .measuredForInterfaceTest(.reviewTranscriptButton)
 
                     NativeActionMenu {
                         actions.folderMenuItems { showsMeetingDetails = false }
@@ -1375,18 +1328,10 @@ struct MeetingView: View {
         return items
     }
 
-    private func detailsActionLabel(_ title: String, iconName: String, hasMenu: Bool = false,
-                                    badgeCount: Int = 0, labelMeasurement: InterfaceLayoutElement? = nil) -> some View {
+    private func detailsActionLabel(_ title: String, iconName: String, hasMenu: Bool = false) -> some View {
         HStack(spacing: PisaDesign.Spacing.inline) {
-            let titleLabel = screenText(title)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
             Label {
-                if let labelMeasurement {
-                    titleLabel.measuredForInterfaceTest(labelMeasurement)
-                } else {
-                    titleLabel
-                }
+                screenText(title)
             } icon: {
                 let icon = FolderIcon.image(iconName, size: PisaDesign.Typography.detail.size * textScale)
                 ViewThatFits(in: .horizontal) {
@@ -1397,26 +1342,13 @@ struct MeetingView: View {
                 }
             }
             .labelStyle(AlignedIconLabelStyle())
-            .lineLimit(2).truncationMode(.tail)
+            .lineLimit(1).truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if badgeCount > 0 {
-                screenText(verbatim: String(badgeCount))
-                    .textStyle(PisaDesign.Typography.footnoteMedium)
-                    .monospacedDigit()
-                    .foregroundStyle(PisaDesign.Colors.positiveStatusInk)
-                    .padding(.horizontal, PisaDesign.Spacing.inline)
-                    .padding(.vertical, PisaDesign.Spacing.hairline)
-                    .background(PisaDesign.Colors.positiveStatusSurface, in: Capsule())
-                    .fixedSize()
-                    .layoutPriority(1)
-                    .measuredForInterfaceTest(.reviewTranscriptBadge)
-            }
             if hasMenu {
                 Image(systemName: "chevron.down").font(PisaDesign.Typography.Icon.disclosure)
                     .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, PisaDesign.Spacing.compact)
     }
 }
 
@@ -1459,43 +1391,6 @@ private struct SpeakerTalkTimeRow: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .screenHelp("\(participant.speaker) · \(statistics)")
         .measuredForInterfaceTest(.participantRow(participant.speaker))
-    }
-}
-
-private struct TranscriptReviewNote: View {
-    let mark: TranscriptReviewReport.Mark
-    @State private var expanded = false
-
-    var body: some View {
-        let reading = mark.reading?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let evidence = mark.evidence?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-            let heading = screenLabel("Проверить реплику", systemImage: "flag")
-                .textStyle(PisaDesign.Typography.footnoteMedium)
-            if reading.isEmpty && evidence.isEmpty {
-                heading
-            } else {
-                Button { expanded.toggle() } label: {
-                    HStack(spacing: PisaDesign.Spacing.inline) {
-                        heading
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .font(PisaDesign.Typography.Icon.disclosure).accessibilityHidden(true)
-                    }.contentShape(Rectangle())
-                }.shapeAwarePlainButton().foregroundStyle(Color.moss)
-                    .accessibilityValue(expanded ? "Развёрнуто" : "Свёрнуто")
-                    .measuredForInterfaceTest(.reviewDisclosure(mark.segmentID))
-            }
-            screenText(mark.reason).measuredForInterfaceTest(.reviewReason(mark.segmentID))
-            if expanded && (!reading.isEmpty || !evidence.isEmpty) {
-                VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                    if !reading.isEmpty { screenText("По аудио: " + reading) }
-                    if !evidence.isEmpty { screenText(evidence) }
-                }.textSelection(.enabled).measuredForInterfaceTest(.reviewDetails(mark.segmentID))
-            }
-        }
-        .textStyle(PisaDesign.Typography.footnote)
-        .foregroundStyle(Color.mutedInk)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

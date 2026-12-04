@@ -144,7 +144,6 @@ final class AppState: ObservableObject {
     @Published private(set) var audioCleanupProgress: AudioCleanupProgress?
     @Published private(set) var lastAudioCleanupResult: AudioCleanupResult?
     @Published private(set) var audioCleanupRevision: UInt64 = 0
-    @Published private(set) var transcriptReviewRevision: UInt64 = 0
     @Published private(set) var deletingAudioMeetingIDs: Set<UUID> = []
     private var audioCleanupTask: Task<AudioCleanupResult, Never>?
     @Published private(set) var trashPurgeProgress: TrashPurgeProgress?
@@ -2282,41 +2281,6 @@ final class AppState: ObservableObject {
             return true
         }
         return false
-    }
-
-    /// Dismisses a transcript review mark on disk and bumps `transcriptReviewRevision` when changed.
-    @discardableResult
-    func dismissTranscriptReviewMark(segmentID: UUID, originalText: String, meetingID: UUID) -> Bool {
-        updateTranscriptReviewMarkDismissed(true, segmentID: segmentID, originalText: originalText, meetingID: meetingID)
-    }
-
-    /// Restores a dismissed transcript review mark on disk and bumps `transcriptReviewRevision` when changed.
-    @discardableResult
-    func restoreTranscriptReviewMark(segmentID: UUID, originalText: String, meetingID: UUID) -> Bool {
-        updateTranscriptReviewMarkDismissed(false, segmentID: segmentID, originalText: originalText, meetingID: meetingID)
-    }
-
-    private func updateTranscriptReviewMarkDismissed(
-        _ dismissed: Bool,
-        segmentID: UUID,
-        originalText: String,
-        meetingID: UUID
-    ) -> Bool {
-        guard !demo,
-              let meeting = meetings.first(where: { $0.id == meetingID }),
-              canModify(meeting) else { return false }
-        do {
-            let changed = dismissed
-                ? try library.dismissTranscriptReviewMark(segmentID: segmentID, originalText: originalText, for: meetingID)
-                : try library.restoreTranscriptReviewMark(segmentID: segmentID, originalText: originalText, for: meetingID)
-            if changed {
-                transcriptReviewRevision &+= 1
-            }
-            return changed
-        } catch {
-            message = error.localizedDescription
-            return false
-        }
     }
     func renameVoice(_ id: UUID, to name: String) throws {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)

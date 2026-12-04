@@ -69,7 +69,6 @@ if (( list_scenarios )); then
     "drag-and-drop" \
     "large-sidebar" \
     "appearance" \
-    "transcript-review" \
     "settings" \
     "settings-general" \
     "settings-recording" \

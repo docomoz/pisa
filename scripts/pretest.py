@@ -41,7 +41,6 @@ CORE_TEST_ALIASES = {
     "TranscriptionProgress.swift": "TranscriptionProgressTests.swift",
     "TranscriptLink.swift": "TranscriptNavigationTests.swift",
     "SegmentAudioRange.swift": "TranscriptNavigationTests.swift",
-    "TranscriptReviewReport.swift": "TranscriptNavigationTests.swift",
     "LibrarySearchIndex.swift": "MeetingSearchTests.swift",
     "MeetingSearch.swift": "MeetingSearchTests.swift",
     "VoiceNameDraft.swift": "InterfacePresentationRegressionTests.swift",

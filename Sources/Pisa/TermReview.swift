@@ -2,33 +2,10 @@ import Observation
 import SwiftUI
 
 struct TermReview: View {
-    enum ReviewTab: Hashable {
-        case segments
-        case terms
-    }
-
-    fileprivate struct ReviewSegmentItem: Identifiable {
-        let segment: TranscriptSegment
-        let mark: TranscriptReviewReport.Mark
-        let segmentIndex: Int
-        var id: UUID { segment.id }
-    }
-
-    private struct SegmentDraft: Equatable {
-        let baseText: String
-        var text: String
-    }
-
-    private enum SegmentUndoAction {
-        case edit(segmentID: UUID, previousRawText: String, previousDisplayText: String, updatedRawText: String)
-        case dismiss(segmentID: UUID, originalText: String, mark: TranscriptReviewReport.Mark)
-    }
-
     @EnvironmentObject private var state: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTextScale) private var textScale
     let meeting: Meeting
-    private let loadReviewMarks: (@Sendable (UUID) async -> [UUID: TranscriptReviewReport.Mark])?
 
     struct ReviewInput: Equatable, Sendable {
         let segments: [TranscriptSegment]
@@ -185,40 +162,10 @@ struct TermReview: View {
     @State private var lastReplacement: (source: String, label: String?, correctedSource: String)?
     @State private var dictionary: TranscriptTerms.DictionaryAdditions?
     @State private var dictionaryTerms: [String] = []
-    @State private var reviewMarks: [UUID: TranscriptReviewReport.Mark]
-    @State private var activeTab: ReviewTab
-    @State private var selectedSegmentID: UUID?
-    @State private var segmentDraftText: String
-    @State private var segmentDrafts: [UUID: SegmentDraft] = [:]
-    @State private var showingDiscardDraftConfirmation = false
-    @State private var segmentNotice: String?
-    @State private var segmentNoticeIsError = false
-    @State private var lastSegmentUndo: SegmentUndoAction?
-    @State private var hadReviewItemsInSession: Bool
-    @State private var userSwitchedTab = false
-    @State private var userInteractedWithTerms = false
-    @State private var handledInitialAsyncTab: Bool
-    @FocusState private var focusedTab: ReviewTab?
-    @FocusState private var stayInReviewFocused: Bool
 
-    init(
-        meeting: Meeting,
-        candidateList: CandidateList? = nil,
-        initialReviewMarks: [UUID: TranscriptReviewReport.Mark]? = nil,
-        loadReviewMarks: (@Sendable (UUID) async -> [UUID: TranscriptReviewReport.Mark])? = nil
-    ) {
+    init(meeting: Meeting, candidateList: CandidateList? = nil) {
         self.meeting = meeting
-        self.loadReviewMarks = loadReviewMarks
         _candidateList = State(initialValue: candidateList ?? CandidateList())
-        let seededMarks = initialReviewMarks ?? [:]
-        let initialItems = Self.reviewItems(in: meeting.segments, marks: seededMarks)
-        let startsOnSegments = !initialItems.isEmpty
-        _reviewMarks = State(initialValue: seededMarks)
-        _activeTab = State(initialValue: startsOnSegments ? .segments : .terms)
-        _selectedSegmentID = State(initialValue: initialItems.first?.id)
-        _segmentDraftText = State(initialValue: initialItems.first?.segment.displayText ?? "")
-        _hadReviewItemsInSession = State(initialValue: startsOnSegments)
-        _handledInitialAsyncTab = State(initialValue: startsOnSegments)
     }
 
     private var currentMeeting: Meeting? {
@@ -252,28 +199,6 @@ struct TermReview: View {
         280 * max(1, min(textScale, 1.15))
     }
 
-    private var canUndoSegmentAction: Bool {
-        guard let action = lastSegmentUndo, let segments = currentMeeting?.segments else { return false }
-        switch action {
-        case let .edit(segmentID, previousRawText, _, updatedRawText):
-            guard let segment = segments.first(where: { $0.id == segmentID }) else { return false }
-            return segment.text == updatedRawText && previousRawText != segment.text
-        case let .dismiss(segmentID, _, mark):
-            guard let segment = segments.first(where: { $0.id == segmentID }) else { return false }
-            return mark.matches(segment)
-        }
-    }
-
-    private static func reviewItems(
-        in segments: [TranscriptSegment],
-        marks: [UUID: TranscriptReviewReport.Mark]
-    ) -> [ReviewSegmentItem] {
-        segments.enumerated().compactMap { index, segment in
-            guard let mark = marks[segment.id], mark.matches(segment) else { return nil }
-            return ReviewSegmentItem(segment: segment, mark: mark, segmentIndex: index)
-        }
-    }
-
     var body: some View {
         let input = self.input
         let request = matchRequest
@@ -283,73 +208,38 @@ struct TermReview: View {
             previous.request.selectionID == request?.selectionID && previous.request.source == request?.source &&
                 previous.request.input.segments == input.segments ? previous : nil
         }
-        let reviewItems = Self.reviewItems(in: currentMeeting?.segments ?? [], marks: reviewMarks)
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
                 SectionHeading(
-                    "Проверка расшифровки",
-                    subtitle: "Исправьте сомнительные реплики, термины и сохраните нужные слова в словарь",
+                    "Разметка терминов",
+                    subtitle: "Проверьте написание в расшифровке и сохраните нужные слова для будущих встреч",
                     style: .settingsPanel
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                screenButton("Готово") { requestDismiss(items: reviewItems) }
+                screenButton("Готово") { dismiss() }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
-                    .keyboardShortcut(showingDiscardDraftConfirmation ? nil : .cancelAction)
-                    .background(TabOrderRegion(order: tabOrder, role: .region(4)))
+                    .keyboardShortcut(.cancelAction)
+                    .background(TabOrderRegion(order: tabOrder, role: .region(3)))
                     .measuredForInterfaceTest(.termDone)
             }
-            if showingDiscardDraftConfirmation {
-                discardDraftConfirmationBanner(items: reviewItems)
-                    .background(TabOrderRegion(order: tabOrder, role: .region(4)))
-            }
             if let currentMeeting {
-                reviewTabPicker(
-                    segmentsCount: reviewItems.count,
-                    termsCount: candidateSnapshot?.candidates.count ?? 0
-                )
-                .background(TabOrderRegion(order: tabOrder, role: .region(0)))
+                HStack(alignment: .top, spacing: PisaDesign.Spacing.none) {
+                    candidatePane(candidateSnapshot, input: input)
+                        .frame(width: candidateColumnWidth, alignment: .topLeading)
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                        .background(TabOrderRegion(order: tabOrder, role: .region(0)))
 
-                Rectangle()
-                    .fill(PisaDesign.Colors.separator)
-                    .frame(height: 1)
+                    Rectangle()
+                        .fill(PisaDesign.Colors.separator)
+                        .frame(width: 1)
+                        .padding(.horizontal, PisaDesign.Spacing.content)
 
-                switch activeTab {
-                case .segments:
-                    HStack(alignment: .top, spacing: PisaDesign.Spacing.none) {
-                        segmentsListPane(items: reviewItems)
-                            .frame(width: candidateColumnWidth, alignment: .topLeading)
-                            .frame(maxHeight: .infinity, alignment: .topLeading)
-                            .background(TabOrderRegion(order: tabOrder, role: .region(1)))
-
-                        Rectangle()
-                            .fill(PisaDesign.Colors.separator)
-                            .frame(width: 1)
-                            .padding(.horizontal, PisaDesign.Spacing.content)
-
-                        segmentsDetailPane(items: reviewItems, in: currentMeeting)
-                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .background(TabOrderRegion(order: tabOrder, role: .region(2)))
-                    }
-                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                case .terms:
-                    HStack(alignment: .top, spacing: PisaDesign.Spacing.none) {
-                        candidatePane(candidateSnapshot, input: input)
-                            .frame(width: candidateColumnWidth, alignment: .topLeading)
-                            .frame(maxHeight: .infinity, alignment: .topLeading)
-                            .background(TabOrderRegion(order: tabOrder, role: .region(1)))
-
-                        Rectangle()
-                            .fill(PisaDesign.Colors.separator)
-                            .frame(width: 1)
-                            .padding(.horizontal, PisaDesign.Spacing.content)
-
-                        reviewPane(in: currentMeeting, matches: matches, displayedMatches: displayedMatches)
-                            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    }
-                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    reviewPane(in: currentMeeting, matches: matches, displayedMatches: displayedMatches)
+                        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 SupportingText("Готовая расшифровка недоступна", style: PisaDesign.Typography.caption)
                     .padding(PisaDesign.Spacing.content)
@@ -368,22 +258,12 @@ struct TermReview: View {
         .frame(width: 940, height: 660)
         .background(TabOrderRegion(order: tabOrder, role: .installer))
         .background(ClickToUnfocus(onEscape: {
-            guard activeTab == .terms, replacementFocused else { return false }
+            guard replacementFocused else { return false }
             return suggestionSelection.dismiss(matches: suggestions)
         }))
         .background(TermReviewUndoShortcut(
-            isEnabled: !showingDiscardDraftConfirmation && (
-                activeTab == .segments
-                    ? canUndoSegmentAction
-                    : (currentMeeting.map { state.canUndoTermReplacement(meetingID: $0.id) } ?? false)
-            ),
-            onUndo: {
-                if activeTab == .segments {
-                    undoSegmentAction()
-                } else {
-                    undo()
-                }
-            }
+            isEnabled: currentMeeting.map { state.canUndoTermReplacement(meetingID: $0.id) } ?? false,
+            onUndo: undo
         ))
         .onChange(of: input, initial: true) { _, input in candidateList.prepare(input) }
         .onChange(of: input.vocabulary, initial: true) { _, vocabulary in
@@ -392,653 +272,14 @@ struct TermReview: View {
             dictionaryTerms = VocabularyDictionary.entries(in: vocabulary).map(\.text).filter { seen.insert($0).inserted }
             suggestionSelection.close()
         }
-        .onChange(of: currentMeeting?.segments) { oldSegments, newSegments in
-            let segments = newSegments ?? []
-            let newSegmentsByID = Dictionary(segments.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let oldSegmentsByID = Dictionary((oldSegments ?? []).lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            for (id, draft) in segmentDrafts where newSegmentsByID[id]?.text != draft.baseText {
-                segmentDrafts.removeValue(forKey: id)
-            }
-            if lastSegmentUndo != nil && !canUndoSegmentAction {
-                lastSegmentUndo = nil
-                if !segmentNoticeIsError {
-                    segmentNotice = nil
-                }
-            }
-            if let selectedSegmentID,
-               let currentSegment = newSegmentsByID[selectedSegmentID],
-               let oldSegment = oldSegmentsByID[selectedSegmentID],
-               oldSegment.text != currentSegment.text {
-                segmentDraftText = currentSegment.displayText
-            }
-            let items = Self.reviewItems(in: segments, marks: reviewMarks)
-            if !items.isEmpty { hadReviewItemsInSession = true }
-            syncSegmentSelection(with: items)
-            if showingDiscardDraftConfirmation && !hasUnsavedSegmentDrafts(in: items) {
-                showingDiscardDraftConfirmation = false
-            }
-        }
-        .task(id: state.transcriptReviewRevision) {
-            let id = meeting.id, library = state.library, loader = loadReviewMarks
-            let marks: [UUID: TranscriptReviewReport.Mark]
-            if let loader {
-                marks = await loader(id)
-            } else {
-                marks = await Task.detached(priority: .utility) { library.transcriptReviewMarks(for: id) }.value
-            }
-            guard !Task.isCancelled else { return }
-            reviewMarks = marks
-            let items = Self.reviewItems(in: currentMeeting?.segments ?? meeting.segments, marks: marks)
-            if !items.isEmpty { hadReviewItemsInSession = true }
-            let shouldAutoSwitch = !handledInitialAsyncTab && !userSwitchedTab && !userInteractedWithTerms
-            handledInitialAsyncTab = true
-            if shouldAutoSwitch, let first = items.first {
-                activeTab = .segments
-                selectedSegmentID = first.id
-                segmentDraftText = restoredDraftText(for: first.segment)
-            } else {
-                syncSegmentSelection(with: items)
-            }
-            if showingDiscardDraftConfirmation && !hasUnsavedSegmentDrafts(in: items) {
-                showingDiscardDraftConfirmation = false
-            }
-        }
         .task(id: request) { await refreshMatches(request) }
         .onDisappear { state.stopPlayback() }
-    }
-
-    private func reviewTabPicker(segmentsCount: Int, termsCount: Int) -> some View {
-        let tabs: [ReviewTab] = [.segments, .terms]
-        return HStack(spacing: PisaDesign.Spacing.compact) {
-            ForEach(tabs, id: \.self) { tab in
-                let isSelected = activeTab == tab
-                Button {
-                    switchToTab(tab)
-                } label: {
-                    HStack(spacing: PisaDesign.Spacing.inline) {
-                        if tab == .segments {
-                            HStack(spacing: PisaDesign.Spacing.compact) {
-                                Image(systemName: "flag")
-                                    .font(PisaDesign.Typography.Icon.small)
-                                    .foregroundStyle(Color.moss)
-                                    .accessibilityHidden(true)
-                                tabTitle("Реплики", isSelected: isSelected)
-                            }
-                            if segmentsCount > 0 {
-                                screenText(verbatim: String(segmentsCount))
-                                    .textStyle(PisaDesign.Typography.footnoteMedium)
-                                    .monospacedDigit()
-                                    .foregroundStyle(PisaDesign.Colors.positiveStatusInk)
-                                    .padding(.horizontal, PisaDesign.Spacing.inline)
-                                    .padding(.vertical, PisaDesign.Spacing.hairline)
-                                    .background(PisaDesign.Colors.positiveStatusSurface, in: Capsule())
-                                    .fixedSize()
-                            }
-                        } else {
-                            tabTitle("Термины и словарь", isSelected: isSelected)
-                            if termsCount > 0 {
-                                screenText(verbatim: String(termsCount))
-                                    .textStyle(PisaDesign.Typography.footnote)
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color.mutedInk)
-                                    .fixedSize()
-                            }
-                        }
-                    }
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, PisaDesign.Spacing.related)
-                    .frame(minHeight: PisaDesign.Metrics.smallHeight)
-                    .foregroundStyle(Color.ink)
-                    .background(isSelected ? PisaDesign.Colors.segmentedSelection : .clear,
-                                in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-                    .overlay {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                                .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .shadow(color: isSelected ? PisaDesign.Colors.ink.opacity(0.06) : .clear, radius: 1, y: 1)
-                    .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-                }
-                .shapeAwarePlainButton()
-                .focused($focusedTab, equals: tab)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .measuredForInterfaceTest(tab == .segments ? .reviewTabSegments : .reviewTabTerms)
-                .onMoveCommand { direction in
-                    guard direction == .left || direction == .right,
-                          let index = tabs.firstIndex(of: tab) else { return }
-                    let next = min(tabs.count - 1, max(0, index + (direction == .right ? 1 : -1)))
-                    switchToTab(tabs[next])
-                    focusedTab = tabs[next]
-                }
-            }
-        }
-        .padding(PisaDesign.Spacing.compact)
-        .background(PisaDesign.Colors.secondary, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.surfaceRadius))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(typographicText("Раздел проверки"))
-    }
-
-    private func tabTitle(_ title: String, isSelected: Bool) -> some View {
-        ZStack {
-            screenText(title)
-                .textStyle(PisaDesign.Typography.captionMedium)
-                .opacity(isSelected ? 0 : 1)
-                .accessibilityHidden(isSelected)
-            screenText(title)
-                .textStyle(PisaDesign.Typography.captionStrong)
-                .opacity(isSelected ? 1 : 0)
-                .accessibilityHidden(!isSelected)
-        }
-    }
-
-    private func switchToTab(_ tab: ReviewTab) {
-        userSwitchedTab = true
-        guard tab != activeTab else { return }
-        if activeTab == .segments {
-            persistCurrentSegmentDraft()
-        }
-        state.stopPlayback()
-        if tab != .terms {
-            suggestionSelection.close()
-            replacementFocused = false
-        }
-        activeTab = tab
-    }
-
-    @ViewBuilder
-    private func segmentsListPane(items: [ReviewSegmentItem]) -> some View {
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-            HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.inline) {
-                screenText("На проверку")
-                    .textStyle(PisaDesign.Typography.detailStrong)
-                Spacer(minLength: PisaDesign.Spacing.none)
-                screenText(verbatim: String(items.count))
-                    .textStyle(PisaDesign.Typography.footnote)
-                    .monospacedDigit()
-                    .foregroundStyle(Color.mutedInk)
-            }
-
-            if !items.isEmpty {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
-                        ForEach(items) { item in
-                            ReviewSegmentRow(
-                                item: item,
-                                isSelected: selectedSegmentID == item.id
-                            ) {
-                                selectSegment(item)
-                            }
-                        }
-                    }
-                    .padding(.bottom, PisaDesign.Spacing.compact)
-                }
-                .scrollEdgeFade(.paper)
-            } else {
-                screenText("Нет реплик для проверки")
-                    .textStyle(PisaDesign.Typography.caption)
-                    .foregroundStyle(Color.mutedInk)
-                    .padding(PisaDesign.Spacing.related)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func segmentsDetailPane(items: [ReviewSegmentItem], in meeting: Meeting) -> some View {
-        let hasBanner = segmentNotice != nil || canUndoSegmentAction
-        let selectedItem = items.first(where: { $0.id == selectedSegmentID }) ?? items.first
-        return Group {
-            if let item = selectedItem {
-                let reading = item.mark.reading?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let evidence = item.mark.evidence?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let previousSegment = item.segmentIndex > 0 ? meeting.segments[item.segmentIndex - 1] : nil
-                let nextSegment = item.segmentIndex + 1 < meeting.segments.count ? meeting.segments[item.segmentIndex + 1] : nil
-
-                ScrollView {
-                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
-                        if !meeting.audioFiles.isEmpty {
-                            SegmentAudioPlayer(segment: item.segment, meeting: meeting)
-                                .id(item.segment.id)
-                        }
-
-                        VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                            screenLabel("Проверить реплику", systemImage: "flag")
-                                .textStyle(PisaDesign.Typography.captionStrong)
-                                .foregroundStyle(Color.moss)
-                            screenText(item.mark.reason)
-                                .textStyle(PisaDesign.Typography.detail)
-                                .foregroundStyle(Color.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if !reading.isEmpty {
-                                screenText("По аудио: \(reading)")
-                                    .textStyle(PisaDesign.Typography.caption)
-                                    .foregroundStyle(Color.ink)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            if !evidence.isEmpty {
-                                screenText(evidence)
-                                    .textStyle(PisaDesign.Typography.caption)
-                                    .foregroundStyle(Color.mutedInk)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .padding(PisaDesign.Spacing.related)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .plainSurface()
-
-                        if previousSegment != nil || nextSegment != nil {
-                            HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
-                                Rectangle()
-                                    .fill(PisaDesign.Colors.separator)
-                                    .frame(width: 2)
-                                VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                                    if let previousSegment {
-                                        segmentContextLine(prefix: "До", segment: previousSegment)
-                                    }
-                                    if let nextSegment {
-                                        segmentContextLine(prefix: "После", segment: nextSegment)
-                                    }
-                                }
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                            screenText("Текст реплики")
-                                .textStyle(PisaDesign.Typography.detailStrong)
-                            FormTextEditor(text: segmentDraftBinding, height: PisaDesign.Metrics.compactEditorHeight)
-                                .background(TabOrderRegion(order: tabOrder, role: .tabExitsTextEditor))
-                                .accessibilityLabel("Текст реплики")
-                                .measuredForInterfaceTest(.reviewSegmentEditor)
-                        }
-
-                        HStack(spacing: PisaDesign.Spacing.inline) {
-                            screenButton("Сохранить правку") {
-                                saveSegmentEdit(item, in: items)
-                            }
-                            .actionButton(.primary, size: .regular)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .disabled(!canSaveSegmentEdit(for: item.segment))
-                            .measuredForInterfaceTest(.reviewSegmentSave)
-
-                            screenButton("Оставить как есть") {
-                                dismissSegmentMark(item, in: items)
-                            }
-                            .actionButton(.secondary, size: .regular)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .disabled(state.demo)
-                            .measuredForInterfaceTest(.reviewSegmentDismiss)
-                        }
-                    }
-                    .padding(.bottom, hasBanner ? (PisaDesign.Metrics.regularHeight + PisaDesign.Spacing.content) : PisaDesign.Spacing.compact)
-                }
-                .scrollEdgeFade(.paper)
-            } else {
-                VStack(spacing: PisaDesign.Spacing.content) {
-                    Spacer(minLength: PisaDesign.Spacing.none)
-                    VStack(spacing: PisaDesign.Spacing.related) {
-                        Image(systemName: "checkmark.circle")
-                            .font(PisaDesign.Typography.Icon.emptyState)
-                            .foregroundStyle(Color.moss)
-                            .accessibilityHidden(true)
-                        VStack(spacing: PisaDesign.Spacing.inline) {
-                            screenText(hadReviewItemsInSession ? "Все реплики проверены" : "Сомнительных реплик нет")
-                                .textStyle(PisaDesign.Typography.sectionTitle)
-                                .foregroundStyle(Color.ink)
-                            SupportingText("Можно перейти к терминам и словарю или закрыть окно", style: PisaDesign.Typography.secondary)
-                        }
-                        .multilineTextAlignment(.center)
-                        screenButton("Перейти к терминам") {
-                            switchToTab(.terms)
-                        }
-                        .actionButton(.secondary, size: .regular)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .measuredForInterfaceTest(.reviewGoToTerms)
-                        .padding(.top, PisaDesign.Spacing.compact)
-                    }
-                    .frame(maxWidth: 420)
-                    Spacer(minLength: PisaDesign.Spacing.none)
-                }
-                .padding(.bottom, hasBanner ? (PisaDesign.Metrics.regularHeight + PisaDesign.Spacing.content) : PisaDesign.Spacing.none)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            }
-        }
-        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .overlay(alignment: .bottom) {
-            segmentFloatingStatusBanner
-        }
-    }
-
-    private func segmentContextLine(prefix: String, segment: TranscriptSegment) -> some View {
-        screenText("\(prefix) (\(segment.speaker)): \(segment.displayText)")
-            .textStyle(PisaDesign.Typography.caption)
-            .foregroundStyle(Color.mutedInk)
-            .lineLimit(2)
-            .truncationMode(.tail)
-    }
-
-    @ViewBuilder
-    private var segmentFloatingStatusBanner: some View {
-        let canUndo = canUndoSegmentAction
-        if segmentNotice != nil || canUndo {
-            HStack(spacing: PisaDesign.Spacing.related) {
-                if let segmentNotice {
-                    screenText(segmentNotice)
-                        .textStyle(PisaDesign.Typography.caption)
-                        .foregroundStyle(segmentNoticeIsError ? SettingsStatusTone.error.foreground : Color.moss)
-                        .lineLimit(2)
-                } else {
-                    screenText("Последнее действие можно отменить")
-                        .textStyle(PisaDesign.Typography.caption)
-                        .foregroundStyle(Color.mutedInk)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: PisaDesign.Spacing.none)
-                if canUndo {
-                    screenButton("Отменить", action: undoSegmentAction)
-                        .actionButton(size: .small)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .background(TabOrderRegion(order: tabOrder, role: .region(3)))
-                        .measuredForInterfaceTest(.reviewSegmentUndo)
-                }
-            }
-            .padding(.horizontal, PisaDesign.Spacing.related)
-            .padding(.vertical, PisaDesign.Spacing.inline)
-            .background(Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                    .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
-                    .allowsHitTesting(false)
-            }
-            .shadow(color: Color.ink.opacity(0.08), radius: PisaDesign.Spacing.inline, y: PisaDesign.Spacing.hairline)
-            .padding(.bottom, PisaDesign.Spacing.compact)
-        }
-    }
-
-    private func discardDraftConfirmationBanner(items: [ReviewSegmentItem]) -> some View {
-        HStack(spacing: PisaDesign.Spacing.related) {
-            screenText("Есть несохранённые правки реплик. Закрыть без сохранения?")
-                .textStyle(PisaDesign.Typography.caption)
-                .foregroundStyle(Color.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            screenButton("Остаться") {
-                stayAndReviewUnsavedDrafts(in: items)
-            }
-            .actionButton(size: .small)
-            .fixedSize(horizontal: true, vertical: false)
-            .focused($stayInReviewFocused)
-            .keyboardShortcut(.cancelAction)
-            .onAppear { stayInReviewFocused = true }
-            .measuredForInterfaceTest(.reviewStayButton)
-            screenButton("Закрыть без сохранения") {
-                discardDraftsAndDismiss()
-            }
-            .actionButton(.recording, size: .small)
-            .fixedSize(horizontal: true, vertical: false)
-            .measuredForInterfaceTest(.reviewDiscardConfirmButton)
-        }
-        .padding(.horizontal, PisaDesign.Spacing.related)
-        .padding(.vertical, PisaDesign.Spacing.inline)
-        .background(SettingsStatusTone.warning.background, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-        .measuredForInterfaceTest(.reviewDiscardConfirmationBanner)
-    }
-
-    private var segmentDraftBinding: Binding<String> {
-        Binding(
-            get: { segmentDraftText },
-            set: { newValue in
-                segmentDraftText = newValue
-                if let selectedSegmentID,
-                   let segment = currentMeeting?.segments.first(where: { $0.id == selectedSegmentID }) {
-                    if hasUnsavedSegmentDraft(for: segment, draft: newValue) {
-                        segmentDrafts[segment.id] = SegmentDraft(baseText: segment.text, text: newValue)
-                    } else {
-                        segmentDrafts.removeValue(forKey: segment.id)
-                    }
-                }
-                if showingDiscardDraftConfirmation {
-                    let items = Self.reviewItems(in: currentMeeting?.segments ?? [], marks: reviewMarks)
-                    if !hasUnsavedSegmentDrafts(in: items) {
-                        showingDiscardDraftConfirmation = false
-                    }
-                }
-            }
-        )
-    }
-
-    private func hasUnsavedSegmentDraft(for segment: TranscriptSegment, draft: String) -> Bool {
-        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed != segment.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
-            && trimmed != segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private func restoredDraftText(for segment: TranscriptSegment) -> String {
-        if let draft = segmentDrafts[segment.id] {
-            if draft.baseText == segment.text {
-                return draft.text
-            }
-            segmentDrafts.removeValue(forKey: segment.id)
-        }
-        return segment.displayText
-    }
-
-    private func persistCurrentSegmentDraft() {
-        guard let selectedSegmentID,
-              let segment = currentMeeting?.segments.first(where: { $0.id == selectedSegmentID }) else { return }
-        if hasUnsavedSegmentDraft(for: segment, draft: segmentDraftText) {
-            segmentDrafts[segment.id] = SegmentDraft(baseText: segment.text, text: segmentDraftText)
-        } else {
-            segmentDrafts.removeValue(forKey: segment.id)
-        }
-    }
-
-    private func unsavedDraftSegmentIDs(in items: [ReviewSegmentItem]) -> [UUID] {
-        var ids: [UUID] = []
-        for item in items {
-            if item.id == selectedSegmentID {
-                if hasUnsavedSegmentDraft(for: item.segment, draft: segmentDraftText) {
-                    ids.append(item.id)
-                }
-            } else if let draft = segmentDrafts[item.id],
-                      draft.baseText == item.segment.text,
-                      hasUnsavedSegmentDraft(for: item.segment, draft: draft.text) {
-                ids.append(item.id)
-            }
-        }
-        return ids
-    }
-
-    private func hasUnsavedSegmentDrafts(in items: [ReviewSegmentItem]) -> Bool {
-        !unsavedDraftSegmentIDs(in: items).isEmpty
-    }
-
-    private func requestDismiss(items: [ReviewSegmentItem]) {
-        guard hasUnsavedSegmentDrafts(in: items) else {
-            dismiss()
-            return
-        }
-        showingDiscardDraftConfirmation = true
-        stayInReviewFocused = true
-    }
-
-    private func stayAndReviewUnsavedDrafts(in items: [ReviewSegmentItem]) {
-        showingDiscardDraftConfirmation = false
-        if activeTab == .terms {
-            if let firstDirtyID = unsavedDraftSegmentIDs(in: items).first,
-               let targetItem = items.first(where: { $0.id == firstDirtyID }) {
-                selectSegment(targetItem)
-            }
-            switchToTab(.segments)
-        }
-    }
-
-    private func discardDraftsAndDismiss() {
-        showingDiscardDraftConfirmation = false
-        segmentDrafts.removeAll()
-        dismiss()
-    }
-
-    private func selectSegment(_ item: ReviewSegmentItem) {
-        guard selectedSegmentID != item.id else { return }
-        persistCurrentSegmentDraft()
-        state.stopPlayback()
-        selectedSegmentID = item.id
-        segmentDraftText = restoredDraftText(for: item.segment)
-    }
-
-    private func syncSegmentSelection(with items: [ReviewSegmentItem]) {
-        if let selectedSegmentID, items.contains(where: { $0.id == selectedSegmentID }) {
-            return
-        }
-        if let first = items.first {
-            selectedSegmentID = first.id
-            segmentDraftText = restoredDraftText(for: first.segment)
-        } else {
-            selectedSegmentID = nil
-            segmentDraftText = ""
-        }
-    }
-
-    private func advanceSelectionAfterRemoving(segmentID: UUID, from items: [ReviewSegmentItem]) {
-        let currentIndex = items.firstIndex(where: { $0.id == segmentID }) ?? 0
-        let remaining = items.filter { $0.id != segmentID }
-        if remaining.isEmpty {
-            selectedSegmentID = nil
-            segmentDraftText = ""
-        } else {
-            let nextItem = remaining[min(currentIndex, remaining.count - 1)]
-            selectedSegmentID = nextItem.id
-            segmentDraftText = restoredDraftText(for: nextItem.segment)
-        }
-    }
-
-    private func canSaveSegmentEdit(for segment: TranscriptSegment) -> Bool {
-        !segmentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && hasUnsavedSegmentDraft(for: segment, draft: segmentDraftText)
-    }
-
-    private func saveSegmentEdit(_ item: ReviewSegmentItem, in items: [ReviewSegmentItem]) {
-        guard canSaveSegmentEdit(for: item.segment) else { return }
-        let trimmed = segmentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let previousRawText = item.segment.text
-        let previousDisplayText = item.segment.displayText
-        state.stopPlayback()
-        guard state.editSegmentText(trimmed, from: item.segment, meetingID: meeting.id) else {
-            if state.message == nil {
-                segmentNoticeIsError = true
-                segmentNotice = "Реплика уже изменилась — обновите текст перед сохранением"
-            } else {
-                segmentNotice = nil
-                segmentNoticeIsError = false
-            }
-            return
-        }
-        segmentDrafts.removeValue(forKey: item.id)
-        advanceSelectionAfterRemoving(segmentID: item.id, from: items)
-        lastSegmentUndo = .edit(segmentID: item.id, previousRawText: previousRawText,
-                                previousDisplayText: previousDisplayText, updatedRawText: trimmed)
-        segmentNoticeIsError = false
-        segmentNotice = "Реплика исправлена"
-    }
-
-    private func dismissSegmentMark(_ item: ReviewSegmentItem, in items: [ReviewSegmentItem]) {
-        guard !state.demo else { return }
-        state.stopPlayback()
-        guard state.dismissTranscriptReviewMark(segmentID: item.segment.id,
-                                                originalText: item.segment.text,
-                                                meetingID: meeting.id) else {
-            if state.message == nil {
-                segmentNoticeIsError = true
-                segmentNotice = "Не удалось снять метку проверки"
-            } else {
-                segmentNotice = nil
-                segmentNoticeIsError = false
-            }
-            return
-        }
-        reviewMarks.removeValue(forKey: item.segment.id)
-        segmentDrafts.removeValue(forKey: item.segment.id)
-        advanceSelectionAfterRemoving(segmentID: item.id, from: items)
-        lastSegmentUndo = .dismiss(segmentID: item.segment.id, originalText: item.segment.text, mark: item.mark)
-        segmentNoticeIsError = false
-        segmentNotice = "Метка снята"
-    }
-
-    private func undoSegmentAction() {
-        guard canUndoSegmentAction, let action = lastSegmentUndo else {
-            if lastSegmentUndo != nil {
-                lastSegmentUndo = nil
-                if !segmentNoticeIsError {
-                    segmentNotice = nil
-                }
-            }
-            return
-        }
-        state.stopPlayback()
-        switch action {
-        case let .edit(segmentID, previousRawText, previousDisplayText, updatedRawText):
-            guard let segment = currentMeeting?.segments.first(where: { $0.id == segmentID }),
-                  segment.text == updatedRawText else {
-                lastSegmentUndo = nil
-                if !segmentNoticeIsError { segmentNotice = nil }
-                return
-            }
-            guard state.editSegmentText(previousRawText, from: segment, meetingID: meeting.id) else {
-                if state.message == nil {
-                    segmentNoticeIsError = true
-                    segmentNotice = "Реплика уже изменилась — отменить правку нельзя"
-                } else {
-                    segmentNotice = nil
-                    segmentNoticeIsError = false
-                }
-                return
-            }
-            persistCurrentSegmentDraft()
-            segmentDrafts.removeValue(forKey: segmentID)
-            selectedSegmentID = segmentID
-            segmentDraftText = previousDisplayText
-            lastSegmentUndo = nil
-            segmentNoticeIsError = false
-            segmentNotice = "Исправление отменено"
-        case let .dismiss(segmentID, originalText, mark):
-            guard state.restoreTranscriptReviewMark(segmentID: segmentID,
-                                                    originalText: originalText,
-                                                    meetingID: meeting.id) else {
-                if state.message == nil {
-                    segmentNoticeIsError = true
-                    segmentNotice = "Не удалось вернуть метку проверки"
-                } else {
-                    segmentNotice = nil
-                    segmentNoticeIsError = false
-                }
-                return
-            }
-            persistCurrentSegmentDraft()
-            segmentDrafts.removeValue(forKey: segmentID)
-            var restored = mark
-            restored.dismissed = false
-            reviewMarks[segmentID] = restored
-            selectedSegmentID = segmentID
-            if let segment = currentMeeting?.segments.first(where: { $0.id == segmentID }) {
-                segmentDraftText = segment.displayText
-            }
-            lastSegmentUndo = nil
-            segmentNoticeIsError = false
-            segmentNotice = "Метка возвращена"
-        }
     }
 
     @ViewBuilder private func candidatePane(_ snapshot: CandidateList.Snapshot?, input: ReviewInput) -> some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             HStack(spacing: PisaDesign.Spacing.inline) {
-                SearchField(title: "Слово или фраза", text: Binding(get: { query }, set: { text in
-                    userInteractedWithTerms = true
-                    query = text
-                }), onSubmit: search, onCommand: { command in
+                SearchField(title: "Слово или фраза", text: $query, onSubmit: search, onCommand: { command in
                     tabOrder.update(for: command)
                     return false
                 })
@@ -1220,7 +461,7 @@ struct TermReview: View {
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(TabOrderRegion(order: tabOrder, role: .region(2)))
+        .background(TabOrderRegion(order: tabOrder, role: .region(1)))
         .overlay(alignment: .bottom) {
             floatingStatusBanner(canUndo: canUndo)
         }
@@ -1252,7 +493,7 @@ struct TermReview: View {
                     screenButton("Отменить исправление", action: undo)
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
-                        .background(TabOrderRegion(order: tabOrder, role: .region(3)))
+                        .background(TabOrderRegion(order: tabOrder, role: .region(2)))
                         .measuredForInterfaceTest(.termUndo)
                 }
             }
@@ -1272,7 +513,6 @@ struct TermReview: View {
     private var replacementEditor: some View {
         // Update the suggestions in the native edit callback before any arrow or Return event.
         FormTextField(title: "Слово", text: Binding(get: { replacement }, set: { text in
-            userInteractedWithTerms = true
             replacement = text
             suggestionListFocused = false
             suggestionSelection.open()
@@ -1317,7 +557,6 @@ struct TermReview: View {
     }
 
     private func chooseSuggestion(_ suggestion: String) {
-        userInteractedWithTerms = true
         replacement = suggestion
         suggestionSelection.close()
         suggestionListFocused = false
@@ -1336,10 +575,7 @@ struct TermReview: View {
             isPlaying: isPlaying,
             help: isPlaying ? "Остановить фрагмент" : "Послушать фрагмент",
             accessibilityLabel: "\(isPlaying ? "Остановить" : "Послушать") фрагмент \(timecode(segment.start)), \(segment.speaker)",
-            action: {
-                userInteractedWithTerms = true
-                state.play(segment, in: meeting)
-            }
+            action: { state.play(segment, in: meeting) }
         ) {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
                 context(occurrence, segment: segment)
@@ -1384,13 +620,11 @@ struct TermReview: View {
     }
 
     private func search() {
-        userInteractedWithTerms = true
         guard currentMeeting != nil, !searchTerm.isEmpty else { return }
         select(searchTerm)
     }
 
     private func select(_ text: String, label: String? = nil) {
-        userInteractedWithTerms = true
         suggestionSelection.close()
         selectionID = UUID()
         source = text
@@ -1426,7 +660,6 @@ struct TermReview: View {
     }
 
     private func replace() {
-        userInteractedWithTerms = true
         let corrected = term
         guard let matches = matchResult, matches.request == matchRequest, matches.confirmed,
               canReplace(matches.spellingSamples, with: corrected) else { return }
@@ -1457,7 +690,6 @@ struct TermReview: View {
     }
 
     private func undo() {
-        userInteractedWithTerms = true
         do {
             let previous = input
             try state.undoTermReplacement(meetingID: meeting.id)
@@ -1478,7 +710,6 @@ struct TermReview: View {
     }
 
     private func addTerm() {
-        userInteractedWithTerms = true
         do {
             let previous = input
             let added = TranscriptTerms.dictionaryTerm(term)
@@ -1490,106 +721,6 @@ struct TermReview: View {
             noticeIsError = true
             notice = error.localizedDescription
         }
-    }
-}
-
-private struct TermReviewUndoShortcut: NSViewRepresentable {
-    let isEnabled: Bool
-    let onUndo: () -> Void
-
-    func makeNSView(context: Context) -> MonitorView { MonitorView() }
-    func updateNSView(_ view: MonitorView, context: Context) {
-        view.isEnabled = isEnabled
-        view.onUndo = onUndo
-    }
-
-    final class MonitorView: NSView {
-        var isEnabled = false
-        var onUndo: (() -> Void)?
-        private var monitor: Any?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, let window = self.window, event.window === window,
-                      window.attachedSheet == nil, self.isEnabled else { return event }
-                if window.firstResponder is NSTextView { return event }
-                let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-                let key = event.charactersIgnoringModifiers?.lowercased()
-                guard modifiers == .command,
-                      key == "z" || (key == "я" && event.keyCode == 6) else { return event }
-                self.onUndo?()
-                return nil
-            }
-        }
-
-        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
-    }
-}
-
-private struct ReviewSegmentRow: View {
-    let item: TermReview.ReviewSegmentItem
-    let isSelected: Bool
-    let action: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
-                HStack(spacing: PisaDesign.Spacing.compact) {
-                    screenText(verbatim: timecode(item.segment.start))
-                        .textStyle(PisaDesign.Typography.footnote)
-                        .monospacedDigit()
-                        .foregroundStyle(Color.mutedInk)
-                    screenText("·")
-                        .textStyle(PisaDesign.Typography.footnote)
-                        .foregroundStyle(Color.mutedInk)
-                    screenText(item.segment.speaker)
-                        .textStyle(PisaDesign.Typography.footnoteMedium)
-                        .foregroundStyle(item.segment.speaker == "Я" ? Color.moss : Color.ink)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                ZStack(alignment: .leading) {
-                    screenText(item.segment.displayText)
-                        .textStyle(PisaDesign.Typography.detailStrong)
-                        .opacity(isSelected ? 1 : 0)
-                        .accessibilityHidden(!isSelected)
-                    screenText(item.segment.displayText)
-                        .textStyle(PisaDesign.Typography.detail)
-                        .opacity(isSelected ? 0 : 1)
-                        .accessibilityHidden(isSelected)
-                }
-                .foregroundStyle(Color.ink)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .multilineTextAlignment(.leading)
-
-                screenText(item.mark.reason)
-                    .textStyle(PisaDesign.Typography.footnote)
-                    .foregroundStyle(Color.mutedInk)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .multilineTextAlignment(.leading)
-            }
-            .padding(.horizontal, PisaDesign.Spacing.related)
-            .padding(.vertical, PisaDesign.Spacing.inline)
-            .frame(maxWidth: .infinity, minHeight: PisaDesign.Metrics.regularHeight, alignment: .leading)
-            .background(
-                isSelected ? PisaDesign.Colors.selection : hovered ? PisaDesign.Colors.sidebarHover : .clear,
-                in: shape
-            )
-            .contentShape(shape)
-        }
-        .onHover { hovered = $0 }
-        .shapeAwarePlainButton(shape)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .measuredForInterfaceTest(.reviewSegmentItem(item.segment.id))
     }
 }
 
@@ -1631,5 +762,43 @@ private struct TermOccurrenceCard<Details: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
         }
+    }
+}
+
+private struct TermReviewUndoShortcut: NSViewRepresentable {
+    let isEnabled: Bool
+    let onUndo: () -> Void
+
+    func makeNSView(context: Context) -> MonitorView { MonitorView() }
+    func updateNSView(_ view: MonitorView, context: Context) {
+        view.isEnabled = isEnabled
+        view.onUndo = onUndo
+    }
+
+    final class MonitorView: NSView {
+        var isEnabled = false
+        var onUndo: (() -> Void)?
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window,
+                      window.attachedSheet == nil, self.isEnabled else { return event }
+                if window.firstResponder is NSTextView { return event }
+                let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+                let key = event.charactersIgnoringModifiers?.lowercased()
+                guard modifiers == .command,
+                      key == "z" || (key == "я" && event.keyCode == 6) else { return event }
+                self.onUndo?()
+                return nil
+            }
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
 }

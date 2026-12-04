@@ -19,7 +19,6 @@ enum InterfaceLayoutElement: Hashable {
     case transcriptPlaybackButton(UUID), transcriptPlaybackHighlight(UUID)
     case participantsHeading, participantsReset
     case participantRow(String), participantName(String), participantStatistics(String)
-    case reviewDisclosure(UUID), reviewReason(UUID), reviewDetails(UUID)
     case sidebarRecording(UUID), sidebarTranscriptionStatus(UUID, String)
     case sidebarSearchSnippet(UUID)
     case sidebarRecordingFolder(UUID)
@@ -45,9 +44,6 @@ enum InterfaceLayoutElement: Hashable {
     case dictionaryTerm(Int), dictionaryEditSave, dictionaryEditCancel, dictionaryListCancel, dictionaryDiscard, dictionaryKeepEditing
     case termSearch, termFind, termReplacement, termApply, termAdd, termUndo, termDone
     case termCandidate(String), termSuggestion(String), termOccurrence(String)
-    case reviewTranscriptButton, reviewTranscriptLabel, reviewTranscriptBadge, reviewTabSegments, reviewTabTerms
-    case reviewSegmentItem(UUID), reviewSegmentEditor, reviewSegmentSave, reviewSegmentDismiss, reviewSegmentUndo, reviewGoToTerms
-    case reviewDiscardConfirmationBanner, reviewStayButton, reviewDiscardConfirmButton
     case renameField, folderName, voiceName, voiceSample(UUID), savedVoiceSearch, savedVoiceName
     case folderIcon(String), folderSave
     case savedVoiceHeading, savedVoiceRow(UUID), savedVoiceSamplePlay(UUID), savedVoiceSampleCard(UUID), savedVoiceDetail
@@ -74,7 +70,6 @@ struct InterfaceFrames: PreferenceKey {
 extension EnvironmentValues {
     @Entry var measuresInterfaceLayout = false
     @Entry var showsAudioImportDropForTest = false
-    @Entry var showsMeetingDetailsPopoverForTest = false
     @Entry var recordingDropDestinationForTest: RecordingDropDestination? = nil
     // Only the website renderer supplies these; ordinary meetings keep their normal order and dates.
     @Entry var websiteScreenshotParticipantOrder: [String]? = nil
