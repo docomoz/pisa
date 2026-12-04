@@ -130,4 +130,57 @@ final class TranscriptReviewReportTests: XCTestCase {
         try Data("{}".utf8).write(to: url)
         XCTAssertTrue(library.transcriptReviewMarks(for: id).isEmpty)
     }
+
+    func testDecodingLegacyReportWithoutDismissedField() throws {
+        let meetingID = UUID(), segmentID = UUID()
+        let json = """
+        {
+          "schemaVersion": 1,
+          "meetingID": "\(meetingID.uuidString)",
+          "marks": [
+            {
+              "segmentID": "\(segmentID.uuidString)",
+              "originalText": "Проверить дату",
+              "reason": "Нечётко слышно число",
+              "reading": "пятнадцатое",
+              "evidence": "Уточнить по записи"
+            }
+          ]
+        }
+        """
+        let report = try JSONDecoder().decode(TranscriptReviewReport.self, from: Data(json.utf8))
+        XCTAssertEqual(report.marks.count, 1)
+        XCTAssertNil(report.marks[0].dismissed)
+    }
+
+    func testDismissAndRestoreTranscriptReviewMarkPersistence() throws {
+        let library = try library(), id = UUID(), url = library.transcriptReviewURL(id)
+        let first = TranscriptReviewReport.Mark(segmentID: UUID(), originalText: "Первая реплика", reason: "Проверить термин", reading: "Термин")
+        let second = TranscriptReviewReport.Mark(segmentID: UUID(), originalText: "Вторая реплика", reason: "Сверить фамилию")
+        try write(.init(schemaVersion: 1, meetingID: id, marks: [first, second]), at: url)
+
+        XCTAssertFalse(try library.dismissTranscriptReviewMark(segmentID: first.segmentID, originalText: "Другой текст", for: id))
+        XCTAssertFalse(try library.dismissTranscriptReviewMark(segmentID: UUID(), originalText: first.originalText, for: id))
+        XCTAssertFalse(try library.restoreTranscriptReviewMark(segmentID: first.segmentID, originalText: first.originalText, for: id))
+
+        XCTAssertTrue(try library.dismissTranscriptReviewMark(segmentID: first.segmentID, originalText: first.originalText, for: id))
+        XCTAssertFalse(try library.dismissTranscriptReviewMark(segmentID: first.segmentID, originalText: first.originalText, for: id))
+
+        let afterDismiss = library.transcriptReviewMarks(for: id)
+        XCTAssertEqual(Set(afterDismiss.keys), [second.segmentID])
+
+        let persistedDismissed = try JSONDecoder().decode(TranscriptReviewReport.self, from: Data(contentsOf: url))
+        XCTAssertEqual(persistedDismissed.marks.first(where: { $0.segmentID == first.segmentID })?.dismissed, true)
+        XCTAssertNil(persistedDismissed.marks.first(where: { $0.segmentID == second.segmentID })?.dismissed)
+
+        XCTAssertFalse(try library.restoreTranscriptReviewMark(segmentID: first.segmentID, originalText: "Другой текст", for: id))
+        XCTAssertTrue(try library.restoreTranscriptReviewMark(segmentID: first.segmentID, originalText: first.originalText, for: id))
+        XCTAssertFalse(try library.restoreTranscriptReviewMark(segmentID: first.segmentID, originalText: first.originalText, for: id))
+
+        let afterRestore = library.transcriptReviewMarks(for: id)
+        XCTAssertEqual(Set(afterRestore.keys), [first.segmentID, second.segmentID])
+
+        let persistedRestored = try JSONDecoder().decode(TranscriptReviewReport.self, from: Data(contentsOf: url))
+        XCTAssertNil(persistedRestored.marks.first(where: { $0.segmentID == first.segmentID })?.dismissed)
+    }
 }

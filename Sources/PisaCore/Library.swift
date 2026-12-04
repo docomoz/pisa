@@ -104,8 +104,51 @@ public final class MeetingLibrary: @unchecked Sendable {
               report.schemaVersion == 1, report.meetingID == id else { return [:] }
         return Dictionary(grouping: report.marks, by: \.segmentID).compactMapValues { marks in
             guard marks.count == 1, let mark = marks.first,
+                  mark.dismissed != true,
                   !mark.reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return mark
+        }
+    }
+
+    /// Marks the unique review mark matching `segmentID` and `originalText` as dismissed and persists the report.
+    public func dismissTranscriptReviewMark(segmentID: UUID, originalText: String, for meetingID: UUID) throws -> Bool {
+        try setTranscriptReviewMarkDismissed(true, segmentID: segmentID, originalText: originalText, for: meetingID)
+    }
+
+    /// Restores a previously dismissed review mark matching `segmentID` and `originalText` and persists the report.
+    public func restoreTranscriptReviewMark(segmentID: UUID, originalText: String, for meetingID: UUID) throws -> Bool {
+        try setTranscriptReviewMarkDismissed(nil, segmentID: segmentID, originalText: originalText, for: meetingID)
+    }
+
+    private func setTranscriptReviewMarkDismissed(
+        _ dismissed: Bool?,
+        segmentID: UUID,
+        originalText: String,
+        for meetingID: UUID
+    ) throws -> Bool {
+        try withIOLock {
+            let url = transcriptReviewURL(meetingID)
+            let data: Data
+            do {
+                data = try Data(contentsOf: url)
+            } catch where Self.fileIsMissing(error) {
+                return false
+            }
+            guard var report = try? JSONDecoder().decode(TranscriptReviewReport.self, from: data),
+                  report.schemaVersion == 1, report.meetingID == meetingID else {
+                return false
+            }
+            let matchingIndices = report.marks.indices.filter { report.marks[$0].segmentID == segmentID }
+            guard matchingIndices.count == 1, let index = matchingIndices.first,
+                  originalText.utf8.elementsEqual(report.marks[index].originalText.utf8),
+                  (report.marks[index].dismissed == true) != (dismissed == true) else {
+                return false
+            }
+            report.marks[index].dismissed = dismissed
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(report).write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+            return true
         }
     }
 
@@ -194,6 +237,23 @@ struct TranscriptReviewReport: Codable {
         let reason: String
         var reading: String?
         var evidence: String?
+        public var dismissed: Bool?
+
+        init(
+            segmentID: UUID,
+            originalText: String,
+            reason: String,
+            reading: String? = nil,
+            evidence: String? = nil,
+            dismissed: Bool? = nil
+        ) {
+            self.segmentID = segmentID
+            self.originalText = originalText
+            self.reason = reason
+            self.reading = reading
+            self.evidence = evidence
+            self.dismissed = dismissed
+        }
 
         func matches(_ segment: TranscriptSegment) -> Bool {
             segmentID == segment.id && originalText.utf8.elementsEqual(segment.text.utf8)
@@ -202,7 +262,7 @@ struct TranscriptReviewReport: Codable {
 
     let schemaVersion: Int
     let meetingID: UUID
-    let marks: [Mark]
+    var marks: [Mark]
 }
 
 struct LibraryStorageUsage: Sendable {

@@ -730,6 +730,22 @@ enum InterfaceLayoutTests {
             try focusFill(.termDone, from: beforeDone)
             try await tab(predecessor, backwards: true)
             try await tab(.termDone)
+            host.blur()
+            let beforeTabs = host.snapshotBitmap()
+            try await tab(.reviewTabSegments)
+            try focusFill(.reviewTabSegments, from: beforeTabs, named: percent == 100 ? "review-tab-segments" : nil)
+            try await tab(.termDone, backwards: true)
+            try await tab(.reviewTabSegments)
+            try await tab(.reviewTabTerms)
+            try await tab(.termSearch)
+            guard host.isEditing(search) else { throw PisaError.message("Tab should wrap to the search editor") }
+            let beforeTabTerms = host.snapshotBitmap()
+            try await tab(.reviewTabTerms, backwards: true)
+            try focusFill(.reviewTabTerms, from: beforeTabTerms, named: percent == 100 ? "review-tab-terms" : nil)
+            try await tab(.reviewTabSegments, backwards: true)
+            try await tab(.termDone, backwards: true)
+            try await tab(.reviewTabSegments)
+            try await tab(.reviewTabTerms)
             try await tab(.termSearch)
             guard host.isEditing(search) else { throw PisaError.message("Tab should wrap to the search editor") }
 
@@ -762,6 +778,8 @@ enum InterfaceLayoutTests {
             host.pressReturn()
             try await wait { state.canUndoTermReplacement(meetingID: meeting.id) }
             try await wait { host.windowIsFirstResponder }
+            try await tab(.reviewTabSegments)
+            try await tab(.reviewTabTerms)
             try await tab(.termSearch)
 
             _ = host.type("Лунографика", into: field)
@@ -775,6 +793,8 @@ enum InterfaceLayoutTests {
             }
             try await tab(.termUndo)
             try await tab(.termDone)
+            try await tab(.reviewTabSegments)
+            try await tab(.reviewTabTerms)
             try await tab(.termSearch)
             print("TERM_TAB_ORDER_OK scale=\(percent)")
         }
@@ -1107,6 +1127,333 @@ private final class LayoutSuite {
             state.editSegmentText("Привезём четыре плаката", from: second, meetingID: meeting.id)
             check(host.wait { host.frames[.reviewReason(second.id)] == nil && host.frames[.reviewDetails(second.id)] == nil },
                   "editing the transcript removes the obsolete review from the same window")
+        }
+
+        // Unified "Проверка расшифровки" flow: button/badge, tabs, Tab order, dismiss/undo, save, completion, no-marks default.
+        func activeReviewMarks(for targetMeeting: Meeting) -> [UUID: TranscriptReviewReport.Mark] {
+            let stored = state.library.transcriptReviewMarks(for: targetMeeting.id)
+            return targetMeeting.segments.reduce(into: [:]) { active, segment in
+                if let mark = stored[segment.id], mark.matches(segment) {
+                    active[segment.id] = mark
+                }
+            }
+        }
+        state.update(meeting)
+        state.select(meeting.id)
+        let reviewMarks = activeReviewMarks(for: meeting)
+        check(reviewMarks.count == 2 && reviewMarks[first.id] != nil && reviewMarks[second.id] != nil && reviewMarks[third.id] == nil,
+              "activeReviewMarks loads only the two active matching marks")
+
+        func waitAsync(in host: LayoutHost, line: UInt = #line, _ condition: () -> Bool) async throws {
+            for _ in 0..<250 {
+                host.settle()
+                if condition() { return }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            throw PisaError.message("Transcript review fixture did not settle (line \(line), focus: \(String(describing: host.focusedElement)), frames: \(host.frames.keys))")
+        }
+
+        func probeWidth<Content: View>(_ content: Content, scale: CGFloat) -> CGFloat {
+            let probe = NSHostingView(
+                rootView: content
+                    .fixedSize()
+                    .environment(\.appTextScale, scale)
+                    .environment(\.locale, Locale(identifier: "ru_RU"))
+            )
+            probe.sizingOptions = [.intrinsicContentSize]
+            probe.layoutSubtreeIfNeeded()
+            return probe.fittingSize.width
+        }
+
+        func checkReviewButtonNotTruncated(in host: LayoutHost, scale: CGFloat, buttonSize: ActionButtonSize, context: String) {
+            guard let measured = frames([.firstMeetingAction, .reviewTranscriptButton, .reviewTranscriptLabel, .reviewTranscriptBadge], in: host) else { return }
+            let (firstAction, reviewBtn, labelFrame, badge) = (measured[0], measured[1], measured[2], measured[3])
+            let titleStyle = buttonSize == .small ? PisaDesign.Typography.smallButton : PisaDesign.Typography.button
+            let idealTitleWidth = probeWidth(screenText("Проверить расшифровку").textStyle(titleStyle), scale: scale)
+            let twoDigitBadgeWidth = probeWidth(
+                screenText(verbatim: "99")
+                    .textStyle(PisaDesign.Typography.footnoteMedium)
+                    .monospacedDigit()
+                    .padding(.horizontal, PisaDesign.Spacing.inline)
+                    .padding(.vertical, PisaDesign.Spacing.hairline),
+                scale: scale
+            )
+            check(firstAction.maxY <= reviewBtn.minY + 0.5, "\(context): review button stacks below voice labeling button")
+            check(host.bounds.contains(reviewBtn), "\(context): review button fits inside window without clipping")
+            check(badge.width > 0 && badge.height > 0 && reviewBtn.insetBy(dx: -0.5, dy: -0.5).contains(badge),
+                  "\(context): review count badge renders cleanly inside the review button without clipping")
+            check(labelFrame.width >= idealTitleWidth - 0.5,
+                  "\(context): review button title renders without truncation (\(labelFrame.width) >= \(idealTitleWidth))")
+            check(labelFrame.maxX + PisaDesign.Spacing.inline <= badge.minX + 0.5,
+                  "\(context): review button title and badge do not overlap")
+            check(badge.maxX - labelFrame.minX >= idealTitleWidth + PisaDesign.Spacing.inline + twoDigitBadgeWidth - 0.5,
+                  "\(context): review button fits title and 2-digit badge (\(badge.maxX - labelFrame.minX) >= \(idealTitleWidth + PisaDesign.Spacing.inline + twoDigitBadgeWidth))")
+        }
+
+        // 1. Verify .reviewTranscriptButton + badge in MainView at 1200x800 (100%), 1200x800 (120%), and narrow 980x660 (120%) Details popover.
+        for (size, scale, screenshotName) in [
+            (CGSize(width: 1200, height: 800), CGFloat(1.0), "transcript-review-main-badge"),
+            (CGSize(width: 1200, height: 800), CGFloat(1.2), "transcript-review-main-120")
+        ] {
+            scenario = "transcript review button \(Int(size.width))x\(Int(size.height)), \(Int(scale * 100))%"
+            let host = LayoutHost(MainView().environmentObject(state), size: size, scale: scale)
+            defer { host.close() }
+            try await waitAsync(in: host) {
+                host.frames[.firstMeetingAction] != nil &&
+                    host.frames[.reviewTranscriptButton] != nil &&
+                    host.frames[.reviewTranscriptLabel] != nil &&
+                    host.frames[.reviewTranscriptBadge] != nil &&
+                    host.frames[.reviewDisclosure(second.id)] != nil
+            }
+            check(host.frames[.detailsButton] == nil, "wide window shows inline details column instead of Details button")
+            checkReviewButtonNotTruncated(in: host, scale: scale, buttonSize: .regular,
+                                          context: "main \(Int(scale * 100))%")
+            try saveScreenshot(screenshotName, in: host)
+        }
+
+        do {
+            scenario = "transcript review narrow 980x660, 120% Details popover"
+            let narrowHost = LayoutHost(MainView().environmentObject(state),
+                                        size: CGSize(width: 980, height: 660), scale: 1.2)
+            defer { narrowHost.close() }
+            try await waitAsync(in: narrowHost) {
+                narrowHost.frames[.detailsButton] != nil && narrowHost.frames[.reviewDisclosure(second.id)] != nil
+            }
+            check(narrowHost.frames[.reviewTranscriptButton] == nil,
+                  "narrow 980x660 window keeps the review button inside the Details popover")
+
+            for popoverScale in [CGFloat(1.0), CGFloat(1.2)] {
+                let popoverHost = LayoutHost(
+                    MeetingView(meeting: meeting, dateReference: .now)
+                        .environmentObject(state)
+                        .environment(\.showsMeetingDetailsPopoverForTest, true),
+                    size: CGSize(width: MeetingView.detailsPopoverWidth(for: popoverScale), height: 360),
+                    scale: popoverScale
+                )
+                defer { popoverHost.close() }
+                try await waitAsync(in: popoverHost) {
+                    popoverHost.frames[.firstMeetingAction] != nil &&
+                        popoverHost.frames[.reviewTranscriptButton] != nil &&
+                        popoverHost.frames[.reviewTranscriptLabel] != nil &&
+                        popoverHost.frames[.reviewTranscriptBadge] != nil
+                }
+                checkReviewButtonNotTruncated(in: popoverHost, scale: popoverScale, buttonSize: .small,
+                                              context: "popover \(Int(popoverScale * 100))%")
+                if popoverScale == 1.2 {
+                    try saveScreenshot("transcript-review-popover-120", in: popoverHost)
+                }
+            }
+        }
+
+        func verifySegmentsInitialLayout(in host: LayoutHost, scalePercent: Int) throws {
+            guard let measured = frames([
+                .reviewTabSegments, .reviewTabTerms,
+                .reviewSegmentItem(first.id), .reviewSegmentItem(second.id),
+                .reviewSegmentEditor, .reviewSegmentSave, .reviewSegmentDismiss, .termDone
+            ], in: host) else { return }
+            let (tabSegments, tabTerms, firstRow, secondRow, editor, saveBtn, dismissBtn, doneBtn) = (
+                measured[0], measured[1], measured[2], measured[3], measured[4], measured[5], measured[6], measured[7]
+            )
+            check(host.frames[.reviewSegmentItem(third.id)] == nil,
+                  "stale review mark does not appear at \(scalePercent)%")
+            check(host.frames[.termSearch] == nil,
+                  "sheet with active marks defaults to the segments tab at \(scalePercent)%")
+            check(measured.allSatisfy { host.bounds.contains($0) },
+                  "all segment review controls fit inside sheet bounds at \(scalePercent)%")
+            check(tabSegments.maxX <= tabTerms.minX + 0.5,
+                  "segmented tab buttons do not overlap at \(scalePercent)%")
+            check(tabTerms.maxY <= firstRow.minY + 0.5,
+                  "segment list starts below the tab bar at \(scalePercent)%")
+            check(firstRow.maxY <= secondRow.minY + 0.5,
+                  "flagged segment rows stack without overlap at \(scalePercent)%")
+            check(firstRow.maxX < editor.minX,
+                  "segment list and detail editor sit in distinct columns at \(scalePercent)%")
+            check(editor.maxY <= saveBtn.minY + 0.5 && editor.maxY <= dismissBtn.minY + 0.5,
+                  "segment action buttons sit below the text editor at \(scalePercent)%")
+            check(saveBtn.maxX <= dismissBtn.minX + 0.5 && abs(saveBtn.midY - dismissBtn.midY) <= 1,
+                  "save and dismiss buttons align side-by-side without overlap at \(scalePercent)%")
+            check(doneBtn.maxX <= host.bounds.maxX && tabTerms.maxX <= doneBtn.maxX,
+                  "Done button sits inside the header at \(scalePercent)%")
+            check(host.textEditor(for: .reviewSegmentEditor)?.string == first.displayText,
+                  "first matching segment text loads into the editor at \(scalePercent)%")
+        }
+
+        // 2. Verify 120% initial segments layout and screenshot.
+        do {
+            scenario = "unified transcript review sheet, 120%"
+            let host120 = LayoutHost(TermReview(meeting: meeting, initialReviewMarks: reviewMarks).environmentObject(state),
+                                     size: CGSize(width: 940, height: 660), scale: 1.2)
+            defer { host120.close() }
+            try await waitAsync(in: host120) {
+                host120.frames[.reviewSegmentItem(first.id)] != nil &&
+                    host120.frames[.reviewSegmentEditor] != nil &&
+                    host120.frames[.reviewSegmentSave] != nil &&
+                    host120.frames[.reviewSegmentDismiss] != nil
+            }
+            try verifySegmentsInitialLayout(in: host120, scalePercent: 120)
+            try saveScreenshot("transcript-review-sheet-segments-120", in: host120)
+        }
+
+        // 3. Verify 100% segments layout, Tab/Shift+Tab order + focus fills, dismiss/undo, save, completion, and Go to Terms.
+        do {
+            scenario = "unified transcript review sheet, 100%"
+            let host = LayoutHost(TermReview(meeting: meeting, initialReviewMarks: reviewMarks).environmentObject(state),
+                                  size: CGSize(width: 940, height: 660), scale: 1.0)
+            defer { host.close() }
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(first.id)] != nil &&
+                    host.frames[.reviewSegmentEditor] != nil &&
+                    host.frames[.reviewSegmentSave] != nil &&
+                    host.frames[.reviewSegmentDismiss] != nil
+            }
+            try verifySegmentsInitialLayout(in: host, scalePercent: 100)
+            try saveScreenshot("transcript-review-sheet-segments", in: host)
+
+            func tab(_ expected: InterfaceLayoutElement, backwards: Bool = false, line: UInt = #line) async throws {
+                host.tab(backwards: backwards)
+                try await waitAsync(in: host, line: line) { host.focusedElement == expected || !host.windowIsFirstResponder }
+                try host.requireFocus(expected, line: line)
+            }
+            func replaceSegmentEditorText(_ text: String) throws -> NSTextView {
+                let editor = try host.focusTextEditor(for: .reviewSegmentEditor)
+                let length = (editor.string as NSString).length
+                editor.setSelectedRange(NSRange(location: 0, length: length))
+                editor.insertText(text, replacementRange: editor.selectedRange())
+                host.settle()
+                return editor
+            }
+
+            // (c) Tab and Shift+Tab on "Реплики" tab + focus fill without outer focus ring.
+            host.blur()
+            let neutral = host.snapshotBitmap()
+            try await tab(.reviewTabSegments)
+            try host.requireFocusFill(.reviewTabSegments, from: neutral)
+            try await tab(.reviewTabTerms)
+            let beforeFirstRow = host.snapshotBitmap()
+            try await tab(.reviewSegmentItem(first.id))
+            try host.requireFocusFill(.reviewSegmentItem(first.id), from: beforeFirstRow)
+            let beforeTabTerms = host.snapshotBitmap()
+            try await tab(.reviewTabTerms, backwards: true)
+            try host.requireFocusFill(.reviewTabTerms, from: beforeTabTerms)
+            try await tab(.reviewSegmentItem(first.id))
+            try await tab(.reviewSegmentItem(second.id))
+            try await tab(.reviewSegmentEditor)
+            try await tab(.reviewSegmentDismiss)
+            try await tab(.reviewSegmentEditor, backwards: true)
+
+            _ = try replaceSegmentEditorText("Уточним дату завтра")
+            try await waitAsync(in: host) { host.hasKeyView(for: .reviewSegmentSave) }
+            let beforeSave = host.snapshotBitmap()
+            try await tab(.reviewSegmentSave)
+            try host.requireFocusFill(.reviewSegmentSave, from: beforeSave)
+            try await tab(.reviewSegmentDismiss)
+            let beforeDone = host.snapshotBitmap()
+            try await tab(.termDone)
+            try host.requireFocusFill(.termDone, from: beforeDone)
+            let beforeDismiss = host.snapshotBitmap()
+            try await tab(.reviewSegmentDismiss, backwards: true)
+            try host.requireFocusFill(.reviewSegmentDismiss, from: beforeDismiss)
+            try await tab(.reviewSegmentSave, backwards: true)
+            try await tab(.reviewSegmentEditor, backwards: true)
+            try await tab(.reviewSegmentItem(second.id), backwards: true)
+            try await tab(.reviewSegmentItem(first.id), backwards: true)
+            try await tab(.reviewTabTerms, backwards: true)
+            try await tab(.reviewTabSegments, backwards: true)
+            try await tab(.termDone, backwards: true)
+
+            // Reset draft to match original segment before dismiss test.
+            _ = try replaceSegmentEditorText(first.displayText)
+            try await waitAsync(in: host) { !host.hasKeyView(for: .reviewSegmentSave) }
+            host.blur()
+
+            // (d) Click "Оставить как есть" -> dismiss persists, advances to next segment, undo restores mark.
+            try host.clickElement(.reviewSegmentDismiss)
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(first.id)] == nil &&
+                    host.frames[.reviewSegmentItem(second.id)] != nil &&
+                    host.frames[.reviewSegmentUndo] != nil
+            }
+            let rawAfterDismiss = state.library.transcriptReviewMarks(for: meeting.id)
+            let afterDismiss = activeReviewMarks(for: meeting)
+            check(rawAfterDismiss[first.id] == nil && rawAfterDismiss[second.id] != nil &&
+                  afterDismiss.count == 1 && afterDismiss[first.id] == nil && afterDismiss[second.id] != nil,
+                  "dismissing a mark persists dismissal and keeps remaining marks active")
+            check(host.textEditor(for: .reviewSegmentEditor)?.string == second.displayText,
+                  "dismissing advances selection to the next flagged segment")
+
+            try host.clickElement(.reviewSegmentUndo)
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(first.id)] != nil &&
+                    host.frames[.reviewSegmentUndo] == nil
+            }
+            let rawAfterUndo = state.library.transcriptReviewMarks(for: meeting.id)
+            let afterUndo = activeReviewMarks(for: meeting)
+            check(rawAfterUndo[first.id] != nil && rawAfterUndo[second.id] != nil &&
+                  afterUndo.count == 2 && afterUndo[first.id] != nil && afterUndo[second.id] != nil,
+                  "undoing dismissal restores the persisted review mark")
+            check(host.textEditor(for: .reviewSegmentEditor)?.string == first.displayText,
+                  "undoing dismissal restores selection to the first segment")
+
+            // (e) Edit and save both flagged segments -> completion state -> "Перейти к терминам".
+            _ = try replaceSegmentEditorText("Уточним дату завтра")
+            try await waitAsync(in: host) { host.hasKeyView(for: .reviewSegmentSave) }
+            try host.clickElement(.reviewSegmentSave)
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(first.id)] == nil &&
+                    host.frames[.reviewSegmentItem(second.id)] != nil &&
+                    host.frames[.reviewSegmentUndo] != nil
+            }
+            let updatedAfterFirstSave = state.meetings.first { $0.id == meeting.id }
+            check(updatedAfterFirstSave?.segments.first(where: { $0.id == first.id })?.text == "Уточним дату завтра",
+                  "saving segment edit persists updated transcript text")
+            let activeAfterFirstSave = updatedAfterFirstSave.map { activeReviewMarks(for: $0) } ?? [:]
+            check(activeAfterFirstSave.count == 1 && activeAfterFirstSave[first.id] == nil && activeAfterFirstSave[second.id] != nil,
+                  "saving segment edit clears the old active review mark")
+
+            _ = try replaceSegmentEditorText("Привезём четыре плаката")
+            try await waitAsync(in: host) { host.hasKeyView(for: .reviewSegmentSave) }
+            if let editorFrame = host.frames[.reviewSegmentEditor] {
+                _ = host.scrollToBottom(containing: editorFrame.center)
+            }
+            try host.clickElement(.reviewSegmentSave)
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(second.id)] == nil &&
+                    host.frames[.reviewGoToTerms] != nil &&
+                    host.frames[.reviewSegmentEditor] == nil
+            }
+            if let goToTerms = host.frames[.reviewGoToTerms] {
+                check(host.bounds.contains(goToTerms), "Go to Terms button fits inside completion view")
+            }
+            try saveScreenshot("transcript-review-sheet-done", in: host)
+
+            try host.clickElement(.reviewGoToTerms)
+            try await waitAsync(in: host) {
+                host.frames[.termSearch] != nil && host.frames[.reviewGoToTerms] == nil
+            }
+            try saveScreenshot("transcript-review-sheet-terms", in: host)
+        }
+
+        // (f) TermReview with NO review marks defaults immediately to "Термины и словарь".
+        do {
+            scenario = "unified transcript review without marks"
+            var cleanMeeting = Meeting(title: "Чистая расшифровка", source: "Тестовое аудио")
+            cleanMeeting.status = .ready
+            cleanMeeting.duration = 10
+            cleanMeeting.segments = [
+                TranscriptSegment(start: 0, end: 5, speaker: "Анна", text: "Обсудили MapKit и Qwen3-ASR.")
+            ]
+            state.update(cleanMeeting)
+            let cleanHost = LayoutHost(TermReview(meeting: cleanMeeting).environmentObject(state),
+                                       size: CGSize(width: 940, height: 660), scale: 1.0)
+            defer { cleanHost.close() }
+            try await waitAsync(in: cleanHost) {
+                cleanHost.frames[.reviewTabSegments] != nil &&
+                    cleanHost.frames[.reviewTabTerms] != nil &&
+                    cleanHost.frames[.termSearch] != nil &&
+                    cleanHost.frames[.termDone] != nil
+            }
+            check(cleanHost.frames[.reviewSegmentEditor] == nil && cleanHost.frames[.reviewGoToTerms] == nil,
+                  "meeting without review marks opens directly on the terms tab")
         }
     }
 
@@ -5617,17 +5964,25 @@ private final class LayoutHost {
         return findView({ $0.canBecomeKeyView && frame.contains(layoutRect(for: $0).center) }, in: view) != nil
     }
 
-    func focusDictionaryListEditor() throws -> NSTextView {
-        guard let frame = frames[.dictionaryListEditor],
-              let editor = findView({ node in
-                  guard let text = node as? NSTextView, text.isEditable, !text.isFieldEditor else { return false }
-                  return frame.intersects(layoutRect(for: text))
-              }, in: view) as? NSTextView,
+    func textEditor(for element: InterfaceLayoutElement) -> NSTextView? {
+        guard let frame = frames[element] else { return nil }
+        return findView({ node in
+            guard let text = node as? NSTextView, text.isEditable, !text.isFieldEditor else { return false }
+            return frame.intersects(layoutRect(for: text))
+        }, in: view) as? NSTextView
+    }
+
+    func focusTextEditor(for element: InterfaceLayoutElement) throws -> NSTextView {
+        guard let editor = textEditor(for: element),
               window.makeFirstResponder(editor), window.firstResponder === editor else {
-            throw PisaError.message("Could not focus the native dictionary list text editor")
+            throw PisaError.message("Could not focus the native text editor for \(element)")
         }
         settle()
         return editor
+    }
+
+    func focusDictionaryListEditor() throws -> NSTextView {
+        try focusTextEditor(for: .dictionaryListEditor)
     }
 
     func requireDeleteGlyph(_ element: InterfaceLayoutElement, from neutral: NSBitmapImageRep?) throws {
@@ -5675,7 +6030,7 @@ private final class LayoutHost {
             switch expected {
             case .dictionaryEntry, .dictionarySearch, .dictionaryEdit, .savedVoiceSearch, .savedVoiceName, .savedVoiceTransferSearch:
                 matches = control is NSTextField && frame.contains(rect.center)
-            case .dictionaryListEditor:
+            case .dictionaryListEditor, .reviewSegmentEditor:
                 matches = edit?.isEditable == true && edit?.isFieldEditor == false && frame.intersects(rect)
             case .settingsTab, .dictionaryTerm:
                 // The focus proxy may also overlap the measured caption or carry a second measurement ID.

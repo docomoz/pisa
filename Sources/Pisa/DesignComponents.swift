@@ -143,10 +143,11 @@ struct SearchField: View {
 struct FormTextEditor: View {
     @Binding var text: String
     var outlined = false
+    var height: CGFloat = PisaDesign.Metrics.editorHeight
     var body: some View {
         TextEditor(text: $text).textStyle(PisaDesign.Typography.body)
             .scrollContentBackground(.hidden)
-            .frame(height: PisaDesign.Metrics.editorHeight)
+            .frame(height: height)
             .padding(PisaDesign.Spacing.related)
             .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
             .overlay {

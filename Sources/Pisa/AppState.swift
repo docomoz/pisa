@@ -137,13 +137,14 @@ final class AppState: ObservableObject {
     private var playbackTimer: Timer?
     private var audioExports: Set<UUID> = []
     private var audioImportTask: Task<Void, Never>?
-    var segmentAudioPreviews: Set<UUID> = []
+    private var segmentAudioPreviews: [UUID: Int] = [:]
     private var audioArchiveTask: Task<Void, Never>?
     private var audioArchiveToken = UUID()
     private var audioArchiveRetryAfter: [UUID: Date] = [:]
     @Published private(set) var audioCleanupProgress: AudioCleanupProgress?
     @Published private(set) var lastAudioCleanupResult: AudioCleanupResult?
     @Published private(set) var audioCleanupRevision: UInt64 = 0
+    @Published private(set) var transcriptReviewRevision: UInt64 = 0
     @Published private(set) var deletingAudioMeetingIDs: Set<UUID> = []
     private var audioCleanupTask: Task<AudioCleanupResult, Never>?
     @Published private(set) var trashPurgeProgress: TrashPurgeProgress?
@@ -1600,8 +1601,21 @@ final class AppState: ObservableObject {
         }
     }
 
+    func beginSegmentAudioPreview(for meetingID: UUID) {
+        segmentAudioPreviews[meetingID, default: 0] += 1
+    }
+
+    func endSegmentAudioPreview(for meetingID: UUID) {
+        guard let count = segmentAudioPreviews[meetingID] else { return }
+        if count <= 1 {
+            segmentAudioPreviews.removeValue(forKey: meetingID)
+        } else {
+            segmentAudioPreviews[meetingID] = count - 1
+        }
+    }
+
     private func audioArchiveIsInUse(_ meeting: Meeting) -> Bool {
-        purgingMeetingIDs.contains(meeting.id) || deletingAudioMeetingIDs.contains(meeting.id) || audioExports.contains(meeting.id) || segmentAudioPreviews.contains(meeting.id) || voiceAssignmentRequests[meeting.id] != nil ||
+        purgingMeetingIDs.contains(meeting.id) || deletingAudioMeetingIDs.contains(meeting.id) || audioExports.contains(meeting.id) || (segmentAudioPreviews[meeting.id] ?? 0) > 0 || voiceAssignmentRequests[meeting.id] != nil ||
             (selection == meeting.id && savedAudioPlayer.timeControlStatus != .paused) ||
             meeting.segments.contains { $0.id == playingSegmentID }
     }
@@ -2227,12 +2241,52 @@ final class AppState: ObservableObject {
         upsert(meeting)
         if meeting.status == .ready { exportIfConfigured(meeting) }
     }
-    func editSegmentText(_ text: String, from original: TranscriptSegment, meetingID: UUID) {
+    @discardableResult
+    func editSegmentText(_ text: String, from original: TranscriptSegment, meetingID: UUID) -> Bool {
         guard text != original.text,
               var meeting = meetings.first(where: { $0.id == meetingID }),
-              let index = meeting.segments.firstIndex(where: { $0.id == original.id }) else { return }
+              let index = meeting.segments.firstIndex(where: { $0.id == original.id }) else { return false }
         meeting.segments[index].text = text
-        if update(meeting) { Analytics.feature(.transcriptEdited) }
+        if update(meeting) {
+            Analytics.feature(.transcriptEdited)
+            return true
+        }
+        return demo
+    }
+
+    /// Dismisses a transcript review mark on disk and bumps `transcriptReviewRevision` when changed.
+    @discardableResult
+    func dismissTranscriptReviewMark(segmentID: UUID, originalText: String, meetingID: UUID) -> Bool {
+        updateTranscriptReviewMarkDismissed(true, segmentID: segmentID, originalText: originalText, meetingID: meetingID)
+    }
+
+    /// Restores a dismissed transcript review mark on disk and bumps `transcriptReviewRevision` when changed.
+    @discardableResult
+    func restoreTranscriptReviewMark(segmentID: UUID, originalText: String, meetingID: UUID) -> Bool {
+        updateTranscriptReviewMarkDismissed(false, segmentID: segmentID, originalText: originalText, meetingID: meetingID)
+    }
+
+    private func updateTranscriptReviewMarkDismissed(
+        _ dismissed: Bool,
+        segmentID: UUID,
+        originalText: String,
+        meetingID: UUID
+    ) -> Bool {
+        guard !demo,
+              let meeting = meetings.first(where: { $0.id == meetingID }),
+              canModify(meeting) else { return false }
+        do {
+            let changed = dismissed
+                ? try library.dismissTranscriptReviewMark(segmentID: segmentID, originalText: originalText, for: meetingID)
+                : try library.restoreTranscriptReviewMark(segmentID: segmentID, originalText: originalText, for: meetingID)
+            if changed {
+                transcriptReviewRevision &+= 1
+            }
+            return changed
+        } catch {
+            message = error.localizedDescription
+            return false
+        }
     }
     func renameVoice(_ id: UUID, to name: String) throws {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)

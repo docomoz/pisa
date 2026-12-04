@@ -376,6 +376,9 @@ struct MeetingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.appTextScale) private var textScale
     @Environment(\.websiteScreenshotParticipantOrder) private var websiteScreenshotParticipantOrder
+#if PISA_TESTS
+    @Environment(\.showsMeetingDetailsPopoverForTest) private var showsMeetingDetailsPopoverForTest
+#endif
     let meeting: Meeting
     let dateReference: Date
     @State private var editing: TranscriptSegment?
@@ -405,8 +408,30 @@ struct MeetingView: View {
     @FocusState private var titleFocused: Bool
     @State private var transcriptSearchFocused = false
     // Keep at least this much space for the transcript and the gap beside it.
-    private static let transcriptWidthWithDetails: CGFloat = 529
-    private static let detailsColumnWidth: CGFloat = 244
+    private static let transcriptWidthWithDetails: CGFloat = 480
+    private static let detailsColumnWidth: CGFloat = 304
+    private static let detailsColumnMinimumWidth: CGFloat = 326
+    private static let detailsPopoverBaseWidth: CGFloat = 296
+    private static let detailsPopoverMinimumWidth: CGFloat = 310
+
+    static func detailsColumnWidth(for textScale: CGFloat) -> CGFloat {
+        max(detailsColumnMinimumWidth, detailsColumnWidth * max(1, textScale))
+    }
+
+    static func detailsPopoverWidth(for textScale: CGFloat) -> CGFloat {
+        max(detailsPopoverMinimumWidth, detailsPopoverBaseWidth * max(1, textScale))
+    }
+    private struct ReviewMarksReloadKey: Equatable {
+        let meetingID: UUID
+        let reviewRevision: Int
+        let transcriptReviewRevision: UInt64
+    }
+    private var activeReviewMarksCount: Int {
+        meeting.segments.reduce(0) { count, segment in
+            guard let mark = reviewMarks[segment.id], mark.matches(segment) else { return count }
+            return count + 1
+        }
+    }
     private struct FollowTarget: Equatable {
         let segmentID: UUID
         let request: Int
@@ -496,78 +521,33 @@ struct MeetingView: View {
         let termReviewInput = self.termReviewInput
         let canToggleAudio = !showsAutomaticPlayer && !audioSources.isEmpty
         let visibleAudioSources = showsAutomaticPlayer || (canToggleAudio && showsSavedAudio) ? audioSources : []
-        VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
-            HStack(spacing: textScale > 1 ? PisaDesign.Spacing.compact : PisaDesign.Spacing.related) {
-                // Keep the same row height when the audio toggle is absent.
-                screenText(meetingDateLabel(meeting.date, now: dateReference))
-                    .padding(.vertical, PisaDesign.Spacing.compact)
-                screenText("·")
-                screenText(meeting.source)
-                if presentation.allowsSavedAudio {
-                    screenText("·")
-                    screenText(timecode(meeting.duration)).monospacedDigit()
-                    screenText("·")
-                    audioStatus(hasAudio: hasAudio, canToggleAudio: canToggleAudio)
-                }
-                Spacer(minLength: PisaDesign.Spacing.none)
-                if showsTranscriptTools { screenLabel("Готово", systemImage: "checkmark.circle") }
-                if state.demo { screenButton("Закрыть пример") { state.showDemo() }.actionButton(size: .small) }
+        Group {
+#if PISA_TESTS
+            if showsMeetingDetailsPopoverForTest {
+                detailsPopoverContent
+            } else {
+                meetingBody(
+                    hasAudio: hasAudio,
+                    canToggleAudio: canToggleAudio,
+                    visibleAudioSources: visibleAudioSources,
+                    canPlaySegments: !audioSources.isEmpty
+                )
             }
-            .lineLimit(1)
-            .textStyle(PisaDesign.Typography.detail)
-            .foregroundStyle(Color.mutedInk)
-            .measuredForInterfaceTest(.meetingMetadata)
-            .padding(.bottom, PisaDesign.Spacing.related)
-            TextField("Название встречи", text: titleInput).textFieldStyle(.plain)
-                .textStyle(PisaDesign.Typography.pageTitle).focused($titleFocused)
-                .layoutPriority(1)
-                .disabled(!state.canRename(meeting))
-                .onSubmit { saveTitle(resetIfEmpty: true); titleFocused = false }
-                .onChange(of: titleFocused) { _, focused in if !focused { saveTitle() } }
-                .onAppear { title = meeting.headingTitle }.onChange(of: meeting.headingTitle) { old, value in
-                    if !titleFocused || title == old { title = value }
-                }
-                .onDisappear { if title != meeting.headingTitle { state.rename(meeting, to: title) } }
-                .measuredForInterfaceTest(.meetingTitle)
-            GeometryReader { geometry in
-                let extraWidth = Self.detailsColumnWidth * (max(1, textScale) - 1)
-                let detailsWidth = Self.detailsColumnWidth + extraWidth
-                let showsColumn = showsTranscriptTools && geometry.size.width >= Self.transcriptWidthWithDetails + detailsWidth
-                VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
-                    if showsTranscriptTools && !visibleAudioSources.isEmpty {
-                        savedAudioPlayer(sources: visibleAudioSources, isInline: true)
-                            .padding(.bottom, PisaDesign.Spacing.related)
-                    }
-                    HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
-                        transcriptColumn(showsDetailsButton: !showsColumn, audioSources: visibleAudioSources,
-                                         hasAudio: hasAudio, canPlaySegments: !audioSources.isEmpty)
-                        if showsColumn {
-                            ScrollView {
-                                meetingDetails(buttonSize: .regular)
-                                    .padding(.leading, PisaDesign.Spacing.content)
-                            }
-                            .frame(width: detailsWidth)
-                            .background(alignment: .leading) {
-                                Rectangle().fill(PisaDesign.Colors.separator).frame(width: 1)
-                            }
-                        }
-                    }
-                }
-                .measuredForInterfaceTest(.meetingContent)
-                .onChange(of: showsColumn) { _, visible in
-                    if visible { showsMeetingDetails = false }
-                }
-            }
-            .padding(.top, showsTranscriptStatus ? PisaDesign.Spacing.inline : PisaDesign.Spacing.content)
+#else
+            meetingBody(
+                hasAudio: hasAudio,
+                canToggleAudio: canToggleAudio,
+                visibleAudioSources: visibleAudioSources,
+                canPlaySegments: !audioSources.isEmpty
+            )
+#endif
         }
-        .padding(.top, PisaDesign.Spacing.related)
-        .padding(.horizontal, PisaDesign.Spacing.page)
-        .background(SlimScrollbars().allowsHitTesting(false))
-        .background(ClickToUnfocus())
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             reviewRevision += 1
         }
-        .task(id: reviewRevision) {
+        .task(id: ReviewMarksReloadKey(meetingID: meeting.id,
+                                       reviewRevision: reviewRevision,
+                                       transcriptReviewRevision: state.transcriptReviewRevision)) {
             let id = meeting.id, library = state.library
             let marks = await Task.detached(priority: .utility) { library.transcriptReviewMarks(for: id) }.value
             if !Task.isCancelled { reviewMarks = marks }
@@ -620,9 +600,85 @@ struct MeetingView: View {
             if let input { termCandidates.prepare(input) }
         }
         .sheet(isPresented: $reviewingTerms) {
-            TermReview(meeting: meeting, candidateList: termCandidates).environmentObject(state)
+            TermReview(meeting: meeting, candidateList: termCandidates, initialReviewMarks: reviewMarks)
+                .environmentObject(state)
         }
         .sheet(isPresented: $showingSummaryOnboarding) { MeetingSummaryOnboarding().environmentObject(state) }
+    }
+
+    private func meetingBody(
+        hasAudio: Bool,
+        canToggleAudio: Bool,
+        visibleAudioSources: [RecordingAudioSource],
+        canPlaySegments: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
+            HStack(spacing: textScale > 1 ? PisaDesign.Spacing.compact : PisaDesign.Spacing.related) {
+                // Keep the same row height when the audio toggle is absent.
+                screenText(meetingDateLabel(meeting.date, now: dateReference))
+                    .padding(.vertical, PisaDesign.Spacing.compact)
+                screenText("·")
+                screenText(meeting.source)
+                if presentation.allowsSavedAudio {
+                    screenText("·")
+                    screenText(timecode(meeting.duration)).monospacedDigit()
+                    screenText("·")
+                    audioStatus(hasAudio: hasAudio, canToggleAudio: canToggleAudio)
+                }
+                Spacer(minLength: PisaDesign.Spacing.none)
+                if showsTranscriptTools { screenLabel("Готово", systemImage: "checkmark.circle") }
+                if state.demo { screenButton("Закрыть пример") { state.showDemo() }.actionButton(size: .small) }
+            }
+            .lineLimit(1)
+            .textStyle(PisaDesign.Typography.detail)
+            .foregroundStyle(Color.mutedInk)
+            .measuredForInterfaceTest(.meetingMetadata)
+            .padding(.bottom, PisaDesign.Spacing.related)
+            TextField("Название встречи", text: titleInput).textFieldStyle(.plain)
+                .textStyle(PisaDesign.Typography.pageTitle).focused($titleFocused)
+                .layoutPriority(1)
+                .disabled(!state.canRename(meeting))
+                .onSubmit { saveTitle(resetIfEmpty: true); titleFocused = false }
+                .onChange(of: titleFocused) { _, focused in if !focused { saveTitle() } }
+                .onAppear { title = meeting.headingTitle }.onChange(of: meeting.headingTitle) { old, value in
+                    if !titleFocused || title == old { title = value }
+                }
+                .onDisappear { if title != meeting.headingTitle { state.rename(meeting, to: title) } }
+                .measuredForInterfaceTest(.meetingTitle)
+            GeometryReader { geometry in
+                let detailsWidth = Self.detailsColumnWidth(for: textScale)
+                let showsColumn = showsTranscriptTools && geometry.size.width >= Self.transcriptWidthWithDetails + detailsWidth
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
+                    if showsTranscriptTools && !visibleAudioSources.isEmpty {
+                        savedAudioPlayer(sources: visibleAudioSources, isInline: true)
+                            .padding(.bottom, PisaDesign.Spacing.related)
+                    }
+                    HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
+                        transcriptColumn(showsDetailsButton: !showsColumn, audioSources: visibleAudioSources,
+                                         hasAudio: hasAudio, canPlaySegments: canPlaySegments)
+                        if showsColumn {
+                            ScrollView {
+                                meetingDetails(buttonSize: .regular)
+                                    .padding(.leading, PisaDesign.Spacing.content)
+                            }
+                            .frame(width: detailsWidth)
+                            .background(alignment: .leading) {
+                                Rectangle().fill(PisaDesign.Colors.separator).frame(width: 1)
+                            }
+                        }
+                    }
+                }
+                .measuredForInterfaceTest(.meetingContent)
+                .onChange(of: showsColumn) { _, visible in
+                    if visible { showsMeetingDetails = false }
+                }
+            }
+            .padding(.top, showsTranscriptStatus ? PisaDesign.Spacing.inline : PisaDesign.Spacing.content)
+        }
+        .padding(.top, PisaDesign.Spacing.related)
+        .padding(.horizontal, PisaDesign.Spacing.page)
+        .background(SlimScrollbars().allowsHitTesting(false))
+        .background(ClickToUnfocus())
     }
 
     @ViewBuilder
@@ -984,7 +1040,20 @@ struct MeetingView: View {
 
     private var transcriptSearchNavigation: some View {
         let count = transcriptMatchIndex.map { "\($0 + 1) из \(transcriptMatches.count)" } ?? "Нет совпадений"
-        return HStack(spacing: PisaDesign.Spacing.inline) {
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: PisaDesign.Spacing.inline) {
+                transcriptSearchCounterAndArrows(count: count)
+                transcriptSearchModePicker
+            }
+            VStack(alignment: .trailing, spacing: PisaDesign.Spacing.compact) {
+                transcriptSearchCounterAndArrows(count: count)
+                transcriptSearchModePicker
+            }
+        }
+    }
+
+    private func transcriptSearchCounterAndArrows(count: String) -> some View {
+        HStack(spacing: PisaDesign.Spacing.inline) {
             screenText(count)
                 .textStyle(PisaDesign.Typography.caption)
                 .monospacedDigit()
@@ -995,14 +1064,17 @@ struct MeetingView: View {
                 transcriptMatchButton(forward: false)
                 transcriptMatchButton(forward: true)
             }
-            HStack(spacing: PisaDesign.Spacing.none) {
-                transcriptSearchModeButton("В контексте", matchesOnly: false)
-                    .measuredForInterfaceTest(.transcriptSearchContext)
-                transcriptSearchModeButton("Только совпадения", matchesOnly: true)
-                    .measuredForInterfaceTest(.transcriptSearchMatches)
-            }
-            .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
         }
+    }
+
+    private var transcriptSearchModePicker: some View {
+        HStack(spacing: PisaDesign.Spacing.none) {
+            transcriptSearchModeButton("В контексте", matchesOnly: false)
+                .measuredForInterfaceTest(.transcriptSearchContext)
+            transcriptSearchModeButton("Только совпадения", matchesOnly: true)
+                .measuredForInterfaceTest(.transcriptSearchMatches)
+        }
+        .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
     }
 
     private func transcriptMatchButton(forward: Bool) -> some View {
@@ -1067,16 +1139,20 @@ struct MeetingView: View {
         .accessibilityValue(showsMeetingDetails ? "Открыто" : "Закрыто")
         .measuredForInterfaceTest(.detailsButton)
         .popover(isPresented: $showsMeetingDetails, attachmentAnchor: .point(.bottomLeading), arrowEdge: .top) {
-            ViewThatFits(in: .vertical) {
-                meetingDetails(buttonSize: .small).fixedSize(horizontal: false, vertical: true)
-                ScrollView { meetingDetails(buttonSize: .small) }
-            }
-            .padding(PisaDesign.Spacing.content)
-            .frame(width: 256 * max(1, textScale))
-            .frame(maxHeight: 360)
-            .popupCanvas()
-            .modifier(PopupKeyboardNavigation(showsFocus: $showsDetailsKeyboardFocus))
+            detailsPopoverContent
+                .modifier(PopupKeyboardNavigation(showsFocus: $showsDetailsKeyboardFocus))
         }
+    }
+
+    private var detailsPopoverContent: some View {
+        ViewThatFits(in: .vertical) {
+            meetingDetails(buttonSize: .small).fixedSize(horizontal: false, vertical: true)
+            ScrollView { meetingDetails(buttonSize: .small) }
+        }
+        .padding(PisaDesign.Spacing.content)
+        .frame(width: Self.detailsPopoverWidth(for: textScale))
+        .frame(maxHeight: 360)
+        .popupCanvas()
     }
 
     @ViewBuilder
@@ -1226,10 +1302,12 @@ struct MeetingView: View {
                         showsMeetingDetails = false
                         reviewingTerms = true
                     } label: {
-                        detailsActionLabel("Разметить термины", iconName: "text.magnifyingglass")
+                        detailsActionLabel("Проверить расшифровку", iconName: "text.magnifyingglass",
+                                           badgeCount: activeReviewMarksCount, labelMeasurement: .reviewTranscriptLabel)
                     }
                     .actionButton(size: buttonSize)
                     .disabled(!state.canReviewTerms(meeting))
+                    .measuredForInterfaceTest(.reviewTranscriptButton)
 
                     NativeActionMenu {
                         actions.folderMenuItems { showsMeetingDetails = false }
@@ -1300,10 +1378,15 @@ struct MeetingView: View {
         return items
     }
 
-    private func detailsActionLabel(_ title: String, iconName: String, hasMenu: Bool = false) -> some View {
+    private func detailsActionLabel(_ title: String, iconName: String, hasMenu: Bool = false,
+                                    badgeCount: Int = 0, labelMeasurement: InterfaceLayoutElement? = nil) -> some View {
         HStack(spacing: PisaDesign.Spacing.inline) {
             Label {
-                screenText(title)
+                if let labelMeasurement {
+                    screenText(title).measuredForInterfaceTest(labelMeasurement)
+                } else {
+                    screenText(title)
+                }
             } icon: {
                 let icon = FolderIcon.image(iconName, size: PisaDesign.Typography.detail.size * textScale)
                 ViewThatFits(in: .horizontal) {
@@ -1316,6 +1399,18 @@ struct MeetingView: View {
             .labelStyle(AlignedIconLabelStyle())
             .lineLimit(1).truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
+            if badgeCount > 0 {
+                screenText(verbatim: String(badgeCount))
+                    .textStyle(PisaDesign.Typography.footnoteMedium)
+                    .monospacedDigit()
+                    .foregroundStyle(PisaDesign.Colors.positiveStatusInk)
+                    .padding(.horizontal, PisaDesign.Spacing.inline)
+                    .padding(.vertical, PisaDesign.Spacing.hairline)
+                    .background(PisaDesign.Colors.positiveStatusSurface, in: Capsule())
+                    .fixedSize()
+                    .layoutPriority(1)
+                    .measuredForInterfaceTest(.reviewTranscriptBadge)
+            }
             if hasMenu {
                 Image(systemName: "chevron.down").font(PisaDesign.Typography.Icon.disclosure)
                     .accessibilityHidden(true)

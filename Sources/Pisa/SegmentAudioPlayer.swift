@@ -74,11 +74,11 @@ struct SegmentAudioPlayer: View {
                     .foregroundStyle(Color.mutedInk)
             }
         }
-        .onAppear { state.segmentAudioPreviews.insert(meeting.id) }
+        .onAppear { state.beginSegmentAudioPreview(for: meeting.id) }
         .task { await prepare() }
         .onDisappear {
             reset()
-            state.segmentAudioPreviews.remove(meeting.id)
+            state.endSegmentAudioPreview(for: meeting.id)
         }
         .onChange(of: state.recording || state.starting) { _, busy in
             if busy { player.pause() }

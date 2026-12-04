@@ -91,6 +91,7 @@ enum PisaDesign {
         static let navigationRadius: CGFloat = 9
         static let navigationRowHeight: CGFloat = 18
         static let editorHeight: CGFloat = 180
+        static let compactEditorHeight: CGFloat = 140
         static let labelIconWidth: CGFloat = 24
         static let elapsedWidth: CGFloat = 58
         static let elapsedHeight: CGFloat = 15
