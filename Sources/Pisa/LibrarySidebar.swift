@@ -946,7 +946,7 @@ struct NameEditor: View {
                 FormTextField(title: "Название", text: $name, isFocused: $focused, onSubmit: submit)
                     .measuredForInterfaceTest(.renameField)
             }
-            HStack(spacing: PisaDesign.Spacing.related) { screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction); Spacer(); screenButton("Сохранить") { submit() }.actionButton(.primary).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
+            HStack(spacing: PisaDesign.Spacing.related) { screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction); Spacer(); screenButton("Сохранить") { submit() }.actionButton(.primary).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction) }
         }.dialogContent().frame(width: 420).onAppear { name = initial; focused = true }
     }
     private func submit() { guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }; save(name); dismiss() }
@@ -1075,6 +1075,7 @@ struct FolderEditor: View {
                 Spacer()
                 screenButton(folder == nil ? "Создать папку" : "Сохранить") { submit() }
                     .actionButton(.primary).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .keyboardShortcut(.defaultAction)
                     .measuredForInterfaceTest(.folderSave)
             }
         }.dialogContent().frame(width: 384)

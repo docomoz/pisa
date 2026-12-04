@@ -499,7 +499,12 @@ struct SettingsView: View {
                             set: { state.preferences.quietProcessing = $0; state.savePreferences() }
                         ))
                     } details: {
-                        SupportingText("Меньше параллельной нагрузки и паузы между фрагментами. Расшифровка займёт больше времени.", style: PisaDesign.Typography.caption)
+                        SupportingText(
+                            state.memoryPolicy.allowsBackgroundTranscription
+                                ? "Меньше параллельной нагрузки и паузы между фрагментами. Расшифровка займёт больше времени, а турбо‑режим будет недоступен."
+                                : "Меньше параллельной нагрузки и паузы между фрагментами. Расшифровка займёт больше времени.",
+                            style: PisaDesign.Typography.caption
+                        )
                     }
                 }
             }

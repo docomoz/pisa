@@ -15,16 +15,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
 
     var sidebarTitle: String { rawValue }
 
-    var panelTitle: String {
-        switch self {
-        case .general: return "Основные"
-        case .recording: return "Запись и расшифровка"
-        case .exportAndMCP: return "Экспорт и MCP"
-        case .storage: return "Модели и хранилище"
-        case .voices: return "Голоса"
-        case .dictionary: return "Словарь"
-        }
-    }
+    var panelTitle: String { rawValue }
 
     var iconName: String {
         switch self {

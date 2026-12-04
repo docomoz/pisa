@@ -1545,7 +1545,7 @@ private struct SegmentEditor: View {
             HStack(spacing: PisaDesign.Spacing.related) {
                 screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction)
                 Spacer()
-                screenButton("Сохранить") { save(text) }.actionButton(.primary)
+                screenButton("Сохранить") { save(text) }.actionButton(.primary).keyboardShortcut(.return, modifiers: .command)
             }
         }.dialogContent().frame(width: 520)
     }
