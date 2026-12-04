@@ -879,7 +879,7 @@ struct MeetingView: View {
                 }
             }
             if showsTranscriptTools {
-                Button { editing = segment } label: { Image(systemName: "pencil").textStyle(PisaDesign.Typography.detail) }.buttonStyle(AccentIconStyle()).controlKeyboardFocus().focusEffectDisabled().disabled(state.processingID == meeting.id).screenHelp("Исправить реплику…")
+                Button { editing = segment } label: { Image(systemName: "pencil").textStyle(PisaDesign.Typography.detail) }.buttonStyle(AccentIconStyle()).controlKeyboardFocus().focusEffectDisabled().disabled(!state.canModify(meeting)).screenHelp("Исправить реплику…")
             }
         }
         .measuredForInterfaceTest(.transcriptSegment(segment.id))

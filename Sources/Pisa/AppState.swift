@@ -595,6 +595,8 @@ final class AppState: ObservableObject {
         customVerifier: { [weak self] in self?.verifierModelURL() },
         usesCustomVerifier: { [weak self] in self?.preferences.modelBookmark != nil })
     private var modelSetupObservation: AnyCancellable?
+    private var startupCaptureFailure: String?
+    private var startingCapture = false
     var modelReady: Bool { modelSetup.ready }
     func modelInstallationCompleted() {
         if !modelSetup.installedUsingCustom { preferences.parakeetModelBookmark = nil; preferences.parakeetModelDisplayPath = nil }
@@ -604,6 +606,8 @@ final class AppState: ObservableObject {
 #if PISA_TESTS
     var mcpPathOverride: String?
     var mcpPath: String { mcpPathOverride ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
+    var captureForTest: AudioCapture { capture }
+    var startupCaptureFailureForTest: String? { startupCaptureFailure }
 #else
     var mcpPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
 #endif
@@ -635,8 +639,16 @@ final class AppState: ObservableObject {
         } catch { message = error.localizedDescription }
         modelSetupObservation = modelSetup.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         capture.onFailure = { [weak self] error in Task { @MainActor in
-            self?.message = error
-            if self?.recording == true { Analytics.recordingIssue(.interrupted); await self?.stopRecording() }
+            guard let self else { return }
+            if self.recording {
+                self.message = error
+                Analytics.recordingIssue(.interrupted)
+                await self.stopRecording()
+            } else if self.startingCapture {
+                self.startupCaptureFailure = error
+            } else {
+                self.message = error
+            }
         } }
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in Task { @MainActor in self?.pollCall() } }
         runAudioArchive()
@@ -847,7 +859,29 @@ final class AppState: ObservableObject {
         do {
             try await capture.prepare()
             try library.save(m)
+            startupCaptureFailure = nil
+            startingCapture = true
+            defer { startingCapture = false; startupCaptureFailure = nil }
             try await capture.start(folder: library.audioDirectory, id: m.id)
+            var failure = startupCaptureFailure
+            if failure == nil {
+                let writeFailure = await capture.currentWriteFailureMessage()
+                failure = startupCaptureFailure ?? writeFailure
+            }
+            if let failure {
+                let result = try? await capture.stop()
+                for name in Set(m.audioFiles + (result?.files ?? [])) {
+                    if let url = try? library.audioURL(name) {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                }
+                invalidateAudioStatus(for: m.id)
+                try? library.discardEmptyDraft(m)
+                Analytics.recordingIssue(.interrupted)
+                message = failure
+                detector.manuallyStopped()
+                return
+            }
             systemAudioPermission = .granted
             beginRecordingSession(m, automatic: automatic)
             Analytics.recordingStarted(automatic: automatic)
@@ -1393,6 +1427,9 @@ final class AppState: ObservableObject {
                         SpeakerClustering.assign(result, profiles: updatedProfiles)
                     }.value
                     try Task.checkCancellation()
+                    if let refreshed = (try? library.read(id)) ?? meetings.first(where: { $0.id == id }) {
+                        latest = refreshed
+                    }
                 }
                 latest.segments = finalClustered
                 latest.finishTranscription()
@@ -2411,8 +2448,8 @@ final class AppState: ObservableObject {
                     try library.removeAudio(from: current, names: names, referenceSnapshot: snapshot)
                 }.value
                 invalidateAudioStatus(for: current.id)
-                if removal.meeting != current { upsert(removal.meeting) }
-                if selection == current.id { prewarmAudioStatus(for: removal.meeting) }
+                let merged = applyAudioRemovalResult(removal.meeting, for: current.id)
+                if selection == current.id { prewarmAudioStatus(for: merged) }
                 if removal.meeting.audioFiles != current.audioFiles { result.meetings += 1 }
                 result.bytes += removal.bytes
                 if removal.failedFiles > 0 { result.failedMeetings += 1 }
@@ -2452,8 +2489,8 @@ final class AppState: ObservableObject {
                 try library.removeAudio(from: current, names: names, keepingFiles: shared)
             }.value
             invalidateAudioStatus(for: current.id)
-            if result.meeting != current { upsert(result.meeting) }
-            if selection == current.id { prewarmAudioStatus(for: result.meeting) }
+            let merged = applyAudioRemovalResult(result.meeting, for: current.id)
+            if selection == current.id { prewarmAudioStatus(for: merged) }
             audioCleanupRevision &+= 1
             if result.meeting.audioFiles != current.audioFiles { Analytics.feature(.audioDeleted) }
             if result.failedFiles > 0 {
@@ -2462,6 +2499,21 @@ final class AppState: ObservableObject {
         } catch {
             message = "Не всё аудио удалось удалить: \(error.localizedDescription)"
         }
+    }
+
+    @MainActor
+    private func applyAudioRemovalResult(_ removedMeeting: Meeting, for id: UUID) -> Meeting {
+        guard var live = meetings.first(where: { $0.id == id }) else {
+            return removedMeeting
+        }
+        let original = live
+        live.audioFiles = removedMeeting.audioFiles
+        live.audioOffsets = removedMeeting.audioOffsets
+        live.interruptedBatchProgress = removedMeeting.interruptedBatchProgress
+        if live != original {
+            upsert(live)
+        }
+        return live
     }
 
     private func stopPlaybackIfNeeded(for meeting: Meeting) {

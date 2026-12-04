@@ -155,7 +155,9 @@ final class LibraryStorageTests: XCTestCase {
 
         let result = try library.removeAudio(from: meeting, names: ["protected.caf"])
         XCTAssertEqual(result.bytes, 0)
-        XCTAssertEqual(result.failedFiles, 0)
+        XCTAssertEqual(result.failedFiles, 1)
+        XCTAssertEqual(result.meeting.audioFiles, ["protected.caf"])
+        XCTAssertEqual(try library.read(meeting.id).audioFiles, ["protected.caf"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: protectedURL.path))
     }
 

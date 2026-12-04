@@ -117,6 +117,7 @@ enum AudioArchiveTests {
         try await checkDeletedTrack(in: reopened)
         try await checkPendingAfterLaunch(in: reopened)
         try await checkBulkAudioCleanup(in: root)
+        try await checkCorruptNeighborPreservesAudioLink(in: root)
         if CommandLine.arguments.contains("--with-recognition") { try await checkRecognition(in: root) }
     }
 
@@ -396,6 +397,34 @@ enum AudioArchiveTests {
         let reloadedRecent = try state.library.read(recentMeeting.id)
         try check(reloadedRecent.audioFiles == recentMeeting.audioFiles && state.hasAudio(reloadedRecent),
                   "Bulk cleanup removed audio from a recent meeting")
+    }
+
+    @MainActor
+    private static func checkCorruptNeighborPreservesAudioLink(in root: URL) async throws {
+        let corruptRoot = root.appendingPathComponent("CorruptNeighbor", isDirectory: true)
+        let library = try MeetingLibrary(root: corruptRoot)
+        var meeting = try makeRecording(in: library)
+        meeting.finishTranscription()
+        meeting.audioArchive = .complete
+        try library.save(meeting)
+        try Data("{broken".utf8).write(
+            to: library.meetingsDirectory.appendingPathComponent("corrupt.json")
+        )
+
+        let state = AppState(rootURL: corruptRoot)
+        await state.deleteAudio(meeting)
+        try check(state.message == "Не всё аудио удалось удалить",
+                  "Deleting audio with a corrupt neighbor did not report an error")
+        try check(state.deletingAudioMeetingIDs.isEmpty,
+                  "Deleting audio left a deletion lock behind")
+        try check(state.meetings.first(where: { $0.id == meeting.id })?.audioFiles == meeting.audioFiles,
+                  "Deleting audio detached audioFiles in memory despite unverified ownership")
+        try check(try state.library.read(meeting.id).audioFiles == meeting.audioFiles,
+                  "Deleting audio detached audioFiles on disk despite unverified ownership")
+        for name in meeting.audioFiles {
+            try check(FileManager.default.fileExists(atPath: try state.library.audioURL(name).path),
+                      "Deleting audio removed an audio file despite unverified ownership")
+        }
     }
 
     private static func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {

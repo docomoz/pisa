@@ -474,6 +474,236 @@ final class SpeakerClusteringTests: XCTestCase {
         XCTAssertTrue(negativeThresholdResult.allSatisfy { !$0.speaker.isEmpty })
     }
 
+    func testUncompressedOver512NodesSeparatesThreeSpeakersQuicklyAndAccurately() {
+        let totalCount = 1200
+        let speakerCount = 3
+        var turns: [TranscriptSegment] = []
+        turns.reserveCapacity(totalCount)
+        var cursor = 0.0
+        for index in 0..<totalCount {
+            let speaker = index % speakerCount
+            let vector = syntheticEmbedding(
+                speaker: speaker,
+                index: index,
+                dimension: 192,
+                centroidWeight: 0.84
+            )
+            turns.append(turn(start: cursor, duration: 3.5, embedding: vector))
+            cursor += 4.0
+        }
+
+        let start = ContinuousClock.now
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+        let elapsed = start.duration(to: .now)
+
+        XCTAssertLessThan(elapsed, .seconds(3))
+        XCTAssertFalse(assigned.contains { $0.speaker == TranscriptSegment.unidentifiedSpeaker })
+        for index in assigned.indices {
+            XCTAssertEqual(assigned[index].speaker, "Спикер \((index % speakerCount) + 1)")
+        }
+    }
+
+    func testLargeCompressedGroupUsesTiledInternalValidityAndSeparatesSpeakers() {
+        let totalCount = 1600
+        let speakerCount = 2
+        var turns: [TranscriptSegment] = []
+        turns.reserveCapacity(totalCount)
+        var cursor = 0.0
+        for index in 0..<totalCount {
+            let speaker = index % speakerCount
+            // High intra-speaker similarity (>= 0.90) compresses into <= 512 SuperNodes
+            // while each speaker component retains G = 800 > 256 anchors in isGroupInternallyValid.
+            let vector = syntheticEmbedding(
+                speaker: speaker,
+                index: index,
+                dimension: 192,
+                centroidWeight: 0.96
+            )
+            turns.append(turn(start: cursor, duration: 4.0, embedding: vector))
+            cursor += 4.5
+        }
+
+        let start = ContinuousClock.now
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+        let elapsed = start.duration(to: .now)
+
+        XCTAssertLessThan(elapsed, .seconds(3))
+        XCTAssertFalse(assigned.contains { $0.speaker == TranscriptSegment.unidentifiedSpeaker })
+        for index in assigned.indices {
+            XCTAssertEqual(assigned[index].speaker, "Спикер \((index % speakerCount) + 1)")
+        }
+    }
+
+    func testTiledInternalValidityMatchesDensePathForValidAndIncompatibleGroups() {
+        let groupCount = 320
+        XCTAssertGreaterThan(groupCount, SpeakerClustering.internalValidityTileThreshold)
+
+        let coherentTurns = (0..<groupCount).map { index in
+            turn(
+                start: Double(index) * 4.0,
+                duration: 3.5,
+                embedding: syntheticEmbedding(speaker: 0, index: index, dimension: 192, centroidWeight: 0.96)
+            )
+        }
+        XCTAssertTrue(SpeakerClustering.isGroupInternallyValidForTesting(
+            coherentTurns,
+            tiledThreshold: Int.max
+        ))
+        XCTAssertTrue(SpeakerClustering.isGroupInternallyValidForTesting(
+            coherentTurns,
+            tiledThreshold: SpeakerClustering.internalValidityTileThreshold
+        ))
+
+        // Negative control 1: single orthogonal/veto anchor added to large coherent group.
+        var vetoTurns = coherentTurns
+        vetoTurns.append(turn(
+            start: Double(groupCount) * 4.0,
+            duration: 5.0,
+            embedding: syntheticEmbedding(speaker: 2, index: 9999, dimension: 192, centroidWeight: 0.98)
+        ))
+        XCTAssertFalse(SpeakerClustering.isGroupInternallyValidForTesting(
+            vetoTurns,
+            tiledThreshold: Int.max
+        ))
+        XCTAssertFalse(SpeakerClustering.isGroupInternallyValidForTesting(
+            vetoTurns,
+            tiledThreshold: SpeakerClustering.internalValidityTileThreshold
+        ))
+
+        // Negative control 2: two distinct speakers forced together into one >256 group.
+        let mixedSpeakerTurns = (0..<groupCount).map { index in
+            turn(
+                start: Double(index) * 4.0,
+                duration: 4.5,
+                embedding: syntheticEmbedding(speaker: index % 2, index: index, dimension: 192, centroidWeight: 0.96)
+            )
+        }
+        XCTAssertFalse(SpeakerClustering.isGroupInternallyValidForTesting(
+            mixedSpeakerTurns,
+            tiledThreshold: Int.max
+        ))
+        XCTAssertFalse(SpeakerClustering.isGroupInternallyValidForTesting(
+            mixedSpeakerTurns,
+            tiledThreshold: SpeakerClustering.internalValidityTileThreshold
+        ))
+
+        // Negative control 3: low-dimensional (dim < 8) tiled fallback matches dense path.
+        let lowDimValid = (0..<groupCount).map { index in
+            let angle = Double(index % 5) * 2.0 * .pi / 180.0
+            return turn(start: Double(index) * 4.0, duration: 4.5, embedding: [Float(cos(angle)), Float(sin(angle)), 0])
+        }
+        XCTAssertTrue(SpeakerClustering.isGroupInternallyValidForTesting(
+            lowDimValid,
+            tiledThreshold: Int.max
+        ))
+        XCTAssertTrue(SpeakerClustering.isGroupInternallyValidForTesting(
+            lowDimValid,
+            tiledThreshold: SpeakerClustering.internalValidityTileThreshold
+        ))
+
+        var lowDimVeto = lowDimValid
+        lowDimVeto.append(turn(start: Double(groupCount) * 4.0, duration: 5.0, embedding: [0, 0, 1]))
+        XCTAssertFalse(SpeakerClustering.isGroupInternallyValidForTesting(
+            lowDimVeto,
+            tiledThreshold: Int.max
+        ))
+        XCTAssertFalse(SpeakerClustering.isGroupInternallyValidForTesting(
+            lowDimVeto,
+            tiledThreshold: SpeakerClustering.internalValidityTileThreshold
+        ))
+
+        // End-to-end assign rejects the incompatible anchor from the large speaker cluster.
+        let assigned = SpeakerClustering.assign(vetoTurns, profiles: [])
+        XCTAssertEqual(Set(assigned.prefix(groupCount).map(\.speaker)).count, 1)
+        XCTAssertNotEqual(assigned.last?.speaker, assigned[0].speaker)
+    }
+
+    func testSpectralCapPreservesKnownSpeakerAndGroupsOverflowOnlySpeaker() {
+        var turns: [TranscriptSegment] = []
+        var cursor = 0.0
+
+        // 520 long uncompressed turns for unknown Speaker A (saturates the 512 cap if unprioritized).
+        for i in 0..<520 {
+            let v = syntheticEmbedding(speaker: 0, index: i, dimension: 192, centroidWeight: 0.84)
+            turns.append(turn(start: cursor, duration: 8.0, embedding: v))
+            cursor += 8.5
+        }
+
+        // 10 short uncompressed turns for known speaker "Анна".
+        let annaStart = turns.count
+        for i in 0..<10 {
+            let v = syntheticEmbedding(speaker: 1, index: 1000 + i, dimension: 192, centroidWeight: 0.84)
+            turns.append(turn(start: cursor, duration: 3.0, embedding: v))
+            cursor += 3.5
+        }
+
+        // 120 short uncompressed turns for unknown Speaker B (all fall into overflowNodes).
+        let overflowSpeakerStart = turns.count
+        for i in 0..<120 {
+            let v = syntheticEmbedding(speaker: 2, index: 2000 + i, dimension: 192, centroidWeight: 0.84)
+            turns.append(turn(start: cursor, duration: 3.0, embedding: v))
+            cursor += 3.5
+        }
+
+        var annaSample = [Float](repeating: 0, count: 192)
+        let blockStart = 16
+        let cw = Float(1.0 / Double(16).squareRoot())
+        for d in blockStart..<(blockStart + 16) { annaSample[d] = cw }
+        let profiles = [VoiceProfile(name: "Анна", samples: [annaSample])]
+
+        let assigned = SpeakerClustering.assign(turns, profiles: profiles)
+
+        XCTAssertFalse(assigned.contains { $0.speaker == TranscriptSegment.unidentifiedSpeaker })
+        let speakerA = assigned[0].speaker
+        let annaLabels = Set(assigned[annaStart..<overflowSpeakerStart].map(\.speaker))
+        let speakerBLabels = Set(assigned[overflowSpeakerStart...].map(\.speaker))
+
+        XCTAssertEqual(Set(assigned[0..<annaStart].map(\.speaker)), [speakerA])
+        XCTAssertEqual(annaLabels, ["Анна"])
+        XCTAssertEqual(speakerBLabels.count, 1)
+        let speakerB = speakerBLabels.first!
+        XCTAssertNotEqual(speakerB, speakerA)
+        XCTAssertNotEqual(speakerB, "Анна")
+    }
+
+    /// Generates unit-length embeddings with controlled intra-speaker cosine similarity
+    /// (`centroidWeight^2`) and near-orthogonal inter-speaker baselines across up to 3 speakers.
+    private func syntheticEmbedding(
+        speaker: Int,
+        index: Int,
+        dimension: Int,
+        centroidWeight: Float
+    ) -> [Float] {
+        let centroidBlock = 16
+        let noiseStart = centroidBlock * 3
+        precondition(dimension > noiseStart && speaker >= 0 && speaker < 3)
+        var vector = [Float](repeating: 0, count: dimension)
+        let cw = centroidWeight / Float(centroidBlock).squareRoot()
+        let blockStart = speaker * centroidBlock
+        for d in blockStart..<(blockStart + centroidBlock) {
+            vector[d] = cw
+        }
+
+        let noiseWeight = (max(0, 1 - centroidWeight * centroidWeight)).squareRoot()
+        var noise = [Float](repeating: 0, count: dimension - noiseStart)
+        var normSq: Float = 0
+        for k in noise.indices {
+            let d = noiseStart + k
+            var x = UInt64(index + 1) &* 0x9E3779B97F4A7C15 &+ UInt64(d + 1) &* 0xBF58476D1CE4E5B9
+            x = (x ^ (x >> 30)) &* 0xBF58476D1CE4E5B9
+            x = (x ^ (x >> 27)) &* 0x94D049BB133111EB
+            x = x ^ (x >> 31)
+            let value = Float(Double(x & 0xFFFFFFFF) / 2147483647.5 - 1.0)
+            noise[k] = value
+            normSq += value * value
+        }
+        let invNorm = noiseWeight / max(1e-6, normSq.squareRoot())
+        for k in noise.indices {
+            vector[noiseStart + k] = noise[k] * invNorm
+        }
+        return vector
+    }
+
     private func turn(start: Double, duration: Double, embedding: [Float]) -> TranscriptSegment {
         var segment = TranscriptSegment(start: start, end: start + duration, speaker: "Собеседники", text: "Реплика")
         segment.embedding = embedding

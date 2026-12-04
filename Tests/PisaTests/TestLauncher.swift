@@ -188,6 +188,13 @@ enum TestLauncher {
             }
             dispatchMain()
         }
+        if CommandLine.arguments.contains("--capture-startup-race-self-test") {
+            Task { @MainActor in
+                do { try await AudioCaptureTests.runStartupRaceRegression(); print("CAPTURE_STARTUP_RACE_TEST_OK"); exit(0) }
+                catch { print("CAPTURE_STARTUP_RACE_TEST_FAILED", error.localizedDescription); exit(1) }
+            }
+            dispatchMain()
+        }
         if CommandLine.arguments.contains("--model-setup-self-test") {
             Task { @MainActor in
                 do { try await ModelSetupTests.run(); exit(0) }

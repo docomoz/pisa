@@ -1,14 +1,51 @@
 import Foundation
 
 public final class MeetingLibrary: @unchecked Sendable {
+    private final class WeakLockBox {
+        weak var lock: NSRecursiveLock?
+        init(_ lock: NSRecursiveLock) { self.lock = lock }
+    }
+
+    private final class LockRegistry: @unchecked Sendable {
+        private let guardLock = NSLock()
+        private var locksByRoot: [String: WeakLockBox] = [:]
+
+        func lock(for root: URL) -> NSRecursiveLock {
+            let key = root.standardizedFileURL.resolvingSymlinksInPath().path
+            guardLock.lock()
+            defer { guardLock.unlock() }
+            if let existing = locksByRoot[key]?.lock {
+                return existing
+            }
+            let created = NSRecursiveLock()
+            locksByRoot = locksByRoot.filter { $0.value.lock != nil }
+            locksByRoot[key] = WeakLockBox(created)
+            return created
+        }
+    }
+
+    private static let lockRegistry = LockRegistry()
+
+    private static func sharedIOLock(for root: URL) -> NSRecursiveLock {
+        lockRegistry.lock(for: root)
+    }
+
     public let root: URL
+    private let ioLock: NSRecursiveLock
     public var audioDirectory: URL { root.appendingPathComponent("Audio", isDirectory: true) }
     public var meetingsDirectory: URL { root.appendingPathComponent("Meetings", isDirectory: true) }
     public init(root: URL) throws {
         self.root = root
+        self.ioLock = Self.sharedIOLock(for: root)
         for dir in [root, audioDirectory, meetingsDirectory] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
+    }
+
+    private func withIOLock<T>(_ body: () throws -> T) rethrows -> T {
+        ioLock.lock()
+        defer { ioLock.unlock() }
+        return try body()
     }
     public struct LoadReport: Sendable {
         public let meetings: [Meeting]
@@ -47,11 +84,15 @@ public final class MeetingLibrary: @unchecked Sendable {
         try loadAll(includeDeleted: includeDeleted).meetings
     }
     public func read(_ id: UUID) throws -> Meeting {
-        try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: meetingsDirectory.appendingPathComponent(id.uuidString + ".json")))
+        try withIOLock {
+            try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: meetingsDirectory.appendingPathComponent(id.uuidString + ".json")))
+        }
     }
     public func save(_ meeting: Meeting) throws {
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(meeting).write(to: meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+        try withIOLock {
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(meeting).write(to: meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+        }
     }
     func transcriptReviewURL(_ id: UUID) -> URL {
         root.appendingPathComponent("TranscriptReviews", isDirectory: true).appendingPathComponent(id.uuidString + ".json")
@@ -112,7 +153,9 @@ public final class MeetingLibrary: @unchecked Sendable {
         discardCachedWaveform(id)
         do { try FileManager.default.removeItem(at: transcriptReviewURL(id)) }
         catch where Self.fileIsMissing(error) {}
-        try FileManager.default.removeItem(at: meetingsDirectory.appendingPathComponent(id.uuidString + ".json"))
+        try withIOLock {
+            try FileManager.default.removeItem(at: meetingsDirectory.appendingPathComponent(id.uuidString + ".json"))
+        }
     }
     public func folders() throws -> [MeetingFolder] {
         let url = root.appendingPathComponent("folders.json")
@@ -214,19 +257,27 @@ struct AudioFileReferenceSnapshot: Sendable {
     }
 
     func protectedFiles(excluding meetingID: UUID, candidates: Set<String>) -> Set<String> {
+        knownSharedFiles(excluding: meetingID, candidates: candidates)
+            .union(unverifiedFiles(excluding: meetingID, candidates: candidates))
+    }
+
+    func knownSharedFiles(excluding meetingID: UUID, candidates: Set<String>) -> Set<String> {
         guard !candidates.isEmpty else { return [] }
-        if protectsAllCandidates { return candidates }
-        var protected: Set<String> = []
+        var shared: Set<String> = []
         for name in candidates {
-            if protectedFilesWithoutOwner.contains(name) {
-                protected.insert(name)
-                continue
-            }
             if let owners = ownersByFile[name], owners.contains(where: { $0 != meetingID }) {
-                protected.insert(name)
+                shared.insert(name)
             }
         }
-        return protected
+        return shared
+    }
+
+    func unverifiedFiles(excluding meetingID: UUID, candidates: Set<String>) -> Set<String> {
+        guard !candidates.isEmpty else { return [] }
+        let known = knownSharedFiles(excluding: meetingID, candidates: candidates)
+        let remaining = candidates.subtracting(known)
+        if protectsAllCandidates { return remaining }
+        return remaining.intersection(protectedFilesWithoutOwner)
     }
 }
 
@@ -292,6 +343,7 @@ extension MeetingLibrary {
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
         let decoder = JSONDecoder()
         var ownersByFile: [String: Set<UUID>] = [:]
+        var protectsAllCandidates = false
         var protectedFilesWithoutOwner: Set<String> = []
         for url in urls {
             try Task.checkCancellation()
@@ -311,11 +363,8 @@ extension MeetingLibrary {
                 if Self.isPermissionDenied(error) { throw error }
                 guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let audioFiles = object["audioFiles"] as? [String] else {
-                    return AudioFileReferenceSnapshot(
-                        ownersByFile: ownersByFile,
-                        protectsAllCandidates: true,
-                        protectedFilesWithoutOwner: protectedFilesWithoutOwner
-                    )
+                    protectsAllCandidates = true
+                    continue
                 }
                 if let rawID = object["id"] as? String, let uuid = UUID(uuidString: rawID) {
                     for name in audioFiles {
@@ -328,7 +377,7 @@ extension MeetingLibrary {
         }
         return AudioFileReferenceSnapshot(
             ownersByFile: ownersByFile,
-            protectsAllCandidates: false,
+            protectsAllCandidates: protectsAllCandidates,
             protectedFilesWithoutOwner: protectedFilesWithoutOwner
         )
     }
@@ -337,27 +386,33 @@ extension MeetingLibrary {
         from meeting: Meeting,
         names: Set<String>,
         keepingFiles shared: Set<String> = [],
-        referenceSnapshot: AudioFileReferenceSnapshot? = nil
+        referenceSnapshot: AudioFileReferenceSnapshot? = nil,
+        beforeCommit: (@Sendable () -> Void)? = nil
     ) throws -> (meeting: Meeting, bytes: Int64, failedFiles: Int) {
-        let latest = try read(meeting.id)
-        guard latest.audioFiles == meeting.audioFiles else {
-            throw PisaError.message("Список аудиофайлов встречи изменился")
+        let initial = try withIOLock {
+            let latest = try read(meeting.id)
+            guard latest.audioFiles == meeting.audioFiles else {
+                throw PisaError.message("Список аудиофайлов встречи изменился")
+            }
+            return latest
         }
         let directory = try audioDirectory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard directory.isDirectory == true, directory.isSymbolicLink != true else {
             throw CocoaError(.fileWriteInvalidFileName, userInfo: [NSURLErrorKey: audioDirectory])
         }
-        let requested = names.intersection(latest.audioFiles)
+        let requested = names.intersection(initial.audioFiles)
         let candidates = requested.subtracting(shared)
-        var protected = shared
+        var knownShared = shared.intersection(requested)
+        var unverified: Set<String> = []
         if !candidates.isEmpty {
             let snapshot = try referenceSnapshot ?? audioFileReferenceSnapshot()
-            protected.formUnion(snapshot.protectedFiles(excluding: latest.id, candidates: candidates))
+            knownShared.formUnion(snapshot.knownSharedFiles(excluding: initial.id, candidates: candidates))
+            unverified = snapshot.unverifiedFiles(excluding: initial.id, candidates: candidates)
         }
-        var removed = requested.intersection(protected)
+        var removed = knownShared
         var bytes: Int64 = 0
-        var failedFiles = 0
-        for name in requested.subtracting(protected) {
+        var failedFiles = unverified.count
+        for name in requested.subtracting(knownShared).subtracting(unverified) {
             do {
                 let url = try audioURL(name)
                 let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey,
@@ -375,17 +430,25 @@ extension MeetingLibrary {
                 failedFiles += 1
             }
         }
-        var updated = latest
-        if !removed.isEmpty {
-            updated.audioFiles.removeAll { removed.contains($0) }
-            for name in removed { updated.audioOffsets[name] = nil }
-            let removedOriginal = removed.contains { !$0.contains(".clean.") }
-            if removedOriginal { updated.interruptedBatchProgress = nil }
-            try save(updated)
-            if removedOriginal {
-                try? discardBatchTranscription(updated.id)
-                discardCachedWaveform(updated.id)
+        beforeCommit?()
+        var removedOriginal = false
+        let updated: Meeting = try withIOLock {
+            let latestOnDisk = try read(meeting.id)
+            var next = latestOnDisk
+            if !removed.isEmpty {
+                next.audioFiles.removeAll { removed.contains($0) }
+                for name in removed { next.audioOffsets[name] = nil }
+                removedOriginal = removed.contains { !$0.contains(".clean.") }
+                if removedOriginal { next.interruptedBatchProgress = nil }
+                if next != latestOnDisk {
+                    try save(next)
+                }
             }
+            return next
+        }
+        if removedOriginal {
+            try? discardBatchTranscription(updated.id)
+            discardCachedWaveform(updated.id)
         }
         return (updated, bytes, failedFiles)
     }

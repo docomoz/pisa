@@ -1,4 +1,5 @@
 import Accelerate
+import CryptoKit
 import Foundation
 
 enum MeetingSpeechText {
@@ -16,6 +17,75 @@ enum MeetingSpeechText {
 }
 
 struct SkippedDecodableElement: Decodable {}
+
+enum PreservedJSONValue: Codable, Hashable, Sendable {
+    case null
+    case bool(Bool)
+    case int(Int64)
+    case double(Double)
+    case string(String)
+    case array([PreservedJSONValue])
+    case object([String: PreservedJSONValue])
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let bool = try? container.decode(Bool.self) {
+            self = .bool(bool)
+        } else if let int = try? container.decode(Int64.self) {
+            self = .int(int)
+        } else if let double = try? container.decode(Double.self) {
+            self = .double(double)
+        } else if let string = try? container.decode(String.self) {
+            self = .string(string)
+        } else if let array = try? container.decode([PreservedJSONValue].self) {
+            self = .array(array)
+        } else if let object = try? container.decode([String: PreservedJSONValue].self) {
+            self = .object(object)
+        } else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unsupported JSON value")
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null:
+            try container.encodeNil()
+        case .bool(let value):
+            try container.encode(value)
+        case .int(let value):
+            try container.encode(value)
+        case .double(let value):
+            try container.encode(value)
+        case .string(let value):
+            try container.encode(value)
+        case .array(let value):
+            try container.encode(value)
+        case .object(let value):
+            try container.encode(value)
+        }
+    }
+}
+
+struct UnparsedSegmentRecord: Hashable, Sendable {
+    let originalIndex: Int
+    let rawValue: PreservedJSONValue
+}
+
+private enum DecodedSegmentElement: Decodable {
+    case segment(TranscriptSegment)
+    case raw(PreservedJSONValue)
+
+    init(from decoder: Decoder) throws {
+        do {
+            self = .segment(try TranscriptSegment(from: decoder))
+        } catch {
+            self = .raw(try PreservedJSONValue(from: decoder))
+        }
+    }
+}
 
 struct LossyDecodableArray<Element: Decodable>: Decodable {
     let elements: [Element]
@@ -68,16 +138,43 @@ public struct TranscriptSegment: Codable, Identifiable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.id = try container.decode(UUID.self, forKey: .id)
-        self.start = try container.decode(Double.self, forKey: .start)
-        self.end = try container.decode(Double.self, forKey: .end)
-        self.speaker = try container.decode(String.self, forKey: .speaker)
+        let start = try container.decode(Double.self, forKey: .start)
+        let end = try container.decode(Double.self, forKey: .end)
+        let speaker = try container.decode(String.self, forKey: .speaker)
+        let text = try container.decode(String.self, forKey: .text)
+        self.start = start
+        self.end = end
+        self.speaker = speaker
+        self.text = text
+        self.id = (try? container.decode(UUID.self, forKey: .id))
+            ?? Self.deterministicID(start: start, end: end, speaker: speaker, text: text)
         self.embedding = (try? container.decodeIfPresent([Float].self, forKey: .embedding)) ?? nil
         self.embeddingDuration = (try? container.decodeIfPresent(Double.self, forKey: .embeddingDuration)) ?? nil
         self.speakerEvidenceIsMixed = (try? container.decodeIfPresent(Bool.self, forKey: .speakerEvidenceIsMixed)) ?? nil
         self.independentRecognitionLanguage = (try? container.decodeIfPresent(Bool.self, forKey: .independentRecognitionLanguage)) ?? nil
         self.audioFile = (try? container.decodeIfPresent(String.self, forKey: .audioFile)) ?? nil
-        self.text = try container.decode(String.self, forKey: .text)
+    }
+
+    private static func deterministicID(start: Double, end: Double, speaker: String, text: String) -> UUID {
+        var data = Data("pisa.segment.v1\0".utf8)
+        var startBits = (start == 0 ? 0.0 : start).bitPattern.littleEndian
+        var endBits = (end == 0 ? 0.0 : end).bitPattern.littleEndian
+        withUnsafeBytes(of: &startBits) { data.append(contentsOf: $0) }
+        withUnsafeBytes(of: &endBits) { data.append(contentsOf: $0) }
+        data.append(contentsOf: speaker.utf8)
+        data.append(0)
+        data.append(contentsOf: text.utf8)
+        let digest = Array(SHA256.hash(data: data))
+        var bytes = (
+            digest[0], digest[1], digest[2], digest[3],
+            digest[4], digest[5], digest[6], digest[7],
+            digest[8], digest[9], digest[10], digest[11],
+            digest[12], digest[13], digest[14], digest[15]
+        )
+        // RFC 4122 version 5 (SHA-based) and variant 1 bits.
+        bytes.6 = (bytes.6 & 0x0F) | 0x50
+        bytes.8 = (bytes.8 & 0x3F) | 0x80
+        return UUID(uuid: bytes)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -122,6 +219,7 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
     public var duration: Double = 0
     public var status: MeetingStatus = .recorded
     public var segments: [TranscriptSegment] = []
+    private var unparsedSegments: [UnparsedSegmentRecord] = []
     /// End of the prefix whose live draft was saved atomically with segments.
     public var liveCommittedUntil: Double?
     /// Last reported pipeline progress for an interrupted batch attempt.
@@ -134,6 +232,7 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         error = nil
         liveCommittedUntil = nil
         interruptedBatchProgress = nil
+        unparsedSegments.removeAll()
         if audioArchive == .waitingForTranscription { audioArchive = .pending }
     }
     public var interruptedTranscriptionProgress: InterruptedTranscriptionProgress? {
@@ -210,10 +309,25 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         self.source = (try? container.decodeIfPresent(String.self, forKey: .source)) ?? ""
         self.duration = (try? container.decodeIfPresent(Double.self, forKey: .duration)) ?? 0
 
-        if container.contains(.segments), (try? container.decodeNil(forKey: .segments)) == false {
-            self.segments = (try? container.decode(LossyDecodableArray<TranscriptSegment>.self, forKey: .segments).elements) ?? []
+        if container.contains(.segments), try !container.decodeNil(forKey: .segments) {
+            var unkeyed = try container.nestedUnkeyedContainer(forKey: .segments)
+            var decodedSegments: [TranscriptSegment] = []
+            var unparsed: [UnparsedSegmentRecord] = []
+            var index = 0
+            while !unkeyed.isAtEnd {
+                switch try unkeyed.decode(DecodedSegmentElement.self) {
+                case .segment(let segment):
+                    decodedSegments.append(segment)
+                case .raw(let rawValue):
+                    unparsed.append(UnparsedSegmentRecord(originalIndex: index, rawValue: rawValue))
+                }
+                index += 1
+            }
+            self.segments = decodedSegments
+            self.unparsedSegments = unparsed
         } else {
             self.segments = []
+            self.unparsedSegments = []
         }
 
         if let rawStatus = try? container.decodeIfPresent(String.self, forKey: .status) {
@@ -227,13 +341,21 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         self.liveCommittedUntil = (try? container.decodeIfPresent(Double.self, forKey: .liveCommittedUntil)) ?? nil
         self.interruptedBatchProgress = (try? container.decodeIfPresent(Double.self, forKey: .interruptedBatchProgress)) ?? nil
         self.audioArchive = (try? container.decodeIfPresent(MeetingAudioArchiveState.self, forKey: .audioArchive)) ?? nil
-        self.audioFiles = (try? container.decodeIfPresent([String].self, forKey: .audioFiles)) ?? []
+        if container.contains(.audioFiles), (try !container.decodeNil(forKey: .audioFiles)) {
+            self.audioFiles = try container.decode([String].self, forKey: .audioFiles)
+        } else {
+            self.audioFiles = []
+        }
         self.audioOffsets = (try? container.decodeIfPresent([String: Double].self, forKey: .audioOffsets)) ?? [:]
         self.error = (try? container.decodeIfPresent(String.self, forKey: .error)) ?? nil
         self.notes = (try? container.decodeIfPresent(String.self, forKey: .notes)) ?? ""
         self.exportedAt = (try? container.decodeIfPresent(Date.self, forKey: .exportedAt)) ?? nil
         self.folderID = (try? container.decodeIfPresent(UUID.self, forKey: .folderID)) ?? nil
-        self.deletedAt = (try? container.decodeIfPresent(Date.self, forKey: .deletedAt)) ?? nil
+        if container.contains(.deletedAt), try !container.decodeNil(forKey: .deletedAt) {
+            self.deletedAt = try container.decode(Date.self, forKey: .deletedAt)
+        } else {
+            self.deletedAt = nil
+        }
         self.automaticTitle = (try? container.decodeIfPresent(String.self, forKey: .automaticTitle)) ?? nil
         if let titleOrigin = try? container.decodeIfPresent(MeetingTitleOrigin.self, forKey: .titleOrigin) {
             self.titleOrigin = titleOrigin
@@ -253,7 +375,26 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         try container.encode(source, forKey: .source)
         try container.encode(duration, forKey: .duration)
         try container.encode(status, forKey: .status)
-        try container.encode(segments, forKey: .segments)
+        if unparsedSegments.isEmpty {
+            try container.encode(segments, forKey: .segments)
+        } else {
+            var unkeyedContainer = container.nestedUnkeyedContainer(forKey: .segments)
+            var parsedIndex = 0
+            var unparsedIndex = 0
+            var outputIndex = 0
+            let sortedUnparsed = unparsedSegments.sorted { $0.originalIndex < $1.originalIndex }
+            while parsedIndex < segments.count || unparsedIndex < sortedUnparsed.count {
+                if unparsedIndex < sortedUnparsed.count,
+                   (sortedUnparsed[unparsedIndex].originalIndex <= outputIndex || parsedIndex >= segments.count) {
+                    try unkeyedContainer.encode(sortedUnparsed[unparsedIndex].rawValue)
+                    unparsedIndex += 1
+                } else {
+                    try unkeyedContainer.encode(segments[parsedIndex])
+                    parsedIndex += 1
+                }
+                outputIndex += 1
+            }
+        }
         try container.encodeIfPresent(liveCommittedUntil, forKey: .liveCommittedUntil)
         try container.encodeIfPresent(interruptedBatchProgress, forKey: .interruptedBatchProgress)
         try container.encodeIfPresent(audioArchive, forKey: .audioArchive)

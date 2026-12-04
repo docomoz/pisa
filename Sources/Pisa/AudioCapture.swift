@@ -62,11 +62,29 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     private var firstTimes: [CaptureTrack: Double] = [:]
     private var started = Date()
     private var writeError: Error?
+    private var isStartingCapture = false
     private var meters: [CaptureTrack: CaptureMeterSample] = [:]
     var onFailure: ((String) -> Void)?
+#if PISA_TESTS
+    struct StartupTestHooks: @unchecked Sendable {
+        var prepare: (@MainActor () async throws -> Void)?
+        var startSystemAudio: (() async throws -> Void)?
+        var startMicrophone: (() async throws -> Void)?
+        var stopSystemAudio: (() async -> Void)?
+        var stopMicrophone: (() async -> Void)?
+        var afterStartupCheck: (() async -> Void)?
+    }
+    var startupTestHooks: StartupTestHooks?
+#endif
 
     @MainActor
     func prepare() async throws {
+#if PISA_TESTS
+        if let hook = startupTestHooks?.prepare {
+            try await hook()
+            return
+        }
+#endif
         guard await AVCaptureDevice.requestAccess(for: .audio) else { throw CapturePermission.microphone }
     }
 
@@ -87,6 +105,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
                 self.writeError = nil
                 self.meters = [:]
                 self.started = Date()
+                self.isStartingCapture = true
                 continuation.resume()
             }
         }
@@ -94,6 +113,12 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         do {
             try await startSystemAudio()
             try await startMicrophone()
+            if let startupWriteError = await finishStartupAndCheckWriteError() {
+                throw startupWriteError
+            }
+#if PISA_TESTS
+            await startupTestHooks?.afterStartupCheck?()
+#endif
         } catch {
             await setCapturing(false)
             await stopSystemAudio()
@@ -101,14 +126,36 @@ final class AudioCapture: NSObject, @unchecked Sendable {
             // Startup can already have delivered samples; close and remove this failed take.
             await withCheckedContinuation { continuation in
                 queue.async {
+                    self.isStartingCapture = false
                     for writer in self.writers.values { writer.close() }
                     self.writers = [:]
                     self.normalizers = [:]
                     for path in self.paths.values { try? FileManager.default.removeItem(at: path) }
+                    self.paths = [:]
+                    self.firstTimes = [:]
+                    self.writeError = nil
+                    self.meters = [:]
                     continuation.resume()
                 }
             }
             throw error
+        }
+    }
+
+    func currentWriteFailureMessage() async -> String? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: self.writeError?.localizedDescription)
+            }
+        }
+    }
+
+    private func finishStartupAndCheckWriteError() async -> Error? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                self.isStartingCapture = false
+                continuation.resume(returning: self.writeError)
+            }
         }
     }
 
@@ -130,6 +177,12 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     }
 
     private func startSystemAudio() async throws {
+#if PISA_TESTS
+        if let hook = startupTestHooks?.startSystemAudio {
+            try await hook()
+            return
+        }
+#endif
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             sessionQueue.async {
                 do {
@@ -149,6 +202,12 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     }
 
     private func stopSystemAudio() async {
+#if PISA_TESTS
+        if let hook = startupTestHooks?.stopSystemAudio {
+            await hook()
+            return
+        }
+#endif
         await withCheckedContinuation { continuation in
             sessionQueue.async {
                 self.systemAudioGeneration &+= 1
@@ -211,6 +270,12 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     }
 
     private func startMicrophone() async throws {
+#if PISA_TESTS
+        if let hook = startupTestHooks?.startMicrophone {
+            try await hook()
+            return
+        }
+#endif
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             sessionQueue.async {
                 do {
@@ -231,6 +296,12 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     }
 
     private func stopMicrophone() async {
+#if PISA_TESTS
+        if let hook = startupTestHooks?.stopMicrophone {
+            await hook()
+            return
+        }
+#endif
         await withCheckedContinuation { continuation in
             sessionQueue.async {
                 self.isCapturing = false
@@ -530,6 +601,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         await stopMicrophone()
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {
+                self.isStartingCapture = false
                 for writer in self.writers.values { writer.close() }
                 self.writers = [:]
                 self.normalizers = [:]
@@ -550,9 +622,41 @@ final class AudioCapture: NSObject, @unchecked Sendable {
 
     private func recordWriteFailure(_ error: Error, displayMessage: String? = nil) {
         guard writeError == nil else { return }
-        writeError = error
-        onFailure?(displayMessage ?? error.localizedDescription)
+        let reportedError: Error
+        if error is CapturePermission {
+            reportedError = error
+        } else if let displayMessage {
+            reportedError = PisaError.message(displayMessage)
+        } else {
+            reportedError = error
+        }
+        writeError = reportedError
+        if !isStartingCapture {
+            onFailure?(displayMessage ?? reportedError.localizedDescription)
+        }
     }
+
+#if PISA_TESTS
+    func enqueueSampleForTest(frames: Int = 1024, sampleRate: Double = 48_000, amplitude: Float = 0.05, systemAudio: Bool = false, timestamp: Double) {
+        queue.async {
+            guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1),
+                  let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else { return }
+            pcm.frameLength = AVAudioFrameCount(frames)
+            if let channel = pcm.floatChannelData?[0] {
+                for index in 0..<frames {
+                    channel[index] = amplitude * sin(Float(index) * 0.05)
+                }
+            }
+            self.write(pcm, type: systemAudio ? .audio : .microphone, timestamp: timestamp)
+        }
+    }
+
+    func enqueueWriteFailureForTest(_ message: String) {
+        queue.async {
+            self.recordWriteFailure(PisaError.message(message), displayMessage: message)
+        }
+    }
+#endif
 
     private func write(_ sampleBuffer: CMSampleBuffer, type: CaptureTrack, timestamp: Double) {
         guard (type == .audio || type == .microphone), sampleBuffer.isValid, CMSampleBufferDataIsReady(sampleBuffer), let desc = sampleBuffer.formatDescription else { return }

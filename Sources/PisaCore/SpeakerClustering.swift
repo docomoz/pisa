@@ -17,50 +17,341 @@ private func lapack_ssyevr(
 
 /// Reliable turns establish meeting-wide voices; weaker evidence cannot bridge distinct voices.
 public enum SpeakerClustering {
+    internal static let maxSpectralNodes = 512
+    internal static let internalValidityTileThreshold = 256
+    internal static let internalValidityTileSize = 64
+
+    struct Anchor {
+        var index: Int
+        var vectorID: Int
+        var vector: [Float]
+        var duration: Double
+        var start: Double
+        var end: Double
+        var weight: Float
+    }
+
+    @inline(__always)
+    private static func unitSimilarity(_ a: [Float], _ b: [Float]) -> Float {
+        let count = a.count
+        guard count == b.count, count > 0 else { return -1 }
+        var dot: Float = 0
+        if count >= 16 {
+            vDSP_dotpr(a, 1, b, 1, &dot, vDSP_Length(count))
+        } else {
+            for i in 0..<count { dot += a[i] * b[i] }
+        }
+        return dot.isFinite ? dot : -1
+    }
+
+    private static func normalized(_ vector: [Float]?) -> [Float]? {
+        guard let vector, !vector.isEmpty, vector.allSatisfy(\.isFinite) else { return nil }
+        var sumSq: Float = 0
+        if vector.count >= 16 {
+            vDSP_svesq(vector, 1, &sumSq, vDSP_Length(vector.count))
+        } else {
+            for value in vector { sumSq += value * value }
+        }
+        let length = sumSq.squareRoot()
+        guard length.isFinite, length > 0.0001 else { return nil }
+        if vector.count >= 16 {
+            var result = [Float](repeating: 0, count: vector.count)
+            withUnsafePointer(to: length) { denom in
+                vDSP_vsdiv(vector, 1, denom, &result, 1, vDSP_Length(vector.count))
+            }
+            return result
+        }
+        return vector.map { $0 / length }
+    }
+
+    /// Evaluates whether a group of anchors forms a single coherent, internally valid cluster.
+    /// Uses a tiled `vDSP_mmul` pass when `group.count > tiledThreshold` to bound scratch memory to O(tileSize * G).
+    static func isGroupInternallyValid(
+        _ group: [Anchor],
+        known: [String?],
+        clampedThreshold: Float,
+        tiledThreshold: Int = internalValidityTileThreshold
+    ) -> Bool {
+        let gCount = group.count
+        guard gCount > 1 else { return true }
+        var singleKnownName: String?
+        let dim = group[0].vector.count
+        guard dim > 0 else { return false }
+        var sum = [Float](repeating: 0, count: dim)
+        for anchor in group {
+            guard anchor.vector.count == dim else { return false }
+            if let name = known[anchor.index] {
+                if let existing = singleKnownName, existing != name { return false }
+                singleKnownName = name
+            }
+            let w = anchor.weight
+            for d in 0..<dim { sum[d] += anchor.vector[d] * w }
+        }
+        guard let unitSum = normalized(sum) else { return false }
+        for anchor in group {
+            guard unitSimilarity(anchor.vector, unitSum) >= clampedThreshold else { return false }
+        }
+
+        let lowFloor = min(clampedThreshold, 0.35)
+        let hardVeto = min(clampedThreshold, 0.35)
+
+        let sortedPos = group.indices.sorted {
+            group[$0].end == group[$1].end
+                ? group[$0].index < group[$1].index
+                : group[$0].end < group[$1].end
+        }
+        var vidMap: [Int: Int] = [:]
+        vidMap.reserveCapacity(gCount)
+        var localVID = [Int](repeating: 0, count: gCount)
+        var uniqueVIDCount = 0
+        for pos in 0..<gCount {
+            let raw = group[pos].vectorID
+            if let mapped = vidMap[raw] {
+                localVID[pos] = mapped
+            } else {
+                localVID[pos] = uniqueVIDCount
+                vidMap[raw] = uniqueVIDCount
+                uniqueVIDCount += 1
+            }
+        }
+
+        var seenStamp = [Int](repeating: 0, count: uniqueVIDCount)
+        var stamp = 1
+
+        var fullIndepPos: [Int] = []
+        fullIndepPos.reserveCapacity(gCount)
+        var fullEnd = -Double.infinity
+        var inFullIndep = [Bool](repeating: false, count: gCount)
+        var fullIndepRank = [Int](repeating: -1, count: gCount)
+        var sortedRank = [Int](repeating: 0, count: gCount)
+        for (sRank, pos) in sortedPos.enumerated() {
+            sortedRank[pos] = sRank
+            let a = group[pos]
+            let vid = localVID[pos]
+            if a.start >= fullEnd, seenStamp[vid] != stamp {
+                seenStamp[vid] = stamp
+                fullEnd = a.end
+                fullIndepRank[pos] = fullIndepPos.count
+                fullIndepPos.append(pos)
+                inFullIndep[pos] = true
+            }
+        }
+        let allIndependent = (fullIndepPos.count == gCount)
+        var restIndepPos: [Int] = []
+        if !allIndependent {
+            restIndepPos.reserveCapacity(gCount)
+        }
+
+        func checkRowSupport(i: Int, rowBase: Int, buffer: [Float]) -> Bool {
+            let durI = group[i].duration >= 4.5
+            if allIndependent {
+                let restCount = gCount - 1
+                if restCount < 6 {
+                    for j in 0..<gCount where j != i {
+                        let floor = (durI && group[j].duration >= 4.5) ? clampedThreshold : lowFloor
+                        if buffer[rowBase + j] < floor { return false }
+                    }
+                } else {
+                    var supporting = 0
+                    for j in 0..<gCount where j != i {
+                        let floor = (durI && group[j].duration >= 4.5) ? clampedThreshold : lowFloor
+                        if buffer[rowBase + j] >= floor { supporting += 1 }
+                    }
+                    if supporting < Int(ceil(Double(restCount) * 0.6)) { return false }
+                }
+            } else if !inFullIndep[i] {
+                if fullIndepPos.count < 6 {
+                    for j in 0..<gCount where j != i {
+                        let floor = (durI && group[j].duration >= 4.5) ? clampedThreshold : lowFloor
+                        if buffer[rowBase + j] < floor { return false }
+                    }
+                } else {
+                    var supporting = 0
+                    for pos in fullIndepPos {
+                        let floor = (durI && group[pos].duration >= 4.5) ? clampedThreshold : lowFloor
+                        if buffer[rowBase + pos] >= floor { supporting += 1 }
+                    }
+                    if supporting < Int(ceil(Double(fullIndepPos.count) * 0.6)) { return false }
+                }
+            } else {
+                restIndepPos.removeAll(keepingCapacity: true)
+                stamp += 1
+                let rankInFull = fullIndepRank[i]
+                let rankInSorted = sortedRank[i]
+                var end = -Double.infinity
+                if rankInFull > 0 {
+                    for idx in 0..<rankInFull {
+                        let p = fullIndepPos[idx]
+                        seenStamp[localVID[p]] = stamp
+                        restIndepPos.append(p)
+                    }
+                    end = group[fullIndepPos[rankInFull - 1]].end
+                }
+                for s in (rankInSorted + 1)..<gCount {
+                    let pos = sortedPos[s]
+                    let a = group[pos]
+                    let vid = localVID[pos]
+                    if a.start >= end, seenStamp[vid] != stamp {
+                        seenStamp[vid] = stamp
+                        end = a.end
+                        restIndepPos.append(pos)
+                    }
+                }
+                if restIndepPos.count < 6 {
+                    for j in 0..<gCount where j != i {
+                        let floor = (durI && group[j].duration >= 4.5) ? clampedThreshold : lowFloor
+                        if buffer[rowBase + j] < floor { return false }
+                    }
+                } else {
+                    var supporting = 0
+                    for pos in restIndepPos {
+                        let floor = (durI && group[pos].duration >= 4.5) ? clampedThreshold : lowFloor
+                        if buffer[rowBase + pos] >= floor { supporting += 1 }
+                    }
+                    if supporting < Int(ceil(Double(restIndepPos.count) * 0.6)) { return false }
+                }
+            }
+            return true
+        }
+
+        if gCount <= tiledThreshold {
+            var pairSim = [Float](repeating: 1, count: gCount * gCount)
+            if gCount >= 8 && dim >= 8 {
+                var gMat = [Float](repeating: 0, count: gCount * dim)
+                for r in 0..<gCount {
+                    let base = r * dim
+                    let vec = group[r].vector
+                    for d in 0..<dim { gMat[base + d] = vec[d] }
+                }
+                var gTrans = [Float](repeating: 0, count: dim * gCount)
+                vDSP_mtrans(gMat, 1, &gTrans, 1, vDSP_Length(dim), vDSP_Length(gCount))
+                vDSP_mmul(gMat, 1, gTrans, 1, &pairSim, 1, vDSP_Length(gCount), vDSP_Length(gCount), vDSP_Length(dim))
+            } else {
+                for i in 0..<gCount {
+                    for j in (i + 1)..<gCount {
+                        let s = unitSimilarity(group[i].vector, group[j].vector)
+                        pairSim[i * gCount + j] = s
+                        pairSim[j * gCount + i] = s
+                    }
+                }
+            }
+
+            for i in 0..<gCount {
+                let rowBase = i * gCount
+                for j in (i + 1)..<gCount {
+                    if pairSim[rowBase + j] < hardVeto { return false }
+                }
+            }
+            for i in 0..<gCount {
+                if !checkRowSupport(i: i, rowBase: i * gCount, buffer: pairSim) { return false }
+            }
+            return true
+        }
+
+        let tileSize = internalValidityTileSize
+        var tileSim = [Float](repeating: 0, count: tileSize * gCount)
+        if dim >= 8 {
+            var gMat = [Float](repeating: 0, count: gCount * dim)
+            for r in 0..<gCount {
+                let base = r * dim
+                let vec = group[r].vector
+                for d in 0..<dim { gMat[base + d] = vec[d] }
+            }
+            var gTrans = [Float](repeating: 0, count: dim * gCount)
+            vDSP_mtrans(gMat, 1, &gTrans, 1, vDSP_Length(dim), vDSP_Length(gCount))
+            for tileStart in stride(from: 0, to: gCount, by: tileSize) {
+                let tileRows = min(tileSize, gCount - tileStart)
+                gMat.withUnsafeBufferPointer { gMatBuf in
+                    let tilePtr = gMatBuf.baseAddress! + tileStart * dim
+                    vDSP_mmul(
+                        tilePtr, 1,
+                        gTrans, 1,
+                        &tileSim, 1,
+                        vDSP_Length(tileRows),
+                        vDSP_Length(gCount),
+                        vDSP_Length(dim)
+                    )
+                }
+                for localRow in 0..<tileRows {
+                    let i = tileStart + localRow
+                    let rowBase = localRow * gCount
+                    for j in (i + 1)..<gCount {
+                        if tileSim[rowBase + j] < hardVeto { return false }
+                    }
+                }
+                for localRow in 0..<tileRows {
+                    let i = tileStart + localRow
+                    if !checkRowSupport(i: i, rowBase: localRow * gCount, buffer: tileSim) { return false }
+                }
+            }
+        } else {
+            for tileStart in stride(from: 0, to: gCount, by: tileSize) {
+                let tileRows = min(tileSize, gCount - tileStart)
+                for localRow in 0..<tileRows {
+                    let i = tileStart + localRow
+                    let rowBase = localRow * gCount
+                    tileSim[rowBase + i] = 1
+                    for j in 0..<gCount where j != i {
+                        tileSim[rowBase + j] = unitSimilarity(group[i].vector, group[j].vector)
+                    }
+                    for j in (i + 1)..<gCount {
+                        if tileSim[rowBase + j] < hardVeto { return false }
+                    }
+                }
+                for localRow in 0..<tileRows {
+                    let i = tileStart + localRow
+                    if !checkRowSupport(i: i, rowBase: localRow * gCount, buffer: tileSim) { return false }
+                }
+            }
+        }
+        return true
+    }
+
+    internal static func isGroupInternallyValidForTesting(
+        _ input: [TranscriptSegment],
+        profiles: [VoiceProfile] = [],
+        threshold: Float = 0.55,
+        tiledThreshold: Int = internalValidityTileThreshold
+    ) -> Bool {
+        let clampedThreshold: Float = threshold.isFinite ? min(0.99, max(0.05, threshold)) : 0.55
+        let vectors = input.map { $0.speaker == "Я" || $0.speakerEvidenceIsMixed == true ? nil : normalized($0.embedding) }
+        let durations = input.map { segment -> Double in
+            guard segment.start.isFinite, segment.end.isFinite else { return 0 }
+            let turn = segment.end - segment.start
+            guard turn.isFinite, turn > 0 else { return 0 }
+            guard let evidence = segment.embeddingDuration else { return turn }
+            return evidence.isFinite && evidence > 0 ? min(turn, evidence) : 0
+        }
+        let matcher = VoiceMatcher(profiles: profiles)
+        let known = vectors.map { $0.flatMap { matcher.identify($0) } }
+        var vectorIDByValue: [[Float]: Int] = [:]
+        var nextVectorID = 0
+        let anchors: [Anchor] = input.indices.compactMap { i in
+            guard durations[i] > 0, let vector = vectors[i] else { return nil }
+            let vid: Int
+            if let existing = vectorIDByValue[vector] {
+                vid = existing
+            } else {
+                vid = nextVectorID
+                vectorIDByValue[vector] = vid
+                nextVectorID += 1
+            }
+            return Anchor(
+                index: i,
+                vectorID: vid,
+                vector: vector,
+                duration: durations[i],
+                start: input[i].start,
+                end: input[i].end,
+                weight: Float(min(10, durations[i]))
+            )
+        }
+        guard anchors.count == input.count else { return false }
+        return isGroupInternallyValid(anchors, known: known, clampedThreshold: clampedThreshold, tiledThreshold: tiledThreshold)
+    }
+
     public static func assign(_ input: [TranscriptSegment], profiles: [VoiceProfile], threshold: Float = 0.55) -> [TranscriptSegment] {
         let clampedThreshold: Float = threshold.isFinite ? min(0.99, max(0.05, threshold)) : 0.55
-        @inline(__always)
-        func unitSimilarity(_ a: [Float], _ b: [Float]) -> Float {
-            let count = a.count
-            guard count == b.count, count > 0 else { return -1 }
-            var dot: Float = 0
-            if count >= 16 {
-                vDSP_dotpr(a, 1, b, 1, &dot, vDSP_Length(count))
-            } else {
-                for i in 0..<count { dot += a[i] * b[i] }
-            }
-            return dot.isFinite ? dot : -1
-        }
-
-        func normalized(_ vector: [Float]?) -> [Float]? {
-            guard let vector, !vector.isEmpty, vector.allSatisfy(\.isFinite) else { return nil }
-            var sumSq: Float = 0
-            if vector.count >= 16 {
-                vDSP_svesq(vector, 1, &sumSq, vDSP_Length(vector.count))
-            } else {
-                for value in vector { sumSq += value * value }
-            }
-            let length = sumSq.squareRoot()
-            guard length.isFinite, length > 0.0001 else { return nil }
-            if vector.count >= 16 {
-                var result = [Float](repeating: 0, count: vector.count)
-                withUnsafePointer(to: length) { denom in
-                    vDSP_vsdiv(vector, 1, denom, &result, 1, vDSP_Length(vector.count))
-                }
-                return result
-            }
-            return vector.map { $0 / length }
-        }
-
-        struct Anchor {
-            var index: Int
-            var vectorID: Int
-            var vector: [Float]
-            var duration: Double
-            var start: Double
-            var end: Double
-            var weight: Float
-        }
 
         struct Cluster {
             var sum: [Float]
@@ -90,6 +381,18 @@ public enum SpeakerClustering {
                     unitSum = normalize(sum)
                 }
                 anchors.append(anchor)
+                if let knownName { knownNames.insert(knownName) }
+                independentAnchors = Self.computeIndependentAnchors(anchors)
+            }
+
+            mutating func append(contentsOf newAnchors: [Anchor], knownName: String?, normalize: ([Float]?) -> [Float]?) {
+                guard !newAnchors.isEmpty else { return }
+                for anchor in newAnchors where sum.count == anchor.vector.count {
+                    let w = anchor.weight
+                    for i in sum.indices { sum[i] += anchor.vector[i] * w }
+                }
+                unitSum = normalize(sum)
+                anchors.append(contentsOf: newAnchors)
                 if let knownName { knownNames.insert(knownName) }
                 independentAnchors = Self.computeIndependentAnchors(anchors)
             }
@@ -184,6 +487,7 @@ public enum SpeakerClustering {
             var weight: Float
             var maxDuration: Double
             var knownName: String?
+            var minAnchorIndex: Int
         }
 
         let vectors = input.map { $0.speaker == "Я" || $0.speakerEvidenceIsMixed == true ? nil : normalized($0.embedding) }
@@ -237,134 +541,51 @@ public enum SpeakerClustering {
         }
 
         func isInternallyValid(_ group: [Anchor]) -> Bool {
-            let gCount = group.count
-            guard gCount > 1 else { return true }
-            var singleKnownName: String?
-            let dim = group[0].vector.count
+            Self.isGroupInternallyValid(group, known: known, clampedThreshold: clampedThreshold)
+        }
+
+        func canAppendIncrementally(
+            _ newAnchors: [Anchor],
+            nodeKnown: String?,
+            to cluster: Cluster,
+            supportsAlreadyVerified: Bool
+        ) -> Bool {
+            guard !newAnchors.isEmpty else { return true }
+            if let nodeKnown, !cluster.knownNames.isEmpty, !cluster.knownNames.contains(nodeKnown) {
+                return false
+            }
+            if !supportsAlreadyVerified {
+                for anchor in newAnchors {
+                    guard cluster.supports(anchor.vector, duration: anchor.duration, threshold: clampedThreshold) else {
+                        return false
+                    }
+                }
+            }
+            if cluster.anchors.count + newAnchors.count <= 64 {
+                return isInternallyValid(cluster.anchors + newAnchors)
+            }
+            let dim = cluster.sum.count
             guard dim > 0 else { return false }
-            var sum = [Float](repeating: 0, count: dim)
-            for anchor in group {
+            var newSum = cluster.sum
+            for anchor in newAnchors {
                 guard anchor.vector.count == dim else { return false }
-                if let name = known[anchor.index] {
-                    if let existing = singleKnownName, existing != name { return false }
-                    singleKnownName = name
-                }
                 let w = anchor.weight
-                for d in 0..<dim { sum[d] += anchor.vector[d] * w }
+                for d in 0..<dim { newSum[d] += anchor.vector[d] * w }
             }
-            guard let unitSum = normalized(sum) else { return false }
-            for anchor in group {
-                guard unitSimilarity(anchor.vector, unitSum) >= clampedThreshold else { return false }
+            guard let newUnitSum = normalized(newSum) else { return false }
+            for anchor in newAnchors {
+                guard unitSimilarity(anchor.vector, newUnitSum) >= clampedThreshold else { return false }
             }
-
-            var pairSim = [Float](repeating: 1, count: gCount * gCount)
-            if gCount >= 8 && dim >= 8 {
-                var gMat = [Float](repeating: 0, count: gCount * dim)
-                for r in 0..<gCount {
-                    let base = r * dim
-                    let vec = group[r].vector
-                    for d in 0..<dim { gMat[base + d] = vec[d] }
-                }
-                var gTrans = [Float](repeating: 0, count: dim * gCount)
-                vDSP_mtrans(gMat, 1, &gTrans, 1, vDSP_Length(dim), vDSP_Length(gCount))
-                vDSP_mmul(gMat, 1, gTrans, 1, &pairSim, 1, vDSP_Length(gCount), vDSP_Length(gCount), vDSP_Length(dim))
-            } else {
-                for i in 0..<gCount {
-                    for j in (i + 1)..<gCount {
-                        let s = unitSimilarity(group[i].vector, group[j].vector)
-                        pairSim[i * gCount + j] = s
-                        pairSim[j * gCount + i] = s
-                    }
-                }
+            for existing in cluster.anchors {
+                guard unitSimilarity(existing.vector, newUnitSum) >= clampedThreshold else { return false }
             }
-
-            let lowFloor = min(clampedThreshold, 0.35)
-            let hardVeto = min(clampedThreshold, 0.35)
-            for i in 0..<gCount {
-                let rowBase = i * gCount
-                for j in (i + 1)..<gCount {
-                    if pairSim[rowBase + j] < hardVeto { return false }
-                }
-            }
-
-            let sortedPos = group.indices.sorted {
-                group[$0].end == group[$1].end
-                    ? group[$0].index < group[$1].index
-                    : group[$0].end < group[$1].end
-            }
-            var fullIndepPos: [Int] = []
-            fullIndepPos.reserveCapacity(gCount)
-            var fullEnd = -Double.infinity
-            var fullSeen = Set<Int>()
-            fullSeen.reserveCapacity(gCount)
-            var inFullIndep = [Bool](repeating: false, count: gCount)
-            for pos in sortedPos {
-                let a = group[pos]
-                if a.start >= fullEnd, fullSeen.insert(a.vectorID).inserted {
-                    fullEnd = a.end
-                    fullIndepPos.append(pos)
-                    inFullIndep[pos] = true
-                }
-            }
-            let allIndependent = (fullIndepPos.count == gCount)
-
-            for i in 0..<gCount {
-                let rowBase = i * gCount
-                let durI = group[i].duration >= 4.5
-                if allIndependent {
-                    let restCount = gCount - 1
-                    if restCount < 6 {
-                        for j in 0..<gCount where j != i {
-                            let floor = (durI && group[j].duration >= 4.5) ? clampedThreshold : lowFloor
-                            if pairSim[rowBase + j] < floor { return false }
+            if newAnchors.count > 1 {
+                let hardVeto = min(clampedThreshold, 0.35)
+                for i in 0..<newAnchors.count {
+                    for j in (i + 1)..<newAnchors.count {
+                        guard unitSimilarity(newAnchors[i].vector, newAnchors[j].vector) >= hardVeto else {
+                            return false
                         }
-                    } else {
-                        var supporting = 0
-                        for j in 0..<gCount where j != i {
-                            let floor = (durI && group[j].duration >= 4.5) ? clampedThreshold : lowFloor
-                            if pairSim[rowBase + j] >= floor { supporting += 1 }
-                        }
-                        if supporting < Int(ceil(Double(restCount) * 0.6)) { return false }
-                    }
-                } else if !inFullIndep[i] {
-                    if fullIndepPos.count < 6 {
-                        for j in 0..<gCount where j != i {
-                            let floor = (durI && group[j].duration >= 4.5) ? clampedThreshold : lowFloor
-                            if pairSim[rowBase + j] < floor { return false }
-                        }
-                    } else {
-                        var supporting = 0
-                        for pos in fullIndepPos {
-                            let floor = (durI && group[pos].duration >= 4.5) ? clampedThreshold : lowFloor
-                            if pairSim[rowBase + pos] >= floor { supporting += 1 }
-                        }
-                        if supporting < Int(ceil(Double(fullIndepPos.count) * 0.6)) { return false }
-                    }
-                } else {
-                    var restIndepPos: [Int] = []
-                    restIndepPos.reserveCapacity(gCount)
-                    var end = -Double.infinity
-                    var seen = Set<Int>()
-                    seen.reserveCapacity(gCount)
-                    for pos in sortedPos where pos != i {
-                        let a = group[pos]
-                        if a.start >= end, seen.insert(a.vectorID).inserted {
-                            end = a.end
-                            restIndepPos.append(pos)
-                        }
-                    }
-                    if restIndepPos.count < 6 {
-                        for j in 0..<gCount where j != i {
-                            let floor = (durI && group[j].duration >= 4.5) ? clampedThreshold : lowFloor
-                            if pairSim[rowBase + j] < floor { return false }
-                        }
-                    } else {
-                        var supporting = 0
-                        for pos in restIndepPos {
-                            let floor = (durI && group[pos].duration >= 4.5) ? clampedThreshold : lowFloor
-                            if pairSim[rowBase + pos] >= floor { supporting += 1 }
-                        }
-                        if supporting < Int(ceil(Double(restIndepPos.count) * 0.6)) { return false }
                     }
                 }
             }
@@ -385,7 +606,7 @@ public enum SpeakerClustering {
                     if let name = known[anchor.index], !greedyClusters[c].knownNames.isEmpty,
                        !greedyClusters[c].knownNames.contains(name) { continue }
                     guard greedyClusters[c].supports(anchor.vector, duration: anchor.duration, threshold: clampedThreshold) else { continue }
-                    guard isInternallyValid(greedyClusters[c].anchors + [anchor]) else { continue }
+                    guard canAppendIncrementally([anchor], nodeKnown: known[anchor.index], to: greedyClusters[c], supportsAlreadyVerified: true) else { continue }
                     best = c
                     bestScore = score
                 }
@@ -590,6 +811,7 @@ public enum SpeakerClustering {
                         result[bestIdx].weight += anchor.weight
                         result[bestIdx].maxDuration = max(result[bestIdx].maxDuration, anchor.duration)
                         result[bestIdx].knownName = result[bestIdx].knownName ?? anchorKnown
+                        result[bestIdx].minAnchorIndex = min(result[bestIdx].minAnchorIndex, anchor.index)
                     } else {
                         let w = anchor.weight
                         result.append(SuperNode(
@@ -599,7 +821,8 @@ public enum SpeakerClustering {
                             unitVector: anchor.vector,
                             weight: w,
                             maxDuration: anchor.duration,
-                            knownName: anchorKnown
+                            knownName: anchorKnown,
+                            minAnchorIndex: anchor.index
                         ))
                     }
                 }
@@ -607,7 +830,7 @@ public enum SpeakerClustering {
             }
 
             let nodes: [SuperNode]
-            if anchors.count <= 512 {
+            if anchors.count <= Self.maxSpectralNodes {
                 nodes = anchors.indices.map { anchorPos in
                     let anchor = anchors[anchorPos]
                     let w = anchor.weight
@@ -618,324 +841,470 @@ public enum SpeakerClustering {
                         unitVector: anchor.vector,
                         weight: w,
                         maxDuration: anchor.duration,
-                        knownName: known[anchor.index]
+                        knownName: known[anchor.index],
+                        minAnchorIndex: anchor.index
                     )
                 }
             } else {
                 let firstPass = buildSuperNodes(seedThreshold: 0.86, unitThreshold: 0.88)
-                if firstPass.count <= 512 {
+                if firstPass.count <= Self.maxSpectralNodes {
                     nodes = firstPass
                 } else {
                     nodes = buildSuperNodes(seedThreshold: 0.82, unitThreshold: 0.82)
                 }
             }
 
-            let mTotal = nodes.count
-            let dim = nodes[0].unitVector.count
-            let uniformDim = dim > 0 && nodes.allSatisfy { $0.unitVector.count == dim }
-            var similarityMatrix = [Float](repeating: 0, count: mTotal * mTotal)
-            if uniformDim && mTotal >= 8 && dim >= 8 {
-                var uMatrix = [Float](repeating: 0, count: mTotal * dim)
-                for i in 0..<mTotal {
-                    let base = i * dim
-                    for d in 0..<dim {
-                        uMatrix[base + d] = nodes[i].unitVector[d]
-                    }
-                }
-                var uTransposed = [Float](repeating: 0, count: dim * mTotal)
-                vDSP_mtrans(uMatrix, 1, &uTransposed, 1, vDSP_Length(dim), vDSP_Length(mTotal))
-                vDSP_mmul(
-                    uMatrix, 1,
-                    uTransposed, 1,
-                    &similarityMatrix, 1,
-                    vDSP_Length(mTotal), vDSP_Length(mTotal), vDSP_Length(dim)
-                )
+            // Cap the dense spectral graph at maxSpectralNodes = 512 so all dense matrices
+            // remain <= 1.05 MB and LAPACK ssyevr stays bounded. Remaining overflow nodes
+            // are attached incrementally afterward without O(N^2) dense allocations.
+            let spectralNodes: [SuperNode]
+            let overflowNodes: [SuperNode]
+            if nodes.count <= Self.maxSpectralNodes {
+                spectralNodes = nodes
+                overflowNodes = []
             } else {
-                for i in 0..<mTotal {
-                    similarityMatrix[i * mTotal + i] = 1
-                    for j in (i + 1)..<mTotal {
-                        let s = VoiceMatcher.similarity(nodes[i].unitVector, nodes[j].unitVector)
-                        similarityMatrix[i * mTotal + j] = s
-                        similarityMatrix[j * mTotal + i] = s
+                let rankedIndices = nodes.indices.sorted { lhs, rhs in
+                    let a = nodes[lhs], b = nodes[rhs]
+                    if a.weight != b.weight { return a.weight > b.weight }
+                    if a.maxDuration != b.maxDuration { return a.maxDuration > b.maxDuration }
+                    return a.minAnchorIndex < b.minAnchorIndex
+                }
+                var isCore = [Bool](repeating: false, count: nodes.count)
+                var coreCount = 0
+                var keptKnownNames = Set<String>()
+                for idx in rankedIndices {
+                    if coreCount == Self.maxSpectralNodes { break }
+                    if let name = nodes[idx].knownName, keptKnownNames.insert(name).inserted {
+                        isCore[idx] = true
+                        coreCount += 1
                     }
                 }
+                for idx in rankedIndices where !isCore[idx] {
+                    if coreCount == Self.maxSpectralNodes { break }
+                    isCore[idx] = true
+                    coreCount += 1
+                }
+                spectralNodes = nodes.indices.compactMap { isCore[$0] ? nodes[$0] : nil }
+                overflowNodes = rankedIndices.compactMap { isCore[$0] ? nil : nodes[$0] }
             }
 
-            var weights = [Float](repeating: 0, count: mTotal * mTotal)
-            for i in 0..<mTotal {
-                for j in (i + 1)..<mTotal {
-                    guard nodes[i].unitVector.count == nodes[j].unitVector.count else { continue }
-                    if let nameI = nodes[i].knownName, let nameJ = nodes[j].knownName, nameI != nameJ {
-                        continue
-                    }
-                    let floor: Float = (nodes[i].maxDuration >= 4.5 && nodes[j].maxDuration >= 4.5)
-                        ? clampedThreshold : min(clampedThreshold, 0.35)
-                    let s = similarityMatrix[i * mTotal + j]
-                    let w: Float
-                    if s < floor {
-                        w = 0
-                    } else if s <= clampedThreshold {
-                        let span = max(1e-5, clampedThreshold - floor)
-                        let t = max(0, (s - floor) / span)
-                        w = max(1e-4, 0.05 * min(1.0, t * t))
+            do {
+                let mTotal = spectralNodes.count
+                let dim = spectralNodes[0].unitVector.count
+                let uniformDim = dim > 0 && spectralNodes.allSatisfy { $0.unitVector.count == dim }
+
+                let weights: [Float] = {
+                    var similarityMatrix = [Float](repeating: 0, count: mTotal * mTotal)
+                    if uniformDim && mTotal >= 8 && dim >= 8 {
+                        var uMatrix = [Float](repeating: 0, count: mTotal * dim)
+                        for i in 0..<mTotal {
+                            let base = i * dim
+                            for d in 0..<dim {
+                                uMatrix[base + d] = spectralNodes[i].unitVector[d]
+                            }
+                        }
+                        var uTransposed = [Float](repeating: 0, count: dim * mTotal)
+                        vDSP_mtrans(uMatrix, 1, &uTransposed, 1, vDSP_Length(dim), vDSP_Length(mTotal))
+                        vDSP_mmul(
+                            uMatrix, 1,
+                            uTransposed, 1,
+                            &similarityMatrix, 1,
+                            vDSP_Length(mTotal), vDSP_Length(mTotal), vDSP_Length(dim)
+                        )
                     } else {
-                        let t = min(1.0, (s - clampedThreshold) / max(1e-5, 1.0 - clampedThreshold))
-                        w = 0.05 + 0.95 * t * t * t
-                    }
-                    weights[i * mTotal + j] = w
-                    weights[j * mTotal + i] = w
-                }
-            }
-
-            var visited = [Bool](repeating: false, count: mTotal)
-            var components: [[Int]] = []
-            for start in 0..<mTotal where !visited[start] {
-                visited[start] = true
-                var queue = [start]
-                var head = 0
-                while head < queue.count {
-                    let u = queue[head]
-                    head += 1
-                    let rowBase = u * mTotal
-                    for v in 0..<mTotal where !visited[v] && weights[rowBase + v] > 0 {
-                        visited[v] = true
-                        queue.append(v)
-                    }
-                }
-                queue.sort()
-                components.append(queue)
-            }
-
-            func splitComponent(_ component: [Int]) -> [Cluster] {
-                let m = component.count
-                let compAnchors = component.flatMap { nodes[$0].anchorIndices.map { anchors[$0] } }
-                    .sorted { $0.index < $1.index }
-
-                if m == 1 {
-                    if nodes[component[0]].anchorIndices.count <= 1 || isInternallyValid(compAnchors) {
-                        return [makeCluster(compAnchors)]
-                    }
-                    return greedyFallback(compAnchors)
-                }
-
-                if m == 2 {
-                    let leftAnchors = nodes[component[0]].anchorIndices.map { anchors[$0] }.sorted { $0.index < $1.index }
-                    let rightAnchors = nodes[component[1]].anchorIndices.map { anchors[$0] }.sorted { $0.index < $1.index }
-                    let leftCluster = makeCluster(leftAnchors)
-                    let rightCluster = makeCluster(rightAnchors)
-                    if isInternallyValid(compAnchors) && reciprocalSupport(leftCluster, rightCluster) {
-                        return [makeCluster(compAnchors)]
-                    }
-                    var twoClusters: [Cluster] = []
-                    for (subAnchors, subCluster) in [(leftAnchors, leftCluster), (rightAnchors, rightCluster)] {
-                        if subAnchors.count <= 1 || isInternallyValid(subAnchors) {
-                            twoClusters.append(subCluster)
-                        } else {
-                            twoClusters.append(contentsOf: greedyFallback(subAnchors))
-                        }
-                    }
-                    return twoClusters
-                }
-
-                var wc = [Float](repeating: 0, count: m * m)
-                for r in 0..<m {
-                    let srcRow = component[r] * mTotal
-                    let dstRow = r * m
-                    for c in 0..<m {
-                        wc[dstRow + c] = weights[srcRow + component[c]]
-                    }
-                }
-
-                if m >= 12 {
-                    let knn = max(5, Int((0.35 * Double(m)).rounded()))
-                    var keep = [Bool](repeating: false, count: m * m)
-                    for r in 0..<m {
-                        let rowBase = r * m
-                        var neighbors: [(c: Int, w: Float)] = []
-                        neighbors.reserveCapacity(m)
-                        for c in 0..<m where c != r && wc[rowBase + c] > 0 {
-                            neighbors.append((c, wc[rowBase + c]))
-                        }
-                        neighbors.sort { $0.w == $1.w ? $0.c < $1.c : $0.w > $1.w }
-                        for item in neighbors.prefix(knn) {
-                            keep[rowBase + item.c] = true
-                            keep[item.c * m + r] = true
-                        }
-                    }
-                    for r in 0..<m {
-                        let rowBase = r * m
-                        for c in 0..<m where !keep[rowBase + c] {
-                            wc[rowBase + c] = 0
-                        }
-                    }
-                }
-
-                var deg = [Float](repeating: 0, count: m)
-                var degSum: Float = 0
-                for r in 0..<m {
-                    let rowBase = r * m
-                    var s: Float = 0
-                    for c in 0..<m { s += wc[rowBase + c] }
-                    deg[r] = s
-                    degSum += s
-                }
-                let meanDeg = max(1e-6, degSum / Float(m))
-                let dReg = deg.map { max($0, 0.75 * meanDeg) }
-
-                var laplacian = [Float](repeating: 0, count: m * m)
-                for i in 0..<m {
-                    laplacian[i * m + i] = deg[i] / dReg[i]
-                    for j in (i + 1)..<m {
-                        let val = -wc[i * m + j] / (dReg[i] * dReg[j]).squareRoot()
-                        laplacian[i * m + j] = val
-                        laplacian[j * m + i] = val
-                    }
-                }
-
-                var n = Int32(m)
-                var a = laplacian
-                var lda = Int32(m)
-                var vl: Float = 0
-                var vu: Float = 0
-                var il: Int32 = 1
-                let iuInt = min(12, m)
-                var iu = Int32(iuInt)
-                var abstol: Float = 1e-7
-                var mFound: Int32 = 0
-                var w = [Float](repeating: 0, count: m)
-                var z = [Float](repeating: 0, count: m * iuInt)
-                var ldz = Int32(m)
-                var isuppz = [Int32](repeating: 0, count: 2 * max(1, iuInt))
-                var workQuery: Float = 0
-                var lwork: Int32 = -1
-                var iworkQuery: Int32 = 0
-                var liwork: Int32 = -1
-                var info: Int32 = 0
-
-                lapack_ssyevr(
-                    "V", "I", "U",
-                    &n, &a, &lda,
-                    &vl, &vu, &il, &iu, &abstol,
-                    &mFound, &w, &z, &ldz, &isuppz,
-                    &workQuery, &lwork, &iworkQuery, &liwork, &info
-                )
-
-                var eigenSuccess = false
-                if info == 0, workQuery.isFinite, workQuery >= 1, iworkQuery >= 1 {
-                    let lworkVal = max(1, Int(workQuery))
-                    let liworkVal = max(1, Int(iworkQuery))
-                    var work = [Float](repeating: 0, count: lworkVal)
-                    var iwork = [Int32](repeating: 0, count: liworkVal)
-                    lwork = Int32(lworkVal)
-                    liwork = Int32(liworkVal)
-                    lapack_ssyevr(
-                        "V", "I", "U",
-                        &n, &a, &lda,
-                        &vl, &vu, &il, &iu, &abstol,
-                        &mFound, &w, &z, &ldz, &isuppz,
-                        &work, &lwork, &iwork, &liwork, &info
-                    )
-                    let foundM = Int(mFound)
-                    eigenSuccess = info == 0
-                        && foundM >= 2
-                        && foundM <= iuInt
-                        && w.prefix(foundM).allSatisfy(\.isFinite)
-                        && z.prefix(foundM * m).allSatisfy(\.isFinite)
-                }
-
-                let wholeValid = isInternallyValid(compAnchors)
-                var lastParts: [[Anchor]]?
-                if eigenSuccess {
-                    let foundM = Int(mFound)
-                    if wholeValid && w[1] >= 0.35 {
-                        return [makeCluster(compAnchors)]
-                    }
-
-                    var candidateKs: [Int] = []
-                    if wholeValid {
-                        candidateKs.append(1)
-                    }
-                    for k in 2..<foundM where w[k - 1] < 0.50 {
-                        candidateKs.append(k)
-                    }
-                    if !wholeValid && candidateKs.isEmpty && foundM > 2 {
-                        candidateKs = Array(2..<foundM)
-                    }
-
-                    var kGap = wholeValid ? 1 : 2
-                    var bestGap = -Float.infinity
-                    for k in candidateKs {
-                        let gap = w[k] - w[k - 1]
-                        if gap > bestGap {
-                            bestGap = gap
-                            kGap = k
+                        for i in 0..<mTotal {
+                            similarityMatrix[i * mTotal + i] = 1
+                            for j in (i + 1)..<mTotal {
+                                let s = VoiceMatcher.similarity(spectralNodes[i].unitVector, spectralNodes[j].unitVector)
+                                similarityMatrix[i * mTotal + j] = s
+                                similarityMatrix[j * mTotal + i] = s
+                            }
                         }
                     }
 
-                    let startK = max(wholeValid ? 1 : 2, kGap)
-                    for k in startK...foundM {
-                        if k == 1 {
+                    var result = [Float](repeating: 0, count: mTotal * mTotal)
+                    for i in 0..<mTotal {
+                        for j in (i + 1)..<mTotal {
+                            guard spectralNodes[i].unitVector.count == spectralNodes[j].unitVector.count else { continue }
+                            if let nameI = spectralNodes[i].knownName, let nameJ = spectralNodes[j].knownName, nameI != nameJ {
+                                continue
+                            }
+                            let floor: Float = (spectralNodes[i].maxDuration >= 4.5 && spectralNodes[j].maxDuration >= 4.5)
+                                ? clampedThreshold : min(clampedThreshold, 0.35)
+                            let s = similarityMatrix[i * mTotal + j]
+                            let w: Float
+                            if s < floor {
+                                w = 0
+                            } else if s <= clampedThreshold {
+                                let span = max(1e-5, clampedThreshold - floor)
+                                let t = max(0, (s - floor) / span)
+                                w = max(1e-4, 0.05 * min(1.0, t * t))
+                            } else {
+                                let t = min(1.0, (s - clampedThreshold) / max(1e-5, 1.0 - clampedThreshold))
+                                w = 0.05 + 0.95 * t * t * t
+                            }
+                            result[i * mTotal + j] = w
+                            result[j * mTotal + i] = w
+                        }
+                    }
+                    return result
+                }()
+
+                var visited = [Bool](repeating: false, count: mTotal)
+                var components: [[Int]] = []
+                for start in 0..<mTotal where !visited[start] {
+                    visited[start] = true
+                    var queue = [start]
+                    var head = 0
+                    while head < queue.count {
+                        let u = queue[head]
+                        head += 1
+                        let rowBase = u * mTotal
+                        for v in 0..<mTotal where !visited[v] && weights[rowBase + v] > 0 {
+                            visited[v] = true
+                            queue.append(v)
+                        }
+                    }
+                    queue.sort()
+                    components.append(queue)
+                }
+
+                func splitComponent(_ component: [Int]) -> [Cluster] {
+                    let m = component.count
+                    let compAnchors = component.flatMap { spectralNodes[$0].anchorIndices.map { anchors[$0] } }
+                        .sorted { $0.index < $1.index }
+
+                    if m == 1 {
+                        if spectralNodes[component[0]].anchorIndices.count <= 1 || isInternallyValid(compAnchors) {
                             return [makeCluster(compAnchors)]
                         }
-                        let parts = spectralKMeansParts(
-                            k: k,
-                            m: m,
-                            component: component,
-                            z: z,
-                            nodes: nodes
-                        )
-                        lastParts = parts
-                        if parts.allSatisfy(isInternallyValid) {
-                            let partClusters = parts.map(makeCluster)
-                            if wholeValid {
-                                var hasNonReciprocal = false
-                                outerPair: for i in partClusters.indices {
-                                    for j in partClusters.indices where j > i {
-                                        if !reciprocalSupport(partClusters[i], partClusters[j]) {
-                                            hasNonReciprocal = true
-                                            break outerPair
-                                        }
-                                    }
+                        return greedyFallback(compAnchors)
+                    }
+
+                    if m == 2 {
+                        let leftAnchors = spectralNodes[component[0]].anchorIndices.map { anchors[$0] }.sorted { $0.index < $1.index }
+                        let rightAnchors = spectralNodes[component[1]].anchorIndices.map { anchors[$0] }.sorted { $0.index < $1.index }
+                        let leftCluster = makeCluster(leftAnchors)
+                        let rightCluster = makeCluster(rightAnchors)
+                        if isInternallyValid(compAnchors) && reciprocalSupport(leftCluster, rightCluster) {
+                            return [makeCluster(compAnchors)]
+                        }
+                        var twoClusters: [Cluster] = []
+                        for (subAnchors, subCluster) in [(leftAnchors, leftCluster), (rightAnchors, rightCluster)] {
+                            if subAnchors.count <= 1 || isInternallyValid(subAnchors) {
+                                twoClusters.append(subCluster)
+                            } else {
+                                twoClusters.append(contentsOf: greedyFallback(subAnchors))
+                            }
+                        }
+                        return twoClusters
+                    }
+
+                    var laplacian: [Float] = {
+                        var wc = [Float](repeating: 0, count: m * m)
+                        for r in 0..<m {
+                            let srcRow = component[r] * mTotal
+                            let dstRow = r * m
+                            for c in 0..<m {
+                                wc[dstRow + c] = weights[srcRow + component[c]]
+                            }
+                        }
+
+                        if m >= 12 {
+                            let knn = max(5, Int((0.35 * Double(m)).rounded()))
+                            var keep = [Bool](repeating: false, count: m * m)
+                            for r in 0..<m {
+                                let rowBase = r * m
+                                var neighbors: [(c: Int, w: Float)] = []
+                                neighbors.reserveCapacity(m)
+                                for c in 0..<m where c != r && wc[rowBase + c] > 0 {
+                                    neighbors.append((c, wc[rowBase + c]))
                                 }
-                                var hasDistinctCorroboratedPair = false
-                                if !hasNonReciprocal {
-                                    outerCorr: for i in partClusters.indices where isCorroborated(partClusters[i]) {
-                                        for j in partClusters.indices where j > i && isCorroborated(partClusters[j]) {
-                                            if VoiceMatcher.similarity(partClusters[i].sum, partClusters[j].sum) < 0.80 {
-                                                hasDistinctCorroboratedPair = true
-                                                break outerCorr
+                                neighbors.sort { $0.w == $1.w ? $0.c < $1.c : $0.w > $1.w }
+                                for item in neighbors.prefix(knn) {
+                                    keep[rowBase + item.c] = true
+                                    keep[item.c * m + r] = true
+                                }
+                            }
+                            for r in 0..<m {
+                                let rowBase = r * m
+                                for c in 0..<m where !keep[rowBase + c] {
+                                    wc[rowBase + c] = 0
+                                }
+                            }
+                        }
+
+                        var deg = [Float](repeating: 0, count: m)
+                        var degSum: Float = 0
+                        for r in 0..<m {
+                            let rowBase = r * m
+                            var s: Float = 0
+                            for c in 0..<m { s += wc[rowBase + c] }
+                            deg[r] = s
+                            degSum += s
+                        }
+                        let meanDeg = max(1e-6, degSum / Float(m))
+                        let dReg = deg.map { max($0, 0.75 * meanDeg) }
+
+                        var result = [Float](repeating: 0, count: m * m)
+                        for i in 0..<m {
+                            result[i * m + i] = deg[i] / dReg[i]
+                            for j in (i + 1)..<m {
+                                let val = -wc[i * m + j] / (dReg[i] * dReg[j]).squareRoot()
+                                result[i * m + j] = val
+                                result[j * m + i] = val
+                            }
+                        }
+                        return result
+                    }()
+
+                    var n = Int32(m)
+                    var lda = Int32(m)
+                    var vl: Float = 0
+                    var vu: Float = 0
+                    var il: Int32 = 1
+                    let iuInt = min(12, m)
+                    var iu = Int32(iuInt)
+                    var abstol: Float = 1e-7
+                    var mFound: Int32 = 0
+                    var w = [Float](repeating: 0, count: m)
+                    var z = [Float](repeating: 0, count: m * iuInt)
+                    var ldz = Int32(m)
+                    var isuppz = [Int32](repeating: 0, count: 2 * max(1, iuInt))
+                    var workQuery: Float = 0
+                    var lwork: Int32 = -1
+                    var iworkQuery: Int32 = 0
+                    var liwork: Int32 = -1
+                    var info: Int32 = 0
+
+                    lapack_ssyevr(
+                        "V", "I", "U",
+                        &n, &laplacian, &lda,
+                        &vl, &vu, &il, &iu, &abstol,
+                        &mFound, &w, &z, &ldz, &isuppz,
+                        &workQuery, &lwork, &iworkQuery, &liwork, &info
+                    )
+
+                    var eigenSuccess = false
+                    if info == 0, workQuery.isFinite, workQuery >= 1, iworkQuery >= 1 {
+                        let lworkVal = max(1, Int(workQuery))
+                        let liworkVal = max(1, Int(iworkQuery))
+                        var work = [Float](repeating: 0, count: lworkVal)
+                        var iwork = [Int32](repeating: 0, count: liworkVal)
+                        lwork = Int32(lworkVal)
+                        liwork = Int32(liworkVal)
+                        lapack_ssyevr(
+                            "V", "I", "U",
+                            &n, &laplacian, &lda,
+                            &vl, &vu, &il, &iu, &abstol,
+                            &mFound, &w, &z, &ldz, &isuppz,
+                            &work, &lwork, &iwork, &liwork, &info
+                        )
+                        let foundM = Int(mFound)
+                        eigenSuccess = info == 0
+                            && foundM >= 2
+                            && foundM <= iuInt
+                            && w.prefix(foundM).allSatisfy(\.isFinite)
+                            && z.prefix(foundM * m).allSatisfy(\.isFinite)
+                    }
+
+                    let wholeValid = isInternallyValid(compAnchors)
+                    var lastParts: [[Anchor]]?
+                    if eigenSuccess {
+                        let foundM = Int(mFound)
+                        if wholeValid && w[1] >= 0.35 {
+                            return [makeCluster(compAnchors)]
+                        }
+
+                        var candidateKs: [Int] = []
+                        if wholeValid {
+                            candidateKs.append(1)
+                        }
+                        for k in 2..<foundM where w[k - 1] < 0.50 {
+                            candidateKs.append(k)
+                        }
+                        if !wholeValid && candidateKs.isEmpty && foundM > 2 {
+                            candidateKs = Array(2..<foundM)
+                        }
+
+                        var kGap = wholeValid ? 1 : 2
+                        var bestGap = -Float.infinity
+                        for k in candidateKs {
+                            let gap = w[k] - w[k - 1]
+                            if gap > bestGap {
+                                bestGap = gap
+                                kGap = k
+                            }
+                        }
+
+                        let startK = max(wholeValid ? 1 : 2, kGap)
+                        for k in startK...foundM {
+                            if k == 1 {
+                                return [makeCluster(compAnchors)]
+                            }
+                            let parts = spectralKMeansParts(
+                                k: k,
+                                m: m,
+                                component: component,
+                                z: z,
+                                nodes: spectralNodes
+                            )
+                            lastParts = parts
+                            if parts.allSatisfy(isInternallyValid) {
+                                let partClusters = parts.map(makeCluster)
+                                if wholeValid {
+                                    var hasNonReciprocal = false
+                                    outerPair: for i in partClusters.indices {
+                                        for j in partClusters.indices where j > i {
+                                            if !reciprocalSupport(partClusters[i], partClusters[j]) {
+                                                hasNonReciprocal = true
+                                                break outerPair
                                             }
                                         }
                                     }
+                                    var hasDistinctCorroboratedPair = false
+                                    if !hasNonReciprocal {
+                                        outerCorr: for i in partClusters.indices where isCorroborated(partClusters[i]) {
+                                            for j in partClusters.indices where j > i && isCorroborated(partClusters[j]) {
+                                                if VoiceMatcher.similarity(partClusters[i].sum, partClusters[j].sum) < 0.80 {
+                                                    hasDistinctCorroboratedPair = true
+                                                    break outerCorr
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if hasNonReciprocal || hasDistinctCorroboratedPair {
+                                        return partClusters
+                                    }
+                                    return [makeCluster(compAnchors)]
                                 }
-                                if hasNonReciprocal || hasDistinctCorroboratedPair {
-                                    return partClusters
-                                }
-                                return [makeCluster(compAnchors)]
+                                return partClusters
                             }
-                            return partClusters
                         }
                     }
-                }
 
-                if wholeValid {
-                    return [makeCluster(compAnchors)]
-                }
-
-                let groupsToFix = lastParts ?? [compAnchors]
-                var resolved: [Cluster] = []
-                for group in groupsToFix {
-                    if isInternallyValid(group) {
-                        resolved.append(makeCluster(group))
-                    } else {
-                        resolved.append(contentsOf: greedyFallback(group))
+                    if wholeValid {
+                        return [makeCluster(compAnchors)]
                     }
+
+                    let groupsToFix = lastParts ?? [compAnchors]
+                    var resolved: [Cluster] = []
+                    for group in groupsToFix {
+                        if isInternallyValid(group) {
+                            resolved.append(makeCluster(group))
+                        } else {
+                            resolved.append(contentsOf: greedyFallback(group))
+                        }
+                    }
+                    return resolved
                 }
-                return resolved
+
+                for component in components {
+                    clusters.append(contentsOf: splitComponent(component))
+                }
             }
 
-            for component in components {
-                clusters.append(contentsOf: splitComponent(component))
+            if !overflowNodes.isEmpty {
+                var unmatchedOverflow: [SuperNode] = []
+                for node in overflowNodes {
+                    let nodeAnchors = node.anchorIndices.map { anchors[$0] }.sorted { $0.index < $1.index }
+                    let nodeKnown = node.knownName
+                    var candidates: [(index: Int, score: Float, matchesKnown: Bool)] = []
+                    for c in clusters.indices {
+                        guard let unitSum = clusters[c].unitSum, unitSum.count == node.unitVector.count else { continue }
+                        if let nodeKnown, !clusters[c].knownNames.isEmpty, !clusters[c].knownNames.contains(nodeKnown) {
+                            continue
+                        }
+                        let score = unitSimilarity(node.unitVector, unitSum)
+                        guard score >= clampedThreshold else { continue }
+                        let matchesKnown = nodeKnown.map { clusters[c].knownNames.contains($0) } ?? false
+                        candidates.append((c, score, matchesKnown))
+                    }
+                    candidates.sort {
+                        if $0.score != $1.score { return $0.score > $1.score }
+                        if $0.matchesKnown != $1.matchesKnown { return $0.matchesKnown && !$1.matchesKnown }
+                        return $0.index < $1.index
+                    }
+
+                    var attached = false
+                    for idx in candidates.indices {
+                        let cand = candidates[idx]
+                        let cluster = clusters[cand.index]
+                        guard canAppendIncrementally(
+                            nodeAnchors,
+                            nodeKnown: nodeKnown,
+                            to: cluster,
+                            supportsAlreadyVerified: false
+                        ) else {
+                            continue
+                        }
+                        var blockedByMargin = false
+                        for otherIdx in candidates.indices where otherIdx != idx {
+                            let other = candidates[otherIdx]
+                            if let nodeKnown,
+                               cluster.knownNames.contains(nodeKnown),
+                               clusters[other.index].knownNames.contains(nodeKnown) {
+                                continue
+                            }
+                            if cand.score - other.score < 0.04 {
+                                let otherCluster = clusters[other.index]
+                                let otherSupports = nodeAnchors.allSatisfy {
+                                    otherCluster.supports($0.vector, duration: $0.duration, threshold: clampedThreshold)
+                                }
+                                if otherSupports {
+                                    blockedByMargin = true
+                                    break
+                                }
+                            } else if otherIdx > idx {
+                                break
+                            }
+                        }
+                        if !blockedByMargin {
+                            clusters[cand.index].append(contentsOf: nodeAnchors, knownName: nodeKnown, normalize: normalized)
+                            attached = true
+                        }
+                        break
+                    }
+                    if !attached {
+                        unmatchedOverflow.append(node)
+                    }
+                }
+
+                if !unmatchedOverflow.isEmpty {
+                    var overflowClusters: [Cluster] = []
+                    for node in unmatchedOverflow {
+                        let nodeAnchors = node.anchorIndices.map { anchors[$0] }.sorted { $0.index < $1.index }
+                        let nodeKnown = node.knownName
+                        var best: Int?
+                        var bestScore = clampedThreshold
+                        for c in overflowClusters.indices {
+                            guard let unitSum = overflowClusters[c].unitSum, unitSum.count == node.unitVector.count else { continue }
+                            if let nodeKnown, !overflowClusters[c].knownNames.isEmpty,
+                               !overflowClusters[c].knownNames.contains(nodeKnown) {
+                                continue
+                            }
+                            let score = unitSimilarity(node.unitVector, unitSum)
+                            guard best == nil ? score >= bestScore : score > bestScore else { continue }
+                            guard canAppendIncrementally(
+                                nodeAnchors,
+                                nodeKnown: nodeKnown,
+                                to: overflowClusters[c],
+                                supportsAlreadyVerified: false
+                            ) else { continue }
+                            best = c
+                            bestScore = score
+                        }
+                        if let best {
+                            overflowClusters[best].append(contentsOf: nodeAnchors, knownName: nodeKnown, normalize: normalized)
+                        } else if nodeAnchors.count <= 1 || isInternallyValid(nodeAnchors) {
+                            let names = Set(nodeKnown.map { [$0] } ?? [])
+                            overflowClusters.append(Cluster(anchors: nodeAnchors, knownNames: names, normalize: normalized))
+                        } else {
+                            overflowClusters.append(contentsOf: greedyFallback(nodeAnchors))
+                        }
+                    }
+                    clusters.append(contentsOf: overflowClusters)
+                }
             }
         }
 
@@ -952,15 +1321,15 @@ public enum SpeakerClustering {
                 for b in clusters.indices where b > a {
                     let left = clusters[a], right = clusters[b]
                     guard left.sum.count == right.sum.count,
-                          left.knownNames.union(right.knownNames).count <= 1,
-                          reciprocalSupport(left, right) else { continue }
+                          left.knownNames.union(right.knownNames).count <= 1 else { continue }
                     let centroidSimilarity = VoiceMatcher.similarity(left.sum, right.sum)
                     let bothCorroboratedLowCosine = isCorroborated(left) && isCorroborated(right) && centroidSimilarity < 0.80
                     let highSimilarity = centroidSimilarity >= max(clampedThreshold, 0.80)
                     let matureMerge = left.independentAnchors.count + right.independentAnchors.count >= 6
                         && centroidSimilarity >= clampedThreshold
                         && !bothCorroboratedLowCosine
-                    guard highSimilarity || matureMerge else { continue }
+                    guard highSimilarity || matureMerge,
+                          reciprocalSupport(left, right) else { continue }
                     clusters[a].merge(clusters[b], normalize: normalized)
                     clusters.remove(at: b)
                     merged = true
