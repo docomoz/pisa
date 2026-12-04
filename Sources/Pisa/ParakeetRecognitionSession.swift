@@ -12,6 +12,7 @@ final class ParakeetRecognitionSession {
     let verifierDirectory: URL
     let computeDType: DType
     let keepPrimaryResident: Bool
+    let memoryPolicy: SystemMemoryPolicy
     private let scopedVerifierDirectory: URL
     private let verifierScopeGranted: Bool
     var verificationCache: RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>
@@ -28,25 +29,27 @@ final class ParakeetRecognitionSession {
     var isVerifierLoaded: Bool { loadedVerifier != nil }
     var loadedPrimaryIdentity: ObjectIdentifier? { loadedPrimary.map(ObjectIdentifier.init) }
 
-    private static func makeVerificationCache(keepPrimaryResident: Bool) -> RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput> {
+    private static func makeVerificationCache(keepPrimaryResident: Bool, memoryPolicy: SystemMemoryPolicy) -> RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput> {
         keepPrimaryResident
             ? RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>()
-            : .batchVerification()
+            : .batchVerification(memoryPolicy: memoryPolicy)
     }
 
     init(primaryDirectory: URL, verifierDirectory: URL, computeDType: DType = .bfloat16,
-         keepPrimaryResident: Bool = true, preloadPrimary: Bool = true) throws {
+         keepPrimaryResident: Bool = true, preloadPrimary: Bool = true,
+         memoryPolicy: SystemMemoryPolicy = .current) throws {
         self.primaryDirectory = primaryDirectory.standardizedFileURL
         self.verifierDirectory = verifierDirectory.standardizedFileURL
         self.computeDType = computeDType
         self.keepPrimaryResident = keepPrimaryResident
-        self.verificationCache = Self.makeVerificationCache(keepPrimaryResident: keepPrimaryResident)
+        self.memoryPolicy = memoryPolicy
+        self.verificationCache = Self.makeVerificationCache(keepPrimaryResident: keepPrimaryResident, memoryPolicy: memoryPolicy)
         scopedVerifierDirectory = verifierDirectory
         let granted = verifierDirectory.startAccessingSecurityScopedResource()
         verifierScopeGranted = granted
         verifierConfigured = SpeechModelFiles.isUsable(at: verifierDirectory, kind: .qwen)
         if !keepPrimaryResident {
-            Memory.cacheLimit = SystemMemoryPolicy.current.mlxPrimaryCacheLimitBytes
+            Memory.cacheLimit = memoryPolicy.mlxPrimaryCacheLimitBytes
         }
         if preloadPrimary {
             let began = ProcessInfo.processInfo.systemUptime
@@ -74,7 +77,7 @@ final class ParakeetRecognitionSession {
         if let loadedPrimary { return loadedPrimary }
         if !keepPrimaryResident {
             if loadedVerifier != nil { releaseVerifier() }
-            Memory.cacheLimit = SystemMemoryPolicy.current.mlxPrimaryCacheLimitBytes
+            Memory.cacheLimit = memoryPolicy.mlxPrimaryCacheLimitBytes
         }
         let began = ProcessInfo.processInfo.systemUptime
         let model = try ParakeetModel.fromDirectory(primaryDirectory, computeDType: computeDType)
@@ -92,7 +95,7 @@ final class ParakeetRecognitionSession {
     func releaseVerifier() {
         let hadVerifier = loadedVerifier != nil
         loadedVerifier = nil
-        verificationCache = Self.makeVerificationCache(keepPrimaryResident: keepPrimaryResident)
+        verificationCache = Self.makeVerificationCache(keepPrimaryResident: keepPrimaryResident, memoryPolicy: memoryPolicy)
         if hadVerifier {
             Memory.clearCache()
         }
@@ -106,7 +109,7 @@ final class ParakeetRecognitionSession {
         // and cap MLX Metal allocator cache so unified memory stays within budget.
         if !keepPrimaryResident {
             releasePrimary()
-            Memory.cacheLimit = SystemMemoryPolicy.current.mlxVerifierCacheLimitBytes
+            Memory.cacheLimit = memoryPolicy.mlxVerifierCacheLimitBytes
         }
         let began = ProcessInfo.processInfo.systemUptime
         verifierLoadCount += 1

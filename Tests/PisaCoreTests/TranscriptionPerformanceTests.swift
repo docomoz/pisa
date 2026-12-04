@@ -5,7 +5,7 @@ import XCTest
 final class TranscriptionPerformanceTests: XCTestCase {
     @MainActor
     func testSwitchingTurboChangesSchedulingForTheSameTranscription() async throws {
-        let performance = TranscriptionPerformance()
+        let performance = TranscriptionPerformance(memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024))
         let worker = Worker()
         let priorities = try await Task(executorPreference: performance, priority: .utility) { @MainActor in
             try await worker.prioritiesAfterSwitching(performance)
@@ -48,22 +48,32 @@ final class TranscriptionPerformanceTests: XCTestCase {
     func testSystemMemoryPolicyDifferentiatesEightGigabyteAndLargerMacs() {
         let constrained = SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
         XCTAssertTrue(constrained.isConstrained)
+        XCTAssertFalse(constrained.allowsBackgroundTranscription)
+        XCTAssertFalse(constrained.allowsTurboTranscription)
         XCTAssertFalse(constrained.defaultBackgroundTranscription)
         XCTAssertFalse(constrained.keepPrimaryModelResidentInLive)
-        XCTAssertEqual(constrained.mlxSessionCacheLimitBytes, 32 * 1024 * 1024)
-        XCTAssertEqual(constrained.mlxPrimaryCacheLimitBytes, 32 * 1024 * 1024)
-        XCTAssertEqual(constrained.mlxVerifierCacheLimitBytes, 16 * 1024 * 1024)
-        XCTAssertEqual(constrained.mlxTitleCacheLimitBytes, 32 * 1024 * 1024)
+        XCTAssertTrue(constrained.prefersSequentialBatchModels)
+        XCTAssertEqual(constrained.mlxSessionCacheLimitBytes, 16 * 1024 * 1024)
+        XCTAssertEqual(constrained.mlxPrimaryCacheLimitBytes, 16 * 1024 * 1024)
+        XCTAssertEqual(constrained.mlxVerifierCacheLimitBytes, 8 * 1024 * 1024)
+        XCTAssertEqual(constrained.mlxTitleCacheLimitBytes, 16 * 1024 * 1024)
+        XCTAssertEqual(constrained.verificationCacheClipLimit, 1)
+        XCTAssertEqual(constrained.verificationCacheSampleBudget, 12 * 16_000)
 
         for memoryBytes: UInt64 in [14 * 1024 * 1024 * 1024, 16 * 1024 * 1024 * 1024] {
             let policy = SystemMemoryPolicy(physicalMemoryBytes: memoryBytes)
             XCTAssertFalse(policy.isConstrained)
+            XCTAssertTrue(policy.allowsBackgroundTranscription)
+            XCTAssertTrue(policy.allowsTurboTranscription)
             XCTAssertTrue(policy.defaultBackgroundTranscription)
             XCTAssertTrue(policy.keepPrimaryModelResidentInLive)
+            XCTAssertFalse(policy.prefersSequentialBatchModels)
             XCTAssertEqual(policy.mlxSessionCacheLimitBytes, 256 * 1024 * 1024)
             XCTAssertEqual(policy.mlxPrimaryCacheLimitBytes, 64 * 1024 * 1024)
             XCTAssertEqual(policy.mlxVerifierCacheLimitBytes, 32 * 1024 * 1024)
             XCTAssertEqual(policy.mlxTitleCacheLimitBytes, 128 * 1024 * 1024)
+            XCTAssertEqual(policy.verificationCacheClipLimit, 3)
+            XCTAssertEqual(policy.verificationCacheSampleBudget, 24 * 16_000)
         }
     }
 
@@ -92,7 +102,8 @@ final class TranscriptionPerformanceTests: XCTestCase {
         XCTAssertTrue(preferences.usesBackgroundTranscription(memoryPolicy: standard16))
 
         preferences.backgroundTranscription = true
-        XCTAssertTrue(preferences.usesBackgroundTranscription(memoryPolicy: constrained))
+        XCTAssertFalse(preferences.usesBackgroundTranscription(memoryPolicy: constrained))
+        XCTAssertTrue(preferences.usesBackgroundTranscription(memoryPolicy: standard14))
         XCTAssertTrue(preferences.usesBackgroundTranscription(memoryPolicy: standard16))
 
         preferences.backgroundTranscription = false
@@ -131,7 +142,134 @@ final class TranscriptionPerformanceTests: XCTestCase {
         XCTAssertEqual(groupEnds(Array(repeating: 0, count: 15) + [50, 4]), [12, 16, 17])
     }
 
+    @MainActor
+    func testConstrainedMemoryClampsTurboAndUsesBackgroundQoS() async throws {
+        typealias Mode = TranscriptionPerformance.Mode
+        let constrained8GB = SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
+        let standard16GB = SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+
+        XCTAssertEqual(Mode.quiet.effective(for: constrained8GB), .quiet)
+        XCTAssertEqual(Mode.normal.effective(for: constrained8GB), .normal)
+        XCTAssertEqual(Mode.turbo.effective(for: constrained8GB), .normal)
+        XCTAssertEqual(Mode.turbo.effective(for: standard16GB), .turbo)
+
+        let performance = TranscriptionPerformance(mode: .turbo, memoryPolicy: constrained8GB)
+        XCTAssertTrue(performance.isConstrainedMemory)
+        XCTAssertEqual(performance.mode, .normal)
+        performance.mode = .turbo
+        XCTAssertEqual(performance.mode, .normal)
+        performance.mode = .quiet
+        XCTAssertEqual(performance.mode, .quiet)
+
+        for mode in [Mode.quiet, .normal, .turbo] {
+            XCTAssertEqual(mode.computeQoS(isConstrainedMemory: true), .background)
+            XCTAssertEqual(mode.executorQoS(isConstrainedMemory: true), .background)
+            XCTAssertEqual(mode.taskPriority(isConstrainedMemory: true), .background)
+            XCTAssertEqual(mode.batchEmbeddingThreadCount(activeProcessors: 8, isConstrainedMemory: true), 2)
+            XCTAssertEqual(mode.batchEmbeddingThreadCount(activeProcessors: 16, isConstrainedMemory: true), 2)
+        }
+
+        XCTAssertEqual(Mode.turbo.computeQoS(isConstrainedMemory: false), .default)
+        XCTAssertEqual(Mode.turbo.executorQoS(isConstrainedMemory: false), .userInitiated)
+        XCTAssertEqual(Mode.turbo.taskPriority(isConstrainedMemory: false), .userInitiated)
+        XCTAssertEqual(Mode.normal.batchEmbeddingThreadCount(activeProcessors: 4, isConstrainedMemory: false), 2)
+        XCTAssertEqual(Mode.normal.batchEmbeddingThreadCount(activeProcessors: 8, isConstrainedMemory: false), 4)
+        XCTAssertEqual(Mode.quiet.batchEmbeddingThreadCount(activeProcessors: 16, isConstrainedMemory: false), 2)
+
+        let worker = Worker()
+        let qos = try await Task(executorPreference: performance, priority: .background) { @MainActor in
+            await worker.currentQoS()
+        }.value
+        XCTAssertEqual(qos, QOS_CLASS_BACKGROUND)
+    }
+
+    func testConstrainedMemoryPacesAtFairHeatAndMemoryPressure() {
+        typealias Mode = TranscriptionPerformance.Mode
+
+        XCTAssertFalse(Mode.normal.pausesForHeat(.nominal, isConstrainedMemory: true))
+        XCTAssertTrue(Mode.normal.pausesForHeat(.fair, isConstrainedMemory: true))
+        XCTAssertTrue(Mode.normal.pausesForHeat(.serious, isConstrainedMemory: true))
+        XCTAssertTrue(Mode.normal.pausesForHeat(.critical, isConstrainedMemory: true))
+        XCTAssertFalse(Mode.normal.pausesForHeat(.fair, isConstrainedMemory: false))
+
+        XCTAssertEqual(Mode.normal.pause(after: 1.0, thermal: .nominal, isConstrainedMemory: true), .seconds(0.15))
+        XCTAssertEqual(Mode.normal.pause(after: 1.0, thermal: .fair, isConstrainedMemory: true), .seconds(0.25))
+        XCTAssertEqual(Mode.normal.pause(after: 1.0, thermal: .serious, isConstrainedMemory: true), .seconds(0.45))
+        XCTAssertEqual(Mode.normal.pause(after: 1.0, thermal: .nominal, memoryPressure: .warning, isConstrainedMemory: true), .milliseconds(400))
+        XCTAssertEqual(Mode.normal.pause(after: 1.0, thermal: .fair, memoryPressure: .critical, isConstrainedMemory: true), .seconds(1.5))
+
+        XCTAssertEqual(Mode.normal.clipPause(after: 1.0, thermal: .nominal, isConstrainedMemory: true), .seconds(0.12))
+        XCTAssertEqual(Mode.normal.clipPause(after: 1.0, thermal: .fair, isConstrainedMemory: true), .seconds(0.2))
+        XCTAssertEqual(Mode.normal.clipPause(after: 1.0, thermal: .serious, isConstrainedMemory: true), .seconds(0.35))
+        XCTAssertEqual(Mode.normal.clipPause(after: 1.0, thermal: .nominal, memoryPressure: .warning, isConstrainedMemory: true), .milliseconds(350))
+        XCTAssertEqual(Mode.normal.clipPause(after: 1.0, thermal: .serious, memoryPressure: .critical, isConstrainedMemory: true), .seconds(1.2))
+
+        XCTAssertEqual(Mode.normal.clipPause(after: 5.0, thermal: .nominal, memoryPressure: .normal, isConstrainedMemory: false), .zero)
+        XCTAssertEqual(Mode.turbo.clipPause(after: 5.0, thermal: .nominal, memoryPressure: .normal, isConstrainedMemory: false), .zero)
+        XCTAssertEqual(Mode.turbo.clipPause(after: 5.0, thermal: .fair, memoryPressure: .normal, isConstrainedMemory: false), .zero)
+        XCTAssertEqual(Mode.normal.clipPause(after: 5.0, thermal: .nominal, memoryPressure: .warning, isConstrainedMemory: false), .milliseconds(350))
+        XCTAssertEqual(Mode.turbo.pause(after: 5.0, thermal: .nominal, memoryPressure: .critical, isConstrainedMemory: false), .seconds(1.5))
+    }
+
+    func testConstrainedMemoryBatchLimitsAndVerificationCache() {
+        typealias Limits = TranscriptionPerformance.RecognitionBatchLimits
+        let short = Limits(checkpointed: true, totalRanges: 4, isConstrainedMemory: true)
+        XCTAssertEqual([short.maxRanges, short.softJobs, short.hardJobs], [1, 8, 12])
+        for limits in [
+            Limits(checkpointed: false, totalRanges: 10, isConstrainedMemory: true),
+            Limits(checkpointed: true, totalRanges: 5, isConstrainedMemory: true),
+        ] {
+            XCTAssertEqual([limits.maxRanges, limits.softJobs, limits.hardJobs], [4, 8, 12])
+        }
+
+        let constrained8GB = SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
+        let cache = RecognitionDecodeCache<Int, String>.batchVerification(memoryPolicy: constrained8GB)
+        let clip1 = [Float](repeating: 0.1, count: 16_000)
+        let clip2 = [Float](repeating: 0.2, count: 16_000)
+        var prepareCount = 0
+        var generateCount = 0
+
+        let first = cache.value(
+            samples: clip1,
+            context: "ctx",
+            language: "ru",
+            maxTokens: 32,
+            prepare: { prepareCount += 1; return 1 },
+            generate: { _ in generateCount += 1; return "out1" },
+            completedTokens: { _ in 4 }
+        )
+        let second = cache.value(
+            samples: clip2,
+            context: "ctx",
+            language: "ru",
+            maxTokens: 32,
+            prepare: { prepareCount += 1; return 2 },
+            generate: { _ in generateCount += 1; return "out2" },
+            completedTokens: { _ in 4 }
+        )
+        let replayed = cache.value(
+            samples: clip1,
+            context: "ctx",
+            language: "ru",
+            maxTokens: 32,
+            prepare: { prepareCount += 1; return 3 },
+            generate: { _ in generateCount += 1; return "unexpected" },
+            completedTokens: { _ in 4 }
+        )
+
+        XCTAssertEqual(first, "out1")
+        XCTAssertEqual(second, "out2")
+        XCTAssertEqual(replayed, "out1")
+        XCTAssertEqual(prepareCount, 2)
+        XCTAssertEqual(generateCount, 2)
+        XCTAssertEqual(cache.hitCount, 1)
+    }
+
     private actor Worker {
+        func currentQoS() -> qos_class_t {
+            qos_class_self()
+        }
+
         func prioritiesAfterSwitching(_ performance: TranscriptionPerformance) async throws -> [qos_class_t] {
             let initial = qos_class_self()
             performance.mode = .turbo

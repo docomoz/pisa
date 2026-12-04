@@ -424,12 +424,17 @@ public struct SystemMemoryPolicy: Sendable, Equatable {
     }
 
     public var isConstrained: Bool { physicalMemoryBytes < Self.constrainedThresholdBytes }
-    public var defaultBackgroundTranscription: Bool { !isConstrained }
+    public var allowsBackgroundTranscription: Bool { !isConstrained }
+    public var allowsTurboTranscription: Bool { !isConstrained }
+    public var defaultBackgroundTranscription: Bool { allowsBackgroundTranscription }
     public var keepPrimaryModelResidentInLive: Bool { !isConstrained }
-    public var mlxSessionCacheLimitBytes: Int { isConstrained ? 32 * 1024 * 1024 : 256 * 1024 * 1024 }
-    public var mlxPrimaryCacheLimitBytes: Int { isConstrained ? 32 * 1024 * 1024 : 64 * 1024 * 1024 }
-    public var mlxVerifierCacheLimitBytes: Int { isConstrained ? 16 * 1024 * 1024 : 32 * 1024 * 1024 }
-    public var mlxTitleCacheLimitBytes: Int { isConstrained ? 32 * 1024 * 1024 : 128 * 1024 * 1024 }
+    public var prefersSequentialBatchModels: Bool { isConstrained }
+    public var mlxSessionCacheLimitBytes: Int { isConstrained ? 16 * 1024 * 1024 : 256 * 1024 * 1024 }
+    public var mlxPrimaryCacheLimitBytes: Int { isConstrained ? 16 * 1024 * 1024 : 64 * 1024 * 1024 }
+    public var mlxVerifierCacheLimitBytes: Int { isConstrained ? 8 * 1024 * 1024 : 32 * 1024 * 1024 }
+    public var mlxTitleCacheLimitBytes: Int { isConstrained ? 16 * 1024 * 1024 : 128 * 1024 * 1024 }
+    public var verificationCacheClipLimit: Int { isConstrained ? 1 : 3 }
+    public var verificationCacheSampleBudget: Int { isConstrained ? 12 * 16_000 : 24 * 16_000 }
 }
 public struct Preferences: Codable, Sendable {
     public static let currentSchemaVersion = 1
@@ -453,7 +458,8 @@ public struct Preferences: Codable, Sendable {
     public var usesQuietProcessing: Bool { quietProcessing ?? true }
     public var backgroundTranscription: Bool?
     public func usesBackgroundTranscription(memoryPolicy: SystemMemoryPolicy = .current) -> Bool {
-        backgroundTranscription ?? memoryPolicy.defaultBackgroundTranscription
+        guard memoryPolicy.allowsBackgroundTranscription else { return false }
+        return backgroundTranscription ?? memoryPolicy.defaultBackgroundTranscription
     }
     public var usesBackgroundTranscription: Bool { usesBackgroundTranscription() }
     public init() {}

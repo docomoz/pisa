@@ -435,7 +435,11 @@ enum InterfaceLayoutTests {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Interface-Tests-" + UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
-            let state = AppState(rootURL: root, launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()))
+            let state = AppState(
+                rootURL: root,
+                launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
+                memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+            )
             state.modelSetup.phase = .ready
             let suite = LayoutSuite()
             let rawScenario = ProcessInfo.processInfo.environment["PISA_LAYOUT_SCENARIO"]?
@@ -489,8 +493,16 @@ enum InterfaceLayoutTests {
                 try suite.checkSettingsGeneralTabOrder(state: state)
             }
             if runAll || runSettingsAll || tokens.contains("settings-recording") {
-                let state = AppState(rootURL: root.appendingPathComponent("settings-recording-focus"))
+                let state = AppState(
+                    rootURL: root.appendingPathComponent("settings-recording-focus"),
+                    memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+                )
                 try suite.checkSettingsRecordingTabOrder(state: state)
+                let constrainedState = AppState(
+                    rootURL: root.appendingPathComponent("settings-recording-constrained-focus"),
+                    memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
+                )
+                try suite.checkSettingsRecordingConstrainedTabOrder(state: constrainedState)
             }
             if runAll || runSettingsAll || tokens.contains("settings-export") {
                 let state = AppState(rootURL: root.appendingPathComponent("settings-export-focus"))
@@ -544,8 +556,11 @@ enum InterfaceLayoutTests {
             }
 
             if !runAll {
-                let settingsState = AppState(rootURL: root.appendingPathComponent("settings-isolated"),
-                                             launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()))
+                let settingsState = AppState(
+                    rootURL: root.appendingPathComponent("settings-isolated"),
+                    launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
+                    memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+                )
                 settingsState.modelSetup.phase = .ready
                 settingsState.update(settingsMeeting)
                 settingsState.preferences.vocabulary = "Pisa\nЯндекс"
@@ -3420,6 +3435,7 @@ private final class LayoutSuite {
                     _ = host.scrollToBottom()
                     checkCheckbox(.backgroundTranscription, in: host)
                     checkCheckbox(.quietProcessing, in: host)
+                    try checkConstrainedRecordingSettings(scale: scale)
                 case .storage:
                     if let modelFrames = frames([.settingsModelHeading, .settingsModelAction, .settingsModelFolder], in: host) {
                         check(modelFrames[0].maxY < modelFrames[1].minY && modelFrames[1].maxY < modelFrames[2].minY,
@@ -3631,6 +3647,44 @@ private final class LayoutSuite {
             }
             try saveScreenshot("dictionary-wide-100", in: wideHost)
         }
+    }
+
+    private func checkConstrainedRecordingSettings(scale: CGFloat) throws {
+        let percent = Int((scale * 100).rounded())
+        scenario = "settings recording 8 GB, \(percent)%"
+        let constrainedRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Pisa-Settings-8GB-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: constrainedRoot) }
+        let constrainedState = AppState(
+            rootURL: constrainedRoot,
+            memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
+        )
+        constrainedState.preferences.backgroundTranscription = true
+        let constrainedHost = LayoutHost(
+            SettingsView(initialSection: .recording).environmentObject(constrainedState),
+            size: SettingsWindowController.defaultSize,
+            scale: scale
+        )
+        defer { constrainedHost.close() }
+
+        _ = constrainedHost.scrollToBottom()
+        check(constrainedHost.frames[.settingsCheckbox(.backgroundTranscription)] == nil,
+              "8 GB Mac hides background transcription checkbox at \(percent)%")
+        if let measured = frames(
+            [.settingsContent(SettingsSection.recording.rawValue), .settingsConstrainedMemoryNote, .settingsCheckbox(.quietProcessing)],
+            in: constrainedHost
+        ) {
+            let (constrainedContent, note, quietCheckbox) = (measured[0], measured[1], measured[2])
+            check(constrainedContent.minX <= note.minX + 0.5 &&
+                  note.maxX <= constrainedContent.maxX + 0.5 &&
+                  constrainedHost.bounds.contains(note),
+                  "8 GB constrained memory note fits inside the recording column without clipping at \(percent)%")
+            check(note.height > 0, "8 GB constrained memory note has positive height at \(percent)%")
+            equal(quietCheckbox.minY - note.maxY, PisaDesign.Spacing.content,
+                  "quiet processing checkbox sits one content gap below the 8 GB memory note at \(percent)%")
+        }
+        checkCheckbox(.quietProcessing, in: constrainedHost)
+        try saveScreenshot("settings-recording-8gb-\(percent)", in: constrainedHost)
     }
 
     private func checkDictionaryCrossScriptAndDuplicateHint(state: AppState, host: LayoutHost, percent: Int) throws {
@@ -4448,6 +4502,45 @@ private final class LayoutSuite {
             try host.assertTabSequence(
                 [.settingsCheckbox(.quietProcessing), .settingsCheckbox(.backgroundTranscription),
                  .settingsRecordingDisclosure, .settingsCheckbox(.automaticRecording)],
+                backwards: true
+            )
+        }
+    }
+
+    func checkSettingsRecordingConstrainedTabOrder(state: AppState) throws {
+        let first = settingsSidebarFocusOrder[0]
+        for scale: CGFloat in [1, 1.2] {
+            let percent = Int((scale * 100).rounded())
+            scenario = "settings recording 8 GB Tab order, \(percent)%"
+            let host = LayoutHost(SettingsView(initialSection: .recording).environmentObject(state),
+                                  size: SettingsWindowController.defaultSize, scale: scale)
+            defer { host.close() }
+            if WindowTabOrder.disabledForTesting { continue }
+
+            check(host.frames[.settingsCheckbox(.backgroundTranscription)] == nil,
+                  "8 GB Mac omits background transcription checkbox from layout at \(percent)%")
+            host.blur()
+            try host.assertTabSequence(settingsSidebarFocusOrder)
+
+            if AVCaptureDevice.authorizationStatus(for: .audio) != .authorized {
+                try host.assertTabSequence([.settingsMicrophonePermission])
+            }
+            switch state.systemAudioPermission {
+            case .unknown:
+                try host.assertTabSequence([.settingsSystemAudioPermission])
+            case .denied:
+                try host.assertTabSequence([.settingsSystemAudioPermission, .settingsSystemAudioPermission])
+            case .granted:
+                break
+            }
+
+            try host.assertTabSequence([.settingsCheckbox(.automaticRecording), .settingsRecordingDisclosure])
+            try host.assertTabSequence([.settingsCheckbox(.quietProcessing)])
+            try host.requireBleedFocusPadding(.settingsCheckbox(.quietProcessing))
+            try host.requireScrolledFocusFill(.settingsCheckbox(.quietProcessing))
+            try host.assertTabSequence([first])
+            try host.assertTabSequence(
+                [.settingsCheckbox(.quietProcessing), .settingsRecordingDisclosure, .settingsCheckbox(.automaticRecording)],
                 backwards: true
             )
         }

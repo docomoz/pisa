@@ -166,7 +166,8 @@ final class AppState: ObservableObject {
     private var offsetTask: Task<Void, Never>?
     private let transcriber = Transcriber()
     private static let transcriptionLog = Logger(subsystem: "com.docomoz.pisa", category: "transcription")
-    private let transcriptionPerformance = TranscriptionPerformance(mode: .quiet)
+    let memoryPolicy: SystemMemoryPolicy
+    private let transcriptionPerformance: TranscriptionPerformance
     private var turboActivity: NSObjectProtocol?
     private let titleModel = MeetingTitleModel()
     private var pendingTitleIDs: [UUID] = []
@@ -182,7 +183,7 @@ final class AppState: ObservableObject {
     private var recordingTitleDraft: String?
     var recordingMeetingID: UUID? { recording ? activeMeeting?.id : nil }
     var savingMeetingID: UUID? { recording ? nil : activeMeeting?.id }
-    var canStartLiveTranscription: Bool { !demo && recordingMeetingID != nil && processingID == nil && modelReady }
+    var canStartLiveTranscription: Bool { !demo && memoryPolicy.allowsBackgroundTranscription && recordingMeetingID != nil && processingID == nil && modelReady }
     private var automaticallyStarted = false
     private var recordingStartedAutomatically = false
     private struct QueuedTranscription {
@@ -649,7 +650,9 @@ final class AppState: ObservableObject {
 #else
     var mcpPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
 #endif
-    init(rootURL: URL? = nil, launchAtLogin: LaunchAtLogin? = nil) {
+    init(rootURL: URL? = nil, launchAtLogin: LaunchAtLogin? = nil, memoryPolicy: SystemMemoryPolicy = .current) {
+        self.memoryPolicy = memoryPolicy
+        self.transcriptionPerformance = TranscriptionPerformance(mode: .quiet, memoryPolicy: memoryPolicy)
         self.launchAtLogin = launchAtLogin ?? LaunchAtLogin()
         let root = rootURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa", isDirectory: true)
         do { library = try MeetingLibrary(root: root) } catch { fatalError("Не удалось открыть библиотеку: \(error.localizedDescription)") }
@@ -804,9 +807,10 @@ final class AppState: ObservableObject {
         catch { message = error.localizedDescription }
     }
     func setBackgroundTranscription(_ enabled: Bool) {
-        let changed = preferences.usesBackgroundTranscription != enabled
-        preferences.backgroundTranscription = enabled
-        do { try library.savePreferences(preferences); if changed { Analytics.setting(.backgroundTranscription, enabled: enabled) } }
+        let effective = memoryPolicy.allowsBackgroundTranscription && enabled
+        let changed = preferences.usesBackgroundTranscription(memoryPolicy: memoryPolicy) != effective
+        preferences.backgroundTranscription = effective
+        do { try library.savePreferences(preferences); if changed { Analytics.setting(.backgroundTranscription, enabled: effective) } }
         catch { message = error.localizedDescription }
     }
     func saveMCPSetting() {
@@ -814,7 +818,7 @@ final class AppState: ObservableObject {
         catch { message = error.localizedDescription }
     }
     func canUseTurboTranscription(_ id: UUID) -> Bool {
-        guard !demo, !preferences.usesQuietProcessing, activeMeeting?.id != id else { return false }
+        guard !demo, memoryPolicy.allowsTurboTranscription, !preferences.usesQuietProcessing, activeMeeting?.id != id else { return false }
         return isQueued(id) || (processingID == id && meetings.contains { $0.id == id && $0.status == .processing })
     }
     func isTurboTranscriptionEnabled(for id: UUID) -> Bool {
@@ -830,6 +834,7 @@ final class AppState: ObservableObject {
         }
     }
     private func setTurboEnabled(_ enabled: Bool) {
+        let enabled = enabled && memoryPolicy.allowsTurboTranscription
         if enabled != turboTranscriptionEnabled {
             turboTranscriptionEnabled = enabled
             if enabled {
@@ -952,7 +957,7 @@ final class AppState: ObservableObject {
                     do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
                 }
             }
-            if preferences.usesBackgroundTranscription && canStartLiveTranscription { enqueue(m.id) }
+            if preferences.usesBackgroundTranscription(memoryPolicy: memoryPolicy) && canStartLiveTranscription { enqueue(m.id) }
         } catch {
             Analytics.recordingIssue(.start)
             m.status = .failed; m.error = error.localizedDescription
@@ -1126,7 +1131,7 @@ final class AppState: ObservableObject {
             while true {
                 try Task.checkCancellation()
                 let stopped = liveStopped
-                if transcriptionPerformance.mode.pausesForHeat(ProcessInfo.processInfo.thermalState) {
+                if transcriptionPerformance.mode.pausesForHeat(ProcessInfo.processInfo.thermalState, isConstrainedMemory: memoryPolicy.isConstrained) {
                     pauseLiveProgressPacer()
                     if liveStatus != "Обработка отложена до охлаждения" {
                         liveStatus = "Обработка отложена до охлаждения"
@@ -1186,7 +1191,7 @@ final class AppState: ObservableObject {
                             }
                             let sortedSnapshot = snapshotSegments.sorted { $0.start < $1.start }
                             let currentProfiles = voiceProfiles
-                            let clusteredSnapshot = await Task.detached(executorPreference: transcriptionPerformance, priority: .utility) {
+                            let clusteredSnapshot = await Task.detached(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) {
                                 SpeakerClustering.assign(sortedSnapshot, profiles: currentProfiles)
                             }.value
                             try Task.checkCancellation()
@@ -1343,7 +1348,7 @@ final class AppState: ObservableObject {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pisa-window-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
-        let capture = try await Task.detached(executorPreference: transcriptionPerformance, priority: .utility) {
+        let capture = try await Task.detached(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) {
             try CaptureWindow.live(tracks, start: window.start, end: end, directory: directory)
         }.value
         let files = capture.files
@@ -1378,7 +1383,7 @@ final class AppState: ObservableObject {
         }
         if id == recordingMeetingID {
             // An open recording can only be read through the capture boundaries.
-            guard !reprocess, canStartLiveTranscription, let model = modelURL() else { return }
+            guard !reprocess, memoryPolicy.allowsBackgroundTranscription, canStartLiveTranscription, let model = modelURL() else { return }
             var meeting = saved
             meeting.status = .processing; meeting.error = nil
             meeting.interruptedBatchProgress = nil
@@ -1387,7 +1392,7 @@ final class AppState: ObservableObject {
             do { try library.save(meeting) } catch { message = error.localizedDescription; return }
             upsert(meeting); cancelAudioArchive(); processingID = id
             livePaused = false; liveStopped = false; liveStatus = "Готовлю черновик"
-            liveTask = Task(executorPreference: transcriptionPerformance, priority: .utility) { @MainActor in
+            liveTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor in
                 await self.runLiveTranscription(id: id, model: model, committed: committed, mode: "live", reprocess: false)
             }
             return
@@ -1422,7 +1427,7 @@ final class AppState: ObservableObject {
             upsert(m); cancelAudioArchive(); processingID = id; progress = 0
             if request.turbo { setTurboTranscription(true, for: id) }
             liveStopped = true; livePaused = false; liveStatus = "Подготавливаю аудио"
-            liveTask = Task(executorPreference: transcriptionPerformance, priority: .utility) { @MainActor in
+            liveTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor in
                 await self.runLiveTranscription(id: id, model: model, committed: committed, mode: "resume", reprocess: reprocess)
             }
             return
@@ -1443,7 +1448,7 @@ final class AppState: ObservableObject {
         if request.turbo { setTurboTranscription(true, for: id) }
         Analytics.transcriptionStarted(mode: "batch", reprocess: reprocess)
         let vocabulary = preferences.vocabulary
-        processingTask = Task(executorPreference: transcriptionPerformance, priority: .utility) { @MainActor [self] in
+        processingTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor [self] in
             defer {
                 stopBatchProgressPacer()
                 if granted { model.stopAccessingSecurityScopedResource() }
@@ -1473,7 +1478,7 @@ final class AppState: ObservableObject {
                 try Task.checkCancellation()
                 // Use the current profiles even if a name changed during recognition.
                 let currentProfiles = voiceProfiles
-                let clustered = await Task.detached(executorPreference: transcriptionPerformance, priority: .utility) {
+                let clustered = await Task.detached(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) {
                     SpeakerClustering.assign(result, profiles: currentProfiles)
                 }.value
                 try Task.checkCancellation()
@@ -1487,7 +1492,7 @@ final class AppState: ObservableObject {
                     finalClustered = clustered
                 } else {
                     let updatedProfiles = voiceProfiles
-                    finalClustered = await Task.detached(executorPreference: transcriptionPerformance, priority: .utility) {
+                    finalClustered = await Task.detached(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) {
                         SpeakerClustering.assign(result, profiles: updatedProfiles)
                     }.value
                     try Task.checkCancellation()
@@ -1835,10 +1840,10 @@ final class AppState: ObservableObject {
             if let titleGeneratorOverride {
                 title = try await titleGeneratorOverride(id, snapshot.segments)
             } else {
-                title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models")) { _ in }
+                title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models"), memoryPolicy: memoryPolicy) { _ in }
             }
 #else
-            title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models")) { _ in }
+            title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models"), memoryPolicy: memoryPolicy) { _ in }
 #endif
             try Task.checkCancellation()
             guard !demo else { return }

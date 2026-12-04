@@ -20,6 +20,12 @@ final class SpeakerEngine {
         Int32(min(4, max(2, ProcessInfo.processInfo.activeProcessorCount / 2)))
     }
 
+    static func batchThreadCount(for mode: TranscriptionPerformance.Mode,
+                                 isConstrainedMemory: Bool = SystemMemoryPolicy.current.isConstrained) -> Int32 {
+        Int32(mode.batchEmbeddingThreadCount(activeProcessors: ProcessInfo.processInfo.activeProcessorCount,
+                                             isConstrainedMemory: isConstrainedMemory))
+    }
+
     /// Parallel CPU worker pool for independent remote diarization windows.
     /// 2 workers x 2 threads = 4 threads matches Apple Silicon P-cores and keeps
     /// macOS xzone Malloc Large high-water mark low (~450 MB instead of ~1.1 GB).
@@ -35,8 +41,10 @@ final class SpeakerEngine {
     }
 
     /// Parallel CPU worker pool for standalone TitaNet embeddings in batch Phase A.
-    static func batchEmbeddingWorkerCount(for mode: TranscriptionPerformance.Mode) -> Int {
-        mode.batchEmbeddingWorkerCount(activeProcessors: ProcessInfo.processInfo.activeProcessorCount)
+    static func batchEmbeddingWorkerCount(for mode: TranscriptionPerformance.Mode,
+                                          isConstrainedMemory: Bool = SystemMemoryPolicy.current.isConstrained) -> Int {
+        mode.batchEmbeddingWorkerCount(activeProcessors: ProcessInfo.processInfo.activeProcessorCount,
+                                       isConstrainedMemory: isConstrainedMemory)
     }
 
     private var diarizer: OpaquePointer?

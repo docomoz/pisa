@@ -54,8 +54,10 @@ final class RecognitionDecodeCache<Input, Output> {
         self.archivedClipLimit = max(64, archivedClipLimit)
     }
 
-    static func batchVerification() -> RecognitionDecodeCache<Input, Output> {
-        RecognitionDecodeCache(clipLimit: 3, sampleBudget: 24 * 16_000, retainEvictedResults: true)
+    static func batchVerification(memoryPolicy: SystemMemoryPolicy = .current) -> RecognitionDecodeCache<Input, Output> {
+        RecognitionDecodeCache(clipLimit: memoryPolicy.verificationCacheClipLimit,
+                               sampleBudget: memoryPolicy.verificationCacheSampleBudget,
+                               retainEvictedResults: true)
     }
 
     private static func matchIndex(in results: [Result], promptBytes: Data, languageBytes: Data?, maxTokens: Int) -> Int? {

@@ -476,18 +476,21 @@ struct SettingsView: View {
 
             FormSection("Расшифровка", headingStyle: .settingsSection) {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
-                    settingsCheckboxGroup(.backgroundTranscription) {
-                        screenToggle("Расшифровывать во время записи", isOn: Binding(
-                            get: { state.preferences.usesBackgroundTranscription },
-                            set: { state.setBackgroundTranscription($0) }
-                        ))
-                    } details: {
+                    if state.memoryPolicy.allowsBackgroundTranscription {
+                        settingsCheckboxGroup(.backgroundTranscription) {
+                            screenToggle("Расшифровывать во время записи", isOn: Binding(
+                                get: { state.preferences.usesBackgroundTranscription(memoryPolicy: state.memoryPolicy) },
+                                set: { state.setBackgroundTranscription($0) }
+                            ))
+                        } details: {
+                            SupportingText("После остановки обрабатывается оставшийся хвост. Пауза распознавания не останавливает запись.", style: PisaDesign.Typography.caption)
+                        }
+                    } else {
                         SupportingText(
-                            SystemMemoryPolicy.current.isConstrained
-                                ? "На этом Mac 8 ГБ памяти, поэтому во время звонка расшифровка по умолчанию отложена до остановки записи. Пауза распознавания не останавливает запись."
-                                : "После остановки обрабатывается оставшийся хвост. Пауза распознавания не останавливает запись.",
+                            "На этом Mac 8 ГБ памяти, поэтому расшифровка во время записи и турбо‑режим отключены",
                             style: PisaDesign.Typography.caption
                         )
+                        .measuredForInterfaceTest(.settingsConstrainedMemoryNote)
                     }
 
                     settingsCheckboxGroup(.quietProcessing) {

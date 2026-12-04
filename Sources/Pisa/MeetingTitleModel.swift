@@ -9,9 +9,9 @@ import Tokenizers
 /// AppState runs these jobs outside speech inference and waits for cancellation before resuming speech.
 actor MeetingTitleModel {
     static let directoryName = "Qwen3-Title-4B"
-    private let performance = TranscriptionPerformance(mode: .quiet)
 
     func title(for segments: [TranscriptSegment], root: URL,
+               memoryPolicy: SystemMemoryPolicy = .current,
                progress: @escaping @Sendable (String) async -> Void) async throws -> String? {
         guard segments.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
         let installer = ModelInstaller(root: root, assets: try Self.assets())
@@ -26,13 +26,14 @@ actor MeetingTitleModel {
         try Task.checkCancellation()
         await progress("Придумываю название встречи")
         let previousLimit = Memory.cacheLimit
-        Memory.cacheLimit = SystemMemoryPolicy.current.mlxTitleCacheLimitBytes
+        Memory.cacheLimit = memoryPolicy.mlxTitleCacheLimitBytes
         defer {
             Memory.clearCache()
             malloc_zone_pressure_relief(nil, 0)
             Memory.cacheLimit = previousLimit
         }
-        return try await infer(segments, directory: root.appendingPathComponent(Self.directoryName), progress: progress)
+        return try await infer(segments, directory: root.appendingPathComponent(Self.directoryName),
+                               memoryPolicy: memoryPolicy, progress: progress)
     }
 
     private static func assets() throws -> [ModelAsset] {
@@ -59,12 +60,13 @@ actor MeetingTitleModel {
     }
 
     private func infer(_ segments: [TranscriptSegment], directory: URL,
+                       memoryPolicy: SystemMemoryPolicy = .current,
                        progress: @escaping @Sendable (String) async -> Void) async throws -> String? {
         // A local-only loader: the verified installer above owns every network request.
         let model = try await loadModelContainer(from: directory, using: TitleTokenizerLoader())
         let speech = segments.lazy.map(\.text).filter(MeetingSpeechText.accepts).joined(separator: "\n")
         let english = NLLanguageRecognizer.dominantLanguage(for: speech) == .english
-        let performance = self.performance
+        let performance = TranscriptionPerformance(mode: .quiet, memoryPolicy: memoryPolicy)
         let composer = MeetingTitleComposer { request in
             try Task.checkCancellation()
             let summary = request.kind == .summary
@@ -86,6 +88,11 @@ actor MeetingTitleModel {
             let started = ContinuousClock.now
             let reply = try await Self.respond(session, to: "<transcript>\n\(request.text)\n</transcript>\n\n\(instruction)")
             Memory.clearCache()
+            if memoryPolicy.isConstrained {
+                let thermal = ProcessInfo.processInfo.thermalState
+                let pauseMilliseconds: Int64 = (thermal == .serious || thermal == .critical) ? 350 : 150
+                try await Task.sleep(for: .milliseconds(pauseMilliseconds))
+            }
             try await performance.pace(after: started)
             return reply
         }

@@ -419,10 +419,10 @@ final class InterfacePreview: NSObject {
             throw PisaError.message("В контекстном меню нет активного подменю «Поделиться»")
         }
         let detailShareItems = fullActions.shareMenuItems(beforeExport: {})
-        guard shareMenu.items.map(\.title) == ["Расшифровка…", "Аудио…"],
+        guard shareMenu.items.map(\.title) == ["Скопировать расшифровку", "Расшифровка…", "Аудио…"],
               shareMenu.items.map(\.title) == detailShareItems.map(\.title),
-              shareMenu.items.map(\.isEnabled) == [true, true],
-              detailShareItems.map(\.isEnabled) == [true, true],
+              shareMenu.items.map(\.isEnabled) == [true, true, true],
+              detailShareItems.map(\.isEnabled) == [true, true, true],
               !shareMenu.showsStateColumn else {
             throw PisaError.message("Подменю «Поделиться» не совпадает с меню на странице записи")
         }
@@ -433,7 +433,7 @@ final class InterfacePreview: NSObject {
         state.update(transcriptOnly)
         guard let transcriptShare = MeetingActionSet(state: state, meeting: transcriptOnly).contextMenuItems.first(where: { $0.title == "Поделиться" }),
               transcriptShare.isEnabled,
-              transcriptShare.submenu?.items.map(\.isEnabled) == [true, false] else {
+              transcriptShare.submenu?.items.map(\.isEnabled) == [true, true, false] else {
             throw PisaError.message("Для записи без аудио в «Поделиться» должна быть активна только расшифровка")
         }
 
@@ -442,7 +442,7 @@ final class InterfacePreview: NSObject {
         state.update(audioOnly)
         guard let audioShare = MeetingActionSet(state: state, meeting: audioOnly).contextMenuItems.first(where: { $0.title == "Поделиться" }),
               audioShare.isEnabled,
-              audioShare.submenu?.items.map(\.isEnabled) == [false, true] else {
+              audioShare.submenu?.items.map(\.isEnabled) == [false, false, true] else {
             throw PisaError.message("Для нерасшифрованной записи в «Поделиться» должно быть активно только аудио")
         }
 
@@ -450,7 +450,7 @@ final class InterfacePreview: NSObject {
         state.update(empty)
         guard let emptyShare = MeetingActionSet(state: state, meeting: empty).contextMenuItems.first(where: { $0.title == "Поделиться" }),
               !emptyShare.isEnabled,
-              emptyShare.submenu?.items.map(\.isEnabled) == [false, false] else {
+              emptyShare.submenu?.items.map(\.isEnabled) == [false, false, false] else {
             throw PisaError.message("Для записи без текста и аудио пункт «Поделиться» должен быть неактивен")
         }
 
@@ -707,7 +707,7 @@ final class InterfacePreview: NSObject {
     static func testQueuedTurboTranscription() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Queued-Turbo-Test-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let state = AppState(rootURL: root)
+        let state = AppState(rootURL: root, memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024))
         state.preferences.quietProcessing = true
         try prepareModelPath(for: state)
         let blocker = Meeting(title: "Текущая обработка", source: state.source)
@@ -823,7 +823,7 @@ final class InterfacePreview: NSObject {
     static func testTranscriptionDuringRecording() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Recording-Queue-Test-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let state = AppState(rootURL: root)
+        let state = AppState(rootURL: root, memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024))
         state.preferences.quietProcessing = true
         try prepareModelPath(for: state)
         var saved = Meeting(title: "Предыдущая встреча", source: state.source)
@@ -909,6 +909,73 @@ final class InterfacePreview: NSObject {
         guard try state.library.read(current.id).folderID == folderID, state.recordingMeetingID == nil else {
             throw PisaError.message("Папка потерялась при восстановлении записи после остановки")
         }
+        try await testConstrainedMemoryDisablesLiveAndTurbo()
+    }
+
+    static func testConstrainedMemoryDisablesLiveAndTurbo() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Constrained-Memory-Test-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = AppState(rootURL: root, memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024))
+        try prepareModelPath(for: state)
+        state.preferences.backgroundTranscription = true
+        state.preferences.quietProcessing = false
+
+        guard !state.preferences.usesBackgroundTranscription(memoryPolicy: state.memoryPolicy) else {
+            throw PisaError.message("На 8 ГБ памяти фоновая расшифровка должна быть выключена")
+        }
+        state.setBackgroundTranscription(true)
+        guard !state.preferences.usesBackgroundTranscription(memoryPolicy: state.memoryPolicy),
+              state.preferences.backgroundTranscription == false else {
+            throw PisaError.message("setBackgroundTranscription(true) включил фоновую расшифровку на 8 ГБ памяти")
+        }
+
+        var saved = Meeting(title: "Сохранённая встреча", source: state.source)
+        saved.liveCommittedUntil = 3
+        saved.audioFiles = ["saved-constrained-mic.caf"]
+        saved.segments = [.init(start: 0, end: 2, speaker: "Я", text: "Сохранённая реплика")]
+        try writeAudio(to: state.library.audioURL(saved.audioFiles[0]), duration: 6, frequency: 180)
+        state.update(saved)
+
+        let blocker = Meeting(title: "Блокирующая встреча", source: state.source)
+        state.update(blocker)
+        state.enqueue(blocker.id)
+        state.enqueue(saved.id)
+        guard state.isQueued(saved.id), !state.canUseTurboTranscription(saved.id) else {
+            throw PisaError.message("Турбо-режим доступен в очереди на 8 ГБ памяти")
+        }
+        state.setTurboTranscription(true, for: saved.id)
+        guard !state.isTurboTranscriptionEnabled(for: saved.id), !state.turboTranscriptionEnabled else {
+            throw PisaError.message("Турбо-режим включился для встречи в очереди на 8 ГБ памяти")
+        }
+
+        state.cancelQueued(saved.id)
+        state.cancelProcessing(for: blocker.id)
+        try await waitForTranscriptionToStop(state)
+
+        state.enqueue(saved.id)
+        guard state.processingID == saved.id, !state.canUseTurboTranscription(saved.id) else {
+            throw PisaError.message("Турбо-режим доступен при обработке на 8 ГБ памяти")
+        }
+        state.setTurboTranscription(true, for: saved.id)
+        guard !state.isTurboTranscriptionEnabled(for: saved.id), !state.turboTranscriptionEnabled else {
+            throw PisaError.message("Турбо-режим включился при обработке на 8 ГБ памяти")
+        }
+        state.cancelProcessing(for: saved.id)
+        try await waitForTranscriptionToStop(state)
+
+        let current = Meeting(title: "Текущая запись", source: state.source)
+        state.update(current)
+        state.beginRecordingSession(current, automatic: false)
+        guard !state.canStartLiveTranscription else {
+            throw PisaError.message("Фоновая расшифровка во время записи доступна на 8 ГБ памяти")
+        }
+        state.enqueue(current.id)
+        guard state.recordingMeetingID == current.id, state.processingID != current.id else {
+            throw PisaError.message("enqueue запустил live-расшифровку текущей записи на 8 ГБ памяти")
+        }
+
+        await state.stopRecording(manual: true)
+        try await waitForTranscriptionToStop(state)
     }
 
     private static func prepareModelPath(for state: AppState) throws {
