@@ -186,7 +186,54 @@ enum TermReviewTests {
                   "Multi-word term was not persisted to dictionary")
         try check(TranscriptTerms.candidates(in: savedMultiWord.segments, vocabulary: state.preferences.vocabulary).map(\.text) == ["Travel Hub"],
                   "Persisted multi-word dictionary term still appeared as a candidate")
-        print("TERM_REVIEW_TEST_OK grouped_family persisted_replacement preserved_endings stale_rejection no_op undo dictionary_base restart built_in_terms multi_word_terms")
+
+        var sales = Meeting(title: "Однородная форма аббревиатуры", source: "Проверка замены")
+        sales.status = .ready
+        sales.segments = [TranscriptSegment(start: 0, end: 4, speaker: "Участник", text: "Спросили у ЛЗ'ов и ещё раз у ЛЗ'ов.")]
+        state.update(sales)
+        let savedSales = try state.library.read(sales.id)
+        let lz = try unwrap(TranscriptTerms.candidates(in: savedSales.segments, vocabulary: state.preferences.vocabulary)
+            .first { $0.text == "ЛЗ" }, "Missing homogeneous abbreviation candidate ЛЗ")
+        try check(lz.observedLabel == "ЛЗ'ов", "Unexpected observedLabel for ЛЗ'ов")
+        try state.replaceTerms(lz.occurrences, with: "сейлзов", meetingID: savedSales.id)
+        try check(try state.library.read(savedSales.id).segments[0].text == "Спросили у сейлзов и ещё раз у сейлзов.",
+                  "Homogeneous abbreviation form was not replaced with ordinary word")
+        try state.undoTermReplacement(meetingID: savedSales.id)
+        try check(try state.library.read(savedSales.id).segments == savedSales.segments,
+                  "Undo did not restore homogeneous abbreviation replacement")
+
+        var mixedEcom = Meeting(title: "Частичная замена в смешанной группе", source: "Проверка замены")
+        mixedEcom.status = .ready
+        mixedEcom.segments = [TranscriptSegment(start: 0, end: 6, speaker: "Участник", text: "Яком в рамках интеграции обсудили, потом яком и с ЯКОМ'ом.")]
+        state.update(mixedEcom)
+        let savedMixedEcom = try state.library.read(mixedEcom.id)
+        let ecomCandidates = TranscriptTerms.candidates(in: savedMixedEcom.segments, vocabulary: state.preferences.vocabulary)
+        let ecom = try unwrap(ecomCandidates.first { $0.occurrences.map(\.text) == ["Яком", "яком", "ЯКОМ'ом"] },
+                              "Missing mixed-case and acronym candidate")
+        let ecomResolved = ecom.occurrences.filter { TranscriptTerms.replacement(for: $0, with: "Еком", in: ecom.occurrences) != nil }
+        try check(ecomResolved.map(\.text) == ["Яком", "яком"], "Unexpected resolvable occurrences in mixed group")
+        try state.replaceTerms(ecomResolved, with: "Еком", meetingID: savedMixedEcom.id)
+        let afterPartialEcom = try state.library.read(savedMixedEcom.id)
+        try check(afterPartialEcom.segments[0].text == "Еком в рамках интеграции обсудили, потом Еком и с ЯКОМ'ом.",
+                  "Partial replacement did not update compatible words or altered acronym with ending")
+        let retainedEcom = TranscriptTerms.retainingCandidates(
+            ecomCandidates,
+            afterReplacing: ecomResolved,
+            with: "Еком",
+            in: Dictionary(uniqueKeysWithValues: afterPartialEcom.segments.map { ($0.id, $0) })
+        )
+        let remainingAcronym = try unwrap(retainedEcom.first { $0.id == ecom.id },
+                                          "Remaining inflected acronym disappeared after partial replacement")
+        try check(remainingAcronym.observedLabel == "ЯКОМ'ом" && remainingAcronym.occurrences.map(\.text) == ["ЯКОМ'ом"],
+                  "Remaining inflected acronym kept stale occurrences")
+        try state.replaceTerms(remainingAcronym.occurrences, with: "екомом", meetingID: savedMixedEcom.id)
+        try check(try state.library.read(savedMixedEcom.id).segments[0].text == "Еком в рамках интеграции обсудили, потом Еком и с екомом.",
+                  "Remaining inflected acronym could not be replaced with ordinary word")
+        try state.undoTermReplacement(meetingID: savedMixedEcom.id)
+        try check(try state.library.read(savedMixedEcom.id).segments == afterPartialEcom.segments,
+                  "Undo did not restore partial replacement state")
+
+        print("TERM_REVIEW_TEST_OK grouped_family persisted_replacement preserved_endings stale_rejection no_op undo dictionary_base restart built_in_terms multi_word_terms homogeneous_word_replacement partial_mixed_replacement")
     }
 
     private static func unwrap<T>(_ value: T?, _ message: String) throws -> T {

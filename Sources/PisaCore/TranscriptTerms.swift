@@ -505,6 +505,7 @@ public enum TranscriptTerms {
                                  in segments: [TranscriptSegment]) -> [TranscriptSegment]? {
         let replacement = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !replacement.isEmpty, replacement.rangeOfCharacter(from: .newlines) == nil else { return nil }
+        let allowLiteralFallback = !preservesMixedEndings(in: occurrences)
         var pending = Dictionary(grouping: occurrences, by: \.segmentID)
         var result = segments
         for index in segments.indices {
@@ -516,7 +517,7 @@ public enum TranscriptTerms {
                 guard item.source == segment.text, item.range.length > 0,
                       let range = Range(item.range, in: segment.text), NSMaxRange(item.range) <= end,
                       segment.text[range] == item.text else { return nil }
-                guard let rendered = self.replacement(for: item, with: replacement) else { return nil }
+                guard let rendered = self.replacement(for: item, with: replacement, allowLiteralFallback: allowLiteralFallback) else { return nil }
                 edited.replaceCharacters(in: item.range, with: rendered)
                 end = item.range.location
             }
@@ -529,9 +530,11 @@ public enum TranscriptTerms {
     // have other occurrences, which are added by the subsequent search.
     static func correctedOccurrences(_ occurrences: [TermOccurrence], with replacement: String,
                                      in segments: [UUID: TranscriptSegment]) -> [TermOccurrence] {
+        let allowLiteralFallback = !preservesMixedEndings(in: occurrences)
         var offsets: [UUID: Int] = [:]
         return occurrences.compactMap { item in
-            guard let segment = segments[item.segmentID], let rendered = self.replacement(for: item, with: replacement)
+            guard let segment = segments[item.segmentID],
+                  let rendered = self.replacement(for: item, with: replacement, allowLiteralFallback: allowLiteralFallback)
             else { return nil }
             let offset = offsets[item.segmentID, default: 0]
             let range = NSRange(location: item.range.location + offset, length: rendered.utf16.count)
@@ -544,9 +547,10 @@ public enum TranscriptTerms {
     // that was already correct is resolved alongside the spans that changed.
     static func retainingCandidates(_ candidates: [TermCandidate], afterReplacing occurrences: [TermOccurrence],
                                     with replacement: String, in segmentsByID: [UUID: TranscriptSegment]) -> [TermCandidate] {
+        let allowLiteralFallback = !preservesMixedEndings(in: occurrences)
         let edits = Dictionary(grouping: occurrences, by: \.segmentID).compactMapValues { occurrences in
             let offsets = occurrences.compactMap { occurrence -> (range: NSRange, offset: Int)? in
-                guard let rendered = self.replacement(for: occurrence, with: replacement) else { return nil }
+                guard let rendered = self.replacement(for: occurrence, with: replacement, allowLiteralFallback: allowLiteralFallback) else { return nil }
                 return (occurrence.range, rendered.utf16.count - occurrence.range.length)
             }
             return offsets.isEmpty ? nil : offsets
@@ -627,9 +631,18 @@ public enum TranscriptTerms {
 
     // Replacement only depends on the spelling and the presence and value of
     // its ending. The form need not revalidate every occurrence on each key press.
-    static func distinctSpellings(in occurrences: [TermOccurrence]) -> [TermOccurrence] {
-        var seen: Set<TermOccurrence.Spelling> = []
-        return occurrences.filter { seen.insert($0.spelling).inserted }
+    static func distinctSpellingCounts(in occurrences: [TermOccurrence]) -> [(sample: TermOccurrence, count: Int)] {
+        var indices: [TermOccurrence.Spelling: Int] = [:]
+        var result: [(sample: TermOccurrence, count: Int)] = []
+        for occurrence in occurrences {
+            if let index = indices[occurrence.spelling] {
+                result[index].count += 1
+            } else {
+                indices[occurrence.spelling] = result.count
+                result.append((occurrence, 1))
+            }
+        }
+        return result
     }
 
     struct DictionaryAdditions {
@@ -672,16 +685,36 @@ public enum TranscriptTerms {
         return explicitlyInflectedBase(trimmed) ?? AbbreviationFamilies.inferred(trimmed)?.base ?? trimmed
     }
 
+    public static func preservesMixedEndings(in occurrences: [TermOccurrence]) -> Bool {
+        guard occurrences.contains(where: { $0.family?.ending.isEmpty == false }) else { return false }
+        return Set(occurrences.map { $0.family?.ending ?? "" }).count > 1
+    }
+
     /// The preview and mutation share this renderer. Family edits keep each
     /// observed ending and accept an explicitly separated spelling.
     public static func replacement(for occurrence: TermOccurrence, with replacement: String) -> String? {
+        self.replacement(for: occurrence, with: replacement, allowLiteralFallback: false)
+    }
+
+    public static func replacement(for occurrence: TermOccurrence, with replacement: String,
+                                   in occurrences: [TermOccurrence]) -> String? {
+        self.replacement(for: occurrence, with: replacement, allowLiteralFallback: !preservesMixedEndings(in: occurrences))
+    }
+
+    private static func replacement(for occurrence: TermOccurrence, with replacement: String,
+                                    allowLiteralFallback: Bool) -> String? {
         let trimmed = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.rangeOfCharacter(from: .newlines) == nil else { return nil }
         guard let family = occurrence.family else { return trimmed }
         let base = explicitlyInflectedBase(trimmed) ?? trimmed
         guard !family.ending.isEmpty else { return base }
-        guard AbbreviationFamilies.isBase(base) || TechnologyVocabulary.supportsEndings(for: base) else { return nil }
-        return AbbreviationFamilies.isBase(base) ? AbbreviationFamilies.Form(base: base, ending: family.ending).text : base
+        if AbbreviationFamilies.isBase(base) {
+            return AbbreviationFamilies.Form(base: base, ending: family.ending).text
+        }
+        if TechnologyVocabulary.supportsEndings(for: base) {
+            return base
+        }
+        return allowLiteralFallback ? trimmed : nil
     }
 
     public static func replacementSearchTerm(for occurrences: [TermOccurrence], with replacement: String) -> String {

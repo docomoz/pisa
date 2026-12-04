@@ -132,7 +132,7 @@ struct TermReview: View {
         let request: MatchRequest
         let occurrences: [TermOccurrence]
         let segmentsByID: [UUID: TranscriptSegment]
-        let spellingSamples: [TermOccurrence]
+        let spellingCounts: [(sample: TermOccurrence, count: Int)]
         let confirmed: Bool
 
         init(request: MatchRequest, occurrences: [TermOccurrence], segmentsByID: [UUID: TranscriptSegment],
@@ -141,7 +141,7 @@ struct TermReview: View {
             self.occurrences = occurrences
             self.segmentsByID = segmentsByID
             self.confirmed = confirmed
-            spellingSamples = confirmed ? TranscriptTerms.distinctSpellings(in: occurrences) : []
+            spellingCounts = confirmed ? TranscriptTerms.distinctSpellingCounts(in: occurrences) : []
         }
     }
 
@@ -185,14 +185,33 @@ struct TermReview: View {
         return dictionaryTerms.filter { $0 != term && query.matches($0) }
     }
 
-    private func canReplace(_ occurrences: [TermOccurrence], with term: String) -> Bool {
-        guard !term.isEmpty else { return false }
-        var hasChanges = false
-        for occurrence in occurrences {
-            guard let replacement = TranscriptTerms.replacement(for: occurrence, with: term) else { return false }
-            hasChanges = hasChanges || replacement != occurrence.text
+    private struct ReplacementPlan {
+        let changedCount: Int
+        let skippedCount: Int
+        let totalCount: Int
+        var canApply: Bool { changedCount > 0 }
+        var canPartiallyApply: Bool { canApply && skippedCount > 0 }
+    }
+
+    private func replacementPlan(for spellingCounts: [(sample: TermOccurrence, count: Int)], with term: String) -> ReplacementPlan {
+        guard !term.isEmpty, !spellingCounts.isEmpty else {
+            return ReplacementPlan(changedCount: 0, skippedCount: 0, totalCount: 0)
         }
-        return hasChanges
+        let samples = spellingCounts.map(\.sample)
+        var changedCount = 0
+        var skippedCount = 0
+        var totalCount = 0
+        for (sample, count) in spellingCounts {
+            totalCount += count
+            guard let replacement = TranscriptTerms.replacement(for: sample, with: term, in: samples) else {
+                skippedCount += count
+                continue
+            }
+            if replacement != sample.text {
+                changedCount += count
+            }
+        }
+        return ReplacementPlan(changedCount: changedCount, skippedCount: skippedCount, totalCount: totalCount)
     }
 
     private var candidateColumnWidth: CGFloat {
@@ -371,6 +390,11 @@ struct TermReview: View {
     private func reviewPane(in meeting: Meeting, matches: Matches?, displayedMatches: Matches?) -> some View {
         let canUndo = state.canUndoTermReplacement(meetingID: meeting.id)
         let hasStatusBanner = (notice != nil || canUndo)
+        let plan = replacementPlan(for: matches?.spellingCounts ?? [], with: term)
+        let displayedSamples = displayedMatches?.spellingCounts.map(\.sample) ?? []
+        let applyTitle = plan.canPartiallyApply
+            ? "Исправить \(plan.changedCount) из \(plan.totalCount)"
+            : "Исправить все"
 
         return Group {
             if let source {
@@ -383,10 +407,10 @@ struct TermReview: View {
                         )
                         replacementEditor
                         HStack(spacing: PisaDesign.Spacing.inline) {
-                            screenButton("Исправить все", action: replace)
+                            screenButton(applyTitle, action: replace)
                                 .actionButton(.primary)
                                 .fixedSize(horizontal: true, vertical: false)
-                                .disabled(!canReplace(matches?.spellingSamples ?? [], with: term))
+                                .disabled(!plan.canApply)
                                 .measuredForInterfaceTest(.termApply)
                             screenButton("Добавить в словарь", action: addTerm)
                                 .actionButton()
@@ -418,7 +442,9 @@ struct TermReview: View {
                                     ForEach(matches.occurrences) { occurrence in
                                         if let segment = matches.segmentsByID[occurrence.segmentID] {
                                             occurrenceCard(occurrence, segment: segment, meeting: meeting,
-                                                           showsReplacement: matches.confirmed)
+                                                           showsReplacement: matches.confirmed,
+                                                           samples: displayedSamples,
+                                                           canPartiallyApply: plan.canPartiallyApply)
                                         }
                                     }
                                 }
@@ -565,7 +591,8 @@ struct TermReview: View {
     }
 
     private func occurrenceCard(_ occurrence: TermOccurrence, segment: TranscriptSegment, meeting: Meeting,
-                                showsReplacement: Bool) -> some View {
+                                showsReplacement: Bool, samples: [TermOccurrence],
+                                canPartiallyApply: Bool) -> some View {
         let hasAudio = !meeting.audioFiles.isEmpty
         let canPlay = hasAudio && !state.recording && !state.demo
         let isPlaying = state.playingSegmentID == segment.id
@@ -583,7 +610,7 @@ struct TermReview: View {
                     .foregroundStyle(Color.ink)
                     .fixedSize(horizontal: false, vertical: true)
                 if showsReplacement, !term.isEmpty {
-                    if let preview = TranscriptTerms.replacement(for: occurrence, with: term) {
+                    if let preview = TranscriptTerms.replacement(for: occurrence, with: term, in: samples) {
                         if occurrence.text != preview {
                             screenText("«\(occurrence.text)» → «\(preview)»")
                                 .textStyle(PisaDesign.Typography.footnoteMedium)
@@ -591,8 +618,12 @@ struct TermReview: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     } else {
-                        SupportingText("Для «\(occurrence.text)» нельзя сохранить окончание с этой заменой",
-                                       style: PisaDesign.Typography.footnote)
+                        SupportingText(
+                            canPartiallyApply
+                                ? "Для «\(occurrence.text)» нельзя сохранить окончание — останется без изменений"
+                                : "Для «\(occurrence.text)» нельзя сохранить окончание с этой заменой",
+                            style: PisaDesign.Typography.footnote
+                        )
                     }
                 }
                 HStack(spacing: PisaDesign.Spacing.compact) {
@@ -661,18 +692,30 @@ struct TermReview: View {
 
     private func replace() {
         let corrected = term
-        guard let matches = matchResult, matches.request == matchRequest, matches.confirmed,
-              canReplace(matches.spellingSamples, with: corrected) else { return }
+        guard let matches = matchResult, matches.request == matchRequest, matches.confirmed else { return }
         let occurrences = matches.occurrences
-        let chosen = occurrences.filter { TranscriptTerms.replacement(for: $0, with: corrected) != $0.text }
+        var resolved: [TermOccurrence] = []
+        var chosen: [TermOccurrence] = []
+        var skippedCount = 0
+        for occurrence in occurrences {
+            guard let rendered = TranscriptTerms.replacement(for: occurrence, with: corrected, in: occurrences) else {
+                skippedCount += 1
+                continue
+            }
+            resolved.append(occurrence)
+            if rendered != occurrence.text {
+                chosen.append(occurrence)
+            }
+        }
+        guard !chosen.isEmpty else { return }
         do {
             let original = source
-            let correctedSource = TranscriptTerms.replacementSearchTerm(for: occurrences, with: corrected)
+            let correctedSource = TranscriptTerms.replacementSearchTerm(for: resolved, with: corrected)
             try state.replaceTerms(chosen, with: corrected, meetingID: meeting.id)
             let updated = input
-            candidateList.apply(.replacement(occurrences, corrected), from: matches.request.input, to: updated)
+            candidateList.apply(.replacement(resolved, corrected), from: matches.request.input, to: updated)
             let segments = candidateList.snapshot(for: updated)?.segmentsByID ?? updated.indexSegments()
-            let correctedSpans = TranscriptTerms.correctedOccurrences(occurrences, with: corrected, in: segments)
+            let correctedSpans = TranscriptTerms.correctedOccurrences(resolved, with: corrected, in: segments)
             matchResult = Matches(request: MatchRequest(input: updated, source: correctedSource, selectionID: selectionID),
                                   occurrences: correctedSpans, segmentsByID: segments, confirmed: false)
             if let original { lastReplacement = (original, sourceLabel, correctedSource) }
@@ -682,7 +725,9 @@ struct TermReview: View {
             suggestionSelection.close()
             replacementFocused = false
             noticeIsError = false
-            notice = "Исправлено: \(chosen.count)"
+            notice = skippedCount > 0
+                ? "Исправлено: \(chosen.count). Не затронуто: \(skippedCount)."
+                : "Исправлено: \(chosen.count)"
         } catch {
             noticeIsError = true
             notice = error.localizedDescription

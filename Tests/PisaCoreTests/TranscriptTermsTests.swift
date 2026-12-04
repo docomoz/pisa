@@ -577,6 +577,70 @@ final class TranscriptTermsTests: XCTestCase {
         )
     }
 
+    func testHomogeneousAbbreviationEndingsAllowOrdinaryWordReplacement() throws {
+        let single = [segment("Спросили у ЛЗ'ов про воронку.")]
+        let singleCandidates = TranscriptTerms.candidates(in: single, vocabulary: "")
+        let singleCandidate = try XCTUnwrap(singleCandidates.first { $0.text == "ЛЗ" })
+        XCTAssertEqual(singleCandidate.observedLabel, "ЛЗ'ов")
+        XCTAssertEqual(singleCandidate.occurrences.map(\.text), ["ЛЗ'ов"])
+        XCTAssertFalse(TranscriptTerms.preservesMixedEndings(in: singleCandidate.occurrences))
+        XCTAssertEqual(TranscriptTerms.replacement(for: singleCandidate.occurrences[0], with: "сейлзов", in: singleCandidate.occurrences),
+                       "сейлзов")
+        XCTAssertEqual(TranscriptTerms.replacement(for: singleCandidate.occurrences[0], with: "ЛПР", in: singleCandidate.occurrences),
+                       "ЛПР'ов")
+        let replacedSingle = try XCTUnwrap(TranscriptTerms.replacing(singleCandidate.occurrences, with: "сейлзов", in: single))
+        XCTAssertEqual(replacedSingle[0].text, "Спросили у сейлзов про воронку.")
+        let singleByID = Dictionary(uniqueKeysWithValues: replacedSingle.map { ($0.id, $0) })
+        XCTAssertTrue(TranscriptTerms.retainingCandidates(singleCandidates, afterReplacing: singleCandidate.occurrences,
+                                                          with: "сейлзов", in: singleByID).isEmpty)
+        XCTAssertEqual(TranscriptTerms.correctedOccurrences(singleCandidate.occurrences, with: "сейлзов", in: singleByID).map(\.text),
+                       ["сейлзов"])
+
+        let repeated = [segment("Позвали ЛЗ'ов, а потом ещё ЛЗ'ов.")]
+        let repeatedCandidate = try XCTUnwrap(TranscriptTerms.candidates(in: repeated, vocabulary: "").first { $0.text == "ЛЗ" })
+        XCTAssertFalse(TranscriptTerms.preservesMixedEndings(in: repeatedCandidate.occurrences))
+        XCTAssertEqual(TranscriptTerms.replacing(repeatedCandidate.occurrences, with: "сейлзов", in: repeated)?.first?.text,
+                       "Позвали сейлзов, а потом ещё сейлзов.")
+
+        let mixed = [segment("Пришёл ЛЗ и спросил у ЛЗ'ов.")]
+        let mixedCandidate = try XCTUnwrap(TranscriptTerms.candidates(in: mixed, vocabulary: "").first { $0.text == "ЛЗ" })
+        XCTAssertTrue(TranscriptTerms.preservesMixedEndings(in: mixedCandidate.occurrences))
+        XCTAssertEqual(TranscriptTerms.replacement(for: mixedCandidate.occurrences[0], with: "сейлзов", in: mixedCandidate.occurrences),
+                       "сейлзов")
+        XCTAssertNil(TranscriptTerms.replacement(for: mixedCandidate.occurrences[1], with: "сейлзов", in: mixedCandidate.occurrences))
+        XCTAssertNil(TranscriptTerms.replacing(mixedCandidate.occurrences, with: "сейлзов", in: mixed))
+    }
+
+    func testMixedCaseAndAcronymCandidateSupportsPartialReplacementAndKeepsRemainingEnding() throws {
+        let segments = [segment("Яком в рамках интеграции обсудили на встрече. Потом яком снова упомянули и поработали с ЯКОМ'ом.")]
+        let candidates = TranscriptTerms.candidates(in: segments, vocabulary: "")
+        let candidate = try XCTUnwrap(candidates.first { $0.occurrences.map(\.text) == ["Яком", "яком", "ЯКОМ'ом"] })
+        XCTAssertTrue(TranscriptTerms.preservesMixedEndings(in: candidate.occurrences))
+
+        let resolved = candidate.occurrences.filter {
+            TranscriptTerms.replacement(for: $0, with: "Еком", in: candidate.occurrences) != nil
+        }
+        XCTAssertEqual(resolved.map(\.text), ["Яком", "яком"])
+        let skipped = candidate.occurrences.filter {
+            TranscriptTerms.replacement(for: $0, with: "Еком", in: candidate.occurrences) == nil
+        }
+        XCTAssertEqual(skipped.map(\.text), ["ЯКОМ'ом"])
+
+        let edited = try XCTUnwrap(TranscriptTerms.replacing(resolved, with: "Еком", in: segments))
+        XCTAssertEqual(edited[0].text, "Еком в рамках интеграции обсудили на встрече. Потом Еком снова упомянули и поработали с ЯКОМ'ом.")
+        let editedByID = Dictionary(uniqueKeysWithValues: edited.map { ($0.id, $0) })
+        let retained = TranscriptTerms.retainingCandidates(candidates, afterReplacing: resolved, with: "Еком", in: editedByID)
+        let remaining = try XCTUnwrap(retained.first { $0.id == candidate.id })
+        XCTAssertEqual(remaining.observedLabel, "ЯКОМ'ом")
+        XCTAssertEqual(remaining.occurrences.map(\.text), ["ЯКОМ'ом"])
+        XCTAssertFalse(TranscriptTerms.preservesMixedEndings(in: remaining.occurrences))
+        XCTAssertEqual(TranscriptTerms.replacement(for: remaining.occurrences[0], with: "ЕКОМ", in: remaining.occurrences),
+                       "ЕКОМ'ом")
+
+        let final = try XCTUnwrap(TranscriptTerms.replacing(remaining.occurrences, with: "екомом", in: edited))
+        XCTAssertEqual(final[0].text, "Еком в рамках интеграции обсудили на встрече. Потом Еком снова упомянули и поработали с екомом.")
+    }
+
     private func segment(_ text: String) -> TranscriptSegment {
         var segment = TranscriptSegment(start: 2, end: 4, speaker: "Участник", text: text)
         segment.audioFile = "recording.wav"
