@@ -4,9 +4,10 @@ import path from 'node:path';
 
 const SITE_ORIGIN = 'https://getpisa.app';
 const DEFAULT_ROOT = fileURLToPath(new URL('../', import.meta.url));
-const DEFAULT_REQUIREMENTS = 'Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее';
+const DEFAULT_REQUIREMENTS = 'Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее';
 const DEFAULT_CHAT_FOOT = 'Ссылки <code>pisa://</code> открывают нужную реплику в&nbsp;Pisa сразу на&nbsp;той секунде аудио, чтобы переслушать точные слова';
 const MCP_COMMAND = 'claude mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp';
+const CODEX_MCP_COMMAND = 'codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp';
 const CATEGORY_IDS = {
   'IT и разработка': 'it',
   'Менеджмент': 'management',
@@ -39,10 +40,26 @@ function wrapPisaScheme(html) {
   return String(html).replace(/<code>pisa:\/\/<\/code>|pisa:\/\//g, '<code>pisa://</code>');
 }
 
+function applyTypographyToText(text) {
+  return String(text)
+    .replace(
+      /(?<=^|[\s(«„—]|&nbsp;)(в|во|на|с|со|к|ко|по|из|от|до|за|о|об|у|не|и|а|но|или|для|при)\s+/giu,
+      '$1&nbsp;',
+    )
+    .replace(
+      /(?<=^|[\s(«„—/]|&nbsp;)(\d+(?:[.,]\d+)?)\s+(%|₽|\$|€|(?:[КМГТ]?Б|[KMGT]?B|RAM|Мбит\/с|Гбит\/с|МГц|ГГц|кГц|Гц|мс|дБ|сек\.?|секунд[ауы]?|мин\.?|минут[ауы]?|ч\.?|час(?:а|ов|у)?|дн\.?|д(?:ень|ня|ней)|нед\.?|недел[иьюя]|мес\.?|месяц(?:а|ев)?|г\.?|год(?:а|ов|у)?|лет|янв\.?|января|фев\.?|февраля|мар\.?|марта|апр\.?|апреля|мая|июн\.?|июня|июл\.?|июля|авг\.?|августа|сен\.?|сент\.?|сентября|окт\.?|октября|ноя\.?|нояб\.?|ноября|дек\.?|декабря)(?![\p{L}\p{N}]))/giu,
+      '$1&nbsp;$2',
+    )
+    .replace(/(?<=^|[\s(«„—]|&nbsp;)([КМГТ]?Б|[KMGT]?B)\s+(RAM)(?![\p{L}\p{N}])/giu, '$1&nbsp;$2')
+    .replace(/(?<=[\p{L}\p{N}])-(?=[\p{L}\p{N}])/gu, '&#8209;');
+}
+
 function typographicHtml(text) {
-  return wrapPisaScheme(
-    escapeHtml(text).replace(/(^|[\s(«„—])(в|на|с|к|по|из|от|до|за|об|не|и|а|но|или|для|при)\s+/giu, '$1$2&nbsp;')
-  );
+  const html = wrapPisaScheme(escapeHtml(text));
+  return html
+    .split(/(<code\b[^>]*>[\s\S]*?<\/code>|<[^>]+>|https?:\/\/[^\s<]+)/gi)
+    .map((part, index) => (index % 2 === 1 ? part : applyTypographyToText(part)))
+    .join('');
 }
 
 function serializeJsonLd(data) {
@@ -379,6 +396,7 @@ function renderCasePage(item, caseBySlug, totalCases) {
   const slug = String(item.slug);
   const canonical = `${SITE_ORIGIN}/cases/${slug}/`;
   const screenshotSrc = normalizeRootPath(item.screenshot?.src);
+  const screenshotIsDark = screenshotSrc.endsWith('-dark.png') || item.screenshot?.theme === 'dark';
   const screenshotWidth = Number(item.screenshot?.width) || 2960;
   const screenshotHeight = Number(item.screenshot?.height) || 1800;
   const screenshotAlt = String(item.screenshot?.alt ?? '');
@@ -479,7 +497,7 @@ ${renderHeader({ isHub: false })}
         <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
       </div>
       <p class="requirements">${item.requirements ?? DEFAULT_REQUIREMENTS}</p>
-      <figure class="case-shot">
+      <figure class="case-shot${screenshotIsDark ? ' case-shot-dark' : ''}">
         <a data-lightbox href="${escapeHtml(screenshotSrc)}" aria-label="Открыть снимок экрана в полном размере">
           <img src="${escapeHtml(screenshotSrc)}" width="${screenshotWidth}" height="${screenshotHeight}" fetchpriority="high" alt="${escapeHtml(screenshotAlt)}">
           <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
@@ -555,6 +573,7 @@ ${prompts.map(({ label, text }) => `          <div class="prompt-card">
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
+        <p class="fine mcp-fine">Для Codex выполните <code>${CODEX_MCP_COMMAND}</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. При первом обращении macOS попросит разрешить агенту доступ к&nbsp;данным Pisa в&nbsp;разделе «Конфиденциальность и&nbsp;безопасность → Файлы и&nbsp;папки». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Если ИИ&#8209;агент работает через облачную модель, он может отправить прочитанный текст своему провайдеру; с&nbsp;локальной или корпоративной моделью тексты не&nbsp;выходят за&nbsp;пределы вашего контура.</p>
       </div>
     </section>
 

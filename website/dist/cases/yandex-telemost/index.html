@@ -76,7 +76,7 @@
         <a class="button button-large" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
         <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
       </div>
-      <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+      <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
       <figure class="case-shot">
         <a data-lightbox href="/assets/term-labeling.png" aria-label="Открыть снимок экрана в полном размере">
           <img src="/assets/term-labeling.png" width="1880" height="1320" fetchpriority="high" alt="Разметка терминов в Pisa. Слева слова из расшифровки, справа найденные реплики и поле для исправления написания.">
@@ -115,7 +115,7 @@
         <li class="step-card">
           <span class="step-num" aria-hidden="true">01</span>
           <h3>Запись любой вкладки и&nbsp;приложения</h3>
-          <p>Начните запись в&nbsp;Pisa перед встречей в&nbsp;Яндекс&nbsp;Телемосте без ботов в&nbsp;комнате и&nbsp;плагинов. Микрофон и&nbsp;системный звук пишутся отдельно с&nbsp;подавлением эха.</p>
+          <p>Начните запись в&nbsp;Pisa перед встречей в&nbsp;Яндекс&nbsp;Телемосте без ботов в&nbsp;комнате и&nbsp;плагинов. Микрофон и&nbsp;системный звук пишутся отдельно с&nbsp;подавлением эха, а&nbsp;на&nbsp;длинном созвоне можно бесшовно переключаться между микрофоном Mac и&nbsp;AirPods без остановки записи.</p>
         </li>
         <li class="step-card">
           <span class="step-num" aria-hidden="true">02</span>
@@ -124,13 +124,13 @@
         </li>
         <li class="step-card">
           <span class="step-num" aria-hidden="true">03</span>
-          <h3>Автоэкспорт в&nbsp;хранилище Obsidian</h3>
-          <p>Укажите папку вашего Obsidian&#8209;хранилища в&nbsp;настройках экспорта. Каждая встреча сохранится в&nbsp;Markdown с&nbsp;именами и&nbsp;таймкодами, а&nbsp;правки в&nbsp;Pisa автоматически обновят заметку.</p>
+          <h3>Группировка по&nbsp;датам и&nbsp;автоэкспорт в&nbsp;Obsidian</h3>
+          <p>В&nbsp;библиотеке Pisa звонки удобно сгруппированы по&nbsp;датам, а&nbsp;для базы знаний включается автоэкспорт в&nbsp;папку Obsidian. Каждая встреча сохранится в&nbsp;Markdown с&nbsp;именами и&nbsp;таймкодами, и&nbsp;правки в&nbsp;Pisa автоматически обновят заметку.</p>
         </li>
         <li class="step-card">
           <span class="step-num" aria-hidden="true">04</span>
-          <h3>Разбор и&nbsp;ссылки <code>pisa://</code> через MCP</h3>
-          <p>Подключите библиотеку к&nbsp;Claude&nbsp;Code, Codex, Cursor, BB или Hermes по&nbsp;локальному MCP. Агент соберёт итоги созвона и&nbsp;приложит ссылки <code>pisa://</code>, открывающие запись в&nbsp;нужной секунде.</p>
+          <h3>Сквозной поиск, тема «Графит» и&nbsp;ссылки <code>pisa://</code></h3>
+          <p>Сквозной поиск со&nbsp;сниппетами быстро находит нужные фразы, а&nbsp;вечером комфортно разбирать созвоны в&nbsp;тёмной теме «Графит». При подключении локального MCP Claude&nbsp;Code, Codex, Cursor, BB или Hermes соберут итоги и&nbsp;приложат ссылки <code>pisa://</code> на&nbsp;нужную секунду.</p>
         </li>
       </ol>
     </section>
@@ -219,6 +219,7 @@
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
+        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. При первом обращении macOS попросит разрешить агенту доступ к&nbsp;данным Pisa в&nbsp;разделе «Конфиденциальность и&nbsp;безопасность → Файлы и&nbsp;папки». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Если ИИ&#8209;агент работает через облачную модель, он может отправить прочитанный текст своему провайдеру; с&nbsp;локальной или корпоративной моделью тексты не&nbsp;выходят за&nbsp;пределы вашего контура.</p>
       </div>
     </section>
 
@@ -227,18 +228,18 @@
       <div class="faq-grid">
         <article class="faq-card">
           <h3>Нужно ли ставить расширение в&nbsp;браузер для&nbsp;записи Яндекс Телемоста?</h3>
-          <p>Нет, Pisa захватывает звук на&nbsp;уровне macOS и&nbsp;не требует плагинов для&nbsp;Chrome, Safari или&nbsp;других браузеров. Это работает как во вкладке браузера, так и&nbsp;в отдельном приложении Яндекс Телемоста.</p>
+          <p>Нет, Pisa захватывает звук на&nbsp;уровне macOS и&nbsp;не&nbsp;требует плагинов для&nbsp;Chrome, Safari или&nbsp;других браузеров. Это работает как во&nbsp;вкладке браузера, так и&nbsp;в&nbsp;отдельном приложении Яндекс Телемоста.</p>
         </article>
         <article class="faq-card">
-          <h3>Как Pisa работает с&nbsp;русским языком и&nbsp;английскими ИТ-терминами?</h3>
-          <p>Приложение перепроверяет сложные фрагменты несколькими моделями локально на&nbsp;Apple Silicon и&nbsp;опирается на&nbsp;встроенный справочник ИТ-терминов. При&nbsp;необходимости свои названия и&nbsp;фамилии можно добавить в&nbsp;«Словарь».</p>
+          <h3>Как Pisa работает с&nbsp;русским языком и&nbsp;английскими ИТ&#8209;терминами?</h3>
+          <p>Приложение перепроверяет сложные фрагменты несколькими моделями локально на&nbsp;Apple Silicon и&nbsp;опирается на&nbsp;встроенный справочник ИТ&#8209;терминов. При&nbsp;необходимости свои названия и&nbsp;фамилии можно добавить в&nbsp;«Словарь».</p>
         </article>
         <article class="faq-card">
           <h3>Попадают ли обновлённые имена участников в&nbsp;заметку Obsidian?</h3>
           <p>Да, при&nbsp;включённом автоэкспорте в&nbsp;Markdown изменения имён или&nbsp;терминов в&nbsp;окне Pisa автоматически перезаписывают экспортированный файл. Вам не&nbsp;нужно пересохранять заметку вручную.</p>
         </article>
         <article class="faq-card">
-          <h3>Как работает ссылка <code>pisa://</code> из&nbsp;ответа ИИ-агента?</h3>
+          <h3>Как работает ссылка <code>pisa://</code> из&nbsp;ответа ИИ&#8209;агента?</h3>
           <p>Клик по&nbsp;ссылке <code>pisa://</code> открывает соответствующую встречу прямо в&nbsp;Pisa, выделяет найденную реплику и&nbsp;запускает аудио с&nbsp;нужной секунды. Если после повторной расшифровки структура реплик изменилась, приложение выделит ближайший фрагмент по&nbsp;времени.</p>
         </article>
       </div>
@@ -253,7 +254,7 @@
         <a class="case-card-link" href="/cases/kontur-tolk/">
           <span class="case-badge">Программы для звонков</span>
           <h3>Звонки в Контур.Толке</h3>
-          <p>Запись Контур.Толка в&nbsp;приложении и&nbsp;браузере полностью на&nbsp;Mac, словарь компании и&nbsp;безопасный MCP в&nbsp;контуре</p>
+          <p>Запись Контур.Толка в&nbsp;приложении и&nbsp;браузере полностью на&nbsp;Mac, баланс речи и&nbsp;фильтр по&nbsp;участникам, словарь компании и&nbsp;безопасный MCP</p>
           <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
         </a>
         <a class="case-card-link" href="/cases/zoom/">
@@ -275,7 +276,7 @@
       <div class="case-cta">
         <img src="/assets/mark.svg" alt="" width="48" height="48">
         <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
-        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
         <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
       </div>
     </section>

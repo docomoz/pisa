@@ -26,7 +26,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/analytics.js" defer></script>
   <script src="/script.js" defer></script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://getpisa.app/"},{"@type":"ListItem","position":2,"name":"Сценарии","item":"https://getpisa.app/cases/"},{"@type":"ListItem","position":3,"name":"Звонки в Контур.Толке","item":"https://getpisa.app/cases/kontur-tolk/"}]},{"@type":"TechArticle","headline":"Локальная запись и расшифровка Контур.Толка на Mac — Pisa","description":"Расшифровка звонков Контур.Толка в приложении и браузере на Mac под Apple Silicon. Без внешних облаков для NDA и ИБ, со словарём терминов, голосами и локальным MCP.","inLanguage":"ru","mainEntityOfPage":{"@type":"WebPage","@id":"https://getpisa.app/cases/kontur-tolk/"},"image":"https://getpisa.app/assets/speaker-labeling.png","about":{"@type":"SoftwareApplication","name":"Pisa","applicationCategory":"BusinessApplication","operatingSystem":"macOS 15+","url":"https://getpisa.app/"},"publisher":{"@type":"Organization","name":"Pisa","url":"https://getpisa.app/"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Работает ли Pisa с Контур.Толком и в приложении, и в браузере?","acceptedAnswer":{"@type":"Answer","text":"Да, Pisa записывает системный звук и микрофон на уровне macOS, поэтому не зависит от способа подключения. Подойдёт как отдельное приложение Контур.Толка, так и звонок во вкладке Chrome или Safari."}},{"@type":"Question","name":"Остаются ли голосовые данные и расшифровки на компьютере?","acceptedAnswer":{"@type":"Answer","text":"Аудиофайлы, база голосов и тексты хранятся локально на вашем Mac в контейнере App Sandbox. Интернет нужен только для первоначальной загрузки моделей и проверки обновлений приложения."}},{"@type":"Question","name":"Можно ли показать код Pisa службе информационной безопасности?","acceptedAnswer":{"@type":"Answer","text":"Да, исходный код самого приложения и локального MCP-сервера открыт на GitHub. Кроме того, MCP работает локально по stdio без сетевого порта и не передаёт аудио или голосовые эмбеддинги."}},{"@type":"Question","name":"Как не допустить утечки текста при работе с ИИ-агентом?","acceptedAnswer":{"@type":"Answer","text":"Подключите MCP-клиента к корпоративной модели внутри контура компании или к локальной LLM на Mac. Если используется облачная модель, прочитанный по MCP текст может отправляться её провайдеру."}}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://getpisa.app/"},{"@type":"ListItem","position":2,"name":"Сценарии","item":"https://getpisa.app/cases/"},{"@type":"ListItem","position":3,"name":"Звонки в Контур.Толке","item":"https://getpisa.app/cases/kontur-tolk/"}]},{"@type":"TechArticle","headline":"Локальная запись и расшифровка Контур.Толка на Mac — Pisa","description":"Расшифровка звонков Контур.Толка в приложении и браузере на Mac под Apple Silicon. Без внешних облаков для NDA и ИБ, со словарём терминов, голосами и локальным MCP.","inLanguage":"ru","mainEntityOfPage":{"@type":"WebPage","@id":"https://getpisa.app/cases/kontur-tolk/"},"image":"https://getpisa.app/assets/speaker-labeling.png","about":{"@type":"SoftwareApplication","name":"Pisa","applicationCategory":"BusinessApplication","operatingSystem":"macOS 15+","url":"https://getpisa.app/"},"publisher":{"@type":"Organization","name":"Pisa","url":"https://getpisa.app/"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Работает ли Pisa с Контур.Толком и в приложении, и в браузере?","acceptedAnswer":{"@type":"Answer","text":"Да, Pisa записывает системный звук и микрофон на уровне macOS, поэтому не зависит от способа подключения. Подойдёт как отдельное приложение Контур.Толка, так и звонок во вкладке Chrome или Safari, а во время долгой встречи можно переключать микрофон и AirPods без остановки записи, отслеживая индикацию на иконке в Dock."}},{"@type":"Question","name":"Остаются ли голосовые данные и расшифровки на компьютере?","acceptedAnswer":{"@type":"Answer","text":"Аудиофайлы, база голосов и тексты хранятся локально на вашем Mac в контейнере App Sandbox. Интернет используется только для загрузки моделей, проверки обновлений и обезличенной статистики TelemetryDeck без аудио, расшифровок и имён, которую можно отключить в разделе «Настройки → Основные»."}},{"@type":"Question","name":"Можно ли показать код Pisa службе информационной безопасности?","acceptedAnswer":{"@type":"Answer","text":"Да, исходный код самого приложения и локального MCP-сервера открыт на GitHub. Кроме того, MCP работает локально по stdio без сетевого порта и не передаёт аудио или голосовые эмбеддинги."}},{"@type":"Question","name":"Как не допустить утечки текста при работе с ИИ-агентом?","acceptedAnswer":{"@type":"Answer","text":"Подключите MCP-клиента к корпоративной модели внутри контура компании или к локальной LLM на Mac. Если используется облачная модель, прочитанный по MCP текст может отправляться её провайдеру."}}]}]}</script>
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -76,7 +76,7 @@
         <a class="button button-large" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
         <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
       </div>
-      <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+      <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
       <figure class="case-shot">
         <a data-lightbox href="/assets/speaker-labeling.png" aria-label="Открыть снимок экрана в полном размере">
           <img src="/assets/speaker-labeling.png" width="1880" height="1320" fetchpriority="high" alt="Голоса встречи в Pisa. Слева список реплик, справа имя собеседника и сохранение образца голоса.">
@@ -115,12 +115,12 @@
         <li class="step-card">
           <span class="step-num" aria-hidden="true">01</span>
           <h3>Запись приложения и&nbsp;браузерных вкладок</h3>
-          <p>Pisa перехватывает системный звук и&nbsp;микрофон прямо в&nbsp;macOS без расширений и&nbsp;ботов в&nbsp;комнате. Подходит и&nbsp;десктопный клиент Контур.Толка, и&nbsp;веб&#8209;версия в&nbsp;браузере.</p>
+          <p>Pisa перехватывает системный звук и&nbsp;микрофон прямо в&nbsp;macOS без расширений и&nbsp;ботов в&nbsp;комнате&nbsp;— подходит и&nbsp;десктопный клиент Контур.Толка, и&nbsp;веб&#8209;версия в&nbsp;браузере. На&nbsp;длинных корпоративных звонках можно бесшовно переключаться между микрофоном и&nbsp;AirPods, а&nbsp;иконка в&nbsp;Dock показывает активную запись.</p>
         </li>
         <li class="step-card">
           <span class="step-num" aria-hidden="true">02</span>
-          <h3>Корпоративный словарь и&nbsp;база голосов</h3>
-          <p>Добавьте внутренние проекты, фамилии и&nbsp;аббревиатуры в&nbsp;«Словарь», а&nbsp;коллег&nbsp;— в&nbsp;«Голоса». Образцы голосов остаются на&nbsp;вашем Mac в&nbsp;App&nbsp;Sandbox и&nbsp;не&nbsp;уходят даже в&nbsp;MCP.</p>
+          <h3>Корпоративный словарь, голоса и&nbsp;баланс речи</h3>
+          <p>Добавьте внутренние проекты, фамилии и&nbsp;аббревиатуры в&nbsp;«Словарь», а&nbsp;коллег&nbsp;— в&nbsp;«Голоса», чтобы сразу видеть баланс речи и&nbsp;фильтровать реплики по&nbsp;нужному участнику. Образцы голосов остаются на&nbsp;вашем Mac в&nbsp;App&nbsp;Sandbox и&nbsp;не&nbsp;уходят даже в&nbsp;MCP.</p>
         </li>
         <li class="step-card">
           <span class="step-num" aria-hidden="true">03</span>
@@ -219,6 +219,7 @@
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
+        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. При первом обращении macOS попросит разрешить агенту доступ к&nbsp;данным Pisa в&nbsp;разделе «Конфиденциальность и&nbsp;безопасность → Файлы и&nbsp;папки». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Если ИИ&#8209;агент работает через облачную модель, он может отправить прочитанный текст своему провайдеру; с&nbsp;локальной или корпоративной моделью тексты не&nbsp;выходят за&nbsp;пределы вашего контура.</p>
       </div>
     </section>
 
@@ -226,20 +227,20 @@
       <h2 id="faq-title">Частые вопросы</h2>
       <div class="faq-grid">
         <article class="faq-card">
-          <h3>Работает ли Pisa с&nbsp;Контур.Толком и&nbsp;в приложении, и&nbsp;в браузере?</h3>
-          <p>Да, Pisa записывает системный звук и&nbsp;микрофон на&nbsp;уровне macOS, поэтому не&nbsp;зависит от&nbsp;способа подключения. Подойдёт как отдельное приложение Контур.Толка, так и&nbsp;звонок во вкладке Chrome или&nbsp;Safari.</p>
+          <h3>Работает ли Pisa с&nbsp;Контур.Толком и&nbsp;в&nbsp;приложении, и&nbsp;в&nbsp;браузере?</h3>
+          <p>Да, Pisa записывает системный звук и&nbsp;микрофон на&nbsp;уровне macOS, поэтому не&nbsp;зависит от&nbsp;способа подключения. Подойдёт как отдельное приложение Контур.Толка, так и&nbsp;звонок во&nbsp;вкладке Chrome или&nbsp;Safari, а&nbsp;во&nbsp;время долгой встречи можно переключать микрофон и&nbsp;AirPods без остановки записи, отслеживая индикацию на&nbsp;иконке в&nbsp;Dock.</p>
         </article>
         <article class="faq-card">
           <h3>Остаются ли голосовые данные и&nbsp;расшифровки на&nbsp;компьютере?</h3>
-          <p>Аудиофайлы, база голосов и&nbsp;тексты хранятся локально на&nbsp;вашем Mac в&nbsp;контейнере App Sandbox. Интернет нужен только для&nbsp;первоначальной загрузки моделей и&nbsp;проверки обновлений приложения.</p>
+          <p>Аудиофайлы, база голосов и&nbsp;тексты хранятся локально на&nbsp;вашем Mac в&nbsp;контейнере App Sandbox. Интернет используется только для&nbsp;загрузки моделей, проверки обновлений и&nbsp;обезличенной статистики TelemetryDeck без аудио, расшифровок и&nbsp;имён, которую можно отключить в&nbsp;разделе «Настройки → Основные».</p>
         </article>
         <article class="faq-card">
           <h3>Можно ли показать код Pisa службе информационной безопасности?</h3>
-          <p>Да, исходный код самого приложения и&nbsp;локального MCP-сервера открыт на&nbsp;GitHub. Кроме того, MCP работает локально по&nbsp;stdio без сетевого порта и&nbsp;не передаёт аудио или&nbsp;голосовые эмбеддинги.</p>
+          <p>Да, исходный код самого приложения и&nbsp;локального MCP&#8209;сервера открыт на&nbsp;GitHub. Кроме того, MCP работает локально по&nbsp;stdio без сетевого порта и&nbsp;не&nbsp;передаёт аудио или&nbsp;голосовые эмбеддинги.</p>
         </article>
         <article class="faq-card">
-          <h3>Как не&nbsp;допустить утечки текста при&nbsp;работе с&nbsp;ИИ-агентом?</h3>
-          <p>Подключите MCP-клиента к&nbsp;корпоративной модели внутри контура компании или&nbsp;к локальной LLM на&nbsp;Mac. Если используется облачная модель, прочитанный по&nbsp;MCP текст может отправляться её провайдеру.</p>
+          <h3>Как не&nbsp;допустить утечки текста при&nbsp;работе с&nbsp;ИИ&#8209;агентом?</h3>
+          <p>Подключите MCP&#8209;клиента к&nbsp;корпоративной модели внутри контура компании или&nbsp;к&nbsp;локальной LLM на&nbsp;Mac. Если используется облачная модель, прочитанный по&nbsp;MCP текст может отправляться её провайдеру.</p>
         </article>
       </div>
     </section>
@@ -253,7 +254,7 @@
         <a class="case-card-link" href="/cases/corporate-security-local-ai/">
           <span class="case-badge">ИИ и база знаний</span>
           <h3>NDA и требования ИБ</h3>
-          <p>Аудио и&nbsp;модели на&nbsp;Mac, открытый код на&nbsp;GitHub, App&nbsp;Sandbox и&nbsp;связка с&nbsp;корпоративной или локальной&nbsp;LLM</p>
+          <p>Аудио и&nbsp;модели на&nbsp;Mac от&nbsp;8&nbsp;ГБ&nbsp;RAM, открытый код на&nbsp;GitHub, App&nbsp;Sandbox, локальный поиск и&nbsp;связка с&nbsp;корпоративной или локальной&nbsp;LLM</p>
           <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
         </a>
         <a class="case-card-link" href="/cases/yandex-telemost/">
@@ -275,7 +276,7 @@
       <div class="case-cta">
         <img src="/assets/mark.svg" alt="" width="48" height="48">
         <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
-        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
         <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
       </div>
     </section>

@@ -320,3 +320,58 @@ test('script.js hub filter updates aria-pressed, hidden sections, status, and UR
   assert.deepEqual(prefiltered.groups.map(g => g.hidden), [true, true, false]);
   assert.equal(prefiltered.historyCalls.length, 0);
 });
+
+test('it-meetings uses dark screenshot inside .case-shot-dark', async () => {
+  const html = await (await get('/cases/it-meetings/')).text();
+  const shotMatch = html.match(/<figure class="case-shot case-shot-dark">([\s\S]*?)<\/figure>/);
+  assert.ok(shotMatch, 'Expected <figure class="case-shot case-shot-dark"> on /cases/it-meetings/');
+  assert.match(shotMatch[1], /href="\/assets\/meeting-dark\.png"/);
+  assert.match(shotMatch[1], /src="\/assets\/meeting-dark\.png"/);
+});
+
+test('cases hub and pages reflect updated RAM requirements, MCP guidance, and remove stale wording', async () => {
+  const routes = ['/cases/', ...SLUGS.map(slug => `/cases/${slug}/`)];
+  for (const route of routes) {
+    const html = await (await get(route)).text();
+    assert.match(
+      html,
+      /от(?:\s|&nbsp;)+8(?:\s|&nbsp;)+ГБ(?:\s|&nbsp;)+RAM/,
+      `Expected "от 8 ГБ RAM" on ${route}`,
+    );
+  }
+
+  for (const slug of SLUGS) {
+    const route = `/cases/${slug}/`;
+    const html = await (await get(route)).text();
+    assert.doesNotMatch(
+      html,
+      /интернет(?:\s|&nbsp;)+нужен(?:\s|&nbsp;)+только(?:\s|&nbsp;)+для(?:\s|&nbsp;)+(?:первоначальной(?:\s|&nbsp;)+)?загрузки(?:\s|&nbsp;)+моделей(?:\s|&nbsp;)+и(?:\s|&nbsp;)+(?:проверки(?:\s|&nbsp;)+)?обновлений/i,
+      `Found stale network wording on ${route}`,
+    );
+    assert.doesNotMatch(
+      html,
+      /в(?:\s|&nbsp;)+разделе(?:\s|&nbsp;)+«?MCP»?/iu,
+      `Found stale "в разделе MCP" wording on ${route}`,
+    );
+    assert.match(
+      html,
+      /codex mcp add pisa -- \/Applications\/Pisa\.app\/Contents\/Helpers\/pisa-mcp/,
+      `Expected Codex MCP command on ${route}`,
+    );
+    assert.match(
+      html,
+      /data-lightbox[^>]*href="\/assets\/settings-mcp\.png"|href="\/assets\/settings-mcp\.png"[^>]*data-lightbox/,
+      `Expected lightbox link to /assets/settings-mcp.png on ${route}`,
+    );
+    assert.match(
+      html,
+      /в(?:\s|&nbsp;)+разделе «Экспорт и(?:\s|&nbsp;)MCP»/,
+      `Expected "в разделе «Экспорт и MCP»" on ${route}`,
+    );
+    assert.match(
+      html,
+      /Конфиденциальность и(?:\s|&nbsp;)безопасность → Файлы и(?:\s|&nbsp;)папки/,
+      `Expected macOS Files & Folders permission hint on ${route}`,
+    );
+  }
+});

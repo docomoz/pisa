@@ -76,7 +76,7 @@
         <a class="button button-large" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
         <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
       </div>
-      <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+      <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
       <figure class="case-shot">
         <a data-lightbox href="/assets/settings-mcp.png" aria-label="Открыть снимок экрана в полном размере">
           <img src="/assets/settings-mcp.png" width="1920" height="1320" fetchpriority="high" alt="Настройки Pisa, раздел «Экспорт и MCP». Выбор папки автоэкспорта в Markdown и конфигурация локального MCP-сервера.">
@@ -219,6 +219,7 @@
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
+        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. При первом обращении macOS попросит разрешить агенту доступ к&nbsp;данным Pisa в&nbsp;разделе «Конфиденциальность и&nbsp;безопасность → Файлы и&nbsp;папки». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Если ИИ&#8209;агент работает через облачную модель, он может отправить прочитанный текст своему провайдеру; с&nbsp;локальной или корпоративной моделью тексты не&nbsp;выходят за&nbsp;пределы вашего контура.</p>
       </div>
     </section>
 
@@ -226,12 +227,12 @@
       <h2 id="faq-title">Частые вопросы</h2>
       <div class="faq-grid">
         <article class="faq-card">
-          <h3>Что происходит с&nbsp;Markdown-файлом, если я переименую спикера в&nbsp;Pisa?</h3>
+          <h3>Что происходит с&nbsp;Markdown&#8209;файлом, если я переименую спикера в&nbsp;Pisa?</h3>
           <p>Pisa автоматически обновляет экспортированный файл в&nbsp;выбранной папке. Все реплики переименованного участника или&nbsp;исправленные через словарь термины сразу актуализируются в&nbsp;Obsidian.</p>
         </article>
         <article class="faq-card">
           <h3>Будут ли файлы из&nbsp;Obsidian попадать в&nbsp;облако, если выбрать такую папку?</h3>
-          <p>Если ваше хранилище Obsidian лежит в&nbsp;iCloud, Dropbox или&nbsp;другом облачном диске, то сохранённые туда Markdown-файлы будут синхронизироваться этим сервисом. Для&nbsp;полностью локального режима выберите папку только на&nbsp;диске Mac.</p>
+          <p>Если ваше хранилище Obsidian лежит в&nbsp;iCloud, Dropbox или&nbsp;другом облачном диске, то сохранённые туда Markdown&#8209;файлы будут синхронизироваться этим сервисом. Для&nbsp;полностью локального режима выберите папку только на&nbsp;диске Mac.</p>
         </article>
         <article class="faq-card">
           <h3>Зачем подключать MCP, если все тексты и&nbsp;так лежат в&nbsp;Obsidian в&nbsp;Markdown?</h3>
@@ -259,13 +260,13 @@
         <a class="case-card-link" href="/cases/custdev-and-interviews/">
           <span class="case-badge">Исследования и бизнес</span>
           <h3>Кастдевы и UX‑интервью</h3>
-          <p>Разделение голосов интервьюера и&nbsp;респондента, точные цитаты с&nbsp;таймкодами и&nbsp;синтез серии интервью через MCP</p>
+          <p>Баланс речи и&nbsp;фильтр по&nbsp;респонденту, сквозной поиск цитат со&nbsp;сниппетами, синхронный плеер с&nbsp;волной и&nbsp;синтез серии интервью через MCP</p>
           <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
         </a>
         <a class="case-card-link" href="/cases/managers-and-1on1/">
           <span class="case-badge">Менеджмент</span>
           <h3>Руководители и 1-on-1</h3>
-          <p>Приватная запись без бота в&nbsp;звонке, узнавание команды по&nbsp;голосу и&nbsp;вечерний учёт всех обещаний</p>
+          <p>Приватная запись без бота в&nbsp;звонке, баланс речи и&nbsp;фильтр по&nbsp;собеседнику, узнавание команды по&nbsp;голосу и&nbsp;вечерний учёт обещаний</p>
           <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
         </a>
       </div>
@@ -275,7 +276,7 @@
       <div class="case-cta">
         <img src="/assets/mark.svg" alt="" width="48" height="48">
         <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
-        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
         <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
       </div>
     </section>

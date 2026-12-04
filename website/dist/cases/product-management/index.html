@@ -26,7 +26,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/analytics.js" defer></script>
   <script src="/script.js" defer></script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://getpisa.app/"},{"@type":"ListItem","position":2,"name":"Сценарии","item":"https://getpisa.app/cases/"},{"@type":"ListItem","position":3,"name":"Продуктовые встречи","item":"https://getpisa.app/cases/product-management/"}]},{"@type":"TechArticle","headline":"Расшифровка продуктовых встреч и грумингов на Mac — Pisa","description":"Локальная запись продуктовых синков, грумингов и ревью релизов на Mac. Сверка устных договорённостей с PRD и брифами через ИИ-агента со ссылками pisa:// на цитаты.","inLanguage":"ru","mainEntityOfPage":{"@type":"WebPage","@id":"https://getpisa.app/cases/product-management/"},"image":"https://getpisa.app/assets/meeting.png","about":{"@type":"SoftwareApplication","name":"Pisa","applicationCategory":"BusinessApplication","operatingSystem":"macOS 15+","url":"https://getpisa.app/"},"publisher":{"@type":"Organization","name":"Pisa","url":"https://getpisa.app/"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Почему в Pisa нет встроенной кнопки «Сделать саммари»?","acceptedAnswer":{"@type":"Answer","text":"Встроенный рекордер не видит ваши PRD-документы, задачи и переписку, поэтому выдаёт поверхностный пересказ. Pisa отдаёт расшифровки по MCP вашему ИИ-агенту, который уже работает в контексте проекта и делает точную сверку."}},{"@type":"Question","name":"Как быстро найти спорную фразу стейкхолдера в длинной встрече?","acceptedAnswer":{"@type":"Answer","text":"ИИ-агент при ответе возвращает ссылку pisa:// с отметкой времени нужной реплики. По клику на неё Pisa откроет встречу и сразу воспроизведёт аудио с этой секунды."}},{"@type":"Question","name":"Можно ли хранить расшифровки вместе с продуктовой базой в Obsidian?","acceptedAnswer":{"@type":"Answer","text":"Да, в настройках включается автоэкспорт в Markdown в любую выбранную папку, включая хранилище Obsidian. Если позже исправить имя участника или название фичи в Pisa, файл обновится сам."}},{"@type":"Question","name":"Запоминает ли приложение названия наших фич и тарифов?","acceptedAnswer":{"@type":"Answer","text":"Да, встроенный справочник уже понимает распространённые ИТ-термины и продуктовые метрики вроде KPI и SLA. Внутренние названия можно один раз исправить во встрече и добавить в «Словарь»."}}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://getpisa.app/"},{"@type":"ListItem","position":2,"name":"Сценарии","item":"https://getpisa.app/cases/"},{"@type":"ListItem","position":3,"name":"Продуктовые встречи","item":"https://getpisa.app/cases/product-management/"}]},{"@type":"TechArticle","headline":"Расшифровка продуктовых встреч и грумингов на Mac — Pisa","description":"Локальная запись продуктовых синков, грумингов и ревью релизов на Mac. Сверка устных договорённостей с PRD и брифами через ИИ-агента со ссылками pisa:// на цитаты.","inLanguage":"ru","mainEntityOfPage":{"@type":"WebPage","@id":"https://getpisa.app/cases/product-management/"},"image":"https://getpisa.app/assets/meeting.png","about":{"@type":"SoftwareApplication","name":"Pisa","applicationCategory":"BusinessApplication","operatingSystem":"macOS 15+","url":"https://getpisa.app/"},"publisher":{"@type":"Organization","name":"Pisa","url":"https://getpisa.app/"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Почему в Pisa нет встроенной кнопки «Сделать саммари»?","acceptedAnswer":{"@type":"Answer","text":"Встроенный рекордер не видит ваши PRD-документы, задачи и переписку, поэтому выдаёт поверхностный пересказ. Pisa отдаёт расшифровки по MCP вашему ИИ-агенту, который уже работает в контексте проекта и делает точную сверку."}},{"@type":"Question","name":"Как быстро найти спорную фразу стейкхолдера в длинной встрече?","acceptedAnswer":{"@type":"Answer","text":"В самой Pisa работает сквозной поиск со сниппетами в контексте и фильтр реплик по нужному стейкхолдеру: клик по найденному фрагменту запускает синхронный плеер с волной на точной секунде. А при работе через MCP ИИ-агент возвращает ссылку pisa:// на нужный момент записи."}},{"@type":"Question","name":"Можно ли хранить расшифровки вместе с продуктовой базой в Obsidian?","acceptedAnswer":{"@type":"Answer","text":"Да, в настройках включается автоэкспорт в Markdown в любую выбранную папку, включая хранилище Obsidian. Если позже исправить имя участника или название фичи в Pisa, файл обновится сам."}},{"@type":"Question","name":"Запоминает ли приложение названия наших фич и тарифов?","acceptedAnswer":{"@type":"Answer","text":"Да, встроенный справочник уже понимает распространённые ИТ-термины и продуктовые метрики вроде KPI и SLA. Внутренние названия можно один раз исправить во встрече и добавить в «Словарь»."}}]}]}</script>
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -76,13 +76,13 @@
         <a class="button button-large" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
         <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
       </div>
-      <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+      <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
       <figure class="case-shot">
         <a data-lightbox href="/assets/meeting.png" aria-label="Открыть снимок экрана в полном размере">
-          <img src="/assets/meeting.png" width="2960" height="1800" fetchpriority="high" alt="Окно встречи в Pisa. Слева библиотека записей, в центре расшифровка с именами и отметками времени, справа список собеседников.">
+          <img src="/assets/meeting.png" width="2960" height="1800" fetchpriority="high" alt="Окно встречи в Pisa. Слева библиотека записей с группировкой по датам, в центре синхронный плеер с волной и расшифровка, справа баланс речи и фильтр по собеседникам.">
           <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
         </a>
-        <figcaption>Вся история продуктовых созвонов с&nbsp;именами участников и&nbsp;переходом к&nbsp;нужной реплике по&nbsp;клику</figcaption>
+        <figcaption>Группировка встреч по&nbsp;датам, синхронный плеер с&nbsp;волной, баланс речи и&nbsp;фильтр по&nbsp;собеседникам</figcaption>
       </figure>
     </section>
 
@@ -119,8 +119,8 @@
         </li>
         <li class="step-card">
           <span class="step-num" aria-hidden="true">02</span>
-          <h3>Словарь продукта и&nbsp;имена стейкхолдеров</h3>
-          <p>Сохраните названия тарифов, модулей и&nbsp;метрик в&nbsp;«Словарь», а&nbsp;ключевых участников&nbsp;— в&nbsp;«Голоса». Расшифровка сразу получается читаемой и&nbsp;не&nbsp;путает реплики продакта, дизайнера и&nbsp;заказчика.</p>
+          <h3>Словарь продукта, имена и&nbsp;фильтр по&nbsp;стейкхолдерам</h3>
+          <p>Сохраните названия тарифов, модулей и&nbsp;метрик в&nbsp;«Словарь», а&nbsp;ключевых участников&nbsp;— в&nbsp;«Голоса». В&nbsp;готовой встрече сразу виден баланс речи и&nbsp;работает фильтр реплик по&nbsp;стейкхолдеру, чтобы не&nbsp;перепутать позицию продакта, дизайна и&nbsp;заказчика.</p>
         </li>
         <li class="step-card">
           <span class="step-num" aria-hidden="true">03</span>
@@ -130,7 +130,7 @@
         <li class="step-card">
           <span class="step-num" aria-hidden="true">04</span>
           <h3>Сверка с&nbsp;PRD и&nbsp;ссылки <code>pisa://</code></h3>
-          <p>Подключите Pisa к&nbsp;ИИ&#8209;агенту по&nbsp;MCP и&nbsp;попросите сравнить расшифровку со&nbsp;страницей требований. В&nbsp;спорном месте клик по&nbsp;<code>pisa://</code> сразу откроет нужную секунду записи.</p>
+          <p>Подключите Pisa к&nbsp;ИИ&#8209;агенту по&nbsp;MCP и&nbsp;попросите сравнить расшифровку со&nbsp;страницей требований. В&nbsp;спорном месте клик по&nbsp;<code>pisa://</code> сразу переключит синхронный плеер с&nbsp;волной на&nbsp;нужную секунду записи.</p>
         </li>
       </ol>
     </section>
@@ -219,6 +219,7 @@
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
+        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. При первом обращении macOS попросит разрешить агенту доступ к&nbsp;данным Pisa в&nbsp;разделе «Конфиденциальность и&nbsp;безопасность → Файлы и&nbsp;папки». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Если ИИ&#8209;агент работает через облачную модель, он может отправить прочитанный текст своему провайдеру; с&nbsp;локальной или корпоративной моделью тексты не&nbsp;выходят за&nbsp;пределы вашего контура.</p>
       </div>
     </section>
 
@@ -227,11 +228,11 @@
       <div class="faq-grid">
         <article class="faq-card">
           <h3>Почему в&nbsp;Pisa нет встроенной кнопки «Сделать саммари»?</h3>
-          <p>Встроенный рекордер не&nbsp;видит ваши PRD-документы, задачи и&nbsp;переписку, поэтому выдаёт поверхностный пересказ. Pisa отдаёт расшифровки по&nbsp;MCP вашему ИИ-агенту, который уже работает в&nbsp;контексте проекта и&nbsp;делает точную сверку.</p>
+          <p>Встроенный рекордер не&nbsp;видит ваши PRD&#8209;документы, задачи и&nbsp;переписку, поэтому выдаёт поверхностный пересказ. Pisa отдаёт расшифровки по&nbsp;MCP вашему ИИ&#8209;агенту, который уже работает в&nbsp;контексте проекта и&nbsp;делает точную сверку.</p>
         </article>
         <article class="faq-card">
           <h3>Как быстро найти спорную фразу стейкхолдера в&nbsp;длинной встрече?</h3>
-          <p>ИИ-агент при&nbsp;ответе возвращает ссылку <code>pisa://</code> с&nbsp;отметкой времени нужной реплики. По&nbsp;клику на&nbsp;неё Pisa откроет встречу и&nbsp;сразу воспроизведёт аудио с&nbsp;этой секунды.</p>
+          <p>В&nbsp;самой Pisa работает сквозной поиск со&nbsp;сниппетами в&nbsp;контексте и&nbsp;фильтр реплик по&nbsp;нужному стейкхолдеру: клик по&nbsp;найденному фрагменту запускает синхронный плеер с&nbsp;волной на&nbsp;точной секунде. А&nbsp;при&nbsp;работе через MCP ИИ&#8209;агент возвращает ссылку <code>pisa://</code> на&nbsp;нужный момент записи.</p>
         </article>
         <article class="faq-card">
           <h3>Можно ли хранить расшифровки вместе с&nbsp;продуктовой базой в&nbsp;Obsidian?</h3>
@@ -239,7 +240,7 @@
         </article>
         <article class="faq-card">
           <h3>Запоминает ли приложение названия наших фич и&nbsp;тарифов?</h3>
-          <p>Да, встроенный справочник уже понимает распространённые ИТ-термины и&nbsp;продуктовые метрики вроде KPI и&nbsp;SLA. Внутренние названия можно один раз исправить во встрече и&nbsp;добавить в&nbsp;«Словарь».</p>
+          <p>Да, встроенный справочник уже понимает распространённые ИТ&#8209;термины и&nbsp;продуктовые метрики вроде KPI и&nbsp;SLA. Внутренние названия можно один раз исправить во&nbsp;встрече и&nbsp;добавить в&nbsp;«Словарь».</p>
         </article>
       </div>
     </section>
@@ -253,7 +254,7 @@
         <a class="case-card-link" href="/cases/custdev-and-interviews/">
           <span class="case-badge">Исследования и бизнес</span>
           <h3>Кастдевы и UX‑интервью</h3>
-          <p>Разделение голосов интервьюера и&nbsp;респондента, точные цитаты с&nbsp;таймкодами и&nbsp;синтез серии интервью через MCP</p>
+          <p>Баланс речи и&nbsp;фильтр по&nbsp;респонденту, сквозной поиск цитат со&nbsp;сниппетами, синхронный плеер с&nbsp;волной и&nbsp;синтез серии интервью через MCP</p>
           <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
         </a>
         <a class="case-card-link" href="/cases/project-management-and-analytics/">
@@ -275,7 +276,7 @@
       <div class="case-cta">
         <img src="/assets/mark.svg" alt="" width="48" height="48">
         <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
-        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon · macOS&nbsp;15 и&nbsp;новее</p>
+        <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
         <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
       </div>
     </section>

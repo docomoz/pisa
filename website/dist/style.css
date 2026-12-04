@@ -931,6 +931,22 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   box-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 24px 70px -28px rgb(0 0 0 / .24);
 }
 
+.case-shot-dark img {
+  border-color: #2c2e33;
+  background: #141517;
+}
+
+.case-shot-dark .zoom-hint {
+  border-color: rgb(255 255 255 / .14);
+  background: rgb(20 21 23 / .82);
+  color: #e9e9ea;
+}
+
+.case-shot-dark a:hover .zoom-hint {
+  background: #1f2024;
+  color: #fff;
+}
+
 .case-shot figcaption {
   max-width: 760px;
   margin-top: 12px;
