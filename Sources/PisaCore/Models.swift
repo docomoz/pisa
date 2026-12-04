@@ -1009,3 +1009,55 @@ struct MeetingPresentation: Equatable, Sendable {
         allowsSavedAudio = !isRecording && !isSaving
     }
 }
+
+enum QuitBlocker: Equatable, Sendable {
+    case recording(meetingID: UUID?, title: String?)
+    case saving(meetingID: UUID?, title: String?)
+    case processing(meetingID: UUID, title: String?, isStopping: Bool)
+
+    static func evaluate(
+        recording: Bool,
+        starting: Bool,
+        recordingMeetingID: UUID?,
+        savingMeetingID: UUID?,
+        processingID: UUID?,
+        isStoppingProcessing: Bool,
+        meetingTitle: (UUID) -> String?,
+        meetingStatus: (UUID) -> MeetingStatus?
+    ) -> QuitBlocker? {
+        if recording {
+            return .recording(meetingID: recordingMeetingID, title: recordingMeetingID.flatMap(meetingTitle))
+        }
+        if starting {
+            let id = savingMeetingID ?? recordingMeetingID
+            return .saving(meetingID: id, title: id.flatMap(meetingTitle))
+        }
+        guard let processingID else { return nil }
+        let status = meetingStatus(processingID)
+        if status == nil || status == .ready {
+            return nil
+        }
+        return .processing(meetingID: processingID, title: meetingTitle(processingID), isStopping: isStoppingProcessing)
+    }
+
+    var message: String {
+        switch self {
+        case .recording:
+            return "Сначала завершите запись, чтобы сохранить аудио"
+        case .saving:
+            return "Подождите немного: запись ещё сохраняется"
+        case .processing(_, let title, false):
+            let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let trimmed, !trimmed.isEmpty {
+                return "Сейчас расшифровывается «\(trimmed)». Остановите обработку, чтобы выйти без потери результата."
+            }
+            return "Сейчас идёт расшифровка встречи. Остановите обработку, чтобы выйти без потери результата."
+        case .processing(_, let title, true):
+            let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let trimmed, !trimmed.isEmpty {
+                return "Обработка «\(trimmed)» ещё останавливается. Можно подождать или закрыть Pisa сейчас — аудио сохранено."
+            }
+            return "Обработка ещё останавливается. Можно подождать или закрыть Pisa сейчас — аудио сохранено."
+        }
+    }
+}

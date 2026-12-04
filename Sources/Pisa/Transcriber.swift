@@ -1797,11 +1797,17 @@ actor Transcriber {
                                                progressScale.ceiling(from: initialUnitFraction, stepEnd: initialStepEnd,
                                                                      stageRange: progressScale.recognitionRange, cap: uncommittedCap),
                                                batchStartCaption, true)
+                            let gigaCancelled = Mutex(false)
                             let gigaTask = Task.detached(priority: gigaPriority) { () -> ([RecognitionAcousticResult?], TimeInterval, Int) in
-                                guard let gigaModel else { return ([RecognitionAcousticResult?](repeating: nil, count: gigaClips.count), 0, 0) }
+                                guard let gigaModel, !gigaCancelled.withLock({ $0 }) else {
+                                    return ([RecognitionAcousticResult?](repeating: nil, count: gigaClips.count), 0, 0)
+                                }
                                 let decoderClips = gigaClips.map { AudioClipNormalization.normalizeForRecognition($0) }
+                                guard !gigaCancelled.withLock({ $0 }) else {
+                                    return ([RecognitionAcousticResult?](repeating: nil, count: gigaClips.count), 0, 0)
+                                }
                                 let t0 = ProcessInfo.processInfo.systemUptime
-                                let out = gigaModel.recognizeBatch(decoderClips) { _, _ in
+                                let out = gigaModel.recognizeBatch(decoderClips, isCancelled: { gigaCancelled.withLock { $0 } }) { _, _ in
                                     let done = batchUnitsDone.withLock { count -> Int in
                                         count += 1
                                         return count
@@ -1825,35 +1831,48 @@ actor Transcriber {
                             // Parakeet-TDT-v3 sets mask_padding=false, so single-clip inference avoids
                             // zero-padding tail artifacts and keeps Metal peak memory well below budget.
                             var primaryOutputs = [STTOutput](repeating: STTOutput(text: "", segments: nil, language: nil), count: groupJobs.count)
-                            let primaryEngine = try model.primaryModel()
-                            for idx in groupJobs.indices {
-                                try Task.checkCancellation()
-                                let job = groupJobs[idx]
-                                let clip = clips[idx]
-                                if job.isMic && job.duration <= 1.5 {
-                                    primaryOutputs[idx] = try await decodeShortMicrophone(primaryEngine, samples: clip)
-                                } else {
-                                    let decoderSamples = AudioClipNormalization.normalizeForRecognition(clip)
-                                    primaryOutputs[idx] = measureRecognition("parakeet") { model.generate(decoderSamples) }
+                            do {
+                                let primaryEngine = try model.primaryModel()
+                                for idx in groupJobs.indices {
+                                    try Task.checkCancellation()
+                                    let job = groupJobs[idx]
+                                    let clip = clips[idx]
+                                    if job.isMic && job.duration <= 1.5 {
+                                        primaryOutputs[idx] = try await decodeShortMicrophone(primaryEngine, samples: clip)
+                                    } else {
+                                        let decoderSamples = AudioClipNormalization.normalizeForRecognition(clip)
+                                        primaryOutputs[idx] = measureRecognition("parakeet") { model.generate(decoderSamples) }
+                                    }
+                                    let done = batchUnitsDone.withLock { count -> Int in
+                                        count += 1
+                                        return count
+                                    }
+                                    batchLatestTime.withLock { latest in
+                                        latest = max(latest, job.speech.upperBound)
+                                    }
+                                    let raw = groupStartProgress + batchSpan * Double(done) / Double(max(1, totalBatchUnits))
+                                    let nextRaw = groupStartProgress + batchSpan * Double(min(done + 1, totalBatchUnits)) / Double(max(1, totalBatchUnits))
+                                    let clamped = min(uncommittedCap ?? 1, raw)
+                                    let nextClamped = min(uncommittedCap ?? 1, nextRaw)
+                                    await reportUpdate(clamped,
+                                                       progressScale.ceiling(from: clamped, stepEnd: nextClamped,
+                                                                             stageRange: progressScale.recognitionRange, cap: uncommittedCap),
+                                                       "Распознаю · \(timecode(job.speech.upperBound))", true)
                                 }
-                                let done = batchUnitsDone.withLock { count -> Int in
-                                    count += 1
-                                    return count
-                                }
-                                batchLatestTime.withLock { latest in
-                                    latest = max(latest, job.speech.upperBound)
-                                }
-                                let raw = groupStartProgress + batchSpan * Double(done) / Double(max(1, totalBatchUnits))
-                                let nextRaw = groupStartProgress + batchSpan * Double(min(done + 1, totalBatchUnits)) / Double(max(1, totalBatchUnits))
-                                let clamped = min(uncommittedCap ?? 1, raw)
-                                let nextClamped = min(uncommittedCap ?? 1, nextRaw)
-                                await reportUpdate(clamped,
-                                                   progressScale.ceiling(from: clamped, stepEnd: nextClamped,
-                                                                         stageRange: progressScale.recognitionRange, cap: uncommittedCap),
-                                                   "Распознаю · \(timecode(job.speech.upperBound))", true)
+                            } catch {
+                                gigaCancelled.withLock { $0 = true }
+                                gigaTask.cancel()
+                                _ = await gigaTask.value
+                                throw error
                             }
 
-                            let (acousticOutputs, gigaSeconds, gigaCalls) = await gigaTask.value
+                            let (acousticOutputs, gigaSeconds, gigaCalls) = await withTaskCancellationHandler {
+                                await gigaTask.value
+                            } onCancel: {
+                                gigaCancelled.withLock { $0 = true }
+                                gigaTask.cancel()
+                            }
+                            try Task.checkCancellation()
                             if performanceDiagnostics != nil && gigaCalls > 0 {
                                 performanceDiagnostics?["gigaCalls", default: 0] += Double(gigaCalls)
                                 performanceDiagnostics?["gigaSeconds", default: 0] += gigaSeconds
@@ -2258,11 +2277,17 @@ actor Transcriber {
                                                              stageRange: progressScale.verificationPrepRange),
                                        "Подготавливаю проверку", true)
                 }
+                let preGigaCancelled = Mutex(false)
                 let preGigaTask = Task.detached(priority: preGigaPriority) { () -> ([RecognitionAcousticResult?], TimeInterval, Int) in
-                    guard let preGigaModel, !preGigaClips.isEmpty else { return ([], 0, 0) }
+                    guard let preGigaModel, !preGigaClips.isEmpty, !preGigaCancelled.withLock({ $0 }) else {
+                        return ([], 0, 0)
+                    }
                     let decoderClips = preGigaClips.map { AudioClipNormalization.normalizeForRecognition($0) }
+                    guard !preGigaCancelled.withLock({ $0 }) else {
+                        return ([], 0, 0)
+                    }
                     let t0 = ProcessInfo.processInfo.systemUptime
-                    let out = preGigaModel.recognizeBatch(decoderClips) { _, _ in
+                    let out = preGigaModel.recognizeBatch(decoderClips, isCancelled: { preGigaCancelled.withLock { $0 } }) { _, _ in
                         guard preTotalUnits > 0 else { return }
                         let done = preUnitsDone.withLock { count -> Int in
                             count += 1
@@ -2279,24 +2304,37 @@ actor Transcriber {
                     let dt = ProcessInfo.processInfo.systemUptime - t0
                     return (out, dt, preGigaClips.count)
                 }
-                for clip in primaryQueue {
-                    try Task.checkCancellation()
-                    precomputePrimary(clip, model: model)
-                    if preTotalUnits > 0 {
-                        let done = preUnitsDone.withLock { count -> Int in
-                            count += 1
-                            return count
+                do {
+                    for clip in primaryQueue {
+                        try Task.checkCancellation()
+                        precomputePrimary(clip, model: model)
+                        if preTotalUnits > 0 {
+                            let done = preUnitsDone.withLock { count -> Int in
+                                count += 1
+                                return count
+                            }
+                            let f = progressScale.interpolate(progressScale.verificationPrepRange,
+                                                              unit: Double(done) / Double(preTotalUnits))
+                            let nextF = progressScale.interpolate(progressScale.verificationPrepRange,
+                                                                  unit: Double(min(done + 1, preTotalUnits)) / Double(preTotalUnits))
+                            await reportUpdate(f, progressScale.ceiling(from: f, stepEnd: nextF,
+                                                                        stageRange: progressScale.verificationPrepRange),
+                                               "Подготавливаю проверку", true)
                         }
-                        let f = progressScale.interpolate(progressScale.verificationPrepRange,
-                                                          unit: Double(done) / Double(preTotalUnits))
-                        let nextF = progressScale.interpolate(progressScale.verificationPrepRange,
-                                                              unit: Double(min(done + 1, preTotalUnits)) / Double(preTotalUnits))
-                        await reportUpdate(f, progressScale.ceiling(from: f, stepEnd: nextF,
-                                                                    stageRange: progressScale.verificationPrepRange),
-                                           "Подготавливаю проверку", true)
                     }
+                } catch {
+                    preGigaCancelled.withLock { $0 = true }
+                    preGigaTask.cancel()
+                    _ = await preGigaTask.value
+                    throw error
                 }
-                let (preAcousticOutputs, preGigaSeconds, preGigaCalls) = await preGigaTask.value
+                let (preAcousticOutputs, preGigaSeconds, preGigaCalls) = await withTaskCancellationHandler {
+                    await preGigaTask.value
+                } onCancel: {
+                    preGigaCancelled.withLock { $0 = true }
+                    preGigaTask.cancel()
+                }
+                try Task.checkCancellation()
                 if performanceDiagnostics != nil && preGigaCalls > 0 {
                     performanceDiagnostics?["gigaCalls", default: 0] += Double(preGigaCalls)
                     performanceDiagnostics?["gigaSeconds", default: 0] += preGigaSeconds

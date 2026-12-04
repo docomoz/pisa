@@ -553,3 +553,160 @@ final class MeetingPresentationRegressionTests: XCTestCase {
         XCTAssertTrue(presentation.allowsSavedAudio)
     }
 }
+
+final class QuitBlockerTests: XCTestCase {
+    func testEvaluateHandlesIdleRecordingSavingProcessingAndStaleReadyStates() {
+        let recordingID = UUID()
+        let savingID = UUID()
+        let processingID = UUID()
+        let missingID = UUID()
+
+        let titles: [UUID: String] = [
+            recordingID: "Текущая запись",
+            savingID: "Сохранённая запись",
+            processingID: "Планы на неделю"
+        ]
+        var statuses: [UUID: MeetingStatus] = [
+            recordingID: .recorded,
+            savingID: .recorded,
+            processingID: .processing
+        ]
+
+        XCTAssertNil(QuitBlocker.evaluate(
+            recording: false,
+            starting: false,
+            recordingMeetingID: nil,
+            savingMeetingID: nil,
+            processingID: nil,
+            isStoppingProcessing: false,
+            meetingTitle: { titles[$0] },
+            meetingStatus: { statuses[$0] }
+        ))
+
+        XCTAssertEqual(
+            QuitBlocker.evaluate(
+                recording: true,
+                starting: true,
+                recordingMeetingID: recordingID,
+                savingMeetingID: savingID,
+                processingID: processingID,
+                isStoppingProcessing: false,
+                meetingTitle: { titles[$0] },
+                meetingStatus: { statuses[$0] }
+            ),
+            .recording(meetingID: recordingID, title: "Текущая запись")
+        )
+
+        XCTAssertEqual(
+            QuitBlocker.evaluate(
+                recording: false,
+                starting: true,
+                recordingMeetingID: recordingID,
+                savingMeetingID: savingID,
+                processingID: processingID,
+                isStoppingProcessing: false,
+                meetingTitle: { titles[$0] },
+                meetingStatus: { statuses[$0] }
+            ),
+            .saving(meetingID: savingID, title: "Сохранённая запись")
+        )
+
+        XCTAssertEqual(
+            QuitBlocker.evaluate(
+                recording: false,
+                starting: true,
+                recordingMeetingID: recordingID,
+                savingMeetingID: nil,
+                processingID: nil,
+                isStoppingProcessing: false,
+                meetingTitle: { titles[$0] },
+                meetingStatus: { statuses[$0] }
+            ),
+            .saving(meetingID: recordingID, title: "Текущая запись")
+        )
+
+        XCTAssertEqual(
+            QuitBlocker.evaluate(
+                recording: false,
+                starting: false,
+                recordingMeetingID: nil,
+                savingMeetingID: nil,
+                processingID: processingID,
+                isStoppingProcessing: false,
+                meetingTitle: { titles[$0] },
+                meetingStatus: { statuses[$0] }
+            ),
+            .processing(meetingID: processingID, title: "Планы на неделю", isStopping: false)
+        )
+
+        XCTAssertEqual(
+            QuitBlocker.evaluate(
+                recording: false,
+                starting: false,
+                recordingMeetingID: nil,
+                savingMeetingID: nil,
+                processingID: processingID,
+                isStoppingProcessing: true,
+                meetingTitle: { titles[$0] },
+                meetingStatus: { statuses[$0] }
+            ),
+            .processing(meetingID: processingID, title: "Планы на неделю", isStopping: true)
+        )
+
+        // Never trap the user on quit when the meeting is already finalized or missing.
+        statuses[processingID] = .ready
+        XCTAssertNil(QuitBlocker.evaluate(
+            recording: false,
+            starting: false,
+            recordingMeetingID: nil,
+            savingMeetingID: nil,
+            processingID: processingID,
+            isStoppingProcessing: false,
+            meetingTitle: { titles[$0] },
+            meetingStatus: { statuses[$0] }
+        ))
+
+        XCTAssertNil(QuitBlocker.evaluate(
+            recording: false,
+            starting: false,
+            recordingMeetingID: nil,
+            savingMeetingID: nil,
+            processingID: missingID,
+            isStoppingProcessing: false,
+            meetingTitle: { titles[$0] },
+            meetingStatus: { statuses[$0] }
+        ))
+    }
+
+    func testMessagesMatchCopyAndSentencePunctuationRules() {
+        let id = UUID()
+
+        let recording = QuitBlocker.recording(meetingID: id, title: "Встреча").message
+        XCTAssertEqual(recording, "Сначала завершите запись, чтобы сохранить аудио")
+        XCTAssertFalse(recording.hasSuffix("."))
+
+        let saving = QuitBlocker.saving(meetingID: id, title: "Встреча").message
+        XCTAssertEqual(saving, "Подождите немного: запись ещё сохраняется")
+        XCTAssertFalse(saving.hasSuffix("."))
+
+        let namedProcessing = QuitBlocker.processing(meetingID: id, title: "  Планы на неделю  ", isStopping: false).message
+        XCTAssertEqual(namedProcessing, "Сейчас расшифровывается «Планы на неделю». Остановите обработку, чтобы выйти без потери результата.")
+        XCTAssertTrue(namedProcessing.hasSuffix("."))
+
+        for emptyTitle in [nil, "", "   "] {
+            let genericProcessing = QuitBlocker.processing(meetingID: id, title: emptyTitle, isStopping: false).message
+            XCTAssertEqual(genericProcessing, "Сейчас идёт расшифровка встречи. Остановите обработку, чтобы выйти без потери результата.")
+            XCTAssertTrue(genericProcessing.hasSuffix("."))
+        }
+
+        let namedStopping = QuitBlocker.processing(meetingID: id, title: "Планы на неделю", isStopping: true).message
+        XCTAssertEqual(namedStopping, "Обработка «Планы на неделю» ещё останавливается. Можно подождать или закрыть Pisa сейчас — аудио сохранено.")
+        XCTAssertTrue(namedStopping.hasSuffix("."))
+
+        for emptyTitle in [nil, "", "   "] {
+            let genericStopping = QuitBlocker.processing(meetingID: id, title: emptyTitle, isStopping: true).message
+            XCTAssertEqual(genericStopping, "Обработка ещё останавливается. Можно подождать или закрыть Pisa сейчас — аудио сохранено.")
+            XCTAssertTrue(genericStopping.hasSuffix("."))
+        }
+    }
+}

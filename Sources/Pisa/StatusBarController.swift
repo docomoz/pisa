@@ -122,10 +122,12 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         }
     }
     @objc private func quit() {
-        if state.recording || state.starting || state.processingID != nil {
-            state.message = "Сначала остановите запись или обработку"
+        if let blocker = state.activeQuitBlocker() {
+            state.presentQuitBlocker(blocker)
             showMainWindow()
-        } else { NSApp.terminate(nil) }
+        } else {
+            NSApp.terminate(nil)
+        }
     }
     @objc private func showMainWindow() {
         openMain(); NSApp.activate(ignoringOtherApps: true)

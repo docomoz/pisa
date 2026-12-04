@@ -185,6 +185,7 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
     /// 2-thread pool, zero spin-contention) using Longest-Processing-Time-first
     /// dynamic work-stealing so long clips start immediately and eliminate tail idle.
     func recognizeBatch(_ clips: [[Float]], chunkSize: Int = 4,
+                        isCancelled: (@Sendable () -> Bool)? = nil,
                         onClipCompleted: (@Sendable (Int, Int) -> Void)? = nil) -> [RecognitionAcousticResult?] {
         guard !clips.isEmpty else { return [] }
         guard let primary = ensureRecognizer() else {
@@ -192,10 +193,10 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
         }
         let sessions = [primary] + auxiliaryRecognizers
         if sessions.count <= 1 || clips.count <= 1 {
-            var output: [RecognitionAcousticResult?] = []
-            output.reserveCapacity(clips.count)
+            var output = [RecognitionAcousticResult?](repeating: nil, count: clips.count)
             for (index, clip) in clips.enumerated() {
-                output.append(recognizeDetailed(clip, using: primary))
+                if isCancelled?() == true { break }
+                output[index] = recognizeDetailed(clip, using: primary)
                 onClipCompleted?(index + 1, clips.count)
             }
             return output
@@ -213,6 +214,7 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
             DispatchQueue.global(qos: .userInitiated).async { [self] in
                 defer { group.leave() }
                 while true {
+                    if isCancelled?() == true { break }
                     let pos: Int? = cursor.withLock { c in
                         guard c < order.count else { return nil }
                         let current = c
@@ -220,6 +222,7 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
                         return current
                     }
                     guard let pos else { break }
+                    if isCancelled?() == true { break }
                     let idx = order[pos]
                     let decoded = self.recognizeDetailed(clips[idx], using: session)
                     results.withLock { $0[idx] = decoded }

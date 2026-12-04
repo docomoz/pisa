@@ -57,6 +57,9 @@ final class AppState: ObservableObject {
             if processingID != oldValue {
                 if isStoppingProcessing { isStoppingProcessing = false }
                 setTurboEnabled(false)
+                if processingID == nil, case .processing = quitBlocker {
+                    quitBlocker = nil
+                }
             }
         }
     }
@@ -74,6 +77,11 @@ final class AppState: ObservableObject {
     @Published var systemAudioPermission: SystemAudioPermissionStatus = .unknown
     @Published private(set) var checkingSystemAudioPermission = false
     @Published var message: String?
+    @Published var quitBlocker: QuitBlocker?
+    @Published private(set) var revealMeetingID: UUID?
+    @Published private(set) var revealMeetingToken = UUID()
+    private var allowForceTerminate = false
+    private var stopAndQuitTask: Task<Void, Never>?
     @Published var showingSettings = false
     @Published var settingsSection: SettingsSection = .general
     var onOpenSettings: ((SettingsSection?) -> Void)?
@@ -131,6 +139,7 @@ final class AppState: ObservableObject {
     private var audioImportTask: Task<Void, Never>?
     var segmentAudioPreviews: Set<UUID> = []
     private var audioArchiveTask: Task<Void, Never>?
+    private var audioArchiveToken = UUID()
     private var audioArchiveRetryAfter: [UUID: Date] = [:]
     @Published private(set) var audioCleanupProgress: AudioCleanupProgress?
     @Published private(set) var lastAudioCleanupResult: AudioCleanupResult?
@@ -624,6 +633,11 @@ final class AppState: ObservableObject {
     var titleGeneratorOverride: ((UUID, [TranscriptSegment]) async throws -> String?)?
     var pendingTitleIDsForTest: [UUID] { pendingTitleIDs }
     var isTitleGenerationActiveForTest: Bool { titleGenerationTask != nil }
+    var isAudioArchiveActiveForTest: Bool { audioArchiveTask != nil }
+    var isStopAndQuitActiveForTest: Bool { stopAndQuitTask != nil }
+    func triggerAudioArchiveForTest() {
+        runAudioArchive()
+    }
     func enqueueTitleGenerationForTest(_ id: UUID) {
         enqueueTitleGeneration(id)
         runNextTitleGeneration()
@@ -873,6 +887,8 @@ final class AppState: ObservableObject {
         stopPlayback()
         starting = true; defer { starting = false; scheduleNextTitleGeneration() }
         requeueAndCancelActiveTitleGeneration()
+        cancelAudioArchive()
+        dismissQuitBlocker()
         AppUpdates.shared.checkAutomatically()
         let selectedSource = source
         var m = Meeting(title: "", source: selectedSource)
@@ -1088,6 +1104,18 @@ final class AppState: ObservableObject {
     private func runLiveTranscription(id: UUID, model: URL, committed: Double, mode: String, reprocess: Bool) async {
         Analytics.transcriptionStarted(mode: mode, reprocess: reprocess)
         let granted = model.startAccessingSecurityScopedResource()
+        defer {
+            if granted { model.stopAccessingSecurityScopedResource() }
+            stopLiveProgressPacer()
+            liveTask = nil
+            liveStatus = ""
+            liveAudioDuration = nil
+            if processingID == id { processingID = nil }
+            phase = ""
+            runNext()
+            runNextTitleGeneration()
+            runAudioArchive()
+        }
         var schedule = LiveTranscriptionSchedule(committed: committed)
         var failedDuringCapture = false
         var boundaryExhausted = false
@@ -1181,6 +1209,7 @@ final class AppState: ObservableObject {
                                 attempt += 1
                             }
                         }
+                        if processingID == id { processingID = nil }
                         setTurboEnabled(false)
                         Analytics.transcriptionCompleted(mode: mode, reprocess: reprocess, duration: latest.duration)
                         exportIfConfigured(latest)
@@ -1281,13 +1310,8 @@ final class AppState: ObservableObject {
                 try? library.save(latest)
                 upsert(latest)
             }
+            await transcriber.finishLive()
         }
-        await transcriber.finishLive()
-        if granted { model.stopAccessingSecurityScopedResource() }
-        stopLiveProgressPacer()
-        liveTask = nil; liveStatus = ""; liveAudioDuration = nil; processingID = nil; phase = ""; runNext()
-        runNextTitleGeneration()
-        runAudioArchive()
     }
 
     private func withLiveMeetingAccess<Value>(_ access: () throws -> Value) async throws -> Value {
@@ -1360,7 +1384,7 @@ final class AppState: ObservableObject {
             let committed = meeting.liveCommittedUntil ?? 0
             meeting.liveCommittedUntil = committed
             do { try library.save(meeting) } catch { message = error.localizedDescription; return }
-            upsert(meeting); processingID = id
+            upsert(meeting); cancelAudioArchive(); processingID = id
             livePaused = false; liveStopped = false; liveStatus = "Готовлю черновик"
             liveTask = Task(executorPreference: transcriptionPerformance, priority: .utility) { @MainActor in
                 await self.runLiveTranscription(id: id, model: model, committed: committed, mode: "live", reprocess: false)
@@ -1378,7 +1402,11 @@ final class AppState: ObservableObject {
         let request = pending.removeFirst()
         let id = request.id
         let reprocess = request.reprocess
-        guard var m = meetings.first(where: { $0.id == id }), let model = modelURL() else { return }
+        guard var m = meetings.first(where: { $0.id == id }) else {
+            runNext()
+            return
+        }
+        guard let model = modelURL() else { return }
         let checkpointURL = library.batchTranscriptionURL(id)
         let hasInterruptedBatch = m.status == .failed && FileManager.default.fileExists(atPath: checkpointURL.path)
         // A manual retry of an interrupted draft must honor its saved checkpoint.
@@ -1390,7 +1418,7 @@ final class AppState: ObservableObject {
             guard committed.isFinite, committed >= 0 else { m.status = .failed; m.error = "Некорректный курсор черновика"; try? library.save(m); upsert(m); runNext(); return }
             m.status = .processing; m.error = nil
             do { try library.save(m) } catch { message = error.localizedDescription; runNext(); return }
-            upsert(m); processingID = id; progress = 0
+            upsert(m); cancelAudioArchive(); processingID = id; progress = 0
             if request.turbo { setTurboTranscription(true, for: id) }
             liveStopped = true; livePaused = false; liveStatus = "Подготавливаю аудио"
             liveTask = Task(executorPreference: transcriptionPerformance, priority: .utility) { @MainActor in
@@ -1410,7 +1438,7 @@ final class AppState: ObservableObject {
         }
         let granted = model.startAccessingSecurityScopedResource()
         isReprocessing = reprocess
-        upsert(m); processingID = id; progress = 0
+        upsert(m); cancelAudioArchive(); processingID = id; progress = 0
         if request.turbo { setTurboTranscription(true, for: id) }
         Analytics.transcriptionStarted(mode: "batch", reprocess: reprocess)
         let vocabulary = preferences.vocabulary
@@ -1419,7 +1447,8 @@ final class AppState: ObservableObject {
                 stopBatchProgressPacer()
                 if granted { model.stopAccessingSecurityScopedResource() }
                 isReprocessing = false
-                processingID = nil; processingTask = nil; phase = ""; runNext()
+                if processingID == id { processingID = nil }
+                processingTask = nil; phase = ""; runNext()
                 runNextTitleGeneration()
                 runAudioArchive()
             }
@@ -1480,6 +1509,7 @@ final class AppState: ObservableObject {
                     }
                 }
                 try library.save(latest); persisted = true; upsert(latest)
+                if processingID == id { processingID = nil }
                 invalidateAudioStatus(for: id)
                 if selection == id { prewarmAudioStatus(for: latest) }
                 try? library.discardBatchTranscription(id)
@@ -1502,18 +1532,30 @@ final class AppState: ObservableObject {
             }
         }
     }
+    private func cancelAudioArchive() {
+        audioArchiveToken = UUID()
+        audioArchiveTask?.cancel()
+        audioArchiveTask = nil
+    }
+
     private func runAudioArchive() {
-        guard audioArchiveTask == nil, !demo, !recording, !starting, processingID == nil else { return }
+        guard audioArchiveTask == nil, !demo, !recording, !starting, processingID == nil, titleGenerationTask == nil, pending.isEmpty else { return }
         let now = Date()
         guard let meeting = meetings.last(where: {
             $0.audioArchive == .pending && $0.status == .ready && $0.deletedAt == nil &&
             (audioArchiveRetryAfter[$0.id] ?? .distantPast) <= now
         }) else { return }
         let library = self.library
+        let token = UUID()
+        audioArchiveToken = token
         audioArchiveTask = Task { @MainActor [weak self] in
             defer {
-                self?.audioArchiveTask = nil
-                self?.runAudioArchive()
+                if self?.audioArchiveToken == token {
+                    self?.audioArchiveTask = nil
+                }
+                if self?.audioArchiveToken == token, !Task.isCancelled {
+                    self?.runAudioArchive()
+                }
             }
             do {
                 let worker = Task.detached(priority: .background) {
@@ -1527,6 +1569,7 @@ final class AppState: ObservableObject {
                 defer { for replacement in replacements { replacement.discard() } }
                 while let self {
                     try Task.checkCancellation()
+                    guard self.audioArchiveToken == token else { return }
                     let id = meeting.id
                     guard let current = self.meetings.first(where: { $0.id == id }), current.deletedAt == nil,
                           current.audioArchive == .pending, current.audioFiles == meeting.audioFiles,
@@ -1548,7 +1591,9 @@ final class AppState: ObservableObject {
             } catch is CancellationError {
                 return
             } catch {
-                self?.audioArchiveRetryAfter[meeting.id] = Date().addingTimeInterval(60)
+                if let self, self.audioArchiveToken == token, !Task.isCancelled {
+                    self.audioArchiveRetryAfter[meeting.id] = Date().addingTimeInterval(60)
+                }
                 let failure = error as NSError
                 Self.audioArchiveLog.error("Audio archive deferred: \(failure.domain, privacy: .public) \(failure.code, privacy: .public)")
             }
@@ -1736,10 +1781,11 @@ final class AppState: ObservableObject {
             }
         }
         guard let id = nextID else { return }
+        cancelAudioArchive()
         let token = UUID()
         titleGenerationToken = token
         titleGenerationMeetingID = id
-        titleGenerationTask = Task(priority: .utility) { @MainActor [weak self] in
+        titleGenerationTask = Task(priority: .background) { @MainActor [weak self] in
             guard let self else { return }
             defer {
                 if self.titleGenerationToken == token {
@@ -1748,6 +1794,9 @@ final class AppState: ObservableObject {
                 }
                 if !Task.isCancelled {
                     self.runNextTitleGeneration()
+                }
+                if self.titleGenerationTask == nil && self.pendingTitleIDs.isEmpty {
+                    self.runAudioArchive()
                 }
             }
             await self.nameCompletedMeeting(id)
@@ -2004,6 +2053,100 @@ final class AppState: ObservableObject {
         if let task {
             Task.detached(priority: .userInitiated) { task.cancel() }
         }
+    }
+
+    func activeQuitBlocker() -> QuitBlocker? {
+        QuitBlocker.evaluate(
+            recording: recording,
+            starting: starting,
+            recordingMeetingID: recordingMeetingID,
+            savingMeetingID: savingMeetingID,
+            processingID: processingID,
+            isStoppingProcessing: isStoppingProcessing,
+            meetingTitle: { id in meetings.first(where: { $0.id == id })?.title },
+            meetingStatus: { id in meetings.first(where: { $0.id == id })?.status }
+        )
+    }
+
+    func presentQuitBlocker(_ blocker: QuitBlocker) {
+        quitBlocker = blocker
+    }
+
+    func clearQuitBlockerPresentation() {
+        quitBlocker = nil
+    }
+
+    func dismissQuitBlocker() {
+        stopAndQuitTask?.cancel()
+        stopAndQuitTask = nil
+        quitBlocker = nil
+    }
+
+    func consumeForceTerminateAuthorization() -> Bool {
+        let authorized = allowForceTerminate
+        allowForceTerminate = false
+        return authorized
+    }
+
+    func forceTerminateNow() {
+        stopAndQuitTask?.cancel()
+        stopAndQuitTask = nil
+        quitBlocker = nil
+        allowForceTerminate = true
+        NSApp.terminate(nil)
+    }
+
+    func stopProcessingAndTerminate(for id: UUID) {
+        quitBlocker = nil
+        pending.removeAll()
+        cancelProcessing(for: id)
+        stopAndQuitTask?.cancel()
+        stopAndQuitTask = Task { @MainActor [weak self] in
+            let deadline = ContinuousClock.now + .milliseconds(2500)
+            while let self, !Task.isCancelled {
+                if self.activeQuitBlocker() == nil {
+                    self.stopAndQuitTask = nil
+                    NSApp.terminate(nil)
+                    return
+                }
+                if self.processingID != id || ContinuousClock.now >= deadline {
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.stopAndQuitTask = nil
+            if self.activeQuitBlocker() == nil {
+                NSApp.terminate(nil)
+            } else {
+                self.quitBlocker = self.activeQuitBlocker()
+            }
+        }
+    }
+
+    func isMeetingVisibleInCurrentScope(_ id: UUID) -> Bool {
+        selection == id && filtered.contains(where: { $0.id == id })
+    }
+
+    func revealMeeting(_ id: UUID) {
+        dismissQuitBlocker()
+        guard let meeting = meetings.first(where: { $0.id == id }) else { return }
+        showingTrash = (meeting.deletedAt != nil)
+        folderFilter = nil
+        unfiledOnly = false
+        search = ""
+        select(id)
+        revealMeetingID = id
+        revealMeetingToken = UUID()
+    }
+
+    func cancelBackgroundMaintenance() {
+        titleGenerationToken = UUID()
+        titleGenerationTask?.cancel()
+        titleGenerationTask = nil
+        titleGenerationMeetingID = nil
+        cancelAudioArchive()
+        dismissQuitBlocker()
     }
     func canReviewTerms(_ meeting: Meeting) -> Bool {
         meeting.status == .ready && meeting.liveCommittedUntil == nil && meeting.deletedAt == nil &&
@@ -2699,6 +2842,8 @@ final class AppState: ObservableObject {
             return
         }
         requeueAndCancelActiveTitleGeneration()
+        cancelAudioArchive()
+        dismissQuitBlocker()
         var m = Meeting(title: "Планы на неделю", source: "Толк"); m.duration = 1842; m.status = .ready
         m.segments = [
             .init(start: 12, end: 28, speaker: "Я", text: "Давайте сверим планы на неделю. Хочется сначала проверить основной сценарий и только потом добавлять новые возможности."),

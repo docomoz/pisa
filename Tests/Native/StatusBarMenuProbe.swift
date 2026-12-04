@@ -44,9 +44,23 @@ final class AppState: ObservableObject {
     let launchAtLogin: LaunchAtLogin
     var processingID: UUID?
     var message: String?
+    var quitBlocker: QuitBlocker?
     init(launchAtLogin: LaunchAtLogin) { self.launchAtLogin = launchAtLogin }
     func setAutomatic(_ enabled: Bool) { preferences.automaticRecording = enabled }
     func toggleManualRecording() { recording.toggle() }
+    func activeQuitBlocker() -> QuitBlocker? {
+        QuitBlocker.evaluate(
+            recording: recording,
+            starting: starting,
+            recordingMeetingID: nil,
+            savingMeetingID: nil,
+            processingID: processingID,
+            isStoppingProcessing: false,
+            meetingTitle: { _ in nil },
+            meetingStatus: { _ in processingID != nil ? .processing : nil }
+        )
+    }
+    func presentQuitBlocker(_ blocker: QuitBlocker) { quitBlocker = blocker }
 }
 
 enum BrandMark { static var menuIcon: NSImage { NSImage(size: NSSize(width: 16, height: 16)) } }

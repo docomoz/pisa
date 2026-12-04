@@ -297,6 +297,28 @@ enum MeetingTitleTests {
         try await waitUntil { !state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil }
         let resumed = try state.library.read(m4.id)
         try check(resumed.titleOrigin == .generated && resumed.title == "Сериализация MLX проверена", "Requeued title was not generated after resuming")
+
+        // 6. Audio archiving waits for titleGenerationTask to finish and starts automatically afterward.
+        var m5 = fixture("Проверяем порядок фонового названия и архивации аудио.")
+        m5.audioArchive = .pending
+        state.update(m5)
+        state.enqueueTitleGenerationForTest(m5.id)
+        await gate.waitUntilStarted(m5.id)
+        state.triggerAudioArchiveForTest()
+        try await Task.sleep(for: .milliseconds(50))
+        try check(state.isTitleGenerationActiveForTest, "titleGenerationTask should remain active")
+        try check(!state.isAudioArchiveActiveForTest, "audioArchiveTask started while titleGenerationTask was active")
+        try check(try state.library.read(m5.id).audioArchive == .pending, "audioArchive progressed while titleGenerationTask was active")
+
+        gate.finish(m5.id, result: .success("Порядок фоновых задач"))
+        try await waitUntil {
+            !state.isTitleGenerationActiveForTest
+                && !state.isAudioArchiveActiveForTest
+                && (try? state.library.read(m5.id).audioArchive) == .complete
+        }
+        let archived = try state.library.read(m5.id)
+        try check(archived.title == "Порядок фоновых задач", "Generated title was not applied before audio archiving: \(archived.title)")
+        try check(archived.audioArchive == .complete, "audioArchive did not complete automatically after title generation finished")
     }
 }
 

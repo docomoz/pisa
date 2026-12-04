@@ -529,6 +529,83 @@ final class InterfacePreview: NSObject {
         guard state.isQueued(first.id) else { throw PisaError.message("Запись нельзя снова добавить в очередь") }
         state.cancelQueued(first.id); state.cancelQueued(second.id); state.cancelQueued(active)
         guard state.processingID == active else { throw PisaError.message("Отмена очереди остановила обработку") }
+
+        state.processingID = processing.id
+        let processingMenu = MeetingActionSet(state: state, meeting: processing).contextMenuItems
+        guard let stopItem = processingMenu.first(where: { $0.title == "Остановить обработку" }),
+              stopItem.isEnabled else {
+            throw PisaError.message("В контекстном меню текущей обработки должен быть активный пункт «Остановить обработку»")
+        }
+        guard state.activeQuitBlocker() == .processing(meetingID: processing.id, title: "Название во время расшифровки", isStopping: false) else {
+            throw PisaError.message("activeQuitBlocker должен возвращать активную обработку")
+        }
+
+        state.enqueue(second.id)
+        let queuedActionMenu = MeetingActionSet(state: state, meeting: second).contextMenuItems
+        guard let dequeueItem = queuedActionMenu.first(where: { $0.title == "Убрать из очереди" }),
+              dequeueItem.isEnabled else {
+            throw PisaError.message("В контекстном меню записи в очереди должен быть активный пункт «Убрать из очереди»")
+        }
+        state.cancelQueued(second.id)
+
+        state.cancelProcessing(for: processing.id)
+        let stoppingMenu = MeetingActionSet(state: state, meeting: processing).contextMenuItems
+        guard let stoppingItem = stoppingMenu.first(where: { $0.title == "Останавливаю…" }),
+              !stoppingItem.isEnabled else {
+            throw PisaError.message("Во время остановки в контекстном меню должен быть неактивный пункт «Останавливаю…»")
+        }
+        guard state.activeQuitBlocker() == .processing(meetingID: processing.id, title: "Название во время расшифровки", isStopping: true) else {
+            throw PisaError.message("activeQuitBlocker должен отражать состояние остановки")
+        }
+
+        state.processingID = nil
+        state.processingID = processing.id
+        state.enqueue(second.id)
+        if let blocker = state.activeQuitBlocker() {
+            state.presentQuitBlocker(blocker)
+        }
+        guard state.hasQueuedTranscriptions, state.quitBlocker != nil else {
+            throw PisaError.message("Не удалось подготовить очередь и предупреждение выхода")
+        }
+        state.stopProcessingAndTerminate(for: processing.id)
+        guard !state.hasQueuedTranscriptions,
+              !state.isQueued(second.id),
+              state.isStoppingProcessing,
+              state.isStopAndQuitActiveForTest else {
+            throw PisaError.message("stopProcessingAndTerminate должен очищать очередь и запускать ожидание остановки")
+        }
+        state.clearQuitBlockerPresentation()
+        guard state.quitBlocker == nil, state.isStopAndQuitActiveForTest else {
+            throw PisaError.message("Закрытие alert при «Остановить и выйти» не должно отменять ожидание выхода")
+        }
+        state.dismissQuitBlocker()
+        guard !state.isStopAndQuitActiveForTest else {
+            throw PisaError.message("Явная отмена должна останавливать ожидание выхода")
+        }
+
+        var finalized = try state.library.read(processing.id)
+        finalized.status = .ready
+        state.update(finalized)
+        guard state.activeQuitBlocker() == nil else {
+            throw PisaError.message("activeQuitBlocker должен возвращать nil для уже готовой встречи")
+        }
+        state.processingID = nil
+
+        state.folderFilter = folderID
+        state.unfiledOnly = true
+        state.search = "несуществующий запрос"
+        state.showingTrash = true
+        state.select(nil)
+        state.revealMeeting(second.id)
+        guard state.folderFilter == nil,
+              !state.unfiledOnly,
+              state.search.isEmpty,
+              !state.showingTrash,
+              state.selection == second.id,
+              state.revealMeetingID == second.id,
+              state.isMeetingVisibleInCurrentScope(second.id) else {
+            throw PisaError.message("revealMeeting должен сбрасывать фильтры и выбирать встречу")
+        }
     }
 
     static func testMoveWhileReprocessing() async throws {

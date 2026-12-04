@@ -207,6 +207,18 @@ struct LibrarySidebar: View {
                         .textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.mutedInk)
                 }
             }
+            .onChange(of: state.revealMeetingToken, initial: true) { _, _ in
+                guard let id = state.revealMeetingID,
+                      let meeting = state.meetings.first(where: { $0.id == id }) else { return }
+                if let section = SidebarDateGrouping.sections(for: [meeting], now: dateReference, calendar: .current).first {
+                    collapsedSections.remove(section.id)
+                }
+                DispatchQueue.main.async {
+                    withAnimation(.easeOut(duration: 0.15)) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                }
+            }
         }
     }
 
@@ -836,8 +848,23 @@ struct MeetingActionSet {
         let share = NSMenuItem(title: "Поделиться", action: nil, keyEquivalent: "")
         share.submenu = nativeActionMenu(items: shareMenuItems)
         share.isEnabled = canShare
-        let transcribeItem = transcribe.nativeItem
-        transcribeItem.isEnabled = canModify && transcribeItem.isEnabled
+        let transcribeItem: NSMenuItem
+        if state.processingID == meeting.id && state.recordingMeetingID != meeting.id {
+            transcribeItem = NativeActionMenuItem(
+                state.isStoppingProcessing ? "Останавливаю…" : "Остановить обработку",
+                enabled: !state.isStoppingProcessing
+            ) {
+                state.cancelProcessing(for: meeting.id)
+            }
+        } else if state.isQueued(meeting.id) {
+            transcribeItem = NativeActionMenuItem("Убрать из очереди", enabled: true) {
+                state.cancelQueued(meeting.id)
+            }
+        } else {
+            let item = transcribe.nativeItem
+            item.isEnabled = canModify && item.isEnabled
+            transcribeItem = item
+        }
         return [
             rename.nativeItem, move,
             .separator(),
