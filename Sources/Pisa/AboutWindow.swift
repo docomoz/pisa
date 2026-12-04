@@ -68,6 +68,7 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
 
     func show(openAuthorURL: (() -> Void)? = nil, previewAuthorHovered: Bool = false) {
         if let window {
+            window.appearance = AppAppearance.current.windowAppearance
             hosting?.rootView = AnyView(
                 makeRoot(for: window, openAuthorURL: openAuthorURL, previewAuthorHovered: previewAuthorHovered)
             )

@@ -135,6 +135,20 @@ extension AppAppearance {
     static var current: Self {
         Self(storedValue: UserDefaults.standard.string(forKey: preferenceKey))
     }
+
+    @MainActor
+    static func applyCurrent() {
+        apply(current)
+    }
+
+    @MainActor
+    static func apply(_ appearance: AppAppearance, updateWindow: ((NSAppearance?) -> Void)? = nil) {
+        let target = appearance.windowAppearance
+        if NSApp?.appearance?.name != target?.name {
+            NSApp?.appearance = target
+        }
+        updateWindow?(target)
+    }
 }
 
 private struct AppAppearanceModifier: ViewModifier {
@@ -143,9 +157,8 @@ private struct AppAppearanceModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .preferredColorScheme(appearance.colorScheme)
             .onChange(of: appearance, initial: true) { _, appearance in
-                updateWindow?(appearance.windowAppearance)
+                AppAppearance.apply(appearance, updateWindow: updateWindow)
             }
     }
 }

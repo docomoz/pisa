@@ -31,6 +31,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         if let section { state.settingsSection = section }
 
         if let window {
+            window.appearance = AppAppearance.current.windowAppearance
             if !state.showingSettings { state.showingSettings = true }
 #if PISA_TESTS
             if Self.headlessTestMode {

@@ -220,6 +220,7 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
     func showStatusMenu() { statusController?.showMenu() }
     func showAboutWindow() { aboutWindow.show() }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AppAppearance.applyCurrent()
         quitShortcutMonitor = QuitShortcut.install { QuitShortcut.terminate(NSApp) }
         AppUpdates.shared.start()
         Analytics.appLaunched()

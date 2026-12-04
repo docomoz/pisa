@@ -330,6 +330,7 @@ enum InterfaceLayoutTests {
         let previousHeadlessSettings = SettingsWindowController.headlessTestMode
         let appearanceKey = AppAppearance.preferenceKey
         let previousAppearance = UserDefaults.standard.object(forKey: appearanceKey)
+        let previousAppAppearance = NSApp.appearance
         UserDefaults.standard.set(AppAppearance.light.rawValue, forKey: appearanceKey)
         let previousBannerDuration = VocabularyDictionaryView.removalBannerDuration
         AboutWindowController.headlessTestMode = true
@@ -337,6 +338,7 @@ enum InterfaceLayoutTests {
         VocabularyDictionaryView.removalBannerDuration = .seconds(3)
         defer {
             UserDefaults.standard.set(previousAppearance, forKey: appearanceKey)
+            NSApp.appearance = previousAppAppearance
             AboutWindowController.headlessTestMode = previousHeadlessAbout
             SettingsWindowController.headlessTestMode = previousHeadlessSettings
             VocabularyDictionaryView.removalBannerDuration = previousBannerDuration
@@ -2356,38 +2358,16 @@ private final class LayoutSuite {
         let defaults = UserDefaults.standard
         let key = AppAppearance.preferenceKey
         let previous = defaults.object(forKey: key)
-        defer { defaults.set(previous, forKey: key) }
-        defaults.set(AppAppearance.light.rawValue, forKey: key)
-
-        let settingsController = SettingsWindowController()
-        let aboutController = AboutWindowController()
-        settingsController.show(state: state, section: .general)
-        aboutController.show()
+        let previousAppAppearance = NSApp.appearance
         defer {
-            aboutController.close()
-            settingsController.close()
+            defaults.set(previous, forKey: key)
+            NSApp.appearance = previousAppAppearance
         }
-        let settingsWindow = NSApp.windows.first { $0.identifier == SettingsWindowController.windowIdentifier }
-        let aboutWindow = NSApp.windows.first { $0.identifier == AboutWindowController.windowIdentifier }
 
-        let settings = LayoutHost(SettingsWindowRoot(state: state, initialSection: .general),
-                                  size: SettingsWindowController.defaultSize, scale: 1, appearance: nil)
-        defer { settings.close() }
-        for appearance in [AppAppearance.light, .dark, .system] {
-            scenario = "appearance: settings picker \(appearance.rawValue)"
-            guard let option = frames([.settingsAppearanceOption(appearance)], in: settings)?.first else { continue }
-            settings.click(option.center)
-            check(defaults.string(forKey: key) == appearance.rawValue, "the picker persists the selected appearance")
-            check(settings.wait {
-                guard let settingsWindow, let aboutWindow else { return false }
-                let name = appearance.windowAppearance?.name
-                return settingsWindow.appearance?.name == name && aboutWindow.appearance?.name == name
-            }, "both open AppKit windows follow the new setting")
-            if appearance != .system {
-                checkPaper(in: settings, appearance: appearance)
-                try saveScreenshot("appearance-settings-\(appearance.rawValue)", in: settings)
-            }
-        }
+        NSApp.appearance = nil
+        let isSystemDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let systemEffective: AppAppearance = isSystemDark ? .dark : .light
+        let oppositeOfSystem: AppAppearance = isSystemDark ? .light : .dark
 
         let audioFile = "appearance-mic.caf"
         try writeSyntheticAudio(to: state.library.audioURL(audioFile), durationSeconds: 9)
@@ -2405,6 +2385,59 @@ private final class LayoutSuite {
         state.update(meeting)
         state.select(meeting.id)
         state.modelSetup.phase = .ready
+
+        do {
+            defaults.set(systemEffective.rawValue, forKey: key)
+            AppAppearance.applyCurrent()
+
+            let settingsController = SettingsWindowController()
+            let aboutController = AboutWindowController()
+            settingsController.show(state: state, section: .general)
+            aboutController.show()
+            defer {
+                aboutController.close()
+                settingsController.close()
+            }
+            let settingsWindow = NSApp.windows.first { $0.identifier == SettingsWindowController.windowIdentifier }
+            let aboutWindow = NSApp.windows.first { $0.identifier == AboutWindowController.windowIdentifier }
+
+            let settings = LayoutHost(SettingsWindowRoot(state: state, initialSection: .general),
+                                      size: SettingsWindowController.defaultSize, scale: 1, appearance: nil)
+            let main = LayoutHost(MainView().environmentObject(state).pisaAppearance(),
+                                  size: CGSize(width: 1200, height: 800), scale: 1, appearance: nil)
+            defer {
+                main.close()
+                settings.close()
+            }
+
+            for appearance in [systemEffective, oppositeOfSystem, .system] {
+                scenario = "appearance: settings picker \(appearance.rawValue)"
+                guard let option = frames([.settingsAppearanceOption(appearance)], in: settings)?.first else { continue }
+                settings.click(option.center)
+                check(defaults.string(forKey: key) == appearance.rawValue, "the picker persists the selected appearance")
+
+                let expectedWindowName = appearance.windowAppearance?.name
+                let expectedEffectiveAppearance = appearance == .system ? systemEffective : appearance
+                let expectedEffectiveName = expectedEffectiveAppearance.windowAppearance?.name
+                check(settings.wait {
+                    guard let settingsWindow, let aboutWindow else { return false }
+                    return NSApp.appearance?.name == expectedWindowName
+                        && settingsWindow.appearance?.name == expectedWindowName
+                        && aboutWindow.appearance?.name == expectedWindowName
+                        && settings.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == expectedEffectiveName
+                }, "AppKit windows and Settings follow \(appearance.rawValue)")
+                check(main.wait {
+                    main.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == expectedEffectiveName
+                }, "MainView window follows \(appearance.rawValue)")
+
+                checkPaper(in: settings, appearance: expectedEffectiveAppearance)
+                checkPaper(in: main, appearance: expectedEffectiveAppearance)
+                try saveScreenshot("appearance-settings-\(appearance.rawValue)", in: settings)
+                if appearance == .system {
+                    try saveScreenshot("appearance-meeting-system", in: main)
+                }
+            }
+        }
 
         for appearance in [AppAppearance.light, .dark] {
             let suffix = appearance.rawValue
@@ -5071,6 +5104,7 @@ private final class LayoutHost {
     private let view: NSHostingView<AnyView>
     private(set) var frames: [InterfaceLayoutElement: CGRect] = [:]
     var bounds: CGRect { view.bounds }
+    var effectiveAppearance: NSAppearance { window.effectiveAppearance }
     var hasSheet: Bool { window.attachedSheet != nil }
     var isSuggestionListFocused: Bool { window.firstResponder is ListKeyboardFocus.Target }
 
