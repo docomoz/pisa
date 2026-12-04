@@ -1483,7 +1483,7 @@ private final class LayoutSuite {
             state.update(completed)
             state.select(completed.id)
             host.settle()
-            check(host.frames[.recordingHeaderSeparator] == nil && host.frames[.transcriptHeading] != nil,
+            check(host.frames[.recordingHeaderSeparator] == nil && host.frames[.transcriptSearch] != nil,
                   "completed meeting hides the recording header separator")
         }
     }
@@ -1994,12 +1994,12 @@ private final class LayoutSuite {
                     .sidebarBottomFade, .transcriptBottomFade,
                     .sidebarRecordingsScroll, .transcriptScroll,
                     .sidebarTrashLabel,
-                    .transcriptHeading, .transcriptFragmentCount
+                    .transcriptSearch
                 ], in: host) {
                     let (sidebarFade, transcriptFade, sidebarScroll, transcriptScroll,
-                         trashLabel, heading, count) = (
+                         trashLabel, search) = (
                         measured[0], measured[1], measured[2], measured[3],
-                        measured[4], measured[5], measured[6]
+                        measured[4], measured[5]
                     )
                     equal(sidebarFade.height, PisaDesign.Spacing.related, "sidebar bottom fade keeps standard height")
                     equal(transcriptFade.height, sidebarFade.height, "transcript bottom fade matches the sidebar fade height")
@@ -2008,11 +2008,12 @@ private final class LayoutSuite {
                     equal(transcriptScroll.maxY, size.height, "transcript scroll extends to the bottom of the window when no update is available")
                     check(trashLabel.minY >= sidebarScroll.maxY && trashLabel.maxY <= size.height,
                           "sidebar trash stays anchored below the sidebar list")
-                    equal(count.midY, heading.midY, "fragment count shares the transcript heading baseline")
-                    equal(count.height, heading.height, "fragment count matches the transcript heading height")
-                    equal(transcriptScroll.minY - heading.maxY, PisaDesign.Spacing.inline, "transcript starts directly below its heading without a divider")
-                    let gap = CGRect(x: heading.minX, y: heading.maxY, width: count.maxX - heading.minX, height: transcriptScroll.minY - heading.maxY)
-                    check(!host.hasHorizontalRule(in: gap), "no gray divider line appears below the transcript heading")
+                    check(host.frames[.transcriptSpeakerFilter] == nil && host.frames[.transcriptSpeakerReset] == nil,
+                          "no speaker filter row appears when no speaker is selected")
+                    equal(transcriptScroll.minY - search.maxY, PisaDesign.Spacing.inline,
+                          "transcript starts directly below search without a heading or divider")
+                    let gap = CGRect(x: search.minX, y: search.maxY, width: search.width, height: transcriptScroll.minY - search.maxY)
+                    check(!host.hasHorizontalRule(in: gap), "no gray divider line appears below transcript search")
 
                     check(host.scroll(containing: transcriptScroll.center, by: 120), "transcript scrolls down to reveal the top fade")
                     if let scrolled = frames([.transcriptTopFade, .transcriptBottomFade], in: host) {
@@ -2067,20 +2068,66 @@ private final class LayoutSuite {
                   && longRow.height <= max(name.height, statistics.height) + PisaDesign.Spacing.compact * 2 + 2,
                   "participant row stays single-line and compact")
             check(host.frames[.participantRow(TranscriptSegment.unidentifiedSpeaker)] == nil, "unidentified turns do not create a participant row")
+            check(host.frames[.transcriptSpeakerFilter] == nil && host.frames[.transcriptSpeakerReset] == nil,
+                  "speaker filter row stays hidden when no speaker is selected")
+            if let editFrame = host.frames[.transcriptEditButton(colleague.id)],
+               let segFrame = host.frames[.transcriptSegment(colleague.id)] {
+                host.blur()
+                let neutral = host.snapshotBitmap()
+                if let neutral {
+                    var visibleInk = 0
+                    let sample = editFrame.insetBy(dx: 1, dy: 1)
+                    for y in stride(from: sample.minY, to: sample.maxY, by: 1) {
+                        for x in stride(from: sample.minX, to: sample.maxX, by: 1) {
+                            if let color = host.pixelColor(at: CGPoint(x: x, y: y), in: neutral),
+                               min(color.redComponent, color.greenComponent, color.blueComponent) < 0.85 {
+                                visibleInk += 1
+                            }
+                        }
+                    }
+                    check(visibleInk == 0, "segment edit pencil stays hidden when unfocused and unhovered")
+                }
+                check(host.focusKeyView(for: .transcriptEditButton(colleague.id)),
+                      "segment edit pencil accepts keyboard focus")
+                if let focusedSeg = host.frames[.transcriptSegment(colleague.id)] {
+                    equal(focusedSeg.width, segFrame.width, "revealing the edit pencil keeps segment width unchanged")
+                    equal(focusedSeg.height, segFrame.height, "revealing the edit pencil keeps segment height unchanged")
+                }
+                if let neutral, let focused = host.snapshotBitmap() {
+                    var revealedInk = 0
+                    let sample = editFrame.insetBy(dx: 1, dy: 1)
+                    for y in stride(from: sample.minY, to: sample.maxY, by: 1) {
+                        for x in stride(from: sample.minX, to: sample.maxX, by: 1) {
+                            if let before = host.pixelColor(at: CGPoint(x: x, y: y), in: neutral),
+                               let after = host.pixelColor(at: CGPoint(x: x, y: y), in: focused),
+                               min(before.redComponent, before.greenComponent, before.blueComponent) > 0.85,
+                               min(after.redComponent, after.greenComponent, after.blueComponent) < 0.65 {
+                                revealedInk += 1
+                            }
+                        }
+                    }
+                    check(revealedInk >= 3, "segment edit pencil becomes visible on keyboard focus")
+                }
+                host.blur()
+            } else {
+                check(false, "segment edit button frame is measured in ready state")
+            }
             try saveScreenshot("speakers-\(percent)", in: host)
 
             host.click(longRow.center)
             check(host.wait { host.frames[.transcriptSegment(colleague.id)] != nil && host.frames[.transcriptSegment(own.id)] == nil
                 && host.frames[.transcriptSegment(unidentified.id)] == nil && host.frames[.participantsReset] != nil
-                && host.frames[.transcriptSpeakerReset] != nil },
+                && host.frames[.transcriptSpeakerFilter] != nil && host.frames[.transcriptSpeakerReset] != nil },
                   "clicking a row hides the other participants' turns")
-            if let active = frames([.participantsHeading, .participantsReset, .transcriptHeading,
-                                    .transcriptFragmentCount, .transcriptSpeakerReset], in: host) {
+            if let active = frames([.participantsHeading, .participantsReset, .transcriptSearch,
+                                    .transcriptSpeakerFilter, .transcriptSpeakerReset, .transcriptScroll], in: host) {
                 equal(active[0].minX, heading.minX, "reset does not shift the participants heading horizontally")
                 equal(active[0].minY, heading.minY, "reset does not shift the participants heading vertically")
                 check(active[0].maxX <= active[1].minX, "participants heading and reset do not overlap")
-                check(active[2].maxX <= active[3].minX && active[3].maxX <= active[4].minX,
-                      "transcript heading, filtered count and reset do not overlap")
+                check(abs(active[0].midY - active[1].midY) <= 1, "participants heading and reset align vertically")
+                check(active[2].maxY < active[3].minY && active[3].maxX <= active[4].minX && active[4].maxY < active[5].minY,
+                      "speaker filter label and reset sit cleanly between search and transcript")
+                check(abs(active[3].midY - active[4].midY) <= 1, "speaker filter label and reset align vertically")
             }
             try saveScreenshot("speakers-filtered-\(percent)", in: host)
 
@@ -2129,12 +2176,14 @@ private final class LayoutSuite {
 
             host.click(longRow.center)
             viewport.width = 980
-            if let narrow = frames([.detailsButton, .transcriptHeading, .transcriptFragmentCount, .transcriptSpeakerReset], in: host) {
+            if let narrow = frames([.detailsButton, .transcriptSearch, .transcriptSpeakerFilter, .transcriptSpeakerReset], in: host) {
                 check(host.frames[.participantsHeading] == nil, "the narrow window uses the Details button")
-                check(narrow[1].maxX <= narrow[2].minX && narrow[2].maxX <= narrow[3].minX && narrow[3].maxX <= viewport.width,
-                      "heading, count and reset fit the narrow transcript")
+                check(narrow[1].maxY < narrow[2].minY && narrow[2].maxX <= narrow[3].minX && narrow[3].maxX <= viewport.width,
+                      "speaker filter label and reset fit the narrow transcript")
+                check(abs(narrow[2].midY - narrow[3].midY) <= 1, "narrow speaker filter label and reset align vertically")
                 host.click(narrow[3].center)
-                check(host.wait { host.frames[.transcriptSegment(unidentified.id)] != nil && host.frames[.transcriptSpeakerReset] == nil },
+                check(host.wait { host.frames[.transcriptSegment(unidentified.id)] != nil && host.frames[.transcriptSpeakerReset] == nil
+                    && host.frames[.transcriptSpeakerFilter] == nil },
                       "the transcript reset works with the details column hidden")
             }
             viewport.width = 1200
@@ -2143,7 +2192,8 @@ private final class LayoutSuite {
             host.click(longRow.center)
             state.select(another.id)
             check(host.wait { host.frames[.transcriptSegment(own.id)] != nil && host.frames[.transcriptSpeakerReset] == nil
-                && host.frames[.participantRow(longName)] == nil }, "a different meeting starts without a speaker filter")
+                && host.frames[.transcriptSpeakerFilter] == nil && host.frames[.participantRow(longName)] == nil },
+                  "a different meeting starts without a speaker filter")
             state.select(meeting.id)
             if let restoredRow = frames([.participantRow(longName)], in: host)?.first {
                 host.click(restoredRow.center)
@@ -2151,7 +2201,8 @@ private final class LayoutSuite {
                 var failed = meeting
                 failed.status = .failed
                 state.meetings = [failed, another]
-                check(host.wait { host.frames[.transcriptHeading] == nil }, "leaving the ready state hides transcript tools")
+                check(host.wait { host.frames[.transcriptSearch] == nil && host.frames[.transcriptSpeakerFilter] == nil
+                    && host.frames[.transcriptSpeakerReset] == nil }, "leaving the ready state hides transcript tools")
                 state.meetings = [meeting, another]
                 check(host.wait { host.frames[.transcriptSegment(unidentified.id)] != nil && host.frames[.transcriptSpeakerReset] == nil },
                       "returning to ready clears the speaker filter")
@@ -5674,6 +5725,25 @@ private final class LayoutHost {
     func hasKeyView(for element: InterfaceLayoutElement) -> Bool {
         guard let frame = frames[element] else { return false }
         return findView({ $0.canBecomeKeyView && frame.contains(layoutRect(for: $0).center) }, in: view) != nil
+    }
+
+    func focusKeyView(for element: InterfaceLayoutElement) -> Bool {
+        guard let frame = frames[element] else { return false }
+        var matches: [(view: NSView, area: CGFloat)] = []
+        func collect(_ node: NSView) {
+            if node.canBecomeKeyView, !(node is NSScroller) {
+                let rect = layoutRect(for: node)
+                if frame.contains(rect.center) {
+                    matches.append((node, rect.width * rect.height))
+                }
+            }
+            for child in node.subviews { collect(child) }
+        }
+        collect(view)
+        guard let control = matches.min(by: { $0.area < $1.area })?.view,
+              window.makeFirstResponder(control) else { return false }
+        settle()
+        return true
     }
 
     func textEditor(for element: InterfaceLayoutElement) -> NSTextView? {

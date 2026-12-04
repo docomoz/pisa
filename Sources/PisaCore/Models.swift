@@ -855,12 +855,6 @@ public struct VoiceMatcher {
     }
 }
 
-public func fragmentCount(_ n: Int) -> String {
-    let tens = n % 100, ones = n % 10
-    let ending = (11...14).contains(tens) ? "фрагментов" : ones == 1 ? "фрагмент" : (2...4).contains(ones) ? "фрагмента" : "фрагментов"
-    return "\(n) \(ending)"
-}
-
 /// Presentation-only spacing; original transcript remains editable without substitutions.
 private let typographyRegex = try? NSRegularExpression(pattern: "(?i)(?<![\\p{L}\\p{N}])([а-яё]{1,2}|без|для|при|под|над|или|что|как|чем|про|из-за|из-под)[ \\t]+")
 private let typographyNumberRegex = try? NSRegularExpression(pattern: "(?i)(?<![\\p{L}\\p{N}])([0-9]+(?:[.,][0-9]+)?)[ \\t\\u00a0]+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря|секунд[а-яё]*|минут[а-яё]*|час[а-яё]*|дн[а-яё]*|дней|месяц[а-яё]*|год[а-яё]*|года|лет|мс|КБ|МБ|ГБ|кГц|Гц|г\\.)(?![\\p{L}\\p{N}])")

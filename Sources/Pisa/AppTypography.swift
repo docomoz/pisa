@@ -32,7 +32,6 @@ extension PisaDesign {
         static let micro = Style(size: 11, lineSpacing: Spacing.hairline)
         static let microMedium = Style(size: 11, weight: .medium, lineSpacing: Spacing.hairline)
         static let overline = Style(size: 10, weight: .semibold, lineSpacing: Spacing.hairline, tracking: 1.5)
-        static let transcriptHeading = Style(size: 12, weight: .medium, lineSpacing: Spacing.compact, tracking: 1.5)
         static let code = Style(size: 13, design: .monospaced, lineSpacing: Spacing.compact)
         static let footnoteCode = Style(size: 12, design: .monospaced, lineSpacing: Spacing.compact)
         static let elapsed = Style(size: 11, design: .monospaced, lineSpacing: Spacing.none)

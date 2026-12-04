@@ -14,8 +14,8 @@ enum InterfaceLayoutElement: Hashable {
     case transcriptSearch, librarySearch, firstMeetingAction, detailsButton, transcriptCopyFeedback
     case transcriptSearchCount(String), transcriptSearchPrevious, transcriptSearchNext
     case transcriptSearchContext, transcriptSearchMatches, transcriptActiveMatch(UUID)
-    case transcriptHeading, transcriptFragmentCount, transcriptScroll, transcriptTopFade, transcriptBottomFade
-    case transcriptSegment(UUID), transcriptSpeakerReset, transcriptNoMatches, emptyTranscriptSpeakerReset
+    case transcriptScroll, transcriptTopFade, transcriptBottomFade
+    case transcriptSegment(UUID), transcriptEditButton(UUID), transcriptSpeakerFilter, transcriptSpeakerReset, transcriptNoMatches, emptyTranscriptSpeakerReset
     case transcriptPlaybackButton(UUID), transcriptPlaybackHighlight(UUID)
     case participantsHeading, participantsReset
     case participantRow(String), participantName(String), participantStatistics(String)

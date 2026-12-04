@@ -706,7 +706,7 @@ struct MeetingView: View {
         }
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
             if showsTranscriptTools {
-                transcriptTools(showsDetailsButton: showsDetailsButton, visibleCount: segments.count)
+                transcriptTools(showsDetailsButton: showsDetailsButton)
             } else {
                 if showsTranscriptStatus {
                     transcriptStatus(hasAudio: hasAudio, interruptedProgress: interruptedProgress)
@@ -840,75 +840,23 @@ struct MeetingView: View {
         }
     }
 
-    @ViewBuilder
     private func transcriptSegmentRow(_ segment: TranscriptSegment, canPlay: Bool, isActiveMatch: Bool, query: String) -> some View {
-        let timecodeWidth = 56 * max(1, textScale)
-        let isActive = activePlaybackSegmentID == segment.id
-        HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
-            if isRecording {
-                screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
-                    .frame(width: timecodeWidth, alignment: .leading).padding(.top, PisaDesign.Spacing.compact)
-            } else {
-                let isPlaying = isActive && isPlayingSavedAudio
-                let label = isPlaying ? "Пауза" : "Воспроизвести с этой реплики"
-                Button { playFromTranscript(segment) } label: {
-                    VStack(spacing: PisaDesign.Spacing.inline) {
-                        screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .textStyle(PisaDesign.Typography.footnote)
-                    }
-                    .frame(width: timecodeWidth, alignment: .leading)
-                    .padding(.top, PisaDesign.Spacing.compact)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(AccentIconStyle())
-                .controlKeyboardFocus()
-                .disabled(!canPlay || state.recording || state.starting || !segment.start.isFinite)
-                .accessibilityLabel(label)
-                .accessibilityValue(timecode(segment.start))
-                .screenHelp(label)
-                .measuredForInterfaceTest(.transcriptPlaybackButton(segment.id))
-            }
-            VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                screenText(segment.speaker, highlighting: query).textStyle(PisaDesign.Typography.detailStrong).foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
-                screenText(segment.displayText, highlighting: query).textStyle(PisaDesign.Typography.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if showsTranscriptTools {
-                Button { editing = segment } label: { Image(systemName: "pencil").textStyle(PisaDesign.Typography.detail) }.buttonStyle(AccentIconStyle()).controlKeyboardFocus().focusEffectDisabled().disabled(!state.canModify(meeting)).screenHelp("Исправить реплику…")
-            }
-        }
-        .measuredForInterfaceTest(.transcriptSegment(segment.id))
-        .background {
-            if isActiveMatch {
-                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                    .fill(PisaDesign.Colors.selection.opacity(0.65))
-                    .padding(-PisaDesign.Spacing.inline)
-                    .allowsHitTesting(false)
-                    .measuredForInterfaceTest(.transcriptActiveMatch(segment.id))
-            } else if state.sourceReveal?.meetingID == meeting.id && state.sourceReveal?.segmentID == segment.id {
-                Rectangle()
-                    .fill(PisaDesign.Colors.actionInk.opacity(0.12))
-                    .padding(-PisaDesign.Spacing.inline)
-                    .allowsHitTesting(false)
-            }
-            RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                .fill(PisaDesign.Colors.actionInk.opacity(isActive ? 0.10 : 0))
-                .padding(-PisaDesign.Spacing.inline)
-                .allowsHitTesting(false)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isActive)
-        }
-        .overlay(alignment: .leading) {
-            if isActive {
-                Capsule()
-                    .fill(PisaDesign.Colors.actionInk.opacity(0.70))
-                    .frame(width: PisaDesign.Spacing.hairline)
-                    .padding(.vertical, PisaDesign.Spacing.compact)
-                    .offset(x: -PisaDesign.Spacing.compact)
-                    .measuredForInterfaceTest(.transcriptPlaybackHighlight(segment.id))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
+        TranscriptSegmentRow(
+            segment: segment,
+            isRecording: isRecording,
+            isActive: activePlaybackSegmentID == segment.id,
+            isPlayingSavedAudio: isPlayingSavedAudio,
+            canPlay: canPlay && !state.recording && !state.starting && segment.start.isFinite,
+            showsTranscriptTools: showsTranscriptTools,
+            canEdit: state.canModify(meeting),
+            isActiveMatch: isActiveMatch,
+            isSourceReveal: state.sourceReveal?.meetingID == meeting.id && state.sourceReveal?.segmentID == segment.id,
+            query: query,
+            timecodeWidth: 56 * max(1, textScale),
+            reduceMotion: reduceMotion,
+            onPlay: { playFromTranscript(segment) },
+            onEdit: { editing = segment }
+        )
     }
 
     private func revealSource(using proxy: ScrollViewProxy) {
@@ -927,48 +875,41 @@ struct MeetingView: View {
         }
     }
 
-    private func transcriptTools(showsDetailsButton: Bool, visibleCount: Int) -> some View {
-        let totalCount = meeting.segments.count
-        let isFiltered = visibleCount != totalCount || isFilteringSpeakers
-        let count = isFiltered ? "\(visibleCount) из \(totalCount) фрагментов" : fragmentCount(totalCount)
-        let uppercaseCount = count.uppercased(with: Locale(identifier: "ru_RU"))
-        return VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-            if !meeting.segments.isEmpty || showsDetailsButton {
-                VStack(alignment: .trailing, spacing: PisaDesign.Spacing.compact) {
-                    HStack(spacing: PisaDesign.Spacing.inline) {
-                        if !meeting.segments.isEmpty {
-                            SearchField(title: "Поиск внутри записи", text: transcriptSearchInput,
-                                        isFocused: $transcriptSearchFocused, onCommand: handleTranscriptSearchCommand)
-                                .measuredForInterfaceTest(.transcriptSearch)
+    @ViewBuilder
+    private func transcriptTools(showsDetailsButton: Bool) -> some View {
+        if !meeting.segments.isEmpty || showsDetailsButton || isFilteringSpeakers {
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                if !meeting.segments.isEmpty || showsDetailsButton {
+                    VStack(alignment: .trailing, spacing: PisaDesign.Spacing.compact) {
+                        HStack(spacing: PisaDesign.Spacing.inline) {
+                            if !meeting.segments.isEmpty {
+                                SearchField(title: "Поиск внутри записи", text: transcriptSearchInput,
+                                            isFocused: $transcriptSearchFocused, onCommand: handleTranscriptSearchCommand)
+                                    .measuredForInterfaceTest(.transcriptSearch)
+                            }
+                            if showsDetailsButton { detailsButton }
                         }
-                        if showsDetailsButton { detailsButton }
+                        if !transcriptQuery.isEmpty, !meeting.segments.isEmpty {
+                            transcriptSearchNavigation
+                        }
                     }
-                    if !transcriptQuery.isEmpty, !meeting.segments.isEmpty {
-                        transcriptSearchNavigation
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                if isFilteringSpeakers, let selectedSpeaker {
+                    HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
+                        screenText("Собеседник: \(selectedSpeaker)")
+                            .textStyle(PisaDesign.Typography.footnote)
+                            .foregroundStyle(Color.mutedInk)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .measuredForInterfaceTest(.transcriptSpeakerFilter)
+                        Spacer(minLength: PisaDesign.Spacing.none)
+                        resetSpeakerFilter(measurement: .transcriptSpeakerReset)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            HStack(spacing: PisaDesign.Spacing.inline) {
-                screenText("РАСШИФРОВКА")
-                    .measuredForInterfaceTest(.transcriptHeading)
-                Spacer(minLength: PisaDesign.Spacing.none)
-                if isFiltered {
-                    ViewThatFits(in: .horizontal) {
-                        screenText(uppercaseCount).fixedSize()
-                        screenText("\(visibleCount) ИЗ \(totalCount)").fixedSize()
-                    }
-                    .accessibilityLabel(screenText(count))
-                    .measuredForInterfaceTest(.transcriptFragmentCount)
-                } else {
-                    screenText(uppercaseCount)
-                        .measuredForInterfaceTest(.transcriptFragmentCount)
-                }
-                if isFilteringSpeakers {
-                    resetSpeakerFilter(measurement: .transcriptSpeakerReset)
-                }
-            }.textStyle(PisaDesign.Typography.transcriptHeading).foregroundStyle(Color.mutedInk)
-        }.padding(.bottom, PisaDesign.Spacing.inline)
+            .padding(.bottom, PisaDesign.Spacing.inline)
+        }
     }
 
     private var transcriptSearchNavigation: some View {
@@ -1217,7 +1158,7 @@ struct MeetingView: View {
         return VStack(alignment: .leading, spacing: buttonSize == .small ? PisaDesign.Spacing.content : PisaDesign.Spacing.section) {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                 if buttonSize == .small {
-                    SectionHeading("ДЕЙСТВИЯ", style: .feature).foregroundStyle(Color.mutedInk)
+                    Eyebrow("ДЕЙСТВИЯ")
                 }
                 VStack(spacing: PisaDesign.Spacing.inline) {
                     Button {
@@ -1268,13 +1209,19 @@ struct MeetingView: View {
             }
             if !participants.isEmpty {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                    HStack(alignment: .top, spacing: PisaDesign.Spacing.inline) {
-                        SectionHeading("СОБЕСЕДНИКИ", style: .feature)
-                            .foregroundStyle(Color.mutedInk)
-                            .measuredForInterfaceTest(.participantsHeading)
-                        Spacer(minLength: PisaDesign.Spacing.none)
-                        if isFilteringSpeakers {
-                            resetSpeakerFilter(measurement: .participantsReset)
+                    ZStack(alignment: .leading) {
+                        // Keep the header row height stable when the reset button appears.
+                        screenText("Сбросить")
+                            .textStyle(PisaDesign.Typography.footnoteMedium)
+                            .hidden()
+                            .accessibilityHidden(true)
+                        HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
+                            Eyebrow("СОБЕСЕДНИКИ")
+                                .measuredForInterfaceTest(.participantsHeading)
+                            Spacer(minLength: PisaDesign.Spacing.none)
+                            if isFilteringSpeakers {
+                                resetSpeakerFilter(measurement: .participantsReset)
+                            }
                         }
                     }
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
@@ -1370,6 +1317,114 @@ private struct SpeakerTalkTimeRow: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .screenHelp("\(participant.speaker) · \(statistics)")
         .measuredForInterfaceTest(.participantRow(participant.speaker))
+    }
+}
+
+private struct TranscriptSegmentRow: View {
+    let segment: TranscriptSegment
+    let isRecording: Bool
+    let isActive: Bool
+    let isPlayingSavedAudio: Bool
+    let canPlay: Bool
+    let showsTranscriptTools: Bool
+    let canEdit: Bool
+    let isActiveMatch: Bool
+    let isSourceReveal: Bool
+    let query: String
+    let timecodeWidth: CGFloat
+    let reduceMotion: Bool
+    let onPlay: () -> Void
+    let onEdit: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
+            if isRecording {
+                screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
+                    .frame(width: timecodeWidth, alignment: .leading).padding(.top, PisaDesign.Spacing.compact)
+            } else {
+                let isPlaying = isActive && isPlayingSavedAudio
+                let label = isPlaying ? "Пауза" : "Воспроизвести с этой реплики"
+                Button(action: onPlay) {
+                    VStack(spacing: PisaDesign.Spacing.inline) {
+                        screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .textStyle(PisaDesign.Typography.footnote)
+                    }
+                    .frame(width: timecodeWidth, alignment: .leading)
+                    .padding(.top, PisaDesign.Spacing.compact)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(AccentIconStyle())
+                .controlKeyboardFocus()
+                .disabled(!canPlay)
+                .accessibilityLabel(label)
+                .accessibilityValue(timecode(segment.start))
+                .screenHelp(label)
+                .measuredForInterfaceTest(.transcriptPlaybackButton(segment.id))
+            }
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                screenText(segment.speaker, highlighting: query).textStyle(PisaDesign.Typography.detailStrong).foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
+                screenText(segment.displayText, highlighting: query).textStyle(PisaDesign.Typography.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if showsTranscriptTools {
+                Button(action: onEdit) {
+                    SegmentEditIcon(hovered: hovered)
+                }
+                .buttonStyle(AccentIconStyle())
+                .controlKeyboardFocus()
+                .disabled(!canEdit)
+                .screenHelp("Исправить реплику…")
+                .accessibilityLabel(typographicText("Исправить реплику…"))
+                .measuredForInterfaceTest(.transcriptEditButton(segment.id))
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .measuredForInterfaceTest(.transcriptSegment(segment.id))
+        .background {
+            if isActiveMatch {
+                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                    .fill(PisaDesign.Colors.selection.opacity(0.65))
+                    .padding(-PisaDesign.Spacing.inline)
+                    .allowsHitTesting(false)
+                    .measuredForInterfaceTest(.transcriptActiveMatch(segment.id))
+            } else if isSourceReveal {
+                Rectangle()
+                    .fill(PisaDesign.Colors.actionInk.opacity(0.12))
+                    .padding(-PisaDesign.Spacing.inline)
+                    .allowsHitTesting(false)
+            }
+            RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                .fill(PisaDesign.Colors.actionInk.opacity(isActive ? 0.10 : 0))
+                .padding(-PisaDesign.Spacing.inline)
+                .allowsHitTesting(false)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isActive)
+        }
+        .overlay(alignment: .leading) {
+            if isActive {
+                Capsule()
+                    .fill(PisaDesign.Colors.actionInk.opacity(0.70))
+                    .frame(width: PisaDesign.Spacing.hairline)
+                    .padding(.vertical, PisaDesign.Spacing.compact)
+                    .offset(x: -PisaDesign.Spacing.compact)
+                    .measuredForInterfaceTest(.transcriptPlaybackHighlight(segment.id))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+private struct SegmentEditIcon: View {
+    @Environment(\.controlFocused) private var focused
+    let hovered: Bool
+
+    var body: some View {
+        Image(systemName: "pencil")
+            .textStyle(PisaDesign.Typography.detail)
+            .opacity(hovered || focused ? 1 : 0)
+            .contentShape(Rectangle())
     }
 }
 
