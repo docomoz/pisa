@@ -3950,6 +3950,28 @@ private final class LayoutSuite {
             try host.assertTabToSearchClear(.dictionarySearch)
             try host.assertTabSequence([.dictionaryAdd, .dictionaryTerm(remaining)])
             try host.requireFocusFill(.dictionaryTerm(remaining), from: neutral)
+            if let termFrame = host.frames[.dictionaryTerm(remaining)],
+               let rowFrame = host.frames[.dictionaryRow(remaining)],
+               let searchFrame = host.frames[.dictionarySearch] {
+                equal(termFrame.minX, rowFrame.minX, "dictionary term button aligns with row left edge (\(percent)%)")
+                equal(termFrame.minX, searchFrame.minX, "dictionary term button aligns with search field left edge (\(percent)%)")
+                equal(termFrame.maxX, rowFrame.maxX, "dictionary term button spans to row right edge (\(percent)%)")
+                equal(termFrame.height, rowFrame.height, "dictionary term button matches row height (\(percent)%)")
+                if let neutral, let focused = host.snapshotBitmap(),
+                   let before = host.pixelColor(at: CGPoint(x: termFrame.minX + 4, y: termFrame.midY), in: neutral),
+                   let after = host.pixelColor(at: CGPoint(x: termFrame.minX + 4, y: termFrame.midY), in: focused) {
+                    let delta = abs(before.redComponent - after.redComponent)
+                        + abs(before.greenComponent - after.greenComponent)
+                        + abs(before.blueComponent - after.blueComponent)
+                    check(delta > 0.02 && after.greenComponent > after.redComponent + 0.01,
+                          "dictionary term focus fills left padding inset at \(percent)%")
+                } else {
+                    check(false, "could not sample dictionary term left padding fill at \(percent)%")
+                }
+            } else {
+                check(false, "missing dictionary term, row, or search frames at \(percent)%")
+            }
+            try host.saveFocusScreenshot("dict-term-focus-\(percent)")
             try host.assertTabSequence([.dictionaryDelete(remaining)])
             try host.requireFocusFill(.dictionaryDelete(remaining), from: neutral)
             try host.requireDeleteGlyph(.dictionaryDelete(remaining), from: neutral)
@@ -5392,8 +5414,16 @@ private final class LayoutHost {
         let control = (responder as? NSTextView)?.delegate as? NSTextField ?? responder
         let rect = view.convert(control.bounds, from: control)
         let point = CGPoint(x: rect.midX, y: view.isFlipped ? rect.midY : view.bounds.height - rect.midY)
-        return frames.filter { $0.value.contains(point) }
-            .min { $0.value.width * $0.value.height < $1.value.width * $1.value.height }?.key
+        return frames.filter { element, frame in
+            guard frame.contains(point) else { return false }
+            switch element {
+            case .dictionaryRow, .dictionaryResult, .savedVoiceSampleCard:
+                return false
+            default:
+                return true
+            }
+        }
+        .min { $0.value.width * $0.value.height < $1.value.width * $1.value.height }?.key
     }
 
     func pressReturn(settle: Bool = true) { pressKey("\r", keyCode: 36, settle: settle) }

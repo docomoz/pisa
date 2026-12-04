@@ -564,19 +564,14 @@ struct SavedVoicesSettings: View {
                             let candidatePlayable = preferredPlayableExample(in: candidateExamples)
                             let candidatePlaying = candidateExamples.contains { $0.id == state.playingSegmentID }
 
-                            HStack(spacing: PisaDesign.Spacing.inline) {
-                                if let candidatePlayable {
-                                    voicePlayButton(
-                                        isPlaying: candidatePlaying,
-                                        size: 24,
-                                        help: candidatePlaying ? "Остановить голос" : "Послушать голос «\(candidate.name)»",
-                                        accessibility: "\(candidatePlaying ? "Остановить" : "Послушать") голос «\(candidate.name)»"
-                                    ) {
-                                        togglePlayback(candidatePlayable, isPlaying: candidatePlaying)
-                                    }
-                                }
+                            ZStack(alignment: .leading) {
                                 Button { quickMergeTargetID = candidate.id } label: {
                                     HStack(spacing: PisaDesign.Spacing.inline) {
+                                        if candidatePlayable != nil {
+                                            Color.clear
+                                                .frame(width: 24, height: 24)
+                                                .accessibilityHidden(true)
+                                        }
                                         screenText(candidate.name)
                                             .textStyle(isPicked ? PisaDesign.Typography.captionStrong : PisaDesign.Typography.captionMedium)
                                             .foregroundStyle(Color.ink)
@@ -592,15 +587,28 @@ struct SavedVoicesSettings: View {
                                             .opacity(isPicked ? 1 : 0)
                                             .accessibilityHidden(true)
                                     }
+                                    .padding(.horizontal, PisaDesign.Spacing.related)
+                                    .padding(.vertical, PisaDesign.Spacing.inline)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .contentShape(Rectangle())
+                                    .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                                 }
                                 .shapeAwarePlainButton()
                                 .accessibilityAddTraits(isPicked ? .isSelected : [])
+
+                                if let candidatePlayable {
+                                    voicePlayButton(
+                                        isPlaying: candidatePlaying,
+                                        size: 24,
+                                        help: candidatePlaying ? "Остановить голос" : "Послушать голос «\(candidate.name)»",
+                                        accessibility: "\(candidatePlaying ? "Остановить" : "Послушать") голос «\(candidate.name)»"
+                                    ) {
+                                        togglePlayback(candidatePlayable, isPlaying: candidatePlaying)
+                                    }
+                                    .padding(.leading, PisaDesign.Spacing.related)
+                                }
                             }
-                            .padding(.horizontal, PisaDesign.Spacing.related)
-                            .padding(.vertical, PisaDesign.Spacing.inline)
                             .background(isPicked ? Color.moss.opacity(0.12) : Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                            .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                             .measuredForInterfaceTest(.voiceMergeCandidate(candidate.id))
                         }
                     }
@@ -668,7 +676,7 @@ struct SavedVoicesSettings: View {
                                 let candidatePlayable = preferredPlayableExample(in: candidateExamples)
                                 let candidatePlaying = candidateExamples.contains { $0.id == state.playingSegmentID }
 
-                                HStack(spacing: PisaDesign.Spacing.inline) {
+                                ZStack(alignment: .trailing) {
                                     Button { batchMergeTargetID = candidate.id } label: {
                                         HStack(spacing: PisaDesign.Spacing.inline) {
                                             Image(systemName: isTarget ? "largecircle.fill.circle" : "circle")
@@ -682,8 +690,16 @@ struct SavedVoicesSettings: View {
                                                 .textStyle(PisaDesign.Typography.footnote)
                                                 .monospacedDigit()
                                                 .foregroundStyle(Color.mutedInk)
+                                            if candidatePlayable != nil {
+                                                Color.clear
+                                                    .frame(width: 24, height: 24)
+                                                    .accessibilityHidden(true)
+                                            }
                                         }
-                                        .contentShape(Rectangle())
+                                        .padding(.horizontal, PisaDesign.Spacing.related)
+                                        .padding(.vertical, PisaDesign.Spacing.inline)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                                     }
                                     .shapeAwarePlainButton()
                                     .accessibilityAddTraits(isTarget ? .isSelected : [])
@@ -699,11 +715,11 @@ struct SavedVoicesSettings: View {
                                             togglePlayback(candidatePlayable, isPlaying: candidatePlaying)
                                         }
                                         .measuredForInterfaceTest(.savedVoiceBatchPlay(candidate.id))
+                                        .padding(.trailing, PisaDesign.Spacing.related)
                                     }
                                 }
-                                .padding(.horizontal, PisaDesign.Spacing.related)
-                                .padding(.vertical, PisaDesign.Spacing.inline)
                                 .background(isTarget ? Color.moss.opacity(0.12) : Color.paper, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                                .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                             }
                         }
                         .padding(PisaDesign.Spacing.inline)

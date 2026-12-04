@@ -1008,16 +1008,23 @@ private struct VocabularyTableRow: View {
     }
 
     var body: some View {
-        HStack(spacing: PisaDesign.Spacing.inline) {
+        ZStack(alignment: .trailing) {
             Button(action: onEdit) {
-                termLabel
-                    .textStyle(PisaDesign.Typography.detail)
-                    .foregroundStyle(Color.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .multilineTextAlignment(.leading)
-                    .padding(.vertical, PisaDesign.Spacing.inline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                HStack(spacing: PisaDesign.Spacing.inline) {
+                    termLabel
+                        .textStyle(PisaDesign.Typography.detail)
+                        .foregroundStyle(Color.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
+                        .padding(.vertical, PisaDesign.Spacing.inline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Color.clear
+                        .frame(width: 24, height: 24)
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, PisaDesign.Spacing.related)
+                .frame(maxWidth: .infinity, minHeight: PisaDesign.Metrics.regularHeight, alignment: .leading)
+                .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
             }
             .shapeAwarePlainButton()
             .accessibilityLabel(item.displayText)
@@ -1032,8 +1039,8 @@ private struct VocabularyTableRow: View {
             .help(Self.deleteHelp)
             .accessibilityLabel(item.deleteLabel)
             .measuredForInterfaceTest(.dictionaryDelete(item.id))
+            .padding(.trailing, PisaDesign.Spacing.related)
         }
-        .padding(.horizontal, PisaDesign.Spacing.related)
         .frame(minHeight: PisaDesign.Metrics.regularHeight)
         .background(rowBackground, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
         .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
