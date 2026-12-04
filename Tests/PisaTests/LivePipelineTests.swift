@@ -288,4 +288,72 @@ public enum LivePipelineTests {
         }
     }
 
+    @MainActor static func testThermalFairFinalization() async throws {
+        func check(_ condition: @autoclosure () -> Bool, _ message: String) throws {
+            if !condition() { throw PisaError.message(message) }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Thermal-Fair-Resume-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let state = AppState(
+            rootURL: root,
+            memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
+        )
+        state.thermalStateProvider = { .fair }
+        state.titleGeneratorOverride = { _, _ in nil }
+
+        let model = state.library.root.appendingPathComponent("Models/" + SpeechModelFiles.primaryDirectoryName)
+        try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: model.appendingPathComponent("config.json"))
+        state.modelSetup.phase = .ready
+
+        let audioName = "thermal-fair-mic.caf"
+        let rate = 16_000
+        let durationSeconds = 3
+        let frames = rate * durationSeconds
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let samples = buffer.floatChannelData?[0] else {
+            throw PisaError.message("Unable to allocate synthetic audio buffer")
+        }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for frame in 0..<frames {
+            samples[frame] = Float(sin(Double(frame) * 0.05) * 0.1)
+        }
+        do {
+            let file = try AVAudioFile(forWriting: state.library.audioURL(audioName), settings: format.settings)
+            try file.write(from: buffer)
+            file.close()
+        }
+
+        var meeting = Meeting(title: "Запись при умеренном нагреве", source: state.source)
+        meeting.titleOrigin = .custom
+        meeting.status = .processing
+        meeting.audioFiles = [audioName]
+        meeting.duration = Double(durationSeconds)
+        meeting.liveCommittedUntil = Double(durationSeconds)
+        var segment = TranscriptSegment(start: 0, end: 2.5, speaker: "Я", text: "Сохранённая реплика черновика")
+        segment.audioFile = audioName
+        meeting.segments = [segment]
+        state.update(meeting)
+
+        var observedStatuses: [String] = []
+        let observation = state.$liveStatus.sink { observedStatuses.append($0) }
+        defer { observation.cancel() }
+
+        state.enqueue(meeting.id)
+        let deadline = ContinuousClock.now + .seconds(5)
+        while state.processingID != nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        try check(state.processingID == nil, "Thermal .fair finalization did not finish (liveStatus: \(state.liveStatus))")
+        try check(!observedStatuses.contains("Обработка отложена до охлаждения"), "Thermal .fair finalization deferred for cooling")
+        let finalized = try state.library.read(meeting.id)
+        try check(finalized.status == .ready, "Expected .ready status, got \(finalized.status)")
+        try check(finalized.liveCommittedUntil == nil, "Expected liveCommittedUntil to be cleared")
+        try check(finalized.segments == meeting.segments, "Committed segments changed during finalization")
+        try check(state.message == nil, "Unexpected error message: \(state.message ?? "")")
+    }
+
 }

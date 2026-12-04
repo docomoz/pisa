@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Darwin
 import os
 import ServiceManagement
 import SwiftUI
@@ -603,10 +604,14 @@ enum InterfaceLayoutTests {
 
             if runTranscriptPlayback || runTranscriptReview || runModelSettings {
                 var result: Int32 = 1
+                var finished = false
                 // Keep the focus probes outside a MainActor task. The model actions
                 // suspend separately so the run loop can deliver their results.
                 Task { @MainActor in
-                    defer { CFRunLoopStop(CFRunLoopGetMain()) }
+                    defer {
+                        finished = true
+                        CFRunLoopStop(CFRunLoopGetMain())
+                    }
                     do {
                         if runTranscriptPlayback {
                             try await suite.checkTranscriptPlayback(state: AppState(rootURL: root.appendingPathComponent("transcript-playback")))
@@ -625,12 +630,16 @@ enum InterfaceLayoutTests {
                         }
                         suite.checkFocusNotStolen(frontmostBefore: frontmostBefore, app: app)
                         print("INTERFACE_LAYOUT_TEST_RESULT checks=\(suite.checks) failures=\(suite.failures)")
+                        fflush(stdout)
                         result = suite.failures == 0 && suite.checks > 0 ? 0 : 1
                     } catch {
                         fputs("INTERFACE_LAYOUT_TEST_FAILED: \(error)\n", stderr)
+                        fflush(stderr)
                     }
                 }
-                CFRunLoopRun()
+                while !finished {
+                    CFRunLoopRunInMode(.defaultMode, 0.05, false)
+                }
                 return result
             }
 
@@ -1469,6 +1478,486 @@ private final class LayoutSuite {
             }
             check(cleanHost.frames[.reviewSegmentEditor] == nil && cleanHost.frames[.reviewGoToTerms] == nil,
                   "meeting without review marks opens directly on the terms tab")
+        }
+
+        func replaceEditorText(_ text: String, in host: LayoutHost) throws -> NSTextView {
+            let editor = try host.focusTextEditor(for: .reviewSegmentEditor)
+            let length = (editor.string as NSString).length
+            editor.setSelectedRange(NSRange(location: 0, length: length))
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            host.settle()
+            return editor
+        }
+
+        func moveTab(_ expected: InterfaceLayoutElement, backwards: Bool = false, in host: LayoutHost, line: UInt = #line) async throws {
+            host.tab(backwards: backwards)
+            try await waitAsync(in: host, line: line) { host.focusedElement == expected || !host.windowIsFirstResponder }
+            try host.requireFocus(expected, line: line)
+        }
+
+        func persistedMeeting(id: UUID) throws -> Meeting? {
+            try state.library.loadAll().meetings.first { $0.id == id }
+        }
+
+        func makeFlaggedMeeting(
+            title: String,
+            segments: [TranscriptSegment],
+            flagged: [(Int, String)]
+        ) throws -> (Meeting, [UUID: TranscriptReviewReport.Mark]) {
+            var created = Meeting(title: title, source: "Тестовое аудио")
+            created.status = .ready
+            created.duration = max(10, segments.last?.end ?? 10)
+            created.segments = segments
+            let marks = flagged.map { index, reason in
+                TranscriptReviewReport.Mark(
+                    segmentID: segments[index].id,
+                    originalText: segments[index].text,
+                    reason: reason
+                )
+            }
+            let report = TranscriptReviewReport(schemaVersion: 1, meetingID: created.id, marks: marks)
+            let reportURL = state.library.transcriptReviewURL(created.id)
+            try FileManager.default.createDirectory(at: reportURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(report).write(to: reportURL, options: .atomic)
+            state.update(created)
+            return (created, activeReviewMarks(for: created))
+        }
+
+        func applyTermReplacement(
+            searchTerm: String,
+            replacementText: String,
+            expectedSegmentID: UUID,
+            in host: LayoutHost,
+            meetingID: UUID
+        ) async throws {
+            try host.clickElement(.reviewTabTerms)
+            try await waitAsync(in: host) {
+                host.frames[.termSearch] != nil &&
+                    host.field(in: .zero, placeholder: "Слово или фраза") != nil
+            }
+            guard let searchField = host.field(in: .zero, placeholder: "Слово или фраза"),
+                  host.type(searchTerm, into: searchField) else {
+                throw PisaError.message("Could not type search query '\(searchTerm)' on terms tab")
+            }
+            host.pressReturn()
+            let updatedSegments = state.meetings.first(where: { $0.id == meetingID })?.segments ?? []
+            guard let expectedOccurrence = TranscriptTerms.matches(searchTerm, in: updatedSegments)
+                .first(where: { $0.segmentID == expectedSegmentID }) else {
+                throw PisaError.message("Expected occurrence for '\(searchTerm)' in segment \(expectedSegmentID)")
+            }
+            try await waitAsync(in: host) {
+                host.frames[.termOccurrence(expectedOccurrence.id)] != nil &&
+                    host.frames[.termReplacement] != nil &&
+                    host.field(in: .zero, placeholder: "Слово") != nil
+            }
+            guard let replacementField = host.field(in: .zero, placeholder: "Слово"),
+                  host.type(replacementText, into: replacementField) else {
+                throw PisaError.message("Could not type replacement '\(replacementText)' on terms tab")
+            }
+            try await waitAsync(in: host) { host.hasKeyView(for: .termApply) }
+            try host.clickElement(.termApply)
+            try await waitAsync(in: host) { state.canUndoTermReplacement(meetingID: meetingID) }
+        }
+
+        // (g) #3 Per-segment unsaved draft preservation + close guard ("Готово") + Tab/Shift+Tab + discard/clean dismiss.
+        do {
+            scenario = "transcript review unsaved draft preservation and close guard"
+            let seg1 = TranscriptSegment(start: 0, end: 4, speaker: "Анна", text: "Уточним дату")
+            let seg2 = TranscriptSegment(start: 5, end: 9, speaker: "Я", text: "Привезём три плаката")
+            let (draftMeeting, draftMarks) = try makeFlaggedMeeting(
+                title: "Черновики реплик",
+                segments: [seg1, seg2],
+                flagged: [(0, "Уточнить дату"), (1, "Проверить число")]
+            )
+
+            let host = LayoutHost(
+                TermReview(meeting: draftMeeting, initialReviewMarks: draftMarks).environmentObject(state),
+                size: CGSize(width: 940, height: 660),
+                scale: 1.0
+            )
+            defer { host.close() }
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(seg1.id)] != nil &&
+                    host.frames[.reviewSegmentItem(seg2.id)] != nil &&
+                    host.frames[.reviewSegmentEditor] != nil &&
+                    host.frames[.termDone] != nil
+            }
+            check(host.textEditor(for: .reviewSegmentEditor)?.string == seg1.displayText,
+                  "segment 1 loads its original text initially")
+
+            // Edit segment 1 without saving, switch to segment 2, then back to segment 1.
+            _ = try replaceEditorText("Черновик первой реплики", in: host)
+            try await waitAsync(in: host) { host.hasKeyView(for: .reviewSegmentSave) }
+            try host.clickElement(.reviewSegmentItem(seg2.id))
+            try await waitAsync(in: host) { host.textEditor(for: .reviewSegmentEditor)?.string == seg2.displayText }
+            check(host.textEditor(for: .reviewSegmentEditor)?.string == seg2.displayText,
+                  "switching to segment 2 shows segment 2's own text")
+            try host.clickElement(.reviewSegmentItem(seg1.id))
+            try await waitAsync(in: host) { host.textEditor(for: .reviewSegmentEditor)?.string == "Черновик первой реплики" }
+            check(host.textEditor(for: .reviewSegmentEditor)?.string == "Черновик первой реплики",
+                  "switching back to segment 1 preserves the unsaved draft")
+            check(host.hasKeyView(for: .reviewSegmentSave),
+                  "Save button stays enabled when returning to segment 1 with its unsaved draft")
+
+            // Trigger "Готово" with unsaved draft -> confirmation banner appears, sheet stays open.
+            try host.clickElement(.termDone)
+            try await waitAsync(in: host) {
+                host.frames[.reviewDiscardConfirmationBanner] != nil &&
+                    host.frames[.reviewStayButton] != nil &&
+                    host.frames[.reviewDiscardConfirmButton] != nil
+            }
+            check(host.frames[.reviewSegmentEditor] != nil && host.frames[.termDone] != nil,
+                  "discard-draft confirmation keeps the TermReview sheet open")
+            if let measured = frames([
+                .reviewDiscardConfirmationBanner, .reviewStayButton, .reviewDiscardConfirmButton, .termDone, .reviewTabSegments
+            ], in: host) {
+                let (banner, stayBtn, discardBtn, doneBtn, tabSegments) = (
+                    measured[0], measured[1], measured[2], measured[3], measured[4]
+                )
+                check(host.bounds.contains(banner), "discard-draft banner fits inside sheet bounds")
+                check(banner.contains(stayBtn) && banner.contains(discardBtn),
+                      "Stay and Discard buttons fit inside discard-draft confirmation banner")
+                check(stayBtn.maxX <= discardBtn.minX + 0.5 && abs(stayBtn.midY - discardBtn.midY) <= 1,
+                      "Stay and Discard buttons align side-by-side without overlap")
+                check(doneBtn.maxY <= banner.minY + 0.5 && banner.maxY <= tabSegments.minY + 0.5,
+                      "discard-draft banner sits between header and tab picker without overlap")
+            }
+
+            // Initial focus lands on "Остаться"; capture screenshot of confirmation banner state.
+            try await waitAsync(in: host) { host.focusedElement == .reviewStayButton }
+            try host.requireFocus(.reviewStayButton, line: #line)
+            try saveScreenshot("transcript-review-discard-draft-banner", in: host)
+
+            // Verify Tab / Shift+Tab and interior focus fill (no outer focus ring) on both banner buttons.
+            try await moveTab(.termDone, backwards: true, in: host)
+            let beforeStay = host.snapshotBitmap()
+            try await moveTab(.reviewStayButton, in: host)
+            try host.requireFocusFill(.reviewStayButton, from: beforeStay)
+            let beforeDiscard = host.snapshotBitmap()
+            try await moveTab(.reviewDiscardConfirmButton, in: host)
+            try host.requireFocusFill(.reviewDiscardConfirmButton, from: beforeDiscard)
+            try await moveTab(.reviewTabSegments, in: host)
+            try await moveTab(.reviewDiscardConfirmButton, backwards: true, in: host)
+            try await moveTab(.reviewStayButton, backwards: true, in: host)
+            try await moveTab(.termDone, backwards: true, in: host)
+
+            // Click "Остаться" -> banner disappears, sheet stays open, unsaved draft intact.
+            try host.clickElement(.reviewStayButton)
+            try await waitAsync(in: host) { host.frames[.reviewDiscardConfirmationBanner] == nil }
+            check(host.frames[.reviewStayButton] == nil && host.frames[.reviewDiscardConfirmButton] == nil,
+                  "clicking Stay hides the discard-draft confirmation banner")
+            check(host.frames[.reviewSegmentEditor] != nil && host.frames[.termDone] != nil,
+                  "clicking Stay keeps the TermReview sheet open")
+            check(host.textEditor(for: .reviewSegmentEditor)?.string == "Черновик первой реплики",
+                  "clicking Stay preserves the unsaved segment draft")
+
+            // Verify clean close dismisses immediately with no confirmation banner.
+            let cleanProbe = DismissProbeState()
+            let cleanProbeHost = LayoutHost(
+                TermReviewDismissProbe(probe: cleanProbe, meeting: draftMeeting, initialReviewMarks: draftMarks)
+                    .environmentObject(state),
+                size: CGSize(width: 940, height: 680),
+                scale: 1.0
+            )
+            defer { cleanProbeHost.close() }
+            try await waitAsync(in: cleanProbeHost) {
+                cleanProbeHost.frames[.termDone] != nil && cleanProbeHost.frames[.reviewSegmentEditor] != nil
+            }
+            try cleanProbeHost.clickElement(.termDone)
+            try await waitAsync(in: cleanProbeHost) { cleanProbe.dismissCount == 1 && cleanProbe.path.isEmpty }
+            check(cleanProbe.dismissCount == 1 && cleanProbe.path.isEmpty &&
+                  cleanProbeHost.frames[.reviewDiscardConfirmationBanner] == nil,
+                  "clicking Done without unsaved drafts dismisses immediately with no banner")
+
+            // Verify "Закрыть без сохранения" actually dismisses and leaves segment on disk unchanged.
+            let discardProbe = DismissProbeState()
+            let discardProbeHost = LayoutHost(
+                TermReviewDismissProbe(probe: discardProbe, meeting: draftMeeting, initialReviewMarks: draftMarks)
+                    .environmentObject(state),
+                size: CGSize(width: 940, height: 680),
+                scale: 1.0
+            )
+            defer { discardProbeHost.close() }
+            try await waitAsync(in: discardProbeHost) {
+                discardProbeHost.frames[.reviewSegmentEditor] != nil && discardProbeHost.frames[.termDone] != nil
+            }
+            _ = try replaceEditorText("Черновик к сбросу", in: discardProbeHost)
+            try await waitAsync(in: discardProbeHost) { discardProbeHost.hasKeyView(for: .reviewSegmentSave) }
+            try discardProbeHost.clickElement(.termDone)
+            try await waitAsync(in: discardProbeHost) {
+                discardProbeHost.frames[.reviewDiscardConfirmationBanner] != nil &&
+                    discardProbeHost.frames[.reviewStayButton] != nil &&
+                    discardProbeHost.frames[.reviewDiscardConfirmButton] != nil &&
+                    discardProbeHost.hasKeyView(for: .reviewDiscardConfirmButton) &&
+                    discardProbeHost.focusedElement == .reviewStayButton
+            }
+            check(discardProbe.dismissCount == 0 && !discardProbe.path.isEmpty,
+                  "clicking Done with unsaved draft keeps sheet open until confirmed")
+            try discardProbeHost.clickElement(.reviewDiscardConfirmButton)
+            try await waitAsync(in: discardProbeHost) { discardProbe.dismissCount == 1 && discardProbe.path.isEmpty }
+            check(discardProbe.dismissCount == 1 && discardProbe.path.isEmpty,
+                  "clicking Discard Without Saving dismisses the sheet")
+            let persistedDraft = try persistedMeeting(id: draftMeeting.id)
+            check(persistedDraft?.segments.first(where: { $0.id == seg1.id })?.text == seg1.text,
+                  "discarding unsaved draft leaves the persisted segment unchanged on disk")
+        }
+
+        // (h) #1 Cross-tab undo protection (Order A, Order B, and .dismiss invalidation).
+        do {
+            scenario = "transcript review cross-tab undo protection (Order A)"
+            let seg1 = TranscriptSegment(start: 0, end: 4, speaker: "Анна", text: "Уточним Кьювен три")
+            let seg2 = TranscriptSegment(start: 5, end: 9, speaker: "Я", text: "Привезём плакат")
+            let (orderAMeeting, orderAMarks) = try makeFlaggedMeeting(
+                title: "Порядок А",
+                segments: [seg1, seg2],
+                flagged: [(0, "Проверить термин"), (1, "Проверить число")]
+            )
+            let host = LayoutHost(
+                TermReview(meeting: orderAMeeting, initialReviewMarks: orderAMarks).environmentObject(state),
+                size: CGSize(width: 940, height: 660),
+                scale: 1.0
+            )
+            defer { host.close() }
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(seg1.id)] != nil && host.frames[.reviewSegmentEditor] != nil
+            }
+            _ = try replaceEditorText("Уточним Кьювен три завтра", in: host)
+            try await waitAsync(in: host) { host.hasKeyView(for: .reviewSegmentSave) }
+            try host.clickElement(.reviewSegmentSave)
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(seg1.id)] == nil && host.frames[.reviewSegmentUndo] != nil
+            }
+
+            try await applyTermReplacement(
+                searchTerm: "Кьювен",
+                replacementText: "Qwen",
+                expectedSegmentID: seg1.id,
+                in: host,
+                meetingID: orderAMeeting.id
+            )
+            try host.clickElement(.reviewTabSegments)
+            try await waitAsync(in: host) {
+                host.frames[.termSearch] == nil && host.frames[.reviewSegmentItem(seg2.id)] != nil
+            }
+            check(host.frames[.reviewSegmentUndo] == nil,
+                  "Order A: term replacement on segment 1 invalidates segment undo banner")
+            host.blur()
+            host.pressKey("z", keyCode: 6, modifiers: [.command], throughApplication: true)
+            try await Task.sleep(for: .milliseconds(40))
+            host.settle()
+            let persistedOrderA = try persistedMeeting(id: orderAMeeting.id)
+            check(persistedOrderA?.segments.first(where: { $0.id == seg1.id })?.text == "Уточним Qwen три завтра",
+                  "Order A: term replacement on segment 1 stays preserved on disk and cannot be undone by segment undo")
+        }
+
+        do {
+            scenario = "transcript review cross-tab undo protection (Order B)"
+            let segA = TranscriptSegment(start: 0, end: 4, speaker: "Анна", text: "Настроили Кьювен на стенде")
+            let segB = TranscriptSegment(start: 5, end: 9, speaker: "Я", text: "Проверим дату")
+            let (orderBMeeting, orderBMarks) = try makeFlaggedMeeting(
+                title: "Порядок Б",
+                segments: [segA, segB],
+                flagged: [(1, "Проверить дату")]
+            )
+            let host = LayoutHost(
+                TermReview(meeting: orderBMeeting, initialReviewMarks: orderBMarks).environmentObject(state),
+                size: CGSize(width: 940, height: 660),
+                scale: 1.0
+            )
+            defer { host.close() }
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(segB.id)] != nil && host.frames[.reviewSegmentEditor] != nil
+            }
+
+            try await applyTermReplacement(
+                searchTerm: "Кьювен",
+                replacementText: "Qwen",
+                expectedSegmentID: segA.id,
+                in: host,
+                meetingID: orderBMeeting.id
+            )
+            try host.clickElement(.reviewTabSegments)
+            try await waitAsync(in: host) {
+                host.frames[.termSearch] == nil &&
+                    host.frames[.reviewSegmentEditor] != nil &&
+                    host.textEditor(for: .reviewSegmentEditor) != nil
+            }
+            _ = try replaceEditorText("Проверим дату завтра", in: host)
+            try await waitAsync(in: host) { host.hasKeyView(for: .reviewSegmentSave) }
+            try host.clickElement(.reviewSegmentSave)
+            try await waitAsync(in: host) { host.frames[.reviewSegmentUndo] != nil }
+            try host.clickElement(.reviewSegmentUndo)
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentUndo] == nil && host.frames[.reviewSegmentItem(segB.id)] != nil
+            }
+            let persisted = try persistedMeeting(id: orderBMeeting.id)
+            check(persisted?.segments.first(where: { $0.id == segB.id })?.text == "Проверим дату",
+                  "Order B: undoing segment B reverts only segment B")
+            check(persisted?.segments.first(where: { $0.id == segA.id })?.text == "Настроили Qwen на стенде",
+                  "Order B: earlier term replacement on segment A remains intact on disk")
+        }
+
+        do {
+            scenario = "transcript review dismiss undo invalidation after term edit"
+            let segD = TranscriptSegment(start: 0, end: 4, speaker: "Анна", text: "Уточним Кьювен")
+            let segKeep = TranscriptSegment(start: 5, end: 9, speaker: "Я", text: "Проверим макет")
+            let (dismissMeeting, dismissMarks) = try makeFlaggedMeeting(
+                title: "Отмена снятия метки",
+                segments: [segD, segKeep],
+                flagged: [(0, "Проверить термин"), (1, "Проверить макет")]
+            )
+            let host = LayoutHost(
+                TermReview(meeting: dismissMeeting, initialReviewMarks: dismissMarks).environmentObject(state),
+                size: CGSize(width: 940, height: 660),
+                scale: 1.0
+            )
+            defer { host.close() }
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(segD.id)] != nil && host.frames[.reviewSegmentDismiss] != nil
+            }
+            try host.clickElement(.reviewSegmentDismiss)
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(segD.id)] == nil && host.frames[.reviewSegmentUndo] != nil
+            }
+
+            try await applyTermReplacement(
+                searchTerm: "Кьювен",
+                replacementText: "Qwen",
+                expectedSegmentID: segD.id,
+                in: host,
+                meetingID: dismissMeeting.id
+            )
+            try host.clickElement(.reviewTabSegments)
+            try await waitAsync(in: host) {
+                host.frames[.termSearch] == nil && host.frames[.reviewSegmentItem(segKeep.id)] != nil
+            }
+            check(host.frames[.reviewSegmentUndo] == nil,
+                  "modifying a dismissed segment on terms tab hides segment undo banner")
+            host.blur()
+            host.pressKey("z", keyCode: 6, modifiers: [.command], throughApplication: true)
+            try await Task.sleep(for: .milliseconds(40))
+            host.settle()
+            let marksAfter = state.library.transcriptReviewMarks(for: dismissMeeting.id)
+            check(marksAfter[segD.id] == nil && host.frames[.reviewSegmentItem(segD.id)] == nil,
+                  "stale dismissed mark cannot be restored after segment text changed on terms tab")
+            let persistedDismiss = try persistedMeeting(id: dismissMeeting.id)
+            check(persistedDismiss?.segments.first(where: { $0.id == segD.id })?.text == "Уточним Qwen",
+                  "term replacement on dismissed segment remains preserved on disk")
+        }
+
+        // (i) Extra TermReview bug checks: Cmd+Z editor collision and async tab hijack.
+        do {
+            scenario = "transcript review Cmd+Z editor collision"
+            let seg1 = TranscriptSegment(start: 0, end: 4, speaker: "Анна", text: "Уточним дату")
+            let seg2 = TranscriptSegment(start: 5, end: 9, speaker: "Я", text: "Привезём три плаката")
+            let (cmdZMeeting, cmdZMarks) = try makeFlaggedMeeting(
+                title: "Проверка Cmd+Z",
+                segments: [seg1, seg2],
+                flagged: [(0, "Уточнить дату"), (1, "Проверить число")]
+            )
+            let host = LayoutHost(
+                TermReview(meeting: cmdZMeeting, initialReviewMarks: cmdZMarks).environmentObject(state),
+                size: CGSize(width: 940, height: 660),
+                scale: 1.0
+            )
+            defer { host.close() }
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(seg1.id)] != nil && host.frames[.reviewSegmentEditor] != nil
+            }
+            _ = try replaceEditorText("Уточним дату завтра", in: host)
+            try await waitAsync(in: host) { host.hasKeyView(for: .reviewSegmentSave) }
+            try host.clickElement(.reviewSegmentSave)
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentItem(seg1.id)] == nil && host.frames[.reviewSegmentUndo] != nil
+            }
+
+            let editor = try host.focusTextEditor(for: .reviewSegmentEditor)
+            editor.insertText(" (черновик)", replacementRange: editor.selectedRange())
+            host.settle()
+            check(host.isFirstResponderTextView, "FormTextEditor holds NSTextView firstResponder before Cmd+Z")
+            host.pressKey("z", keyCode: 6, modifiers: [.command], throughApplication: true)
+            try await Task.sleep(for: .milliseconds(40))
+            host.settle()
+            check(host.frames[.reviewSegmentUndo] != nil && host.frames[.reviewSegmentItem(seg1.id)] == nil,
+                  "Cmd+Z while FormTextEditor has focus does not trigger segment undo")
+            let persistedBeforeUndo = try persistedMeeting(id: cmdZMeeting.id)
+            check(persistedBeforeUndo?.segments.first(where: { $0.id == seg1.id })?.text == "Уточним дату завтра",
+                  "Cmd+Z while FormTextEditor has focus does not revert segment 1 on disk")
+
+            // Move focus outside the text editor -> Cmd+Z triggers segment undo cleanly.
+            let nextFocusTarget: InterfaceLayoutElement = host.hasKeyView(for: .reviewSegmentSave)
+                ? .reviewSegmentSave
+                : .reviewSegmentDismiss
+            try await moveTab(nextFocusTarget, in: host)
+            check(!host.isFirstResponderTextView, "focus moved outside NSTextView before Cmd+Z segment undo")
+            host.pressKey("z", keyCode: 6, modifiers: [.command], throughApplication: true)
+            try await waitAsync(in: host) {
+                host.frames[.reviewSegmentUndo] == nil && host.frames[.reviewSegmentItem(seg1.id)] != nil
+            }
+            let persistedAfterUndo = try persistedMeeting(id: cmdZMeeting.id)
+            check(persistedAfterUndo?.segments.first(where: { $0.id == seg1.id })?.text == "Уточним дату",
+                  "Cmd+Z outside FormTextEditor triggers segment undo and reverts segment 1 on disk")
+        }
+
+        do {
+            scenario = "transcript review async marks do not hijack active terms tab"
+            let seg = TranscriptSegment(start: 0, end: 5, speaker: "Анна", text: "Обсудили Кьювен на встрече")
+            var asyncMeeting = Meeting(title: "Асинхронная загрузка", source: "Тестовое аудио")
+            asyncMeeting.status = .ready
+            asyncMeeting.duration = 10
+            asyncMeeting.segments = [seg]
+            state.update(asyncMeeting)
+
+            let loadedMark = TranscriptReviewReport.Mark(
+                segmentID: seg.id,
+                originalText: seg.text,
+                reason: "Уточнить термин"
+            )
+            let loadedMarks = [seg.id: loadedMark]
+            let gate = AsyncMarkGate()
+            defer { gate.release() }
+
+            let asyncHost = LayoutHost(
+                TermReview(
+                    meeting: asyncMeeting,
+                    loadReviewMarks: { _ in
+                        await gate.wait()
+                        return loadedMarks
+                    }
+                ).environmentObject(state),
+                size: CGSize(width: 940, height: 660),
+                scale: 1.0
+            )
+            defer { asyncHost.close() }
+            try await waitAsync(in: asyncHost) {
+                asyncHost.frames[.termSearch] != nil && asyncHost.frames[.reviewTabSegments] != nil
+            }
+            let initialSegmentsTabWidth = asyncHost.frames[.reviewTabSegments]?.width ?? 0
+            check(asyncHost.frames[.reviewSegmentEditor] == nil,
+                  "TermReview with empty initialReviewMarks starts on terms tab")
+
+            guard let searchField = asyncHost.field(in: .zero, placeholder: "Слово или фраза"),
+                  asyncHost.type("Кьювен", into: searchField) else {
+                throw PisaError.message("Could not type into terms search field before async marks finished")
+            }
+
+            // Allow the async marks load to complete after the user interacted with terms.
+            gate.release()
+            try await waitAsync(in: asyncHost) {
+                (asyncHost.frames[.reviewTabSegments]?.width ?? 0) > initialSegmentsTabWidth + 4
+            }
+            check(asyncHost.frames[.termSearch] != nil,
+                  "async marks finishing after terms interaction does not hijack activeTab away from terms")
+            check(asyncHost.frames[.reviewSegmentEditor] == nil,
+                  "segment editor remains closed while activeTab stays on terms")
+            check(searchField.stringValue == "Кьювен",
+                  "terms search input remains intact after async marks finish loading")
+
+            // Confirm the async marks actually loaded and appear when manually switching to Segments.
+            try asyncHost.clickElement(.reviewTabSegments)
+            try await waitAsync(in: asyncHost) { asyncHost.frames[.reviewSegmentItem(seg.id)] != nil }
+            check(asyncHost.frames[.reviewSegmentItem(seg.id)] != nil,
+                  "async-loaded review mark is available when user switches to Segments")
         }
     }
 
@@ -5790,6 +6279,62 @@ private struct SpeakerFilterTestWindow: View {
     }
 }
 
+@MainActor
+private final class DismissProbeState: ObservableObject {
+    @Published var path = [0]
+    var dismissCount = 0
+}
+
+private final class AsyncMarkGate: @unchecked Sendable {
+    private let state = OSAllocatedUnfairLock<(released: Bool, continuation: CheckedContinuation<Void, Never>?)>(
+        initialState: (false, nil)
+    )
+
+    func wait() async {
+        if state.withLock({ $0.released }) { return }
+        await withCheckedContinuation { continuation in
+            let shouldResume = state.withLock { state -> Bool in
+                if state.released { return true }
+                state.continuation = continuation
+                return false
+            }
+            if shouldResume {
+                continuation.resume()
+            }
+        }
+    }
+
+    func release() {
+        let continuation = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.released = true
+            defer { state.continuation = nil }
+            return state.continuation
+        }
+        continuation?.resume()
+    }
+}
+
+private struct TermReviewDismissProbe: View {
+    @ObservedObject var probe: DismissProbeState
+    let meeting: Meeting
+    let initialReviewMarks: [UUID: TranscriptReviewReport.Mark]?
+
+    var body: some View {
+        NavigationStack(path: $probe.path) {
+            Color.clear
+                .navigationDestination(for: Int.self) { _ in
+                    TermReview(meeting: meeting, initialReviewMarks: initialReviewMarks)
+                        .toolbar(.hidden)
+                }
+        }
+        .onChange(of: probe.path) { _, newPath in
+            if newPath.isEmpty {
+                probe.dismissCount += 1
+            }
+        }
+    }
+}
+
 private final class LayoutLoginItem: LoginItemRegistration {
     private let registration = OSAllocatedUnfairLock(initialState: SMAppService.Status.notRegistered)
     var status: SMAppService.Status { registration.withLock { $0 } }
@@ -5988,6 +6533,7 @@ private final class LayoutHost {
     }
 
     var windowIsFirstResponder: Bool { window.firstResponder === window }
+    var isFirstResponderTextView: Bool { window.firstResponder is NSTextView }
 
     var focusedViewIsVisible: Bool {
         guard let view = window.firstResponder as? NSView else { return false }

@@ -319,6 +319,61 @@ enum MeetingTitleTests {
         let archived = try state.library.read(m5.id)
         try check(archived.title == "Порядок фоновых задач", "Generated title was not applied before audio archiving: \(archived.title)")
         try check(archived.audioArchive == .complete, "audioArchive did not complete automatically after title generation finished")
+
+        try duplicateSegmentIDsAndStaleEditGuard()
+    }
+
+    static func duplicateSegmentIDsAndStaleEditGuard() throws {
+        func check(_ value: @autoclosure () throws -> Bool, _ message: String) throws {
+            guard try value() else { throw PisaError.message(message) }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Edit-Segment-Guard-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = AppState(rootURL: root)
+
+        let duplicateID = UUID()
+        var first = TranscriptSegment(start: 0, end: 4, speaker: "Я", text: "Первая реплика")
+        first.id = duplicateID
+        first.audioFile = "track-mic.caf"
+        var second = TranscriptSegment(start: 5, end: 9, speaker: "Я", text: "Вторая реплика")
+        second.id = duplicateID
+        second.audioFile = "track-mic.caf"
+
+        var meeting = Meeting(title: "Встреча с дубликатом ID", source: "Аудиофайл")
+        meeting.status = .ready
+        meeting.audioFiles = ["track-mic.caf"]
+        meeting.segments = [first, second]
+        state.update(meeting)
+
+        var missingAudioCopy = meeting
+        missingAudioCopy.segments[0].audioFile = nil
+        missingAudioCopy.segments[1].audioFile = nil
+        try check(state.update(missingAudioCopy), "update failed when state.meetings contained duplicate segment IDs")
+        let updatedSegments = state.meetings.first(where: { $0.id == meeting.id })?.segments ?? []
+        try check(updatedSegments.count == 2 && updatedSegments.allSatisfy { $0.audioFile == "track-mic.caf" },
+                  "preservingAudioFiles did not retain audioFile when duplicate segment IDs were present")
+
+        try check(state.editSegmentText("Обновлённая первая реплика", from: first, meetingID: meeting.id),
+                  "editSegmentText failed on meeting with duplicate segment IDs")
+        try check(try state.library.read(meeting.id).segments[0].text == "Обновлённая первая реплика",
+                  "editSegmentText did not persist updated text")
+
+        let staleResult = state.editSegmentText("Устаревшая перезапись", from: first, meetingID: meeting.id)
+        try check(!staleResult, "editSegmentText returned true when original.text no longer matched")
+        try check(try state.library.read(meeting.id).segments[0].text == "Обновлённая первая реплика",
+                  "Stale editSegmentText overwrote current segment text")
+
+        var uniqueMeeting = Meeting(title: "Встреча без дубликатов", source: "Аудиофайл")
+        uniqueMeeting.status = .ready
+        let originalUnique = TranscriptSegment(start: 0, end: 3, speaker: "Я", text: "Исходный текст")
+        var currentUnique = originalUnique
+        currentUnique.text = "Актуальный текст"
+        uniqueMeeting.segments = [currentUnique]
+        state.update(uniqueMeeting)
+        let uniqueStaleResult = state.editSegmentText("Поздняя правка", from: originalUnique, meetingID: uniqueMeeting.id)
+        try check(!uniqueStaleResult, "Stale editSegmentText returned true on unique segment")
+        try check(try state.library.read(uniqueMeeting.id).segments[0].text == "Актуальный текст",
+                  "Stale editSegmentText overwrote unique segment text")
     }
 }
 

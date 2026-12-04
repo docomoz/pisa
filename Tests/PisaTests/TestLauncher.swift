@@ -88,6 +88,12 @@ enum TestLauncher {
             }
             dispatchMain()
         }
+        if CommandLine.arguments.contains("--edit-segment-self-test") {
+            MainActor.assumeIsolated {
+                do { try MeetingTitleTests.duplicateSegmentIDsAndStaleEditGuard(); print("EDIT_SEGMENT_TEST_OK"); exit(0) }
+                catch { print("EDIT_SEGMENT_TEST_FAILED", error.localizedDescription); exit(1) }
+            }
+        }
         if CommandLine.arguments.contains("--meeting-title-preview") {
             MainActor.assumeIsolated {
                 do { try MeetingTitleTests.preview() }
@@ -336,6 +342,13 @@ enum TestLauncher {
             Task { @MainActor in
                 do { try await LivePipelineTests.run(); exit(0) }
                 catch { print("LIVE_PIPELINE_TEST_FAILED", error.localizedDescription); exit(1) }
+            }
+            dispatchMain()
+        }
+        if CommandLine.arguments.contains("--live-thermal-resume-self-test") {
+            Task { @MainActor in
+                do { try await LivePipelineTests.testThermalFairFinalization(); print("LIVE_THERMAL_RESUME_TEST_OK"); exit(0) }
+                catch { print("LIVE_THERMAL_RESUME_TEST_FAILED", error.localizedDescription); exit(1) }
             }
             dispatchMain()
         }

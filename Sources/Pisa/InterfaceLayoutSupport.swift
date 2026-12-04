@@ -47,6 +47,7 @@ enum InterfaceLayoutElement: Hashable {
     case termCandidate(String), termSuggestion(String), termOccurrence(String)
     case reviewTranscriptButton, reviewTranscriptLabel, reviewTranscriptBadge, reviewTabSegments, reviewTabTerms
     case reviewSegmentItem(UUID), reviewSegmentEditor, reviewSegmentSave, reviewSegmentDismiss, reviewSegmentUndo, reviewGoToTerms
+    case reviewDiscardConfirmationBanner, reviewStayButton, reviewDiscardConfirmButton
     case renameField, folderName, voiceName, voiceSample(UUID), savedVoiceSearch, savedVoiceName
     case folderIcon(String), folderSave
     case savedVoiceHeading, savedVoiceRow(UUID), savedVoiceSamplePlay(UUID), savedVoiceSampleCard(UUID), savedVoiceDetail

@@ -168,6 +168,7 @@ final class AppState: ObservableObject {
     private static let transcriptionLog = Logger(subsystem: "com.docomoz.pisa", category: "transcription")
     let memoryPolicy: SystemMemoryPolicy
     private let transcriptionPerformance: TranscriptionPerformance
+    var thermalStateProvider: () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState }
     private var turboActivity: NSObjectProtocol?
     private let titleModel = MeetingTitleModel()
     private var pendingTitleIDs: [UUID] = []
@@ -1131,13 +1132,13 @@ final class AppState: ObservableObject {
             while true {
                 try Task.checkCancellation()
                 let stopped = liveStopped
-                if transcriptionPerformance.mode.pausesForHeat(ProcessInfo.processInfo.thermalState, isConstrainedMemory: memoryPolicy.isConstrained) {
+                let thermal = thermalStateProvider()
+                if !stopped && transcriptionPerformance.mode.pausesForHeat(thermal, isConstrainedMemory: memoryPolicy.isConstrained) {
                     pauseLiveProgressPacer()
                     if liveStatus != "Обработка отложена до охлаждения" {
                         liveStatus = "Обработка отложена до охлаждения"
                     }
-                    let delay: Duration = stopped && !preferences.usesQuietProcessing ? .milliseconds(200) : .seconds(5)
-                    try await Task.sleep(for: delay)
+                    try await Task.sleep(for: .seconds(5))
                     continue
                 }
                 if !stopped && (livePaused || failedDuringCapture || boundaryExhausted) {
@@ -1225,6 +1226,16 @@ final class AppState: ObservableObject {
                     liveStatus = "Готовлю черновик"
                     try await Task.sleep(nanoseconds: 1_000_000_000); continue
                 }
+                if stopped && transcriptionPerformance.mode.pausesForHeat(thermal, isConstrainedMemory: false) {
+                    schedule.fail(window)
+                    pauseLiveProgressPacer()
+                    if liveStatus != "Обработка отложена до охлаждения" {
+                        liveStatus = "Обработка отложена до охлаждения"
+                    }
+                    let delay: Duration = !preferences.usesQuietProcessing ? .milliseconds(200) : .seconds(5)
+                    try await Task.sleep(for: delay)
+                    continue
+                }
                 let startedAt = Date()
                 do {
                     liveStatus = stopped ? "Завершаю расшифровку" : "Готовлю черновик"
@@ -1296,6 +1307,15 @@ final class AppState: ObservableObject {
                     if !stopped {
                         let delay = min(10.0, max(1.0, Date().timeIntervalSince(startedAt)))
                         try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                    } else if committedEnd < available {
+                        let coolingPause = transcriptionPerformance.mode.pause(
+                            after: Date().timeIntervalSince(startedAt),
+                            thermal: thermalStateProvider(),
+                            isConstrainedMemory: memoryPolicy.isConstrained
+                        )
+                        if coolingPause > .zero {
+                            try await Task.sleep(for: coolingPause)
+                        }
                     }
                 } catch {
                     schedule.fail(window)
@@ -1847,10 +1867,13 @@ final class AppState: ObservableObject {
 #endif
             try Task.checkCancellation()
             guard !demo else { return }
-            guard let title, var latest = try? library.read(id), latest.deletedAt == nil,
-                  latest.segments.map(\.text) == snapshot.segments.map(\.text),
-                  latest.applyGeneratedTitle(title) else { return }
-            try library.save(latest); upsert(latest); needsExport = true
+            guard let title,
+                  let updated = try library.applyGeneratedTitle(
+                      title,
+                      to: id,
+                      expectedSegmentTexts: snapshot.segments.map(\.text)
+                  ) else { return }
+            upsert(updated); needsExport = true
         } catch {
             if !(error is CancellationError), !Task.isCancelled {
                 message = "Расшифровка сохранена. Не удалось придумать название: " + error.localizedDescription
@@ -2223,7 +2246,7 @@ final class AppState: ObservableObject {
         var meeting = value
         if let previous = meetings.first(where: { $0.id == meeting.id }) {
             meeting.audioArchive = previous.audioArchive
-            let originals = Dictionary(uniqueKeysWithValues: previous.segments.map { ($0.id, $0) })
+            let originals = Dictionary(previous.segments.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             for i in meeting.segments.indices where meeting.segments[i].audioFile == nil {
                 let original = originals[meeting.segments[i].id] ?? meeting.segments[i]
                 meeting.segments[i].audioFile = original.audioFile ?? meeting.audioFiles.first { original.speaker == "Я" ? $0.contains("-mic.") : $0.contains("-remote.") } ?? meeting.audioFiles.first
@@ -2250,13 +2273,15 @@ final class AppState: ObservableObject {
     func editSegmentText(_ text: String, from original: TranscriptSegment, meetingID: UUID) -> Bool {
         guard text != original.text,
               var meeting = meetings.first(where: { $0.id == meetingID }),
-              let index = meeting.segments.firstIndex(where: { $0.id == original.id }) else { return false }
+              canModify(meeting),
+              let index = meeting.segments.firstIndex(where: { $0.id == original.id }),
+              meeting.segments[index].text == original.text else { return false }
         meeting.segments[index].text = text
         if update(meeting) {
             Analytics.feature(.transcriptEdited)
             return true
         }
-        return demo
+        return false
     }
 
     /// Dismisses a transcript review mark on disk and bumps `transcriptReviewRevision` when changed.
@@ -2536,9 +2561,13 @@ final class AppState: ObservableObject {
     }
     private func cleanupVoiceExamples(previous: [VoiceProfile], current: [VoiceProfile]) {
         let retained = Set(current.flatMap { $0.examples ?? [] }.map(\.file))
+        let voiceSamplesDirectory = library.root.appendingPathComponent("VoiceSamples", isDirectory: true)
+        guard MeetingLibrary.isSafeDirectory(voiceSamplesDirectory) else { return }
         for example in previous.flatMap({ $0.examples ?? [] }) where !retained.contains(example.file) {
-            guard example.file == URL(fileURLWithPath: example.file).lastPathComponent else { continue }
-            try? FileManager.default.removeItem(at: library.root.appendingPathComponent("VoiceSamples").appendingPathComponent(example.file))
+            guard MeetingLibrary.isValidStoredFileName(example.file) else { continue }
+            let url = voiceSamplesDirectory.appendingPathComponent(example.file)
+            guard MeetingLibrary.isSafeRegularFile(url, in: voiceSamplesDirectory) else { continue }
+            try? FileManager.default.removeItem(at: url)
         }
     }
     private func upsert(_ m: Meeting) {

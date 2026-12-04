@@ -14,8 +14,13 @@ struct TermReview: View {
         var id: UUID { segment.id }
     }
 
+    private struct SegmentDraft: Equatable {
+        let baseText: String
+        var text: String
+    }
+
     private enum SegmentUndoAction {
-        case edit(segmentID: UUID, previousRawText: String, previousDisplayText: String)
+        case edit(segmentID: UUID, previousRawText: String, previousDisplayText: String, updatedRawText: String)
         case dismiss(segmentID: UUID, originalText: String, mark: TranscriptReviewReport.Mark)
     }
 
@@ -23,6 +28,7 @@ struct TermReview: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTextScale) private var textScale
     let meeting: Meeting
+    private let loadReviewMarks: (@Sendable (UUID) async -> [UUID: TranscriptReviewReport.Mark])?
 
     struct ReviewInput: Equatable, Sendable {
         let segments: [TranscriptSegment]
@@ -183,20 +189,26 @@ struct TermReview: View {
     @State private var activeTab: ReviewTab
     @State private var selectedSegmentID: UUID?
     @State private var segmentDraftText: String
+    @State private var segmentDrafts: [UUID: SegmentDraft] = [:]
+    @State private var showingDiscardDraftConfirmation = false
     @State private var segmentNotice: String?
     @State private var segmentNoticeIsError = false
     @State private var lastSegmentUndo: SegmentUndoAction?
     @State private var hadReviewItemsInSession: Bool
     @State private var userSwitchedTab = false
+    @State private var userInteractedWithTerms = false
     @State private var handledInitialAsyncTab: Bool
     @FocusState private var focusedTab: ReviewTab?
+    @FocusState private var stayInReviewFocused: Bool
 
     init(
         meeting: Meeting,
         candidateList: CandidateList? = nil,
-        initialReviewMarks: [UUID: TranscriptReviewReport.Mark]? = nil
+        initialReviewMarks: [UUID: TranscriptReviewReport.Mark]? = nil,
+        loadReviewMarks: (@Sendable (UUID) async -> [UUID: TranscriptReviewReport.Mark])? = nil
     ) {
         self.meeting = meeting
+        self.loadReviewMarks = loadReviewMarks
         _candidateList = State(initialValue: candidateList ?? CandidateList())
         let seededMarks = initialReviewMarks ?? [:]
         let initialItems = Self.reviewItems(in: meeting.segments, marks: seededMarks)
@@ -240,6 +252,18 @@ struct TermReview: View {
         280 * max(1, min(textScale, 1.15))
     }
 
+    private var canUndoSegmentAction: Bool {
+        guard let action = lastSegmentUndo, let segments = currentMeeting?.segments else { return false }
+        switch action {
+        case let .edit(segmentID, previousRawText, _, updatedRawText):
+            guard let segment = segments.first(where: { $0.id == segmentID }) else { return false }
+            return segment.text == updatedRawText && previousRawText != segment.text
+        case let .dismiss(segmentID, _, mark):
+            guard let segment = segments.first(where: { $0.id == segmentID }) else { return false }
+            return mark.matches(segment)
+        }
+    }
+
     private static func reviewItems(
         in segments: [TranscriptSegment],
         marks: [UUID: TranscriptReviewReport.Mark]
@@ -269,12 +293,16 @@ struct TermReview: View {
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                screenButton("Готово") { dismiss() }
+                screenButton("Готово") { requestDismiss(items: reviewItems) }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(showingDiscardDraftConfirmation ? nil : .cancelAction)
                     .background(TabOrderRegion(order: tabOrder, role: .region(4)))
                     .measuredForInterfaceTest(.termDone)
+            }
+            if showingDiscardDraftConfirmation {
+                discardDraftConfirmationBanner(items: reviewItems)
+                    .background(TabOrderRegion(order: tabOrder, role: .region(4)))
             }
             if let currentMeeting {
                 reviewTabPicker(
@@ -343,6 +371,20 @@ struct TermReview: View {
             guard activeTab == .terms, replacementFocused else { return false }
             return suggestionSelection.dismiss(matches: suggestions)
         }))
+        .background(TermReviewUndoShortcut(
+            isEnabled: !showingDiscardDraftConfirmation && (
+                activeTab == .segments
+                    ? canUndoSegmentAction
+                    : (currentMeeting.map { state.canUndoTermReplacement(meetingID: $0.id) } ?? false)
+            ),
+            onUndo: {
+                if activeTab == .segments {
+                    undoSegmentAction()
+                } else {
+                    undo()
+                }
+            }
+        ))
         .onChange(of: input, initial: true) { _, input in candidateList.prepare(input) }
         .onChange(of: input.vocabulary, initial: true) { _, vocabulary in
             dictionary = TranscriptTerms.DictionaryAdditions(vocabulary)
@@ -350,27 +392,55 @@ struct TermReview: View {
             dictionaryTerms = VocabularyDictionary.entries(in: vocabulary).map(\.text).filter { seen.insert($0).inserted }
             suggestionSelection.close()
         }
-        .onChange(of: currentMeeting?.segments) { _, segments in
-            let items = Self.reviewItems(in: segments ?? [], marks: reviewMarks)
+        .onChange(of: currentMeeting?.segments) { oldSegments, newSegments in
+            let segments = newSegments ?? []
+            let newSegmentsByID = Dictionary(segments.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let oldSegmentsByID = Dictionary((oldSegments ?? []).lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for (id, draft) in segmentDrafts where newSegmentsByID[id]?.text != draft.baseText {
+                segmentDrafts.removeValue(forKey: id)
+            }
+            if lastSegmentUndo != nil && !canUndoSegmentAction {
+                lastSegmentUndo = nil
+                if !segmentNoticeIsError {
+                    segmentNotice = nil
+                }
+            }
+            if let selectedSegmentID,
+               let currentSegment = newSegmentsByID[selectedSegmentID],
+               let oldSegment = oldSegmentsByID[selectedSegmentID],
+               oldSegment.text != currentSegment.text {
+                segmentDraftText = currentSegment.displayText
+            }
+            let items = Self.reviewItems(in: segments, marks: reviewMarks)
             if !items.isEmpty { hadReviewItemsInSession = true }
             syncSegmentSelection(with: items)
+            if showingDiscardDraftConfirmation && !hasUnsavedSegmentDrafts(in: items) {
+                showingDiscardDraftConfirmation = false
+            }
         }
         .task(id: state.transcriptReviewRevision) {
-            let id = meeting.id, library = state.library
-            let marks = await Task.detached(priority: .utility) { library.transcriptReviewMarks(for: id) }.value
+            let id = meeting.id, library = state.library, loader = loadReviewMarks
+            let marks: [UUID: TranscriptReviewReport.Mark]
+            if let loader {
+                marks = await loader(id)
+            } else {
+                marks = await Task.detached(priority: .utility) { library.transcriptReviewMarks(for: id) }.value
+            }
             guard !Task.isCancelled else { return }
             reviewMarks = marks
             let items = Self.reviewItems(in: currentMeeting?.segments ?? meeting.segments, marks: marks)
             if !items.isEmpty { hadReviewItemsInSession = true }
-            if !handledInitialAsyncTab && !userSwitchedTab {
-                handledInitialAsyncTab = true
-                if let first = items.first {
-                    activeTab = .segments
-                    selectedSegmentID = first.id
-                    segmentDraftText = first.segment.displayText
-                }
+            let shouldAutoSwitch = !handledInitialAsyncTab && !userSwitchedTab && !userInteractedWithTerms
+            handledInitialAsyncTab = true
+            if shouldAutoSwitch, let first = items.first {
+                activeTab = .segments
+                selectedSegmentID = first.id
+                segmentDraftText = restoredDraftText(for: first.segment)
             } else {
                 syncSegmentSelection(with: items)
+            }
+            if showingDiscardDraftConfirmation && !hasUnsavedSegmentDrafts(in: items) {
+                showingDiscardDraftConfirmation = false
             }
         }
         .task(id: request) { await refreshMatches(request) }
@@ -467,6 +537,9 @@ struct TermReview: View {
     private func switchToTab(_ tab: ReviewTab) {
         userSwitchedTab = true
         guard tab != activeTab else { return }
+        if activeTab == .segments {
+            persistCurrentSegmentDraft()
+        }
         state.stopPlayback()
         if tab != .terms {
             suggestionSelection.close()
@@ -516,7 +589,7 @@ struct TermReview: View {
     }
 
     private func segmentsDetailPane(items: [ReviewSegmentItem], in meeting: Meeting) -> some View {
-        let hasBanner = segmentNotice != nil || lastSegmentUndo != nil
+        let hasBanner = segmentNotice != nil || canUndoSegmentAction
         let selectedItem = items.first(where: { $0.id == selectedSegmentID }) ?? items.first
         return Group {
             if let item = selectedItem {
@@ -577,7 +650,7 @@ struct TermReview: View {
                         VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                             screenText("Текст реплики")
                                 .textStyle(PisaDesign.Typography.detailStrong)
-                            FormTextEditor(text: $segmentDraftText, height: PisaDesign.Metrics.compactEditorHeight)
+                            FormTextEditor(text: segmentDraftBinding, height: PisaDesign.Metrics.compactEditorHeight)
                                 .background(TabOrderRegion(order: tabOrder, role: .tabExitsTextEditor))
                                 .accessibilityLabel("Текст реплики")
                                 .measuredForInterfaceTest(.reviewSegmentEditor)
@@ -650,7 +723,8 @@ struct TermReview: View {
 
     @ViewBuilder
     private var segmentFloatingStatusBanner: some View {
-        if segmentNotice != nil || lastSegmentUndo != nil {
+        let canUndo = canUndoSegmentAction
+        if segmentNotice != nil || canUndo {
             HStack(spacing: PisaDesign.Spacing.related) {
                 if let segmentNotice {
                     screenText(segmentNotice)
@@ -664,11 +738,10 @@ struct TermReview: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: PisaDesign.Spacing.none)
-                if lastSegmentUndo != nil {
+                if canUndo {
                     screenButton("Отменить", action: undoSegmentAction)
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
-                        .keyboardShortcut("z", modifiers: .command)
                         .background(TabOrderRegion(order: tabOrder, role: .region(3)))
                         .measuredForInterfaceTest(.reviewSegmentUndo)
                 }
@@ -686,11 +759,135 @@ struct TermReview: View {
         }
     }
 
+    private func discardDraftConfirmationBanner(items: [ReviewSegmentItem]) -> some View {
+        HStack(spacing: PisaDesign.Spacing.related) {
+            screenText("Есть несохранённые правки реплик. Закрыть без сохранения?")
+                .textStyle(PisaDesign.Typography.caption)
+                .foregroundStyle(Color.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            screenButton("Остаться") {
+                stayAndReviewUnsavedDrafts(in: items)
+            }
+            .actionButton(size: .small)
+            .fixedSize(horizontal: true, vertical: false)
+            .focused($stayInReviewFocused)
+            .keyboardShortcut(.cancelAction)
+            .onAppear { stayInReviewFocused = true }
+            .measuredForInterfaceTest(.reviewStayButton)
+            screenButton("Закрыть без сохранения") {
+                discardDraftsAndDismiss()
+            }
+            .actionButton(.recording, size: .small)
+            .fixedSize(horizontal: true, vertical: false)
+            .measuredForInterfaceTest(.reviewDiscardConfirmButton)
+        }
+        .padding(.horizontal, PisaDesign.Spacing.related)
+        .padding(.vertical, PisaDesign.Spacing.inline)
+        .background(SettingsStatusTone.warning.background, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+        .measuredForInterfaceTest(.reviewDiscardConfirmationBanner)
+    }
+
+    private var segmentDraftBinding: Binding<String> {
+        Binding(
+            get: { segmentDraftText },
+            set: { newValue in
+                segmentDraftText = newValue
+                if let selectedSegmentID,
+                   let segment = currentMeeting?.segments.first(where: { $0.id == selectedSegmentID }) {
+                    if hasUnsavedSegmentDraft(for: segment, draft: newValue) {
+                        segmentDrafts[segment.id] = SegmentDraft(baseText: segment.text, text: newValue)
+                    } else {
+                        segmentDrafts.removeValue(forKey: segment.id)
+                    }
+                }
+                if showingDiscardDraftConfirmation {
+                    let items = Self.reviewItems(in: currentMeeting?.segments ?? [], marks: reviewMarks)
+                    if !hasUnsavedSegmentDrafts(in: items) {
+                        showingDiscardDraftConfirmation = false
+                    }
+                }
+            }
+        )
+    }
+
+    private func hasUnsavedSegmentDraft(for segment: TranscriptSegment, draft: String) -> Bool {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed != segment.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
+            && trimmed != segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func restoredDraftText(for segment: TranscriptSegment) -> String {
+        if let draft = segmentDrafts[segment.id] {
+            if draft.baseText == segment.text {
+                return draft.text
+            }
+            segmentDrafts.removeValue(forKey: segment.id)
+        }
+        return segment.displayText
+    }
+
+    private func persistCurrentSegmentDraft() {
+        guard let selectedSegmentID,
+              let segment = currentMeeting?.segments.first(where: { $0.id == selectedSegmentID }) else { return }
+        if hasUnsavedSegmentDraft(for: segment, draft: segmentDraftText) {
+            segmentDrafts[segment.id] = SegmentDraft(baseText: segment.text, text: segmentDraftText)
+        } else {
+            segmentDrafts.removeValue(forKey: segment.id)
+        }
+    }
+
+    private func unsavedDraftSegmentIDs(in items: [ReviewSegmentItem]) -> [UUID] {
+        var ids: [UUID] = []
+        for item in items {
+            if item.id == selectedSegmentID {
+                if hasUnsavedSegmentDraft(for: item.segment, draft: segmentDraftText) {
+                    ids.append(item.id)
+                }
+            } else if let draft = segmentDrafts[item.id],
+                      draft.baseText == item.segment.text,
+                      hasUnsavedSegmentDraft(for: item.segment, draft: draft.text) {
+                ids.append(item.id)
+            }
+        }
+        return ids
+    }
+
+    private func hasUnsavedSegmentDrafts(in items: [ReviewSegmentItem]) -> Bool {
+        !unsavedDraftSegmentIDs(in: items).isEmpty
+    }
+
+    private func requestDismiss(items: [ReviewSegmentItem]) {
+        guard hasUnsavedSegmentDrafts(in: items) else {
+            dismiss()
+            return
+        }
+        showingDiscardDraftConfirmation = true
+        stayInReviewFocused = true
+    }
+
+    private func stayAndReviewUnsavedDrafts(in items: [ReviewSegmentItem]) {
+        showingDiscardDraftConfirmation = false
+        if activeTab == .terms {
+            if let firstDirtyID = unsavedDraftSegmentIDs(in: items).first,
+               let targetItem = items.first(where: { $0.id == firstDirtyID }) {
+                selectSegment(targetItem)
+            }
+            switchToTab(.segments)
+        }
+    }
+
+    private func discardDraftsAndDismiss() {
+        showingDiscardDraftConfirmation = false
+        segmentDrafts.removeAll()
+        dismiss()
+    }
+
     private func selectSegment(_ item: ReviewSegmentItem) {
         guard selectedSegmentID != item.id else { return }
+        persistCurrentSegmentDraft()
         state.stopPlayback()
         selectedSegmentID = item.id
-        segmentDraftText = item.segment.displayText
+        segmentDraftText = restoredDraftText(for: item.segment)
     }
 
     private func syncSegmentSelection(with items: [ReviewSegmentItem]) {
@@ -699,7 +896,7 @@ struct TermReview: View {
         }
         if let first = items.first {
             selectedSegmentID = first.id
-            segmentDraftText = first.segment.displayText
+            segmentDraftText = restoredDraftText(for: first.segment)
         } else {
             selectedSegmentID = nil
             segmentDraftText = ""
@@ -715,32 +912,35 @@ struct TermReview: View {
         } else {
             let nextItem = remaining[min(currentIndex, remaining.count - 1)]
             selectedSegmentID = nextItem.id
-            segmentDraftText = nextItem.segment.displayText
+            segmentDraftText = restoredDraftText(for: nextItem.segment)
         }
     }
 
     private func canSaveSegmentEdit(for segment: TranscriptSegment) -> Bool {
-        let trimmed = segmentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty
-            && trimmed != segment.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
-            && trimmed != segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        !segmentDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && hasUnsavedSegmentDraft(for: segment, draft: segmentDraftText)
     }
 
     private func saveSegmentEdit(_ item: ReviewSegmentItem, in items: [ReviewSegmentItem]) {
+        guard canSaveSegmentEdit(for: item.segment) else { return }
         let trimmed = segmentDraftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              trimmed != item.segment.displayText.trimmingCharacters(in: .whitespacesAndNewlines),
-              trimmed != item.segment.text.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
         let previousRawText = item.segment.text
         let previousDisplayText = item.segment.displayText
         state.stopPlayback()
         guard state.editSegmentText(trimmed, from: item.segment, meetingID: meeting.id) else {
-            segmentNoticeIsError = true
-            segmentNotice = state.message ?? "Не удалось сохранить правку"
+            if state.message == nil {
+                segmentNoticeIsError = true
+                segmentNotice = "Реплика уже изменилась — обновите текст перед сохранением"
+            } else {
+                segmentNotice = nil
+                segmentNoticeIsError = false
+            }
             return
         }
+        segmentDrafts.removeValue(forKey: item.id)
         advanceSelectionAfterRemoving(segmentID: item.id, from: items)
-        lastSegmentUndo = .edit(segmentID: item.id, previousRawText: previousRawText, previousDisplayText: previousDisplayText)
+        lastSegmentUndo = .edit(segmentID: item.id, previousRawText: previousRawText,
+                                previousDisplayText: previousDisplayText, updatedRawText: trimmed)
         segmentNoticeIsError = false
         segmentNotice = "Реплика исправлена"
     }
@@ -750,8 +950,18 @@ struct TermReview: View {
         state.stopPlayback()
         guard state.dismissTranscriptReviewMark(segmentID: item.segment.id,
                                                 originalText: item.segment.text,
-                                                meetingID: meeting.id) else { return }
+                                                meetingID: meeting.id) else {
+            if state.message == nil {
+                segmentNoticeIsError = true
+                segmentNotice = "Не удалось снять метку проверки"
+            } else {
+                segmentNotice = nil
+                segmentNoticeIsError = false
+            }
+            return
+        }
         reviewMarks.removeValue(forKey: item.segment.id)
+        segmentDrafts.removeValue(forKey: item.segment.id)
         advanceSelectionAfterRemoving(segmentID: item.id, from: items)
         lastSegmentUndo = .dismiss(segmentID: item.segment.id, originalText: item.segment.text, mark: item.mark)
         segmentNoticeIsError = false
@@ -759,18 +969,36 @@ struct TermReview: View {
     }
 
     private func undoSegmentAction() {
-        guard let action = lastSegmentUndo else { return }
-        state.stopPlayback()
-        switch action {
-        case let .edit(segmentID, previousRawText, previousDisplayText):
-            guard let segment = currentMeeting?.segments.first(where: { $0.id == segmentID }) else { return }
-            if previousRawText != segment.text {
-                guard state.editSegmentText(previousRawText, from: segment, meetingID: meeting.id) else {
-                    segmentNoticeIsError = true
-                    segmentNotice = state.message ?? "Не удалось отменить правку"
-                    return
+        guard canUndoSegmentAction, let action = lastSegmentUndo else {
+            if lastSegmentUndo != nil {
+                lastSegmentUndo = nil
+                if !segmentNoticeIsError {
+                    segmentNotice = nil
                 }
             }
+            return
+        }
+        state.stopPlayback()
+        switch action {
+        case let .edit(segmentID, previousRawText, previousDisplayText, updatedRawText):
+            guard let segment = currentMeeting?.segments.first(where: { $0.id == segmentID }),
+                  segment.text == updatedRawText else {
+                lastSegmentUndo = nil
+                if !segmentNoticeIsError { segmentNotice = nil }
+                return
+            }
+            guard state.editSegmentText(previousRawText, from: segment, meetingID: meeting.id) else {
+                if state.message == nil {
+                    segmentNoticeIsError = true
+                    segmentNotice = "Реплика уже изменилась — отменить правку нельзя"
+                } else {
+                    segmentNotice = nil
+                    segmentNoticeIsError = false
+                }
+                return
+            }
+            persistCurrentSegmentDraft()
+            segmentDrafts.removeValue(forKey: segmentID)
             selectedSegmentID = segmentID
             segmentDraftText = previousDisplayText
             lastSegmentUndo = nil
@@ -779,7 +1007,18 @@ struct TermReview: View {
         case let .dismiss(segmentID, originalText, mark):
             guard state.restoreTranscriptReviewMark(segmentID: segmentID,
                                                     originalText: originalText,
-                                                    meetingID: meeting.id) else { return }
+                                                    meetingID: meeting.id) else {
+                if state.message == nil {
+                    segmentNoticeIsError = true
+                    segmentNotice = "Не удалось вернуть метку проверки"
+                } else {
+                    segmentNotice = nil
+                    segmentNoticeIsError = false
+                }
+                return
+            }
+            persistCurrentSegmentDraft()
+            segmentDrafts.removeValue(forKey: segmentID)
             var restored = mark
             restored.dismissed = false
             reviewMarks[segmentID] = restored
@@ -796,7 +1035,10 @@ struct TermReview: View {
     @ViewBuilder private func candidatePane(_ snapshot: CandidateList.Snapshot?, input: ReviewInput) -> some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             HStack(spacing: PisaDesign.Spacing.inline) {
-                SearchField(title: "Слово или фраза", text: $query, onSubmit: search, onCommand: { command in
+                SearchField(title: "Слово или фраза", text: Binding(get: { query }, set: { text in
+                    userInteractedWithTerms = true
+                    query = text
+                }), onSubmit: search, onCommand: { command in
                     tabOrder.update(for: command)
                     return false
                 })
@@ -1010,7 +1252,6 @@ struct TermReview: View {
                     screenButton("Отменить исправление", action: undo)
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
-                        .keyboardShortcut("z", modifiers: .command)
                         .background(TabOrderRegion(order: tabOrder, role: .region(3)))
                         .measuredForInterfaceTest(.termUndo)
                 }
@@ -1031,6 +1272,7 @@ struct TermReview: View {
     private var replacementEditor: some View {
         // Update the suggestions in the native edit callback before any arrow or Return event.
         FormTextField(title: "Слово", text: Binding(get: { replacement }, set: { text in
+            userInteractedWithTerms = true
             replacement = text
             suggestionListFocused = false
             suggestionSelection.open()
@@ -1075,6 +1317,7 @@ struct TermReview: View {
     }
 
     private func chooseSuggestion(_ suggestion: String) {
+        userInteractedWithTerms = true
         replacement = suggestion
         suggestionSelection.close()
         suggestionListFocused = false
@@ -1093,7 +1336,10 @@ struct TermReview: View {
             isPlaying: isPlaying,
             help: isPlaying ? "Остановить фрагмент" : "Послушать фрагмент",
             accessibilityLabel: "\(isPlaying ? "Остановить" : "Послушать") фрагмент \(timecode(segment.start)), \(segment.speaker)",
-            action: { state.play(segment, in: meeting) }
+            action: {
+                userInteractedWithTerms = true
+                state.play(segment, in: meeting)
+            }
         ) {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
                 context(occurrence, segment: segment)
@@ -1138,11 +1384,13 @@ struct TermReview: View {
     }
 
     private func search() {
+        userInteractedWithTerms = true
         guard currentMeeting != nil, !searchTerm.isEmpty else { return }
         select(searchTerm)
     }
 
     private func select(_ text: String, label: String? = nil) {
+        userInteractedWithTerms = true
         suggestionSelection.close()
         selectionID = UUID()
         source = text
@@ -1178,6 +1426,7 @@ struct TermReview: View {
     }
 
     private func replace() {
+        userInteractedWithTerms = true
         let corrected = term
         guard let matches = matchResult, matches.request == matchRequest, matches.confirmed,
               canReplace(matches.spellingSamples, with: corrected) else { return }
@@ -1208,6 +1457,7 @@ struct TermReview: View {
     }
 
     private func undo() {
+        userInteractedWithTerms = true
         do {
             let previous = input
             try state.undoTermReplacement(meetingID: meeting.id)
@@ -1228,6 +1478,7 @@ struct TermReview: View {
     }
 
     private func addTerm() {
+        userInteractedWithTerms = true
         do {
             let previous = input
             let added = TranscriptTerms.dictionaryTerm(term)
@@ -1239,6 +1490,44 @@ struct TermReview: View {
             noticeIsError = true
             notice = error.localizedDescription
         }
+    }
+}
+
+private struct TermReviewUndoShortcut: NSViewRepresentable {
+    let isEnabled: Bool
+    let onUndo: () -> Void
+
+    func makeNSView(context: Context) -> MonitorView { MonitorView() }
+    func updateNSView(_ view: MonitorView, context: Context) {
+        view.isEnabled = isEnabled
+        view.onUndo = onUndo
+    }
+
+    final class MonitorView: NSView {
+        var isEnabled = false
+        var onUndo: (() -> Void)?
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window,
+                      window.attachedSheet == nil, self.isEnabled else { return event }
+                if window.firstResponder is NSTextView { return event }
+                let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+                let key = event.charactersIgnoringModifiers?.lowercased()
+                guard modifiers == .command,
+                      key == "z" || (key == "я" && event.keyCode == 6) else { return event }
+                self.onUndo?()
+                return nil
+            }
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
     }
 }
 

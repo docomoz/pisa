@@ -155,7 +155,13 @@ public struct TranscriptSegment: Codable, Identifiable, Equatable, Sendable {
         self.audioFile = (try? container.decodeIfPresent(String.self, forKey: .audioFile)) ?? nil
     }
 
-    private static func deterministicID(start: Double, end: Double, speaker: String, text: String) -> UUID {
+    static func deterministicID(
+        start: Double,
+        end: Double,
+        speaker: String,
+        text: String,
+        occurrence: Int = 0
+    ) -> UUID {
         var data = Data("pisa.segment.v1\0".utf8)
         var startBits = (start == 0 ? 0.0 : start).bitPattern.littleEndian
         var endBits = (end == 0 ? 0.0 : end).bitPattern.littleEndian
@@ -164,6 +170,10 @@ public struct TranscriptSegment: Codable, Identifiable, Equatable, Sendable {
         data.append(contentsOf: speaker.utf8)
         data.append(0)
         data.append(contentsOf: text.utf8)
+        if occurrence > 0 {
+            data.append(0)
+            data.append(contentsOf: "dup:\(occurrence)".utf8)
+        }
         let digest = Array(SHA256.hash(data: data))
         var bytes = (
             digest[0], digest[1], digest[2], digest[3],
@@ -312,11 +322,34 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         if container.contains(.segments), try !container.decodeNil(forKey: .segments) {
             var unkeyed = try container.nestedUnkeyedContainer(forKey: .segments)
             var decodedSegments: [TranscriptSegment] = []
+            var seenIDs = Set<UUID>()
             var unparsed: [UnparsedSegmentRecord] = []
             var index = 0
             while !unkeyed.isAtEnd {
                 switch try unkeyed.decode(DecodedSegmentElement.self) {
-                case .segment(let segment):
+                case .segment(var segment):
+                    if seenIDs.contains(segment.id) {
+                        var occurrence = 1
+                        var candidate = TranscriptSegment.deterministicID(
+                            start: segment.start,
+                            end: segment.end,
+                            speaker: segment.speaker,
+                            text: segment.text,
+                            occurrence: occurrence
+                        )
+                        while seenIDs.contains(candidate) {
+                            occurrence += 1
+                            candidate = TranscriptSegment.deterministicID(
+                                start: segment.start,
+                                end: segment.end,
+                                speaker: segment.speaker,
+                                text: segment.text,
+                                occurrence: occurrence
+                            )
+                        }
+                        segment.id = candidate
+                    }
+                    seenIDs.insert(segment.id)
                     decodedSegments.append(segment)
                 case .raw(let rawValue):
                     unparsed.append(UnparsedSegmentRecord(originalIndex: index, rawValue: rawValue))

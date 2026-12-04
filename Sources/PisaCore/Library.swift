@@ -94,6 +94,23 @@ public final class MeetingLibrary: @unchecked Sendable {
             try encoder.encode(meeting).write(to: meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json"), options: [.atomic, .completeFileProtectionUnlessOpen])
         }
     }
+    @discardableResult
+    public func applyGeneratedTitle(
+        _ title: String,
+        to id: UUID,
+        expectedSegmentTexts: [String]
+    ) throws -> Meeting? {
+        try withIOLock {
+            var latest = try read(id)
+            guard latest.deletedAt == nil,
+                  latest.segments.map(\.text) == expectedSegmentTexts,
+                  latest.applyGeneratedTitle(title) else {
+                return nil
+            }
+            try save(latest)
+            return latest
+        }
+    }
     func transcriptReviewURL(_ id: UUID) -> URL {
         root.appendingPathComponent("TranscriptReviews", isDirectory: true).appendingPathComponent(id.uuidString + ".json")
     }
@@ -183,11 +200,13 @@ public final class MeetingLibrary: @unchecked Sendable {
         let meeting = try read(id)
         guard meeting.deletedAt != nil else { throw PisaError.message("Запись не находится в корзине") }
         let candidates = Set(meeting.audioFiles)
-        if !candidates.isEmpty {
+        if !candidates.isEmpty, Self.isSafeDirectory(audioDirectory) {
             let snapshot = try referenceSnapshot ?? audioFileReferenceSnapshot()
             let shared = snapshot.protectedFiles(excluding: id, candidates: candidates)
             for name in candidates where !shared.contains(name) {
-                let url = try audioURL(name)
+                guard Self.isValidStoredFileName(name),
+                      let url = try? audioURL(name),
+                      Self.isSafeRegularFile(url, in: audioDirectory) else { continue }
                 do { try FileManager.default.removeItem(at: url) }
                 catch where Self.fileIsMissing(error) {}
             }
@@ -224,8 +243,33 @@ public final class MeetingLibrary: @unchecked Sendable {
     public func saveVoices(_ voices: [VoiceProfile]) throws {
         try JSONEncoder().encode(voices).write(to: root.appendingPathComponent("voices.json"), options: .atomic)
     }
+    public static func isValidStoredFileName(_ name: String) -> Bool {
+        !name.isEmpty
+            && name != "."
+            && name != ".."
+            && !name.contains("/")
+            && !name.contains("\\")
+            && !name.contains("\0")
+            && !name.contains("..")
+            && name == URL(fileURLWithPath: name).lastPathComponent
+    }
+    public static func isSafeDirectory(_ directory: URL) -> Bool {
+        guard let values = try? directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else {
+            return false
+        }
+        return values.isDirectory == true && values.isSymbolicLink != true
+    }
+    public static func isSafeRegularFile(_ url: URL, in directory: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else {
+            return false
+        }
+        return values.isRegularFile == true
+            && values.isSymbolicLink != true
+            && url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+                == directory.resolvingSymlinksInPath().standardizedFileURL
+    }
     public func audioURL(_ name: String) throws -> URL {
-        guard !name.isEmpty, name == URL(fileURLWithPath: name).lastPathComponent, !name.contains("..") else { throw PisaError.message("Некорректное имя аудиофайла") }
+        guard Self.isValidStoredFileName(name) else { throw PisaError.message("Некорректное имя аудиофайла") }
         return audioDirectory.appendingPathComponent(name)
     }
 }
@@ -456,8 +500,7 @@ extension MeetingLibrary {
             }
             return latest
         }
-        let directory = try audioDirectory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        guard directory.isDirectory == true, directory.isSymbolicLink != true else {
+        guard Self.isSafeDirectory(audioDirectory) else {
             throw CocoaError(.fileWriteInvalidFileName, userInfo: [NSURLErrorKey: audioDirectory])
         }
         let requested = names.intersection(initial.audioFiles)
@@ -477,7 +520,7 @@ extension MeetingLibrary {
                 let url = try audioURL(name)
                 let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey,
                                                               .fileAllocatedSizeKey, .fileSizeKey])
-                guard values.isRegularFile == true, values.isSymbolicLink != true else {
+                guard Self.isSafeRegularFile(url, in: audioDirectory) else {
                     failedFiles += 1
                     continue
                 }

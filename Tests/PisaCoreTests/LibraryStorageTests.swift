@@ -311,6 +311,236 @@ final class LibraryStorageTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: protectedURL.path))
     }
 
+    func testInvalidStoredFileNamesAndAudioURLRejected() throws {
+        let invalidNames = ["", ".", "..", "/", "a/b.wav", "a\\b.wav", "foo..bar.wav", "a\0b.wav"]
+        for name in invalidNames {
+            XCTAssertFalse(MeetingLibrary.isValidStoredFileName(name), "Expected invalid filename to be rejected: \(name.debugDescription)")
+        }
+        XCTAssertTrue(MeetingLibrary.isValidStoredFileName("track.wav"))
+
+        let library = try temporaryLibrary()
+        XCTAssertThrowsError(try library.audioURL("."))
+        XCTAssertThrowsError(try library.audioURL("/"))
+        XCTAssertEqual(try library.audioURL("track.wav").lastPathComponent, "track.wav")
+    }
+
+    func testPurgeTrashedSkipsSymlinksAndDirectoryEntries() throws {
+        let library = try temporaryLibrary()
+        let externalTarget = library.root.appendingPathComponent("external-target.caf")
+        try writeFile(to: externalTarget)
+
+        let symlinkURL = try library.audioURL("linked.caf")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: externalTarget)
+
+        let ownAudioURL = try library.audioURL("trashed-own.caf")
+        try writeFile(to: ownAudioURL)
+
+        let siblingAudioURL = try library.audioURL("sibling.caf")
+        try writeFile(to: siblingAudioURL)
+        _ = try saveMeeting(in: library, date: .distantPast, files: ["sibling.caf"])
+
+        let trashed = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: [".", "/", "linked.caf", "trashed-own.caf"],
+            deletedAt: Date(timeIntervalSince1970: 5_000)
+        )
+
+        try library.purgeTrashed(trashed.id)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: externalTarget.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: library.audioDirectory.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: siblingAudioURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ownAudioURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: library.meetingsDirectory.appendingPathComponent(trashed.id.uuidString + ".json").path
+        ))
+
+        let symlinkedLibrary = try temporaryLibrary()
+        let targetFolder = symlinkedLibrary.root.appendingPathComponent("ExternalAudioTarget", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true)
+        let targetFile = targetFolder.appendingPathComponent("target-audio.caf")
+        try writeFile(to: targetFile)
+
+        try FileManager.default.removeItem(at: symlinkedLibrary.audioDirectory)
+        let audioLink = symlinkedLibrary.root.appendingPathComponent("Audio", isDirectory: false)
+        try FileManager.default.createSymbolicLink(at: audioLink, withDestinationURL: targetFolder)
+
+        let trashedInSymlinkedAudio = try saveMeeting(
+            in: symlinkedLibrary,
+            date: .distantPast,
+            files: ["target-audio.caf"],
+            deletedAt: Date(timeIntervalSince1970: 5_000)
+        )
+        try symlinkedLibrary.purgeTrashed(trashedInSymlinkedAudio.id)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: targetFile.path))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: symlinkedLibrary.meetingsDirectory.appendingPathComponent(trashedInSymlinkedAudio.id.uuidString + ".json").path
+        ))
+    }
+
+    func testApplyGeneratedTitleAtomicWithRemoveAudio() throws {
+        let library = try temporaryLibrary()
+
+        func makeAutomaticMeeting(file: String?, text: String) throws -> Meeting {
+            var meeting = Meeting(title: "", source: "Test")
+            meeting.date = .distantPast
+            meeting.title = meeting.defaultTitle
+            meeting.automaticTitle = meeting.title
+            meeting.status = .ready
+            if let file {
+                meeting.audioFiles = [file]
+                meeting.audioOffsets = [file: 3]
+                try writeFile(to: library.audioURL(file))
+            }
+            var segment = TranscriptSegment(start: 0, end: 5, speaker: "Я", text: text)
+            segment.audioFile = file
+            meeting.segments = [segment]
+            try library.save(meeting)
+            return meeting
+        }
+
+        // Ordering A: generated title is applied inside removeAudio's beforeCommit hook.
+        let meetingA = try makeAutomaticMeeting(file: "track-a.caf", text: "Обсудили итоги релиза")
+        let meetingAID = meetingA.id
+        let removalA = try library.removeAudio(
+            from: meetingA,
+            names: ["track-a.caf"],
+            beforeCommit: {
+                _ = try! library.applyGeneratedTitle(
+                    "Итоги релиза",
+                    to: meetingAID,
+                    expectedSegmentTexts: ["Обсудили итоги релиза"]
+                )
+            }
+        )
+        XCTAssertEqual(removalA.failedFiles, 0)
+        let reloadedA = try library.read(meetingA.id)
+        XCTAssertEqual(reloadedA.title, "Итоги релиза")
+        XCTAssertEqual(reloadedA.titleOrigin, .generated)
+        XCTAssertTrue(reloadedA.audioFiles.isEmpty)
+        XCTAssertTrue(reloadedA.audioOffsets.isEmpty)
+
+        // Ordering B: removeAudio completes first, then applyGeneratedTitle runs.
+        let meetingB = try makeAutomaticMeeting(file: "track-b.caf", text: "Обсудили итоги релиза")
+        let removalB = try library.removeAudio(from: meetingB, names: ["track-b.caf"])
+        XCTAssertEqual(removalB.failedFiles, 0)
+        let appliedB = try library.applyGeneratedTitle(
+            "Итоги релиза",
+            to: meetingB.id,
+            expectedSegmentTexts: ["Обсудили итоги релиза"]
+        )
+        XCTAssertNotNil(appliedB)
+        let reloadedB = try library.read(meetingB.id)
+        XCTAssertEqual(reloadedB.title, "Итоги релиза")
+        XCTAssertEqual(reloadedB.titleOrigin, .generated)
+        XCTAssertTrue(reloadedB.audioFiles.isEmpty)
+        XCTAssertTrue(reloadedB.audioOffsets.isEmpty)
+
+        // Stale text guard: changed segment text prevents applying the title.
+        var meetingC = try makeAutomaticMeeting(file: nil, text: "Черновая реплика")
+        let initialTitleC = meetingC.title
+        meetingC.segments[0].text = "Исправленная реплика"
+        try library.save(meetingC)
+        let staleResult = try library.applyGeneratedTitle(
+            "Итоги релиза",
+            to: meetingC.id,
+            expectedSegmentTexts: ["Черновая реплика"]
+        )
+        XCTAssertNil(staleResult)
+        let reloadedC = try library.read(meetingC.id)
+        XCTAssertEqual(reloadedC.title, initialTitleC)
+        XCTAssertNil(reloadedC.titleOrigin)
+    }
+
+    func testMeetingDecodingDeduplicatesIdenticalLegacyAndExplicitDuplicateSegmentIDs() throws {
+        let legacyMeetingID = UUID()
+        let legacyJSON = """
+        {
+            "id": "\(legacyMeetingID.uuidString)",
+            "title": "Старая встреча",
+            "date": 750000000,
+            "source": "Толк",
+            "duration": 10,
+            "status": "ready",
+            "segments": [
+                {
+                    "start": 1.5,
+                    "end": 4.0,
+                    "speaker": "Анна",
+                    "text": "Повторяющаяся реплика"
+                },
+                {
+                    "start": 1.5,
+                    "end": 4.0,
+                    "speaker": "Анна",
+                    "text": "Повторяющаяся реплика"
+                }
+            ]
+        }
+        """
+        let legacyData = Data(legacyJSON.utf8)
+        let decoder = JSONDecoder()
+        let decodedLegacy1 = try decoder.decode(Meeting.self, from: legacyData)
+        let decodedLegacy2 = try decoder.decode(Meeting.self, from: legacyData)
+
+        XCTAssertEqual(decodedLegacy1.segments.count, 2)
+        XCTAssertNotEqual(decodedLegacy1.segments[0].id, decodedLegacy1.segments[1].id)
+        XCTAssertEqual(
+            decodedLegacy1.segments[0].id,
+            TranscriptSegment.deterministicID(start: 1.5, end: 4.0, speaker: "Анна", text: "Повторяющаяся реплика")
+        )
+        XCTAssertEqual(decodedLegacy1.segments.map(\.id), decodedLegacy2.segments.map(\.id))
+
+        let explicitMeetingID = UUID()
+        let duplicateSegmentID = UUID()
+        let explicitJSON = """
+        {
+            "id": "\(explicitMeetingID.uuidString)",
+            "title": "Встреча с дубликатом ID",
+            "date": 750000000,
+            "source": "Zoom",
+            "duration": 12,
+            "status": "ready",
+            "segments": [
+                {
+                    "id": "\(duplicateSegmentID.uuidString)",
+                    "start": 1.5,
+                    "end": 4.5,
+                    "speaker": "Анна",
+                    "text": "Первая реплика",
+                    "audioFile": "track-mic.caf"
+                },
+                {
+                    "id": "\(duplicateSegmentID.uuidString)",
+                    "start": 6.0,
+                    "end": 9.5,
+                    "speaker": "Борис",
+                    "text": "Вторая реплика",
+                    "audioFile": "track-remote.caf"
+                }
+            ]
+        }
+        """
+        let decodedExplicit = try decoder.decode(Meeting.self, from: Data(explicitJSON.utf8))
+        XCTAssertEqual(decodedExplicit.segments.count, 2)
+        XCTAssertEqual(decodedExplicit.segments[0].id, duplicateSegmentID)
+        XCTAssertNotEqual(decodedExplicit.segments[0].id, decodedExplicit.segments[1].id)
+
+        XCTAssertEqual(decodedExplicit.segments[0].start, 1.5)
+        XCTAssertEqual(decodedExplicit.segments[0].end, 4.5)
+        XCTAssertEqual(decodedExplicit.segments[0].speaker, "Анна")
+        XCTAssertEqual(decodedExplicit.segments[0].text, "Первая реплика")
+        XCTAssertEqual(decodedExplicit.segments[0].audioFile, "track-mic.caf")
+
+        XCTAssertEqual(decodedExplicit.segments[1].start, 6.0)
+        XCTAssertEqual(decodedExplicit.segments[1].end, 9.5)
+        XCTAssertEqual(decodedExplicit.segments[1].speaker, "Борис")
+        XCTAssertEqual(decodedExplicit.segments[1].text, "Вторая реплика")
+        XCTAssertEqual(decodedExplicit.segments[1].audioFile, "track-remote.caf")
+    }
+
     private func temporaryLibrary() throws -> MeetingLibrary {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try FileManager.default.removeItem(at: root) }
