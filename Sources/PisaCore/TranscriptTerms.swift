@@ -397,7 +397,6 @@ public enum TranscriptTerms {
                 }
                 return lhs.key < rhs.key
             }
-            .prefix(16)
             .map { TermCandidate(id: $0.key, text: $0.value.text, occurrences: $0.value.occurrences) }
     }
 

@@ -641,6 +641,25 @@ final class TranscriptTermsTests: XCTestCase {
         XCTAssertEqual(final[0].text, "Еком в рамках интеграции обсудили на встрече. Потом Еком снова упомянули и поработали с екомом.")
     }
 
+    func testCandidatesReturnAllQualifyingTermsBeyondSixteen() {
+        let terms = (1...20).map { String(format: "ACME%02d", $0) }
+        let segments = terms.map { segment("Проверили \($0).") }
+        let candidates = TranscriptTerms.candidates(in: segments, vocabulary: "")
+        XCTAssertEqual(candidates.count, 20)
+        XCTAssertEqual(Set(candidates.map(\.text)), Set(terms))
+
+        var retained = candidates
+        var addedVocabulary = ""
+        for term in terms.prefix(16) {
+            addedVocabulary = TranscriptTerms.adding(term, to: addedVocabulary)
+            retained = TranscriptTerms.retainingCandidates(retained, afterAdding: term)
+        }
+
+        XCTAssertEqual(retained.count, 4)
+        let refreshed = TranscriptTerms.candidates(in: segments, vocabulary: addedVocabulary)
+        XCTAssertEqual(retained.map(\.id), refreshed.map(\.id))
+    }
+
     private func segment(_ text: String) -> TranscriptSegment {
         var segment = TranscriptSegment(start: 2, end: 4, speaker: "Участник", text: text)
         segment.audioFile = "recording.wav"
