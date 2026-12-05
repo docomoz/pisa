@@ -19,6 +19,7 @@ enum AudioCaptureTests {
         try await testAudioCaptureStartupWriteFailure()
         try await testAppStateStartupHopFailure()
         try await testAppStatePostStartFailureStopsRecording()
+        try await testAudioCaptureFlushesNormalizerOnStopAndMicrophoneSwitch()
     }
 
     @MainActor
@@ -197,6 +198,82 @@ enum AudioCaptureTests {
         let saved = try state.library.read(meetingID)
         try check(saved.audioFiles.count == 2,
                   "Saved meeting did not retain both recorded tracks: \(saved.audioFiles)")
+    }
+
+    @MainActor
+    private static func testAudioCaptureFlushesNormalizerOnStopAndMicrophoneSwitch() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Capture-Flush-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let capture = AudioCapture()
+        defer { capture.startupTestHooks = nil }
+        capture.startupTestHooks = AudioCapture.StartupTestHooks(
+            prepare: {},
+            startSystemAudio: {},
+            startMicrophone: {},
+            stopSystemAudio: {},
+            stopMicrophone: {}
+        )
+
+        let id = UUID()
+        try await capture.start(folder: root, id: id)
+
+        func makeTestPCM(frames: Int, sampleRate: Double, amplitude: Float = 0.05) throws -> AVAudioPCMBuffer {
+            let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+            guard let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+                  let channel = pcm.floatChannelData?[0] else {
+                throw PisaError.message("Failed to allocate test PCM buffer")
+            }
+            pcm.frameLength = AVAudioFrameCount(frames)
+            for index in 0..<frames {
+                channel[index] = amplitude * sin(Float(index) * 0.05)
+            }
+            return pcm
+        }
+
+        let referenceMic = AudioBufferNormalizer()
+        var micFramesBeforeFlush = 0
+        for chunk in 0..<10 {
+            let pcm = try makeTestPCM(frames: 320, sampleRate: 16_000)
+            if let normalized = try referenceMic.normalize(pcm) {
+                micFramesBeforeFlush += Int(normalized.frameLength)
+            }
+            capture.enqueueSampleForTest(frames: 320, sampleRate: 16_000, systemAudio: false, timestamp: 1.0 + Double(chunk) * 0.02)
+        }
+        let micTail = try referenceMic.flush()
+        let micTailFrames = Int(micTail?.frameLength ?? 0)
+        try check(micTailFrames > 0, "Expected non-empty resampler tail for 16 kHz -> 48 kHz")
+
+        await capture.simulateMicrophoneSessionTeardownForTest()
+        capture.enqueueSampleForTest(frames: 4_800, sampleRate: 48_000, systemAudio: false, timestamp: 1.2)
+
+        let referenceSystem = AudioBufferNormalizer()
+        var systemFramesBeforeFlush = 0
+        for chunk in 0..<10 {
+            let pcm = try makeTestPCM(frames: 480, sampleRate: 24_000)
+            if let normalized = try referenceSystem.normalize(pcm) {
+                systemFramesBeforeFlush += Int(normalized.frameLength)
+            }
+            capture.enqueueSampleForTest(frames: 480, sampleRate: 24_000, systemAudio: true, timestamp: 1.0 + Double(chunk) * 0.02)
+        }
+        let systemTail = try referenceSystem.flush()
+        let systemTailFrames = Int(systemTail?.frameLength ?? 0)
+        try check(systemTailFrames > 0, "Expected non-empty resampler tail for 24 kHz -> 48 kHz")
+
+        let result = try await capture.stop()
+        try check(result.warning == nil, "Capture flush test produced warning: \(result.warning ?? "")")
+        try check(result.files.count == 2, "Capture flush test did not produce both tracks")
+
+        let micFile = try AVAudioFile(forReading: root.appendingPathComponent("\(id.uuidString)-mic.caf"))
+        let systemFile = try AVAudioFile(forReading: root.appendingPathComponent("\(id.uuidString)-remote.caf"))
+        let expectedMicFrames = Int64(micFramesBeforeFlush + micTailFrames + 4_800)
+        let expectedSystemFrames = Int64(systemFramesBeforeFlush + systemTailFrames)
+
+        try check(micFile.length == expectedMicFrames,
+                  "Microphone track lost resampler tail on switch: got \(micFile.length), expected \(expectedMicFrames)")
+        try check(systemFile.length == expectedSystemFrames,
+                  "System audio track lost resampler tail on stop: got \(systemFile.length), expected \(expectedSystemFrames)")
     }
 
     @MainActor static func run() async throws {

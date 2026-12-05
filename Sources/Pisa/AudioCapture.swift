@@ -60,6 +60,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     private var normalizers: [CaptureTrack: AudioBufferNormalizer] = [:]
     private var paths: [CaptureTrack: URL] = [:]
     private var firstTimes: [CaptureTrack: Double] = [:]
+    private var pendingFirstTimes: [CaptureTrack: Double] = [:]
     private var started = Date()
     private var writeError: Error?
     private var isStartingCapture = false
@@ -102,6 +103,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
                     .microphone: AudioBufferNormalizer()
                 ]
                 self.firstTimes = [:]
+                self.pendingFirstTimes = [:]
                 self.writeError = nil
                 self.meters = [:]
                 self.started = Date()
@@ -133,6 +135,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
                     for path in self.paths.values { try? FileManager.default.removeItem(at: path) }
                     self.paths = [:]
                     self.firstTimes = [:]
+                    self.pendingFirstTimes = [:]
                     self.writeError = nil
                     self.meters = [:]
                     continuation.resume()
@@ -231,7 +234,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         systemAudio?.stop()
         systemAudio = nil
         queue.async {
-            self.normalizers[.audio]?.reset()
+            self.flushNormalizer(for: .audio)
         }
 
         let now = ProcessInfo.processInfo.systemUptime
@@ -369,7 +372,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         microphoneNameQueue.sync { activeMicrophoneName = nil }
         if resetNormalizer {
             queue.async {
-                self.normalizers[.microphone]?.reset()
+                self.flushNormalizer(for: .microphone)
             }
         }
     }
@@ -602,9 +605,12 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 self.isStartingCapture = false
+                self.flushNormalizer(for: .audio)
+                self.flushNormalizer(for: .microphone)
                 for writer in self.writers.values { writer.close() }
                 self.writers = [:]
                 self.normalizers = [:]
+                self.pendingFirstTimes = [:]
                 let minimum = self.firstTimes.values.min() ?? 0
                 let files = self.paths.values.filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.lastPathComponent).sorted()
                 var offsets: [String: Double] = [:]
@@ -656,6 +662,17 @@ final class AudioCapture: NSObject, @unchecked Sendable {
             self.recordWriteFailure(PisaError.message(message), displayMessage: message)
         }
     }
+
+    func simulateMicrophoneSessionTeardownForTest() async {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async {
+                self.teardownMicrophoneSession(resetNormalizer: true)
+                self.queue.async {
+                    continuation.resume()
+                }
+            }
+        }
+    }
 #endif
 
     private func write(_ sampleBuffer: CMSampleBuffer, type: CaptureTrack, timestamp: Double) {
@@ -675,7 +692,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     }
 
     private func write(_ pcm: AVAudioPCMBuffer, type: CaptureTrack, timestamp: Double) {
-        guard writeError == nil, let path = paths[type] else { return }
+        guard writeError == nil, paths[type] != nil else { return }
         do {
             guard timestamp.isFinite else { throw PisaError.message("Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено") }
             let normalizer: AudioBufferNormalizer
@@ -686,13 +703,15 @@ final class AudioCapture: NSObject, @unchecked Sendable {
                 normalizers[type] = created
                 normalizer = created
             }
-            guard let normalized = try normalizer.normalize(pcm), normalized.frameLength > 0 else { return }
-            let format = normalized.format
-            if writers[type] == nil {
-                writers[type] = try AVAudioFile(forWriting: path, settings: format.settings, commonFormat: format.commonFormat, interleaved: format.isInterleaved)
-                firstTimes[type] = timestamp
+            guard let normalized = try normalizer.normalize(pcm), normalized.frameLength > 0 else {
+                if pcm.frameLength > 0, writers[type] == nil, firstTimes[type] == nil, pendingFirstTimes[type] == nil {
+                    pendingFirstTimes[type] = timestamp
+                }
+                return
             }
-            guard let writer = writers[type], let first = firstTimes[type] else { return }
+            let format = normalized.format
+            guard let writer = try ensureWriter(for: type, format: format, timestamp: timestamp),
+                  let first = firstTimes[type] else { return }
             let hostNow = CMClockGetTime(CMClockGetHostTimeClock()).seconds
             let trackKind: AudioTrackKind = type == .microphone ? .microphone : .systemAudio
             let action = AudioTimeline.action(
@@ -721,13 +740,52 @@ final class AudioCapture: NSObject, @unchecked Sendable {
                     bufferToWrite = normalized
                 }
                 try writer.write(from: bufferToWrite)
-                var meter = meters[type] ?? CaptureMeterSample()
-                meter.peak = max(meter.peak, rms(bufferToWrite))
-                meter.seconds = Double(writer.length) / format.sampleRate
-                meter.lastWrite = ProcessInfo.processInfo.systemUptime
-                meters[type] = meter
+                updateMeter(for: type, buffer: bufferToWrite, writer: writer, sampleRate: format.sampleRate)
             }
         } catch { recordWriteFailure(error) }
+    }
+
+    private func ensureWriter(for type: CaptureTrack, format: AVAudioFormat, timestamp: @autoclosure () -> Double) throws -> AVAudioFile? {
+        if let existing = writers[type] {
+            return existing
+        }
+        guard let path = paths[type] else { return nil }
+        let writer = try AVAudioFile(forWriting: path, settings: format.settings, commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        writers[type] = writer
+        firstTimes[type] = pendingFirstTimes.removeValue(forKey: type) ?? timestamp()
+        return writer
+    }
+
+    private func updateMeter(for type: CaptureTrack, buffer: AVAudioPCMBuffer, writer: AVAudioFile, sampleRate: Double) {
+        var meter = meters[type] ?? CaptureMeterSample()
+        meter.peak = max(meter.peak, rms(buffer))
+        meter.seconds = Double(writer.length) / sampleRate
+        meter.lastWrite = ProcessInfo.processInfo.systemUptime
+        meters[type] = meter
+    }
+
+    private func flushNormalizer(for type: CaptureTrack) {
+        guard let normalizer = normalizers[type] else { return }
+        guard writeError == nil else {
+            normalizer.reset()
+            pendingFirstTimes.removeValue(forKey: type)
+            return
+        }
+        do {
+            guard let tail = try normalizer.flush(), tail.frameLength > 0 else {
+                pendingFirstTimes.removeValue(forKey: type)
+                return
+            }
+            guard let writer = try ensureWriter(
+                for: type,
+                format: tail.format,
+                timestamp: CMClockGetTime(CMClockGetHostTimeClock()).seconds
+            ) else { return }
+            try writer.write(from: tail)
+            updateMeter(for: type, buffer: tail, writer: writer, sampleRate: tail.format.sampleRate)
+        } catch {
+            recordWriteFailure(error)
+        }
     }
 
     private func writeSilence(frames: Int64, format: AVAudioFormat, to writer: AVAudioFile) throws {

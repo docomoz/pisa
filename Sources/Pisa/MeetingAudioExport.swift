@@ -203,9 +203,28 @@ enum MeetingAudioExport {
         }
 
         let composition = AVMutableComposition()
+        var insertedCount = 0
+        var lastInsertError: Error?
         for source in sources {
+            try Task.checkCancellation()
             let offset = meeting.audioOffsets[source.lastPathComponent] ?? 0
-            try await insert(RecordingAudioSource(url: source, offset: offset), into: composition)
+            do {
+                try await insert(
+                    RecordingAudioSource(url: source, offset: offset),
+                    into: composition,
+                    clipBeforeStart: true
+                )
+                insertedCount += 1
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                lastInsertError = error
+            }
+        }
+        let compositionDuration = composition.duration.seconds
+        guard insertedCount > 0, compositionDuration.isFinite, compositionDuration > 0 else {
+            throw lastInsertError ?? PisaError.message("Аудио этой встречи недоступно")
         }
         guard let exporter = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetAppleM4A) else {
             throw PisaError.message("Не удалось подготовить экспорт аудио")

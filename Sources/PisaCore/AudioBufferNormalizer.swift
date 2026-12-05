@@ -14,6 +14,7 @@ public final class AudioBufferNormalizer {
 
     public let outputFormat: AVAudioFormat
     private var inputFormat: AVAudioFormat?
+    private var inputStride: Int?
     private var converter: AVAudioConverter?
     private var intermediateMonoFormat: AVAudioFormat?
 
@@ -31,6 +32,7 @@ public final class AudioBufferNormalizer {
         converter?.reset()
         converter = nil
         inputFormat = nil
+        inputStride = nil
         intermediateMonoFormat = nil
     }
 
@@ -44,14 +46,17 @@ public final class AudioBufferNormalizer {
             return Self.sanitizeIfNeeded(buffer, format: outputFormat)
         }
 
-        if let existing = inputFormat, !Self.matchesFormat(existing, buffer.format) {
-            reset()
+        var flushedTail: AVAudioPCMBuffer?
+        if let existing = inputFormat,
+           !Self.matchesFormat(existing, buffer.format) || inputStride != buffer.stride {
+            flushedTail = try flush()
         }
 
         let sourceBuffer: AVAudioPCMBuffer
         if converter == nil {
             if buffer.stride == 1, let directConverter = Self.makeConverter(from: buffer.format, to: outputFormat) {
                 inputFormat = buffer.format
+                inputStride = buffer.stride
                 converter = directConverter
                 intermediateMonoFormat = nil
                 sourceBuffer = buffer
@@ -61,6 +66,7 @@ public final class AudioBufferNormalizer {
                     throw PisaError.message("Источник звука передал неподдерживаемый формат")
                 }
                 inputFormat = buffer.format
+                inputStride = buffer.stride
                 intermediateMonoFormat = mono.format
                 converter = monoConverter
                 sourceBuffer = mono
@@ -82,6 +88,9 @@ public final class AudioBufferNormalizer {
         let ratio = outputFormat.sampleRate / sourceBuffer.format.sampleRate
         let chunkCapacity = AVAudioFrameCount(max(256, Int(ceil(Double(totalFrames) * ratio)) + 512))
         var chunks: [AVAudioPCMBuffer] = []
+        if let flushedTail, flushedTail.frameLength > 0 {
+            chunks.append(flushedTail)
+        }
         var frameOffset = 0
 
         while true {

@@ -118,6 +118,7 @@ enum AudioArchiveTests {
         try await checkPendingAfterLaunch(in: reopened)
         try await checkBulkAudioCleanup(in: root)
         try await checkCorruptNeighborPreservesAudioLink(in: root)
+        try await checkExportWithNegativeOffsetAndEmptyTrack(in: root)
         if CommandLine.arguments.contains("--with-recognition") { try await checkRecognition(in: root) }
     }
 
@@ -425,6 +426,55 @@ enum AudioArchiveTests {
             try check(FileManager.default.fileExists(atPath: try state.library.audioURL(name).path),
                       "Deleting audio removed an audio file despite unverified ownership")
         }
+    }
+
+    private static func checkExportWithNegativeOffsetAndEmptyTrack(in root: URL) async throws {
+        let exportRoot = root.appendingPathComponent("ExportNegativeOffsetAndEmpty", isDirectory: true)
+        let library = try MeetingLibrary(root: exportRoot)
+
+        var meeting = Meeting(title: "Export resilience", source: "Системный звук")
+        let mic = "\(meeting.id.uuidString)-mic.caf"
+        let emptyRemote = "\(meeting.id.uuidString)-remote.caf"
+        meeting.audioFiles = [mic, emptyRemote]
+        meeting.audioOffsets = [mic: -0.5, emptyRemote: 0]
+        meeting.duration = 1.5
+
+        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        let validFrames = Int(sampleRate * 2.0)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(validFrames))!
+        buffer.frameLength = buffer.frameCapacity
+        let samples = buffer.floatChannelData![0]
+        for index in 0..<validFrames {
+            samples[index] = Float(0.25 * sin(2.0 * .pi * 220.0 * Double(index) / sampleRate))
+        }
+        let micFile = try AVAudioFile(forWriting: library.audioURL(mic), settings: format.settings)
+        try micFile.write(from: buffer)
+        micFile.close()
+
+        let emptyFile = try AVAudioFile(forWriting: library.audioURL(emptyRemote), settings: format.settings)
+        emptyFile.close()
+
+        try library.save(meeting)
+
+        let exportedURL = exportRoot.appendingPathComponent("Exported.m4a")
+        try await MeetingAudioExport.write(meeting, from: library, to: exportedURL)
+        try check(FileManager.default.fileExists(atPath: exportedURL.path),
+                  "Export did not create Audio.m4a when one track was empty and another had a negative offset")
+        let exported = try AVAudioFile(forReading: exportedURL)
+        let exportedDuration = Double(exported.length) / exported.processingFormat.sampleRate
+        try check(abs(exportedDuration - 1.5) < 0.05,
+                  "Exported audio duration did not match clipped valid track: \(exportedDuration)")
+
+        var emptyOnlyMeeting = Meeting(title: "Empty export", source: "Системный звук")
+        emptyOnlyMeeting.audioFiles = [emptyRemote]
+        emptyOnlyMeeting.audioOffsets = [emptyRemote: 0]
+        var emptyRejected = false
+        do {
+            try await MeetingAudioExport.write(emptyOnlyMeeting, from: library, to: exportRoot.appendingPathComponent("Empty.m4a"))
+        } catch {
+            emptyRejected = true
+        }
+        try check(emptyRejected, "Export succeeded unexpectedly when all tracks were empty")
     }
 
     private static func check(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
