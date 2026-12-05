@@ -189,28 +189,33 @@ let subAttrs: [NSAttributedString.Key: Any] = [
     .foregroundColor: inkSecondary,
     .paragraphStyle: subStyle,
 ]
-let subText = "От\u{00A0}своих\u{00A0}— для\u{00A0}ИТ и\u{00A0}менеджеров. Пишет без\u{00A0}бота, не\u{00A0}ломает сленг, хранит слепки голосов на\u{00A0}Mac и\u{00A0}отдаёт встречи в\u{00A0}Obsidian и\u{00A0}по\u{00A0}MCP."
+let subText = "Сделано нами для таких\u{00A0}же, как\u{00A0}мы. Пишет без\u{00A0}бота, не\u{00A0}ломает сленг, хранит слепки голосов на\u{00A0}Mac и\u{00A0}отдаёт встречи ИИ\u{2011}агентам по\u{00A0}MCP."
 let subAttr = NSAttributedString(string: subText, attributes: subAttrs)
 subAttr.draw(
-    with: CGRect(x: leftX, y: 372, width: 465, height: 140),
+    with: CGRect(x: leftX, y: 368, width: 465, height: 120),
     options: [.usesLineFragmentOrigin, .usesFontLeading]
 )
 
 // 5. Footer
-let footerY: CGFloat = 525
+let footerY: CGFloat = 490
 let domainFont = NSFont.systemFont(ofSize: 18, weight: .semibold)
-let metaFont = NSFont.systemFont(ofSize: 18, weight: .regular)
+let metaFont = NSFont.systemFont(ofSize: 16, weight: .regular)
 let domainAttr = NSAttributedString(
     string: "getpisa.app",
     attributes: [.font: domainFont, .foregroundColor: inkPrimary]
 )
+let metaStyle = NSMutableParagraphStyle()
+metaStyle.minimumLineHeight = 22
+metaStyle.maximumLineHeight = 22
 let metaAttr = NSAttributedString(
-    string: "Бесплатно для\u{00A0}macOS\u{00A0}15+",
-    attributes: [.font: metaFont, .foregroundColor: inkMuted]
+    string: "Оптимизировано даже для\u{00A0}8\u{00A0}ГБ RAM, работает быстро и\u{00A0}чётко",
+    attributes: [.font: metaFont, .foregroundColor: inkMuted, .paragraphStyle: metaStyle]
 )
-let domainSize = domainAttr.size()
 domainAttr.draw(at: CGPoint(x: leftX, y: footerY))
-metaAttr.draw(at: CGPoint(x: leftX + domainSize.width + 16.0, y: footerY))
+metaAttr.draw(
+    with: CGRect(x: leftX, y: footerY + 27, width: 350, height: 60),
+    options: [.usesLineFragmentOrigin, .usesFontLeading]
+)
 
 // 6. Screenshot card on the right
 let cardRect = CGRect(x: 550, y: 131, width: 604, height: 367)
