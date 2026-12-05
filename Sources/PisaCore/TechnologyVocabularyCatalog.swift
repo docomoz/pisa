@@ -63,11 +63,20 @@ enum TechnologyVocabularyCatalog {
     KPI|+|ка пэ и;кей пи ай;кэй пи ай;ка пи ай;ки пи ай;кипиай;=КПИ;=KIPI;=KiPI;=КиПИ
     OKR|+|о кей ар;о ка эр;оу кей эр;о кей эр
     CEO|+
+    CEO-1||си и оу минус один;си и о минус один;цео минус один;=CEO‑1
+    CEO-2||си и оу минус два;си и о минус два;цео минус два;=CEO‑2
     CPO|+
     PO|+|пи о;=P-O;=P‑O
     PM|+
     IT|+
     HR|+|эйч эр
+    HRD|+|эйч ар ди;эйч эр ди;эйч эр дэ;аш эр дэ;=HR-D
+    HRBP|+|эйч ар би пи;эйч эр би пи;эйч эр бэ пэ;=HR-BP
+    C&B||си энд би;си эн би;си эм би;=CNB;=CnB
+    FTE|+|эф ти и;эф тэ е
+    LTI|+|эл тэ и;эль тэ и
+    PR
+    SMM|+|эс эм эм
     GR|+|джи эр
     CTO|+
     COO|+
@@ -93,7 +102,7 @@ enum TechnologyVocabularyCatalog {
     IPO|+|и пэ о
     M&A||эм энд эй;эм эн эй
     NDA|+|эн дэ а
-    R&D||ар энд ди;ар эн ди
+    R&D||ар энд ди;ар эн ди;эр эн дэ;=RND
     SMB|+
     SME|+
     POS|+
@@ -106,6 +115,11 @@ enum TechnologyVocabularyCatalog {
     NPS|+|эн пэ эс
     CRM|+|си эр эм;цэ эр эм
     CSAT||сисат;си сэт;си эс эй ти
+    CSI|+|си эс ай;цэ эс и
+    CX|+|си икс;цэ икс
+    CLTV|+|си эл ти ви;си эль тэ вэ
+    NSM|+|эн эс эм
+    UGC|+|ю джи си
     CES|+
     eNPS||иэн пи эс;иэнпиэс
     DAU||дау;ди эй ю
@@ -130,7 +144,14 @@ enum TechnologyVocabularyCatalog {
     churn rate||чёрн рейт;черн рейт
     retention rate||ретеншн рейт;ретэншн рейт
     conversion rate||конвершн рейт;конвёршн рейт
+    revenue share||ревенью шеар;ревенью шер;ревенью шэр;ревеню шер;ревеню шэр
+    retail media||ритейл медиа;ритэйл медиа;ретейл медиа
+    work-life balance||ворк лайф бэланс;ворк лайф баланс;уорк лайф баланс;уорк лайф бэланс;work life balance;=work‑life balance
     ЛПР||эл пэ эр;лпр
+    УТП||у тэ пэ
+    ЦА||цэ а
+    ДЗО||дэ зэ о;де зе о
+    СД||эс дэ
     ФОТ||эф о тэ
     ТЗ||тэ зэ;тэ зе
     КП|?!|ка пэ
@@ -194,6 +215,11 @@ enum TechnologyVocabularyCatalog {
     ФАС||эф а эс
     РКН||эр ка эн
     152-ФЗ||сто пятьдесят два эф зэ;152 фз;=ФЗ-152
+    МСФО||эм эс эф о
+    РКО||эр ка о
+    ОФД||о эф дэ
+    ПАО||пэ а о
+    daily banking||дейли бэнкинг;дэйли бэнкинг;дейли банкинг
     # Product, analytics and working methods
     Q1|h|кью один;кью 1;=q1
     Q2|h|кью два;кью 2;=q2
@@ -205,6 +231,7 @@ enum TechnologyVocabularyCatalog {
     MLP|+
     MMP|+
     PRD|+|пэ эр дэ;пи эр ди
+    PDLC|+|пи ди эл си;пи ди эль си;пэ дэ эл си
     BRD|+|бэ эр дэ
     FRD|+
     RFC|+
@@ -215,6 +242,7 @@ enum TechnologyVocabularyCatalog {
     CJM|+|си джи эм;си джей эм
     UX|+|ю икс;юэкс
     UI|+|ю ай
+    UI/UX||ю ай ю икс;ю ай и ю икс;=UI / UX
     HADI|?!|хади
     FMEA|+
     QA|+|ку а
@@ -240,6 +268,9 @@ enum TechnologyVocabularyCatalog {
     A/B||эй би;=А/Б
     A/B-тест||эй би тест;а бе тест;=А/Б-тест;=A/B test;=AB-тест
     A/B-тестирование||эй би тестирование;=А/Б-тестирование
+    CR|+|си ар;цэ эр
+    end-to-end||энд ту энд;енд ту енд;end to end;=end‑to‑end;=end‐to‐end
+    ЛК||эл ка;эль ка
     # Software architecture, development, interfaces and platforms
     API|+|апи;а пи ай;а пэ и;эй пи и;=АПИ
     SDK|+|эс дэ ка;эс де ка;эс ди ка;эс дэ кей
@@ -283,6 +314,9 @@ enum TechnologyVocabularyCatalog {
     iPhone|i|айфон
     iPad|i|айпад
     MacBook|i|макбук;мак бук
+    App Store||апп стор;апстор;эпп стор;эпстор
+    Android Auto||андроид авто;андроид ауто
+    CarPlay||карплей;кар плей;карплэй
     WebAssembly||веб ассембли;вебассембли
     WASM||васм;уасм
     JVM|+
@@ -322,6 +356,9 @@ enum TechnologyVocabularyCatalog {
     PWA|+
     WebSocket||веб сокет;вэб сокет
     WebRTC||веб ар ти си
+    WebView||вебвью;веб вью;вэбвью;вэб вью;=webview;=Webview
+    viewport||вьюпорт;вью порт
+    Web API||веб апи;вэб апи;веб эй пи ай;=WebAPI
     HTTP|+|аш тэ тэ пэ
     HTTPS|+|аш тэ тэ пэ эс
     HTTP/2||аш тэ тэ пэ два;эйч ти ти пи ту
@@ -386,6 +423,16 @@ enum TechnologyVocabularyCatalog {
     transactional outbox||транзакшнл аутбокс;транзакшенал аутбокс
     circuit breaker||сёркит брейкер;серкит брейкер
     dependency injection||депенденси инджекшен;дипенденси инджекшн
+    PDF|+|пи ди эф;пэ дэ эф
+    QR|+|кью ар;ку ар
+    SMS|+|эс эм эс
+    Wi-Fi||вай фай;вайфай;=Wi‑Fi;=Wi‐Fi;=WiFi
+    Bluetooth||блютуз;блютус;блютуф
+    GPS|+|джи пи эс;жэ пэ эс
+    USB|+|ю эс би;юэсби
+    FPS|+|эф пи эс;эф пэ эс
+    3D||три дэ;три ди;3 дэ;=3Д
+    ID||!ай ди
     # Infrastructure, quality, security and operations
     CI/CD||си ай си ди;си ай и си ди;це и це де
     CD pipeline||си ди пайплайн
@@ -472,8 +519,13 @@ enum TechnologyVocabularyCatalog {
     GDPR|+
     SOC 2||сок два;сок 2
     zero trust||зиро траст
+    VPN|+|ви пи эн;вэ пэ эн
+    ИБ
     # Data, machine learning and AI
     BI|+|би ай
+    CDP|+|си ди пи;цэ дэ пэ
+    DS|+|ди эс;дэ эс
+    CV|+|си ви
     DWH|+
     ETL|+|етл;этл
     ELT|+
@@ -576,6 +628,9 @@ enum TechnologyVocabularyCatalog {
     tool calling||тул коллинг;тул колинг
     model serving||модел сёрвинг;модел сервинг;модэл сёрвинг
     prompt injection||промпт инджекшен;промпт инджекшн
+    data science||дата сайенс;дата сайнс;дэйта сайенс;дата саенс
+    data governance||дата гавернанс;дэйта гавернанс;дата говернанс;дата гавэрнанс
+    RecSys||рексис;рек сис;рэксис;рэк сис
     # Common tools and platforms
     Figma|i|фигма
     Jira|i|джира
@@ -623,6 +678,9 @@ enum TechnologyVocabularyCatalog {
     MLflow||эм эл флоу
     Metabase|i|метабейз;метабэйз
     Rocket.Chat||рокет чат
+    Excel|i|эксель;эксэль;эксел
+    Outlook|i|аутлук;оутлук
+    Mindbox|i|майндбокс;майнд бокс
     Yandex Cloud||яндекс клауд
     YandexGPT||яндекс джи пи ти
     GigaChat||гига чат;гигачат
@@ -711,6 +769,7 @@ enum TechnologyVocabularyCatalog {
     ServiceNow||сервис нау;сёрвис нау;сервисноу
     Workday||воркдей;ворк дей
     Zendesk||зендеск;зэн деск
+    McKinsey||маккинзи;мак кинзи;макинзи
     Docusign||докусайн;доку сайн;=DocuSign
     Cloudflare|i|клаудфлэр;клауд флер
     Akamai||акамай

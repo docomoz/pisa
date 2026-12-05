@@ -80,4 +80,50 @@ final class TechnologyVocabularyCatalogTests: XCTestCase {
         XCTAssertEqual(vocabulary.apply(to: source), source)
         XCTAssertTrue(vocabulary.observedTerms(in: [source], limit: 8).isEmpty)
     }
+
+    func testManagementHRAndMarketingTermsNormalizeWithoutBreakingOrdinaryWords() {
+        let management = "В си энд би, си эн би, си эм би, CNB и CnB пересмотрели эф ти и, эф тэ е, эл ти ай, эл тэ и и эль тэ и. Для эйч ар ди, эйч эр ди, эйч эр дэ, аш эр дэ и HR-D, а также эйч ар би пи, эйч эр би пи, эйч эр бэ пэ и HR-BP согласовали ворк лайф бэланс, work life balance и work‑life balance."
+        XCTAssertEqual(vocabulary.apply(to: management),
+                       "В C&B, C&B, C&B, C&B и C&B пересмотрели FTE, FTE, LTI, LTI и LTI. Для HRD, HRD, HRD, HRD и HRD, а также HRBP, HRBP, HRBP и HRBP согласовали work-life balance, work-life balance и work-life balance.")
+
+        let leadershipAndMedia = "Обсудили эр эн дэ, RND, си и оу минус один, цео минус один, CEO‑1, си и о минус два, цео минус два и CEO‑2. В ритейл медиа и по ревенью шеар сверили эс эм эм, си эл ти ви, си эс ай, цэ эс и, си икс, эн эс эм, ю джи си, у тэ пэ, цэ а, дэ зэ о и эс дэ. Отдельно отметили PR."
+        XCTAssertEqual(vocabulary.apply(to: leadershipAndMedia),
+                       "Обсудили R&D, R&D, CEO-1, CEO-1, CEO-1, CEO-2, CEO-2 и CEO-2. В retail media и по revenue share сверили SMM, CLTV, CSI, CSI, CX, NSM, UGC, УТП, ЦА, ДЗО и СД. Отдельно отметили PR.")
+        XCTAssertEqual(vocabulary.observedTerms(in: ["Отдельно отметили PR и PR'ом."], limit: 8), ["PR"])
+
+        let ordinary = "Это чёрный пиар, пиаром здесь не помочь, и пиарщик подтвердил."
+        XCTAssertEqual(vocabulary.apply(to: ordinary), ordinary)
+        XCTAssertTrue(vocabulary.observedTerms(in: [ordinary], limit: 8).isEmpty)
+    }
+
+    func testFinanceProductAndAnalyticsTermsNormalizeCleanly() {
+        let finance = "Отчётность по эм эс эф о, тарифы эр ка о, чеки о эф дэ, статус пэ а о и сценарии дейли бэнкинг, дэйли бэнкинг и дейли банкинг."
+        XCTAssertEqual(vocabulary.apply(to: finance),
+                       "Отчётность по МСФО, тарифы РКО, чеки ОФД, статус ПАО и сценарии daily banking, daily banking и daily banking.")
+        XCTAssertEqual(vocabulary.observedTerms(in: ["Daily banking и дейли банкинг."], limit: 8), ["daily banking"])
+
+        let product = "Прошли пи ди эл си, пэ дэ эл си, энд ту энд, end to end, end‑to‑end и end‐to‐end. Обновили ю ай ю икс, ю ай и ю икс и UI / UX, но оставили UI и UX по отдельности. Повысили си ар и цэ эр в эл ка и эль ка."
+        XCTAssertEqual(vocabulary.apply(to: product),
+                       "Прошли PDLC, PDLC, end-to-end, end-to-end, end-to-end и end-to-end. Обновили UI/UX, UI/UX и UI/UX, но оставили UI и UX по отдельности. Повысили CR и CR в ЛК и ЛК.")
+
+        let ordinary = "Обычный счёт в банке и понятная схема без сокращений."
+        XCTAssertEqual(vocabulary.apply(to: ordinary), ordinary)
+        XCTAssertTrue(vocabulary.observedTerms(in: [ordinary], limit: 8).isEmpty)
+    }
+
+    func testPlatformsHardwareSecurityDataAndBusinessToolsNormalizeCleanly() {
+        let platforms = "Открыли вебвью, Webview и webview, поправили вьюпорт и веб апи, вэб апи, веб эй пи ай, WebAPI и отдельный апи. Передали пи ди эф, пэ дэ эф, кью ар, ку ар и эс эм эс. Настроили вай фай, вайфай, Wi‑Fi, WiFi, блютуз, блютус, блютуф, джи пи эс, ю эс би, юэсби, эф пи эс, три дэ, 3 дэ, 3Д, айди, ай ди. Опубликовали в апп стор, андроид авто и карплей."
+        XCTAssertEqual(vocabulary.apply(to: platforms),
+                       "Открыли WebView, WebView и WebView, поправили viewport и Web API, Web API, Web API, Web API и отдельный API. Передали PDF, PDF, QR, QR и SMS. Настроили Wi-Fi, Wi-Fi, Wi-Fi, Wi-Fi, Bluetooth, Bluetooth, Bluetooth, GPS, USB, USB, FPS, 3D, 3D, 3D, ID, ID. Опубликовали в App Store, Android Auto и CarPlay.")
+
+        let dataAndTools = "Подняли ви пи эн и вэ пэ эн. Настроили си ди пи, цэ дэ пэ, ди эс, дэ эс и си ви для дата сайенс, дэйта сайенс, дата гавернанс, дэйта гавернанс и рексис. В экселе, в аутлуке и в майндбоксе сверили отчёт для маккинзи."
+        XCTAssertEqual(vocabulary.apply(to: dataAndTools),
+                       "Подняли VPN и VPN. Настроили CDP, CDP, DS, DS и CV для data science, data science, data governance, data governance и RecSys. В Excel, в Outlook и в Mindbox сверили отчёт для McKinsey.")
+
+        XCTAssertEqual(vocabulary.observedTerms(in: ["Отдел ИБ проверил ID'шник и ИБ'шника."], limit: 8), ["ИБ", "ID"])
+
+        let ordinary = "Мой айдишник и андроид в руке. Пункты а и бэ, а также и, и потом дальше. Обычный пиар без контекста."
+        XCTAssertEqual(vocabulary.apply(to: ordinary), ordinary)
+        XCTAssertTrue(vocabulary.observedTerms(in: [ordinary], limit: 8).isEmpty)
+    }
 }
