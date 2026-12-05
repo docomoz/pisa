@@ -627,13 +627,14 @@ public struct CallDetector: Sendable {
     private var suppressed = false
     public init() {}
     public mutating func manuallyStopped() { recording = false; suppressed = true; activeSince = nil }
+    public mutating func cancelPendingStart() { recording = false; activeSince = nil }
     public mutating func reset() { activeSince = nil; inactiveSince = nil; recording = false; suppressed = false }
-    public mutating func update(active: Bool, now: Date) -> Action {
+    public mutating func update(active: Bool, now: Date, canStart: Bool = true) -> Action {
         if active {
             inactiveSince = nil
             guard !suppressed else { return .none }
             if activeSince == nil { activeSince = now }
-            if !recording, now.timeIntervalSince(activeSince!) >= startDelay { recording = true; return .start }
+            if !recording, canStart, now.timeIntervalSince(activeSince!) >= startDelay { recording = true; return .start }
         } else {
             activeSince = nil
             if inactiveSince == nil { inactiveSince = now }

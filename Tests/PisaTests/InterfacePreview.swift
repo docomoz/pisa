@@ -978,6 +978,119 @@ final class InterfacePreview: NSObject {
         try await waitForTranscriptionToStop(state)
     }
 
+    static func testQueueClearsAndReportsWhenModelMissing() async throws {
+        let directRoot = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Missing-Model-Direct-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directRoot) }
+        let directState = AppState(rootURL: directRoot)
+        directState.modelSetup.phase = .ready
+        let single = Meeting(title: "Одиночная встреча", source: directState.source)
+        directState.update(single)
+        directState.enqueue(single.id)
+        let savedSingle = try directState.library.read(single.id)
+        guard !directState.hasQueuedTranscriptions,
+              !directState.isQueued(single.id),
+              directState.processingID == nil,
+              directState.canModify(savedSingle),
+              savedSingle.status == .failed,
+              savedSingle.error != nil,
+              directState.meetings.first(where: { $0.id == single.id })?.status == .failed,
+              directState.message != nil,
+              directState.modelSetup.presented,
+              !directState.modelReady else {
+            throw PisaError.message("Очередь с отсутствующей моделью потеряла встречу молча или оставила её в очереди")
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Missing-Model-Queue-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = AppState(rootURL: root)
+        try prepareModelPath(for: state)
+        let blocker = Meeting(title: "Текущая", source: state.source)
+        let first = Meeting(title: "Первая в очереди", source: state.source)
+        let second = Meeting(title: "Вторая в очереди", source: state.source)
+        var ready = Meeting(title: "Готовая в очереди", source: state.source)
+        ready.status = .ready
+        ready.segments = [.init(start: 0, end: 1, speaker: "Я", text: "Готово")]
+        for meeting in [blocker, first, second, ready] { state.update(meeting) }
+
+        state.enqueue(blocker.id)
+        state.enqueue(first.id)
+        state.enqueue(second.id)
+        state.enqueue(ready.id, reprocess: true)
+        guard state.processingID == blocker.id,
+              state.isQueued(first.id), state.isQueued(second.id), state.isQueued(ready.id),
+              !state.canModify(first), !state.canModify(second), !state.canModify(ready) else {
+            throw PisaError.message("Не удалось подготовить очередь перед удалением модели")
+        }
+
+        let modelDirectory = root.appendingPathComponent("Models/" + SpeechModelFiles.primaryDirectoryName)
+        try FileManager.default.removeItem(at: modelDirectory)
+        state.cancelProcessing(for: blocker.id)
+        try await waitForTranscriptionToStop(state)
+
+        let updatedFirst = try state.library.read(first.id)
+        let updatedSecond = try state.library.read(second.id)
+        let updatedReady = try state.library.read(ready.id)
+        guard !state.hasQueuedTranscriptions,
+              !state.isQueued(first.id), !state.isQueued(second.id), !state.isQueued(ready.id),
+              state.canModify(updatedFirst), state.canModify(updatedSecond), state.canModify(updatedReady),
+              state.canTrash(updatedFirst), state.canTrash(updatedSecond), state.canTrash(updatedReady),
+              updatedFirst.status == .failed, updatedFirst.error != nil,
+              updatedSecond.status == .failed, updatedSecond.error != nil,
+              state.meetings.first(where: { $0.id == first.id })?.status == .failed,
+              state.meetings.first(where: { $0.id == second.id })?.status == .failed,
+              updatedReady.status == .ready,
+              state.message != nil,
+              state.modelSetup.presented,
+              !state.modelReady else {
+            throw PisaError.message("runNext при отсутствии модели оставил хвост очереди заблокированным или не сообщил об ошибке")
+        }
+    }
+
+    static func testSavingQuitBlockerClearsAfterStop() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Saving-QuitBlocker-Test-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = AppState(rootURL: root)
+        let meeting = Meeting(title: "Встреча для остановки", source: state.source)
+        state.update(meeting)
+
+        state.beginRecordingSession(meeting, automatic: false)
+        guard case .recording(let recID, _) = state.activeQuitBlocker(), recID == meeting.id else {
+            throw PisaError.message("activeQuitBlocker должен возвращать .recording во время записи")
+        }
+        if let blocker = state.activeQuitBlocker() {
+            state.presentQuitBlocker(blocker)
+        }
+        guard case .recording = state.quitBlocker else {
+            throw PisaError.message("Не удалось показать quitBlocker для записи")
+        }
+
+        state.recording = false
+        state.starting = true
+        guard state.quitBlocker == nil,
+              case .saving(let savingID, _) = state.activeQuitBlocker(), savingID == meeting.id else {
+            throw PisaError.message("Переход к сохранению не сбросил .recording или не вернул .saving")
+        }
+        if let savingBlocker = state.activeQuitBlocker() {
+            state.presentQuitBlocker(savingBlocker)
+        }
+        guard case .saving = state.quitBlocker else {
+            throw PisaError.message("Не удалось показать quitBlocker для сохранения")
+        }
+        state.starting = false
+        guard state.quitBlocker == nil, state.activeQuitBlocker() == nil else {
+            throw PisaError.message("quitBlocker .saving должен сбрасываться после завершения сохранения")
+        }
+
+        state.beginRecordingSession(meeting, automatic: false)
+        if let blocker = state.activeQuitBlocker() {
+            state.presentQuitBlocker(blocker)
+        }
+        await state.stopRecording(manual: true)
+        guard !state.recording, !state.starting, state.quitBlocker == nil, state.activeQuitBlocker() == nil else {
+            throw PisaError.message("stopRecording не сбросил quitBlocker после остановки записи")
+        }
+    }
+
     private static func prepareModelPath(for state: AppState) throws {
         // The test covers task selection before inference. A live task waits for capture boundaries.
         let model = state.library.root.appendingPathComponent("Models/" + SpeechModelFiles.primaryDirectoryName)

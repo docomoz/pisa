@@ -112,6 +112,8 @@ enum TestLauncher {
                     try await InterfacePreview.testQueuedTurboTranscription()
                     try await InterfacePreview.testQueuedResumeWithProtectedMetadata()
                     try await InterfacePreview.testTranscriptionDuringRecording()
+                    try await InterfacePreview.testQueueClearsAndReportsWhenModelMissing()
+                    try await InterfacePreview.testSavingQuitBlockerClearsAfterStop()
                     print("QUEUE_TEST_OK"); exit(0)
                 }
                 catch { print("QUEUE_TEST_FAILED", error.localizedDescription); exit(1) }

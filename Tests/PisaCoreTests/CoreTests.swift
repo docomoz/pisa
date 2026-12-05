@@ -231,6 +231,22 @@ final class CoreTests: XCTestCase {
         _ = detector.update(active: false, now: now.addingTimeInterval(115))
         XCTAssertEqual(detector.update(active: false, now: now.addingTimeInterval(161)), .stop)
     }
+    func testDetectorRejectedStartWhileStartingDoesNotStickRecording() {
+        var detector = CallDetector(); let now = Date()
+        XCTAssertEqual(detector.update(active: true, now: now, canStart: false), .none)
+        XCTAssertEqual(detector.update(active: true, now: now.addingTimeInterval(5), canStart: false), .none)
+        XCTAssertEqual(detector.update(active: true, now: now.addingTimeInterval(6), canStart: true), .start)
+        XCTAssertEqual(detector.update(active: false, now: now.addingTimeInterval(7), canStart: true), .none)
+        XCTAssertEqual(detector.update(active: false, now: now.addingTimeInterval(52), canStart: true), .stop)
+
+        XCTAssertEqual(detector.update(active: true, now: now.addingTimeInterval(60)), .none)
+        XCTAssertEqual(detector.update(active: true, now: now.addingTimeInterval(63)), .start)
+        detector.cancelPendingStart()
+        XCTAssertEqual(detector.update(active: true, now: now.addingTimeInterval(64)), .none)
+        XCTAssertEqual(detector.update(active: true, now: now.addingTimeInterval(67)), .start)
+        XCTAssertEqual(detector.update(active: false, now: now.addingTimeInterval(68)), .none)
+        XCTAssertEqual(detector.update(active: false, now: now.addingTimeInterval(113)), .stop)
+    }
     func testVoiceMatcherRejectsAmbiguityAndDifferentDimensions() {
         XCTAssertEqual(VoiceMatcher.similarity([1, 0], [0, 1]), 0)
         XCTAssertEqual(VoiceMatcher.similarity([1], [1, 0]), -1)

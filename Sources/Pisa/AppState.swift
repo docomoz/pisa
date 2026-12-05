@@ -47,8 +47,16 @@ final class AppState: ObservableObject {
             }
         }
     }
-    @Published var recording = false
-    @Published var starting = false
+    @Published var recording = false {
+        didSet {
+            if recording != oldValue { clearStaleQuitBlocker() }
+        }
+    }
+    @Published var starting = false {
+        didSet {
+            if starting != oldValue { clearStaleQuitBlocker() }
+        }
+    }
     @Published private var manualRecordingCooldown = false
     var canToggleManualRecording: Bool { !starting && !demo && !manualRecordingCooldown }
     @Published var recordingStarted: Date?
@@ -57,9 +65,7 @@ final class AppState: ObservableObject {
             if processingID != oldValue {
                 if isStoppingProcessing { isStoppingProcessing = false }
                 setTurboEnabled(false)
-                if processingID == nil, case .processing = quitBlocker {
-                    quitBlocker = nil
-                }
+                clearStaleQuitBlocker()
             }
         }
     }
@@ -932,7 +938,8 @@ final class AppState: ObservableObject {
         }
     }
     private func handleCallActivity(_ active: Bool) {
-        switch detector.update(active: active, now: Date()) {
+        let canStart = recording || !starting
+        switch detector.update(active: active, now: Date(), canStart: canStart) {
         case .start:
             if recording { automaticallyStarted = true } // Arm stop only after a call actually appears.
             else if !starting { Task { await startRecording(automatic: true) } }
@@ -957,8 +964,15 @@ final class AppState: ObservableObject {
         }
     }
     func startRecording(automatic: Bool = false) async {
-        guard !recording, !starting, !demo else { return }
-        guard !modelSetup.busy, !modelSetup.presented else { modelSetup.presented = true; return }
+        guard !recording, !starting, !demo else {
+            if automatic, !recording { detector.cancelPendingStart() }
+            return
+        }
+        guard !modelSetup.busy, !modelSetup.presented else {
+            if automatic { detector.cancelPendingStart() }
+            modelSetup.presented = true
+            return
+        }
         stopPlayback()
         starting = true; defer { starting = false; scheduleNextTitleGeneration() }
         requeueAndCancelActiveTitleGeneration()
@@ -1493,6 +1507,23 @@ final class AppState: ObservableObject {
     }
     private func runNext() {
         guard processingID == nil, !pending.isEmpty else { return }
+        guard let model = modelURL() else {
+            let dropped = pending
+            pending.removeAll()
+            let errorMessage = "Модель распознавания недоступна. Загрузите модели в настройках, чтобы расшифровать запись."
+            for request in dropped {
+                guard var m = meetings.first(where: { $0.id == request.id }),
+                      m.deletedAt == nil, m.status != .ready else { continue }
+                m.status = .failed
+                m.error = errorMessage
+                try? library.save(m)
+                upsert(m)
+            }
+            message = errorMessage
+            if modelSetup.phase == .ready { modelSetup.phase = .available }
+            modelSetup.presented = true
+            return
+        }
         let request = pending.removeFirst()
         let id = request.id
         let reprocess = request.reprocess
@@ -1500,7 +1531,6 @@ final class AppState: ObservableObject {
             runNext()
             return
         }
-        guard let model = modelURL() else { return }
         let checkpointURL = library.batchTranscriptionURL(id)
         let hasInterruptedBatch = m.status == .failed && FileManager.default.fileExists(atPath: checkpointURL.path)
         // A manual retry of an interrupted draft must honor its saved checkpoint.
@@ -2204,6 +2234,19 @@ final class AppState: ObservableObject {
             meetingTitle: { id in meetings.first(where: { $0.id == id })?.title },
             meetingStatus: { id in meetings.first(where: { $0.id == id })?.status }
         )
+    }
+
+    private func clearStaleQuitBlocker() {
+        switch quitBlocker {
+        case .recording where !recording:
+            quitBlocker = nil
+        case .saving where recording || !starting:
+            quitBlocker = nil
+        case .processing(let id, _, _) where processingID != id:
+            quitBlocker = nil
+        default:
+            break
+        }
     }
 
     func presentQuitBlocker(_ blocker: QuitBlocker) {
