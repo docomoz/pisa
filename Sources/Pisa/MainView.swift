@@ -1232,7 +1232,6 @@ struct MeetingView: View {
                             }
                         }
                     }
-                    .padding(.leading, -PisaDesign.Spacing.inline)
                 }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)

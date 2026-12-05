@@ -2060,11 +2060,18 @@ private final class LayoutSuite {
 
             guard let baseline = frames([.participantsHeading, .participantRow("Я"), .participantRow(longName),
                                          .participantName(longName), .participantStatistics(longName),
-                                         .transcriptSearch, .transcriptSegment(unidentified.id)], in: host) else { continue }
+                                         .transcriptSearch, .transcriptSegment(unidentified.id),
+                                         .firstMeetingAction], in: host) else { continue }
             let heading = baseline[0], ownRow = baseline[1], longRow = baseline[2]
-            let name = baseline[3], statistics = baseline[4]
+            let name = baseline[3], statistics = baseline[4], action = baseline[7]
             check(heading.maxY <= ownRow.minY && ownRow.maxY <= longRow.minY, "participant rows follow the heading and talk-time order")
-            equal(name.minX, heading.minX, "participant row content aligns with the heading")
+            equal(ownRow.minX, action.minX, "participant row aligns with the left edge of the actions above")
+            equal(ownRow.maxX, action.maxX, "participant row aligns with the right edge of the actions above")
+            equal(longRow.minX, action.minX, "long participant row aligns with the left edge of the actions above")
+            equal(longRow.maxX, action.maxX, "long participant row aligns with the right edge of the actions above")
+            equal(ownRow.minX, heading.minX, "participant row aligns with the participants heading")
+            equal(name.minX, longRow.minX + PisaDesign.Spacing.inline, "participant name keeps symmetric leading padding inside the row")
+            equal(statistics.maxX, longRow.maxX - PisaDesign.Spacing.inline, "participant statistics keep symmetric trailing padding inside the row")
             check(host.bounds.contains(longRow) && longRow.contains(name) && longRow.contains(statistics),
                   "long participant name and numbers fit inside the row and window")
             check(name.maxX + PisaDesign.Spacing.inline <= statistics.minX + 0.5, "long name leaves room for the statistics")
@@ -2124,7 +2131,8 @@ private final class LayoutSuite {
                 && host.frames[.transcriptSpeakerFilter] != nil && host.frames[.transcriptSpeakerReset] != nil },
                   "clicking a row hides the other participants' turns")
             if let active = frames([.participantsHeading, .participantsReset, .transcriptSearch,
-                                    .transcriptSpeakerFilter, .transcriptSpeakerReset, .transcriptScroll], in: host) {
+                                    .transcriptSpeakerFilter, .transcriptSpeakerReset, .transcriptScroll,
+                                    .firstMeetingAction, .participantRow(longName)], in: host) {
                 equal(active[0].minX, heading.minX, "reset does not shift the participants heading horizontally")
                 equal(active[0].minY, heading.minY, "reset does not shift the participants heading vertically")
                 check(active[0].maxX <= active[1].minX, "participants heading and reset do not overlap")
@@ -2132,6 +2140,8 @@ private final class LayoutSuite {
                 check(active[2].maxY < active[3].minY && active[3].maxX <= active[4].minX && active[4].maxY < active[5].minY,
                       "speaker filter label and reset sit cleanly between search and transcript")
                 check(abs(active[3].midY - active[4].midY) <= 1, "speaker filter label and reset align vertically")
+                equal(active[7].minX, active[6].minX, "selected participant row keeps left alignment with the actions above")
+                equal(active[7].maxX, active[6].maxX, "selected participant row keeps right alignment with the actions above")
             }
             try saveScreenshot("speakers-filtered-\(percent)", in: host)
 
