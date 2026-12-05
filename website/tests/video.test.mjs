@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -137,6 +138,50 @@ test('serve.mjs default handler serves dist/assets/demo.mp4 when present on disk
     assert.equal(rangeRes.headers.get('content-length'), String(chunkSize));
     assert.equal((await rangeRes.arrayBuffer()).byteLength, chunkSize);
   });
+});
+
+test('serve.mjs starts and serves requests when invoked through a release symlink', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'pisa-symlink-test-'));
+  const websiteRoot = path.resolve(new URL('../', import.meta.url).pathname);
+  const currentLink = path.join(dir, 'current');
+  await symlink(websiteRoot, currentLink);
+  const entry = path.join(currentLink, 'scripts/serve.mjs');
+
+  const child = spawn(process.execPath, [entry], {
+    cwd: currentLink,
+    env: { ...process.env, PORT: '0' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  try {
+    const listeningUrl = await new Promise((resolvePromise, rejectPromise) => {
+      let stdout = '';
+      let stderr = '';
+      const timer = setTimeout(() => rejectPromise(new Error(`Timed out waiting for serve.mjs. stdout=${stdout} stderr=${stderr}`)), 5000);
+      child.stdout.on('data', chunk => {
+        stdout += chunk.toString();
+        const match = stdout.match(/Pisa site listening on (127\.0\.0\.1:\d+)/);
+        if (match) {
+          clearTimeout(timer);
+          resolvePromise(`http://${match[1]}`);
+        }
+      });
+      child.stderr.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+      child.on('exit', code => {
+        clearTimeout(timer);
+        rejectPromise(new Error(`serve.mjs exited prematurely with code ${code}. stdout=${stdout} stderr=${stderr}`));
+      });
+    });
+
+    const pageRes = await fetch(`${listeningUrl}/`);
+    assert.equal(pageRes.status, 200);
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise(resolvePromise => child.once('exit', resolvePromise));
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('script.js manages hero demo video playback, chapters, tab switching, and reduced-motion', async () => {

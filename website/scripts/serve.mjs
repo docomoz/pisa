@@ -1,7 +1,6 @@
-import { createReadStream } from 'node:fs';
+import { createReadStream, realpathSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import worker from '../dist/server/index.js';
 
@@ -135,10 +134,22 @@ export function createRequestHandler({
   };
 }
 
-const isEntryPoint = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+let isEntryPoint = false;
+if (process.argv[1]) {
+  try {
+    isEntryPoint = realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    isEntryPoint = false;
+  }
+}
 if (isEntryPoint) {
-  const server = createServer(createRequestHandler());
-  server.listen(DEFAULT_PORT, DEFAULT_HOST, () => console.log(`Pisa site listening on ${DEFAULT_HOST}:${DEFAULT_PORT}`));
+  const port = process.env.PORT !== undefined ? Number(process.env.PORT) : DEFAULT_PORT;
+  const server = createServer(createRequestHandler({ host: DEFAULT_HOST, port }));
+  server.listen(port, DEFAULT_HOST, () => {
+    const address = server.address();
+    const listeningPort = typeof address === 'object' && address ? address.port : port;
+    console.log(`Pisa site listening on ${DEFAULT_HOST}:${listeningPort}`);
+  });
   for (const signal of ['SIGINT', 'SIGTERM']) {
     process.on(signal, () => server.close(() => process.exit(0)));
   }
