@@ -13,18 +13,41 @@ enum EchoAnalysis {
         // distinct but weaker peak needs corroboration in separate probes.
         var possibleAlignment: Bool { correlation >= 0.18 && coherence >= 0.14 && peakRatio >= 1.12 }
     }
-    static func downsample(_ input: [Float]) -> [Float] {
-        guard input.count >= 8 else { return [] }
+    private final class FFTSetupBox: @unchecked Sendable {
+        let setup: FFTSetup?
+        init(log2n: vDSP_Length) {
+            self.setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2))
+        }
+        deinit {
+            if let setup { vDSP_destroy_fftsetup(setup) }
+        }
+    }
+
+    private static let downsampleKernel: [Float] = {
         let count = 64
-        var taps = (0..<count).map { i -> Float in
+        let taps = (0..<count).map { i -> Float in
             let t = Double(i) - Double(count - 1) / 2
             let sinc = abs(t) < 1e-9 ? 0.1125 : sin(2 * .pi * 0.05625 * t) / (.pi * t)
             return Float(sinc * (0.54 - 0.46 * cos(2 * .pi * Double(i) / Double(count - 1))))
         }
-        let sum = taps.reduce(0, +); taps = taps.map { $0 / sum }
+        let sum = taps.reduce(0, +)
+        return taps.map { $0 / sum }
+    }()
+
+    private static let coherenceWindowSize = 256
+    private static let coherenceHannWindow: [Float] = {
+        var hann = [Float](repeating: 0, count: coherenceWindowSize)
+        vDSP_hann_window(&hann, vDSP_Length(coherenceWindowSize), Int32(vDSP_HANN_NORM))
+        return hann
+    }()
+
+    private static let fftSetup = FFTSetupBox(log2n: 8)
+
+    static func downsample(_ input: [Float]) -> [Float] {
+        guard input.count >= 8 else { return [] }
         let padded = [Float](repeating: 0, count: 32) + input + [Float](repeating: 0, count: 64)
         var output = [Float](repeating: 0, count: input.count / 8)
-        vDSP_desamp(padded, 8, taps, &output, vDSP_Length(output.count), vDSP_Length(taps.count))
+        vDSP_desamp(padded, 8, downsampleKernel, &output, vDSP_Length(output.count), vDSP_Length(downsampleKernel.count))
         return output
     }
     /// Both inputs are 2 kHz; reference starts `margin` seconds before microphone.
@@ -57,29 +80,34 @@ enum EchoAnalysis {
         return Evidence(correlation: best, coherence: coherence(mic, Array(ref[bestLag..<bestLag + mic.count])), delay: margin - Double(bestLag) / 2000, peakRatio: best / max(0.00001, other))
     }
     static func coherence(_ mic: [Float], _ ref: [Float]) -> Float {
-        let n = 256, hop = 128
+        let n = coherenceWindowSize, hop = 128
         guard mic.count >= n * 4, ref.count >= mic.count,
-              let fft = vDSP_create_fftsetup(8, FFTRadix(kFFTRadix2)) else { return 0 }
-        defer { vDSP_destroy_fftsetup(fft) }
-        var hann = [Float](repeating: 0, count: n)
-        vDSP_hann_window(&hann, vDSP_Length(n), Int32(vDSP_HANN_NORM))
+              let fft = fftSetup.setup else { return 0 }
+        let hann = coherenceHannWindow
         var xx = [Float](repeating: 0, count: n / 2), yy = xx, crossR = xx, crossI = xx
+        var micReal = [Float](repeating: 0, count: n)
+        var micImag = [Float](repeating: 0, count: n)
+        var refReal = [Float](repeating: 0, count: n)
+        var refImag = [Float](repeating: 0, count: n)
         var frames: Float = 0
-        func spectrum(_ samples: [Float], _ start: Int) -> ([Float], [Float]) {
-            var real = (0..<n).map { samples[start + $0] * hann[$0] }, imag = [Float](repeating: 0, count: n)
+        func spectrum(_ samples: [Float], _ start: Int, real: inout [Float], imag: inout [Float]) {
+            for j in 0..<n {
+                real[j] = samples[start + j] * hann[j]
+                imag[j] = 0
+            }
             real.withUnsafeMutableBufferPointer { r in imag.withUnsafeMutableBufferPointer { i in
                 var split = DSPSplitComplex(realp: r.baseAddress!, imagp: i.baseAddress!)
                 vDSP_fft_zip(fft, &split, 1, 8, FFTDirection(kFFTDirection_Forward))
             } }
-            return (real, imag)
         }
         for start in stride(from: 0, through: mic.count - n, by: hop) {
-            let (mr, mi) = spectrum(mic, start), (rr, ri) = spectrum(ref, start)
+            spectrum(mic, start, real: &micReal, imag: &micImag)
+            spectrum(ref, start, real: &refReal, imag: &refImag)
             for b in 12..<116 { // 94–906 Hz: robust speech-band evidence after downsampling.
-                xx[b] += rr[b] * rr[b] + ri[b] * ri[b]
-                yy[b] += mr[b] * mr[b] + mi[b] * mi[b]
-                crossR[b] += rr[b] * mr[b] + ri[b] * mi[b]
-                crossI[b] += rr[b] * mi[b] - ri[b] * mr[b]
+                xx[b] += refReal[b] * refReal[b] + refImag[b] * refImag[b]
+                yy[b] += micReal[b] * micReal[b] + micImag[b] * micImag[b]
+                crossR[b] += refReal[b] * micReal[b] + refImag[b] * micImag[b]
+                crossI[b] += refReal[b] * micImag[b] - refImag[b] * micReal[b]
             }
             frames += 1
         }

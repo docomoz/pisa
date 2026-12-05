@@ -466,8 +466,8 @@ public struct SystemMemoryPolicy: Sendable, Equatable {
     public var mlxPrimaryCacheLimitBytes: Int { isConstrained ? 16 * 1024 * 1024 : 64 * 1024 * 1024 }
     public var mlxVerifierCacheLimitBytes: Int { isConstrained ? 8 * 1024 * 1024 : 32 * 1024 * 1024 }
     public var mlxTitleCacheLimitBytes: Int { isConstrained ? 16 * 1024 * 1024 : 128 * 1024 * 1024 }
-    public var verificationCacheClipLimit: Int { isConstrained ? 1 : 3 }
-    public var verificationCacheSampleBudget: Int { isConstrained ? 12 * 16_000 : 24 * 16_000 }
+    public var verificationCacheClipLimit: Int { isConstrained ? 1 : 4 }
+    public var verificationCacheSampleBudget: Int { isConstrained ? 24 * 16_000 : 48 * 16_000 }
 }
 public struct Preferences: Codable, Sendable {
     public static let currentSchemaVersion = 1

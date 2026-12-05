@@ -35,7 +35,9 @@ final class AcousticEcho {
     }
 
     static func clean(microphone: URL, offset: Double, reference: URL, referenceOffset: Double, outputStart: Double? = nil,
-                      outputDirectory: URL? = nil, progress: @escaping @Sendable (Double, String) async -> Void) async throws -> URL {
+                      outputDirectory: URL? = nil, microphoneReader: PreparedTrackReader? = nil,
+                      referenceReader: PreparedTrackReader? = nil,
+                      progress: @escaping @Sendable (Double, String) async -> Void) async throws -> URL {
         let files = FileManager.default
         let result = (outputDirectory?.appendingPathComponent(microphone.lastPathComponent) ?? microphone)
             .deletingPathExtension().appendingPathExtension("clean." + UUID().uuidString + ".caf")
@@ -50,8 +52,8 @@ final class AcousticEcho {
             try files.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         }
         defer { try? files.removeItem(at: temporary) }
-        let micReader = try PreparedTrackReader(url: microphone)
-        let refReader = try PreparedTrackReader(url: reference)
+        let micReader = try microphoneReader ?? PreparedTrackReader(url: microphone)
+        let refReader = try referenceReader ?? PreparedTrackReader(url: reference)
         let micLength = Int64(micReader.sampleCount)
         let staged = temporary.appendingPathComponent("clean.caf")
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!

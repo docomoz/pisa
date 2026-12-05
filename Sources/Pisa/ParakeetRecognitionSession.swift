@@ -144,6 +144,8 @@ final class ParakeetRecognitionSession {
                               generationParameters: Self.primaryParameters)
     }
 
+    // Batch Phase B intentionally uses serial B=1 `generate(_:)` instead of `generateBatch`:
+    // `mlx-audio-swift` `generateBatch` triggers per-shape Metal recompilation and right-padding artifacts on mixed-length clips.
     func generateBatch(_ clips: [[Float]]) throws -> [STTOutput] {
         guard !clips.isEmpty else { return [] }
         let model = try primaryModel()

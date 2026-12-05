@@ -58,7 +58,7 @@ final class TranscriptionPerformanceTests: XCTestCase {
         XCTAssertEqual(constrained.mlxVerifierCacheLimitBytes, 8 * 1024 * 1024)
         XCTAssertEqual(constrained.mlxTitleCacheLimitBytes, 16 * 1024 * 1024)
         XCTAssertEqual(constrained.verificationCacheClipLimit, 1)
-        XCTAssertEqual(constrained.verificationCacheSampleBudget, 12 * 16_000)
+        XCTAssertEqual(constrained.verificationCacheSampleBudget, 24 * 16_000)
 
         for memoryBytes: UInt64 in [14 * 1024 * 1024 * 1024, 16 * 1024 * 1024 * 1024] {
             let policy = SystemMemoryPolicy(physicalMemoryBytes: memoryBytes)
@@ -72,8 +72,8 @@ final class TranscriptionPerformanceTests: XCTestCase {
             XCTAssertEqual(policy.mlxPrimaryCacheLimitBytes, 64 * 1024 * 1024)
             XCTAssertEqual(policy.mlxVerifierCacheLimitBytes, 32 * 1024 * 1024)
             XCTAssertEqual(policy.mlxTitleCacheLimitBytes, 128 * 1024 * 1024)
-            XCTAssertEqual(policy.verificationCacheClipLimit, 3)
-            XCTAssertEqual(policy.verificationCacheSampleBudget, 24 * 16_000)
+            XCTAssertEqual(policy.verificationCacheClipLimit, 4)
+            XCTAssertEqual(policy.verificationCacheSampleBudget, 48 * 16_000)
         }
     }
 
@@ -263,6 +263,79 @@ final class TranscriptionPerformanceTests: XCTestCase {
         XCTAssertEqual(prepareCount, 2)
         XCTAssertEqual(generateCount, 2)
         XCTAssertEqual(cache.hitCount, 1)
+    }
+
+    func testBatchVerificationCacheRetainsLongTurnsAcrossCropsAndPrompts() {
+        let standard16GB = SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+        let standardCache = RecognitionDecodeCache<Int, String>.batchVerification(memoryPolicy: standard16GB)
+        let fullTurn20s = [Float](repeating: 0.1, count: 20 * 16_000)
+        let focusCrop5s = [Float](repeating: 0.2, count: 5 * 16_000)
+        var standardPrepareCount = 0
+        var standardGenerateCount = 0
+
+        let turnFirst = standardCache.value(
+            samples: fullTurn20s,
+            context: "first",
+            language: "ru",
+            maxTokens: 64,
+            prepare: { standardPrepareCount += 1; return standardPrepareCount },
+            generate: { input in standardGenerateCount += 1; return "turn-\(input)-1" },
+            completedTokens: { _ in 8 }
+        )
+        let cropResult = standardCache.value(
+            samples: focusCrop5s,
+            context: "crop",
+            language: "ru",
+            maxTokens: 64,
+            prepare: { standardPrepareCount += 1; return standardPrepareCount },
+            generate: { input in standardGenerateCount += 1; return "crop-\(input)" },
+            completedTokens: { _ in 4 }
+        )
+        let turnSecond = standardCache.value(
+            samples: fullTurn20s,
+            context: "second",
+            language: "ru",
+            maxTokens: 64,
+            prepare: { standardPrepareCount += 1; return standardPrepareCount },
+            generate: { input in standardGenerateCount += 1; return "turn-\(input)-2" },
+            completedTokens: { _ in 8 }
+        )
+
+        XCTAssertEqual(turnFirst, "turn-1-1")
+        XCTAssertEqual(cropResult, "crop-2")
+        XCTAssertEqual(turnSecond, "turn-1-2")
+        XCTAssertEqual(standardPrepareCount, 2)
+        XCTAssertEqual(standardGenerateCount, 3)
+
+        let constrained8GB = SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
+        let constrainedCache = RecognitionDecodeCache<Int, String>.batchVerification(memoryPolicy: constrained8GB)
+        let turn18s = [Float](repeating: 0.3, count: 18 * 16_000)
+        var constrainedPrepareCount = 0
+        var constrainedGenerateCount = 0
+
+        let constrainedFirst = constrainedCache.value(
+            samples: turn18s,
+            context: "first",
+            language: "ru",
+            maxTokens: 64,
+            prepare: { constrainedPrepareCount += 1; return constrainedPrepareCount },
+            generate: { input in constrainedGenerateCount += 1; return "c-\(input)-1" },
+            completedTokens: { _ in 6 }
+        )
+        let constrainedSecond = constrainedCache.value(
+            samples: turn18s,
+            context: "second",
+            language: "ru",
+            maxTokens: 64,
+            prepare: { constrainedPrepareCount += 1; return constrainedPrepareCount },
+            generate: { input in constrainedGenerateCount += 1; return "c-\(input)-2" },
+            completedTokens: { _ in 6 }
+        )
+
+        XCTAssertEqual(constrainedFirst, "c-1-1")
+        XCTAssertEqual(constrainedSecond, "c-1-2")
+        XCTAssertEqual(constrainedPrepareCount, 1)
+        XCTAssertEqual(constrainedGenerateCount, 2)
     }
 
     private actor Worker {
