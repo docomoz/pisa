@@ -25,6 +25,7 @@ enum RecognitionVocabulary {
             let term: String
             let digits: String
             let numericAcronym: Bool
+            let isMultiWord: Bool
             let expression: NSRegularExpression
             let requiredSubstrings: [String] // any-of substrings in lowercased ё->е text
         }
@@ -36,6 +37,7 @@ enum RecognitionVocabulary {
         }
         let families: AbbreviationFamilies
         let directRules: [DirectRule]
+        let multiWordRules: [DirectRule]
         let cyrillicRules: [CyrillicRule]
 
         init(_ vocabulary: String) {
@@ -67,10 +69,12 @@ enum RecognitionVocabulary {
                     }
                 }
                 guard let expression = RecognitionVocabulary.expression(for: #"(?<![\p{L}\p{N}])(?:"# + pattern + #")(?![\p{L}\p{N}])"#) else { continue }
+                let isMultiWord = !numericAcronym && term.contains(where: \.isWhitespace)
                 direct.append(DirectRule(term: term, digits: digits, numericAcronym: numericAcronym,
-                                         expression: expression, requiredSubstrings: required))
+                                         isMultiWord: isMultiWord, expression: expression, requiredSubstrings: required))
             }
             directRules = direct
+            multiWordRules = direct.filter(\.isMultiWord)
 
             let separateWords: Set<String> = ["без", "для", "при", "под", "над", "про", "как", "что", "или", "это", "тот", "через", "перед", "между"]
             let keyCounts = Dictionary(grouping: terms, by: RecognitionVocabulary.spellingKey).mapValues(\.count)
@@ -212,11 +216,36 @@ enum RecognitionVocabulary {
         return built
     }
 
+    private static func multiWordRanges(in text: String, folded: String, rules: [PreparedVocabulary.DirectRule]) -> [NSRange] {
+        guard !rules.isEmpty else { return [] }
+        let fullRange = NSRange(location: 0, length: (text as NSString).length)
+        var ranges: [NSRange] = []
+        for rule in rules {
+            if !rule.requiredSubstrings.isEmpty && !rule.requiredSubstrings.contains(where: folded.contains) {
+                continue
+            }
+            for match in rule.expression.matches(in: text, range: fullRange) {
+                ranges.append(match.range)
+            }
+        }
+        return ranges
+    }
+
     static func apply(to text: String, vocabulary: String) -> String {
         guard !text.isEmpty, !vocabulary.isEmpty else { return text }
         let vocab = prepared(for: vocabulary)
-        var result = vocab.families.normalize(in: text)
-        var folded = fold(result)
+        let phraseRanges: [NSRange]
+        let initialFolded: String?
+        if vocab.multiWordRules.isEmpty {
+            phraseRanges = []
+            initialFolded = nil
+        } else {
+            let f = fold(text)
+            initialFolded = f
+            phraseRanges = multiWordRanges(in: text, folded: f, rules: vocab.multiWordRules)
+        }
+        var result = vocab.families.normalize(in: text, protecting: phraseRanges)
+        var folded = (result == text ? initialFolded : nil) ?? fold(result)
         for rule in vocab.directRules {
             if !rule.requiredSubstrings.isEmpty && !rule.requiredSubstrings.contains(where: folded.contains) {
                 continue
@@ -224,7 +253,10 @@ enum RecognitionVocabulary {
             let ns = result as NSString
             let matches = rule.expression.matches(in: result, range: NSRange(location: 0, length: ns.length))
             guard !matches.isEmpty else { continue }
-            let protected = TranscriptOrthography.literalRanges(in: result)
+            var protected = TranscriptOrthography.literalRanges(in: result)
+            if !rule.isMultiWord && !vocab.multiWordRules.isEmpty {
+                protected += multiWordRanges(in: result, folded: folded, rules: vocab.multiWordRules)
+            }
             let output = NSMutableString(string: result)
             var changed = false
             if rule.numericAcronym {
@@ -256,7 +288,7 @@ enum RecognitionVocabulary {
                 folded = fold(result)
             }
         }
-        return normalizeCyrillicSpelling(in: result, folded: folded, rules: vocab.cyrillicRules)
+        return normalizeCyrillicSpelling(in: result, folded: folded, rules: vocab.cyrillicRules, multiWordRules: vocab.multiWordRules)
     }
 
     private static let cardinalForms = [
@@ -285,7 +317,12 @@ enum RecognitionVocabulary {
         return cardinalForms[number]
     }
 
-    private static func normalizeCyrillicSpelling(in text: String, folded initialFolded: String, rules: [PreparedVocabulary.CyrillicRule]) -> String {
+    private static func normalizeCyrillicSpelling(
+        in text: String,
+        folded initialFolded: String,
+        rules: [PreparedVocabulary.CyrillicRule],
+        multiWordRules: [PreparedVocabulary.DirectRule]
+    ) -> String {
         var result = text
         var folded = initialFolded
         for rule in rules {
@@ -294,7 +331,10 @@ enum RecognitionVocabulary {
             let matches = rule.expression.matches(in: result, range: NSRange(location: 0, length: ns.length))
             guard !matches.isEmpty else { continue }
             let output = NSMutableString(string: result)
-            let protected = TranscriptOrthography.literalRanges(in: result)
+            var protected = TranscriptOrthography.literalRanges(in: result)
+            if !multiWordRules.isEmpty {
+                protected += multiWordRanges(in: result, folded: folded, rules: multiWordRules)
+            }
             var changed = false
             for match in matches.reversed()
             where !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {

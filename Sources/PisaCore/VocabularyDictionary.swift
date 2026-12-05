@@ -194,7 +194,7 @@ public enum VocabularyDictionary {
         let existingExact = Set(current)
         var resolved: [String] = []
         var seenState = TranscriptTerms.DictionaryAdditions("")
-        var seenExact: Set<String> = []
+        var resolvedIndexByKey: [String: Int] = [:]
         var invalid: [String] = []
         var dupes = 0
 
@@ -207,23 +207,31 @@ public enum VocabularyDictionary {
                 continue
             }
             if existingExact.contains(trimmed) {
-                let exactKey = trimmed.lowercased()
-                if seenExact.insert(exactKey).inserted {
+                let candidateKey = literalKey(trimmed)
+                if let existingIndex = resolvedIndexByKey[candidateKey] {
+                    dupes += 1
+                    if !existingExact.contains(resolved[existingIndex]) {
+                        resolved[existingIndex] = trimmed
+                        seenState.record(trimmed)
+                    }
+                } else {
+                    resolvedIndexByKey[candidateKey] = resolved.count
                     resolved.append(trimmed)
                     seenState.record(trimmed)
-                } else {
-                    dupes += 1
-                }
-            } else if let addedTerm = seenState.termToAdd(canonical: canonical) {
-                let exactKey = addedTerm.lowercased()
-                if seenExact.insert(exactKey).inserted {
-                    resolved.append(addedTerm)
-                    seenState.record(addedTerm)
-                } else {
-                    dupes += 1
                 }
             } else {
-                dupes += 1
+                guard let addedTerm = seenState.termToAdd(canonical: canonical) else {
+                    dupes += 1
+                    continue
+                }
+                let candidateKey = literalKey(addedTerm)
+                if resolvedIndexByKey[candidateKey] != nil {
+                    dupes += 1
+                } else {
+                    resolvedIndexByKey[candidateKey] = resolved.count
+                    resolved.append(addedTerm)
+                    seenState.record(addedTerm)
+                }
             }
         }
 

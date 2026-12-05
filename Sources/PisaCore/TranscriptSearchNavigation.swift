@@ -37,20 +37,32 @@ public struct TranscriptSearchNavigation: Sendable {
     }
 
     public static func snippet(in segments: [TranscriptSegment], query: String) -> Snippet? {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = typographicText(query.trimmingCharacters(in: .whitespacesAndNewlines))
         guard !query.isEmpty else { return nil }
         var firstExcerpt: String?
         var segmentCount = 0
         var occurrenceCount = 0
 
         for segment in segments {
-            let ranges = transcriptSearchRanges(in: segment.text, query: query)
-            guard let first = ranges.first else { continue }
+            let displayText = typographicText(segment.displayText)
+            let textRanges = transcriptSearchRanges(in: displayText, query: query)
+            let speakerText = typographicText(segment.speaker)
+            let speakerRanges = transcriptSearchRanges(in: speakerText, query: query)
+            guard !textRanges.isEmpty || !speakerRanges.isEmpty else { continue }
             segmentCount += 1
-            occurrenceCount += ranges.count
+            occurrenceCount += textRanges.count + speakerRanges.count
             if firstExcerpt == nil {
-                firstExcerpt = excerpt(from: segment.text, around: first)
-                    .split(whereSeparator: \.isNewline).joined(separator: " ")
+                if let first = textRanges.first {
+                    firstExcerpt = excerpt(from: displayText, around: first)
+                        .split(whereSeparator: \.isNewline).joined(separator: " ")
+                } else {
+                    let trimmedDisplay = displayText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let combined = (trimmedDisplay.isEmpty ? speakerText : "\(speakerText): \(displayText)")
+                        .split(whereSeparator: \.isNewline).joined(separator: " ")
+                    let matchRange = transcriptSearchRanges(in: combined, query: query).first
+                        ?? NSRange(location: 0, length: 0)
+                    firstExcerpt = excerpt(from: combined, around: matchRange)
+                }
             }
         }
 

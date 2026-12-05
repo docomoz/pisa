@@ -129,4 +129,11 @@ final class RecognitionVocabularyTests: XCTestCase {
         XCTAssertTrue(RecognitionVocabulary.contains("O'Reilly", in: "читали O’Reilly вчера"))
         XCTAssertTrue(RecognitionVocabulary.contains("O’Reilly", in: "читали O'Reilly вчера"))
     }
+
+    func testMultiWordTermsProtectAbbreviationsInsideThem() {
+        let vocabulary = "2GIS, 2ГИС Про"
+        XCTAssertEqual(RecognitionVocabulary.apply(to: "2ГИС Про", vocabulary: vocabulary), "2ГИС Про")
+        XCTAssertEqual(RecognitionVocabulary.apply(to: "в 2гис про и 2ГИС", vocabulary: vocabulary), "в 2ГИС Про и 2GIS")
+        XCTAssertEqual(RecognitionVocabulary.apply(to: "в 2ГИС'е", vocabulary: vocabulary), "в 2GIS'е")
+    }
 }

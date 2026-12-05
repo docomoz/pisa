@@ -207,6 +207,29 @@ final class VocabularyDictionaryTests: XCTestCase {
         XCTAssertTrue(analysis.hasChanges)
     }
 
+    func testAnalyzeListDraftDeduplicatesVariantsAndPreservesExistingCasing() {
+        let apostrophe = VocabularyDictionary.analyzeListDraft(current: ["O'Reilly"], draft: "O’Reilly\nO'Reilly")
+        XCTAssertEqual(apostrophe.resolvedTerms, ["O'Reilly"])
+        XCTAssertEqual(apostrophe.duplicates, 1)
+        XCTAssertEqual(apostrophe.added, 0)
+        XCTAssertEqual(apostrophe.removed, 0)
+        XCTAssertFalse(apostrophe.hasChanges)
+
+        let whitespace = VocabularyDictionary.analyzeListDraft(current: ["Foo Bar"], draft: "Foo  Bar\nFoo Bar")
+        XCTAssertEqual(whitespace.resolvedTerms, ["Foo Bar"])
+        XCTAssertEqual(whitespace.duplicates, 1)
+        XCTAssertEqual(whitespace.added, 0)
+        XCTAssertEqual(whitespace.removed, 0)
+        XCTAssertFalse(whitespace.hasChanges)
+
+        let casing = VocabularyDictionary.analyzeListDraft(current: ["2GIS"], draft: "2gis\n2GIS")
+        XCTAssertEqual(casing.resolvedTerms, ["2GIS"])
+        XCTAssertEqual(casing.duplicates, 1)
+        XCTAssertEqual(casing.added, 0)
+        XCTAssertEqual(casing.removed, 0)
+        XCTAssertFalse(casing.hasChanges)
+    }
+
     func testAnalyzeListDraftPerformanceFor1500Terms() {
         let latin = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
         let cyrillic = Array("АБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЩЭЮЯ")

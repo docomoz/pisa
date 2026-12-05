@@ -57,11 +57,17 @@ final class TranscriptSearchNavigationTests: XCTestCase {
     func testSnippetCountsOccurrencesAndMatchingTurns() throws {
         let segments = [segment("Релиз, затем ещё один релиз"), segment("Релиз завтра"), segment("Завтра", speaker: "Релиз")]
         let snippet = try XCTUnwrap(TranscriptSearchNavigation.snippet(in: segments, query: "релиз"))
+        let navigation = TranscriptSearchNavigation(segments: segments, query: "релиз")
 
         XCTAssertEqual(snippet.text, segments[0].text)
-        XCTAssertEqual(snippet.segmentCount, 2)
-        XCTAssertEqual(snippet.occurrenceCount, 3)
-        XCTAssertNil(TranscriptSearchNavigation.snippet(in: [segments[2]], query: "релиз"))
+        XCTAssertEqual(snippet.segmentCount, navigation.count)
+        XCTAssertEqual(snippet.segmentCount, 3)
+        XCTAssertEqual(snippet.occurrenceCount, 4)
+
+        let speakerOnly = try XCTUnwrap(TranscriptSearchNavigation.snippet(in: [segments[2]], query: "релиз"))
+        XCTAssertEqual(speakerOnly.text, "Релиз: Завтра")
+        XCTAssertEqual(speakerOnly.segmentCount, 1)
+        XCTAssertEqual(speakerOnly.occurrenceCount, 1)
     }
 
     func testNavigationIndexesTurnsInTranscriptOrderAndWraps() {
@@ -111,6 +117,30 @@ final class TranscriptSearchNavigationTests: XCTestCase {
         }
         XCTAssertTrue(folded.meetingIDs.contains(transcript.id))
         XCTAssertEqual(folded.snippets[transcript.id]?.text, "Принесём ёлку")
+    }
+
+    func testNavigationAndSnippetStayConsistentForSpeakerAndTypographicQueries() throws {
+        let speakerSegments = [
+            segment("Обсудили план", speaker: "Иван Петров"),
+            segment("Пётр и\u{00a0}Мария согласовали", speaker: "Анна"),
+            segment("Детали позже", speaker: "Иван Петров")
+        ]
+        let speakerNav = TranscriptSearchNavigation(segments: speakerSegments, query: "Иван Петров")
+        let speakerSnippet = try XCTUnwrap(TranscriptSearchNavigation.snippet(in: speakerSegments, query: "Иван Петров"))
+        XCTAssertEqual(speakerNav.count, 2)
+        XCTAssertEqual(speakerSnippet.segmentCount, speakerNav.count)
+        XCTAssertEqual(speakerSnippet.text, "Иван Петров: Обсудили план")
+
+        let typographicSegments = [
+            segment("Встреча в офисе — «Релиз завтра», скидка 75 %"),
+            segment("Скидка 75% только в офисе — «Релиз завтра»")
+        ]
+        for query in ["в\u{00a0}офисе — «Релиз", "75%", "75 %"] {
+            let nav = TranscriptSearchNavigation(segments: typographicSegments, query: query)
+            let snippet = try XCTUnwrap(TranscriptSearchNavigation.snippet(in: typographicSegments, query: query))
+            XCTAssertEqual(nav.count, 2)
+            XCTAssertEqual(snippet.segmentCount, nav.count)
+        }
     }
 
     private func makeSnippet(_ text: String) throws -> String {
