@@ -174,8 +174,10 @@ enum MeetingTitleTests {
         try state.setExportFolder(exports)
 
         let gate = TitleOverrideGate()
-        state.titleGeneratorOverride = { id, _ in
-            try await gate.generate(id: id)
+        var generatedSegmentTexts: [UUID: [[String]]] = [:]
+        state.titleGeneratorOverride = { id, segments in
+            generatedSegmentTexts[id, default: []].append(segments.map(\.text))
+            return try await gate.generate(id: id)
         }
 
         // 1. Negative control: while processingID == meeting.id, modification and sharing are blocked.
@@ -185,6 +187,18 @@ enum MeetingTitleTests {
         try check(!state.canModify(m1), "Negative control failed: canModify should be false while processingID == m1.id")
         try check(!MeetingActionSet(state: state, meeting: m1).canShare, "Negative control failed: canShare should be false while processingID == m1.id")
         state.processingID = nil
+
+        state.setAudioExportingForTest(m1.id, active: true)
+        try check(!state.canModify(m1), "canModify should be false while audio export is active")
+        try check(!state.canTrash(m1), "canTrash should be false while audio export is active")
+        try check(!state.canExport(m1), "canExport should be false while audio export is active")
+        state.setAudioExportingForTest(m1.id, active: false)
+
+        state.setVoiceAssignmentRequestForTest(m1.id, active: true)
+        try check(!state.canModify(m1), "canModify should be false while voice assignment is active")
+        try check(!state.canTrash(m1), "canTrash should be false while voice assignment is active")
+        try check(state.canModify(m1, allowActiveVoiceAssignment: true), "assignVoice's own in-flight check should allow active voice assignment")
+        state.setVoiceAssignmentRequestForTest(m1.id, active: false)
 
         // 2. Background naming leaves the meeting fully interactive and re-exports once named.
         let initialExports = try exportedMarkdowns(in: exports)
@@ -220,7 +234,8 @@ enum MeetingTitleTests {
         let updatedExports = try exportedMarkdowns(in: exports)
         try check(updatedExports.count == 1 && updatedExports[0].contains("# Итоги запуска поиска"), "Generated title was not re-exported")
 
-        // Editing transcript text on the active meeting works immediately without waiting for naming.
+        // Editing transcript text on the active meeting works immediately without waiting for naming,
+        // and triggers a fresh title generation for the updated text.
         let mEdit = fixture("Черновой текст реплики до правки.")
         state.update(mEdit)
         state.enqueueTitleGenerationForTest(mEdit.id)
@@ -228,8 +243,41 @@ enum MeetingTitleTests {
         state.editSegmentText("Отредактированный текст реплики.", from: mEdit.segments[0], meetingID: mEdit.id)
         try check(try state.library.read(mEdit.id).segments[0].text == "Отредактированный текст реплики.", "editSegmentText was blocked during background naming")
         gate.finish(mEdit.id, result: .success("Название по старому тексту"))
+        await gate.waitUntilStarted(mEdit.id)
+        try check(gate.startedCount(for: mEdit.id) == 2, "Editing segment text during background naming did not re-enqueue title generation")
+        gate.finish(mEdit.id, result: .success("Название по новому тексту"))
         try await waitUntil { !state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil }
-        try check(try state.library.read(mEdit.id).segments[0].text == "Отредактированный текст реплики.", "Background naming overwrote edited segment text")
+        let editedNamed = try state.library.read(mEdit.id)
+        try check(editedNamed.segments[0].text == "Отредактированный текст реплики.", "Background naming overwrote edited segment text")
+        try check(editedNamed.title == "Название по новому тексту" && editedNamed.titleOrigin == .generated,
+                  "Re-enqueued title generation did not apply updated title: \(editedNamed.title)")
+        try check(generatedSegmentTexts[mEdit.id] == [["Черновой текст реплики до правки."], ["Отредактированный текст реплики."]],
+                  "Title generation did not receive updated segment texts")
+
+        let mTerms = fixture("Обсудили запуск ЛПД на встрече.")
+        state.update(mTerms)
+        state.enqueueTitleGenerationForTest(mTerms.id)
+        await gate.waitUntilStarted(mTerms.id)
+        let termOccurrences = TranscriptTerms.matches("ЛПД", in: mTerms.segments, vocabulary: state.preferences.vocabulary)
+        try state.replaceTerms(termOccurrences, with: "ЛПР", meetingID: mTerms.id)
+        gate.finish(mTerms.id, result: .success("Заголовок со старым термином"))
+        await gate.waitUntilStarted(mTerms.id)
+        try check(gate.startedCount(for: mTerms.id) == 2, "Replacing terms during background naming did not re-enqueue title generation")
+        gate.finish(mTerms.id, result: .success("Заголовок по ЛПР"))
+        try await waitUntil { !state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil }
+        let termsNamed = try state.library.read(mTerms.id)
+        try check(termsNamed.title == "Заголовок по ЛПР" && termsNamed.titleOrigin == .generated,
+                  "Term replacement did not trigger updated title: \(termsNamed.title)")
+        try check(generatedSegmentTexts[mTerms.id] == [["Обсудили запуск ЛПД на встрече."], ["Обсудили запуск ЛПР на встрече."]],
+                  "Term replacement re-queue used stale text")
+
+        let mUnchanged = fixture("Стабильная реплика без изменений.")
+        state.update(mUnchanged)
+        state.enqueueTitleGenerationForTest(mUnchanged.id)
+        await gate.waitUntilStarted(mUnchanged.id)
+        gate.finish(mUnchanged.id, result: .success(nil))
+        try await waitUntil { !state.isTitleGenerationActiveForTest && state.titleGenerationMeetingID == nil }
+        try check(gate.startedCount(for: mUnchanged.id) == 1, "Unchanged meeting re-queued after nil title")
 
         // 3. Manual rename during active titleGenerationTask cancels naming and keeps the manual title.
         let m2 = fixture("Обсудили квартальный план и сроки релиза.")
@@ -319,6 +367,87 @@ enum MeetingTitleTests {
         let archived = try state.library.read(m5.id)
         try check(archived.title == "Порядок фоновых задач", "Generated title was not applied before audio archiving: \(archived.title)")
         try check(archived.audioArchive == .complete, "audioArchive did not complete automatically after title generation finished")
+
+        // 7. Restarting AppState recovers pending automatic titles in freshness order and survives corrupt preferences/folders.
+        let restartRoot = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Title-Restart-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: restartRoot) }
+        let restartLibrary = try MeetingLibrary(root: restartRoot)
+
+        var pendingOld = fixture("Старая встреча без сгенерированного названия.")
+        pendingOld.date = Date(timeIntervalSince1970: 1_700_000_100)
+        var pendingNew = fixture("Свежая встреча без сгенерированного названия.")
+        pendingNew.date = Date(timeIntervalSince1970: 1_700_000_200)
+        var alreadyGenerated = fixture("Встреча уже получила сгенерированное название.")
+        alreadyGenerated.date = Date(timeIntervalSince1970: 1_700_000_300)
+        _ = alreadyGenerated.applyGeneratedTitle("Готовое название")
+        var manualTitle = fixture("Встреча с ручным названием.")
+        manualTitle.date = Date(timeIntervalSince1970: 1_700_000_400)
+        _ = manualTitle.rename(to: "Ручное название до перезапуска")
+        var trashedPending = fixture("Удалённая встреча не должна получать название.")
+        trashedPending.date = Date(timeIntervalSince1970: 1_700_000_500)
+        trashedPending.deletedAt = Date()
+        var interruptedProcessing = fixture("Прерванная обработка сбрасывается при старте.")
+        interruptedProcessing.date = Date(timeIntervalSince1970: 1_700_000_050)
+        interruptedProcessing.status = .processing
+
+        for item in [pendingOld, pendingNew, alreadyGenerated, manualTitle, trashedPending, interruptedProcessing] {
+            try restartLibrary.save(item)
+        }
+        try Data("{corrupt".utf8).write(to: restartRoot.appendingPathComponent("preferences.json"))
+        let validFolderID = UUID()
+        let partialFoldersJSON = """
+        [
+            { "id": "\(validFolderID.uuidString)", "name": "Рабочие" },
+            { "id": "broken-uuid", "name": "Сломанная" }
+        ]
+        """
+        try Data(partialFoldersJSON.utf8).write(to: restartRoot.appendingPathComponent("folders.json"))
+
+        let restartGate = TitleOverrideGate()
+        let restarted = AppState(rootURL: restartRoot)
+        restarted.titleGeneratorOverride = { id, _ in
+            try await restartGate.generate(id: id)
+        }
+        try check(restarted.message != nil, "Corrupt preferences.json did not surface init warning")
+        try check(restarted.folders.map(\.name) == ["Рабочие"], "Corrupt folder entry was not isolated during AppState.init")
+        try check(restarted.meetings.count == 6, "Corrupt preferences/folders broke loading meetings in AppState.init")
+        try check(restarted.meetings.first(where: { $0.id == interruptedProcessing.id })?.status == .failed,
+                  "Interrupted .processing meeting was not reset to .failed despite corrupt preferences")
+        try check(restarted.titleGenerationMeetingID == pendingNew.id && restarted.pendingTitleIDsForTest == [pendingOld.id],
+                  "Restart did not queue pending ready meetings in freshness order")
+
+        restarted.search = "Свежая"
+        try await waitUntil { !restarted.searchInProgress }
+        try check(restarted.filtered.contains(where: { $0.id == pendingNew.id }),
+                  "Search index was not populated when preferences/folders had errors")
+
+        await restartGate.waitUntilStarted(pendingNew.id)
+        restartGate.finish(pendingNew.id, result: .success("Свежая встреча после рестарта"))
+        await restartGate.waitUntilStarted(pendingOld.id)
+        restartGate.finish(pendingOld.id, result: .success("Старая встреча после рестарта"))
+        try await waitUntil { !restarted.isTitleGenerationActiveForTest && restarted.titleGenerationMeetingID == nil }
+
+        try check(try restarted.library.read(pendingNew.id).title == "Свежая встреча после рестарта",
+                  "Restarted newest meeting did not receive generated title")
+        try check(try restarted.library.read(pendingOld.id).title == "Старая встреча после рестарта",
+                  "Restarted older meeting did not receive generated title")
+        try check(try restarted.library.read(alreadyGenerated.id).title == "Готовое название",
+                  "Already generated title was overwritten on restart")
+        try check(try restarted.library.read(manualTitle.id).title == "Ручное название до перезапуска",
+                  "Manual title was overwritten on restart")
+        try check(try restarted.library.read(trashedPending.id).titleOrigin == nil,
+                  "Trashed meeting received a title on restart")
+        try check(restartGate.startedCount(for: alreadyGenerated.id) == 0
+                  && restartGate.startedCount(for: manualTitle.id) == 0
+                  && restartGate.startedCount(for: trashedPending.id) == 0,
+                  "Unexpected title generation ran for already-named, manual, or trashed meetings")
+
+        try Data("{corrupt".utf8).write(to: restartRoot.appendingPathComponent("folders.json"))
+        let corruptFoldersState = AppState(rootURL: restartRoot)
+        try check(corruptFoldersState.meetings.count == 6 && corruptFoldersState.folders.isEmpty && corruptFoldersState.message != nil,
+                  "Top-level corrupt folders.json broke loading meetings in AppState.init")
+        try check(!corruptFoldersState.isTitleGenerationActiveForTest,
+                  "Unexpected title generation started after all ready meetings were named")
 
         try duplicateSegmentIDsAndStaleEditGuard()
     }

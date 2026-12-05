@@ -416,4 +416,13 @@ final class ModelsResilienceTests: XCTestCase {
         let omittedAudioFiles = try JSONDecoder().decode(Meeting.self, from: meetingJSON(audioFilesFragment: ""))
         XCTAssertTrue(omittedAudioFiles.audioFiles.isEmpty)
     }
+
+    func testTimecodeHandlesNonFiniteNegativeAndLargeValuesWithoutCrashing() {
+        XCTAssertEqual(timecode(.nan), "00:00")
+        XCTAssertEqual(timecode(.infinity), "00:00")
+        XCTAssertEqual(timecode(-.infinity), "00:00")
+        XCTAssertEqual(timecode(-5), "00:00")
+        XCTAssertEqual(timecode(3661), "1:01:01")
+        XCTAssertEqual(timecode(1e20), timecode(Double(Int.max / 2)))
+    }
 }

@@ -366,8 +366,15 @@ final class AppState: ObservableObject {
         folderFilter = id; showingTrash = trash; unfiledOnly = unfiled
         selectFirstMatching()
     }
-    func canModify(_ m: Meeting, allowQueued: Bool = false) -> Bool {
-        !demo && activeMeeting?.id != m.id && processingID != m.id && !deletingAudioMeetingIDs.contains(m.id) && !purgingMeetingIDs.contains(m.id) && (allowQueued || !isQueued(m.id))
+    func canModify(_ m: Meeting, allowQueued: Bool = false, allowActiveVoiceAssignment: Bool = false) -> Bool {
+        !demo
+            && activeMeeting?.id != m.id
+            && processingID != m.id
+            && !deletingAudioMeetingIDs.contains(m.id)
+            && !purgingMeetingIDs.contains(m.id)
+            && !audioExports.contains(m.id)
+            && (allowActiveVoiceAssignment || voiceAssignmentRequests[m.id] == nil)
+            && (allowQueued || !isQueued(m.id))
     }
     func canTrash(_ m: Meeting) -> Bool {
         canModify(m, allowQueued: m.deletedAt == nil && m.status != .ready)
@@ -664,6 +671,12 @@ final class AppState: ObservableObject {
     func cancelTitleGenerationAndWaitForTest(requeue: Bool) async {
         await cancelTitleGenerationAndWait(requeue: requeue)
     }
+    func setAudioExportingForTest(_ id: UUID, active: Bool) {
+        if active { audioExports.insert(id) } else { audioExports.remove(id) }
+    }
+    func setVoiceAssignmentRequestForTest(_ id: UUID, active: Bool) {
+        voiceAssignmentRequests[id] = active ? UUID() : nil
+    }
 #else
     var mcpPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
 #endif
@@ -673,28 +686,67 @@ final class AppState: ObservableObject {
         self.launchAtLogin = launchAtLogin ?? LaunchAtLogin()
         let root = rootURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa", isDirectory: true)
         do { library = try MeetingLibrary(root: root) } catch { fatalError("Не удалось открыть библиотеку: \(error.localizedDescription)") }
+        var loadPermissionError: String?
+        var loadFallbackError: String?
+        func recordInitError(_ error: Error, prefix: String? = nil) {
+            let text = prefix.map { $0 + error.localizedDescription } ?? error.localizedDescription
+            if MeetingLibrary.isPermissionDenied(error) {
+                if loadPermissionError == nil { loadPermissionError = text }
+            } else if loadFallbackError == nil {
+                loadFallbackError = text
+            }
+        }
+
         do {
             preferences = try library.preferences()
             refreshExportFolderAccess()
+        } catch {
+            recordInitError(error)
+        }
+
+        do {
             voiceProfiles = try library.voices()
+        } catch {
+            recordInitError(error)
+        }
+
+        do {
             meetings = try library.all(includeDeleted: true)
             for index in meetings.indices {
                 if meetings[index].refreshAutomaticTitle() {
                     do { try library.save(meetings[index]) }
-                    catch { message = "Не удалось сохранить новое название: " + error.localizedDescription }
+                    catch { recordInitError(error, prefix: "Не удалось сохранить новое название: ") }
                 }
             }
+        } catch {
+            recordInitError(error)
+        }
+
+        do {
             folders = try library.folders()
-            replaceSearchIndex()
-            for index in meetings.indices where meetings[index].status == .processing {
-                meetings[index].interruptedBatchProgress = savedBatchProgress(meetings[index].id)
-                meetings[index].status = .failed
-                meetings[index].error = TranscriptionStatus.interruptedMessage
-                try library.save(meetings[index])
-            }
-            selection = filtered.first?.id
-            prewarmAudioStatus(for: selected)
-        } catch { message = error.localizedDescription }
+        } catch {
+            recordInitError(error)
+        }
+
+        for index in meetings.indices where meetings[index].status == .processing {
+            meetings[index].interruptedBatchProgress = savedBatchProgress(meetings[index].id)
+            meetings[index].status = .failed
+            meetings[index].error = TranscriptionStatus.interruptedMessage
+            do { try library.save(meetings[index]) }
+            catch { recordInitError(error) }
+        }
+        replaceSearchIndex()
+        selection = filtered.first?.id
+        prewarmAudioStatus(for: selected)
+        if let initError = loadPermissionError ?? loadFallbackError {
+            message = initError
+        }
+        for meeting in meetings where meeting.status == .ready && meeting.deletedAt == nil && meeting.hasAutomaticTitle && meeting.needsGeneratedTitle {
+            enqueueTitleGeneration(meeting.id)
+        }
+        if !demo {
+            scheduleNextTitleGeneration()
+        }
         modelSetupObservation = modelSetup.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         capture.onFailure = { [weak self] error in Task { @MainActor in
             guard let self else { return }
@@ -1784,6 +1836,17 @@ final class AppState: ObservableObject {
         pendingTitleIDs.append(id)
     }
 
+    private func requeueTitleGenerationAfterConcurrentEdit(_ id: UUID) {
+        if titleGenerationMeetingID == id {
+            if !pendingTitleIDs.contains(id) {
+                pendingTitleIDs.append(id)
+            }
+        } else {
+            enqueueTitleGeneration(id)
+            scheduleNextTitleGeneration()
+        }
+    }
+
     private func cancelTitleGeneration(for id: UUID) {
         pendingTitleIDs.removeAll { $0 == id }
         guard titleGenerationMeetingID == id, let task = titleGenerationTask else { return }
@@ -1883,13 +1946,22 @@ final class AppState: ObservableObject {
 #endif
             try Task.checkCancellation()
             guard !demo else { return }
-            guard let title,
-                  let updated = try library.applyGeneratedTitle(
-                      title,
-                      to: id,
-                      expectedSegmentTexts: snapshot.segments.map(\.text)
-                  ) else { return }
-            upsert(updated); needsExport = true
+            let expectedSegmentTexts = snapshot.segments.map(\.text)
+            if let title,
+               let updated = try library.applyGeneratedTitle(
+                   title,
+                   to: id,
+                   expectedSegmentTexts: expectedSegmentTexts
+               ) {
+                upsert(updated); needsExport = true
+            } else if let latest = (try? library.read(id)) ?? meetings.first(where: { $0.id == id }),
+                      latest.status == .ready,
+                      latest.deletedAt == nil,
+                      latest.needsGeneratedTitle,
+                      !latest.segments.isEmpty,
+                      latest.segments.map(\.text) != expectedSegmentTexts {
+                requeueTitleGenerationAfterConcurrentEdit(id)
+            }
         } catch {
             if !(error is CancellationError), !Task.isCancelled {
                 message = "Расшифровка сохранена. Не удалось придумать название: " + error.localizedDescription
@@ -2040,7 +2112,7 @@ final class AppState: ObservableObject {
         }
         try Task.checkCancellation()
         guard voiceAssignmentRequests[meetingID] == request else { throw CancellationError() }
-        guard let latest = meetings.first(where: { $0.id == meetingID }), canModify(latest),
+        guard let latest = meetings.first(where: { $0.id == meetingID }), canModify(latest, allowActiveVoiceAssignment: true),
               latest.deletedAt == m.deletedAt, latest.segments == m.segments,
               latest.audioFiles == m.audioFiles, latest.audioOffsets == m.audioOffsets,
               voiceProfiles == knownProfiles,
@@ -2738,7 +2810,7 @@ final class AppState: ObservableObject {
     }
 
     private func canPerformAudioDeletion(_ meeting: Meeting) -> Bool {
-        !demo && activeMeeting?.id != meeting.id && processingID != meeting.id && !isQueued(meeting.id) && !purgingMeetingIDs.contains(meeting.id) && meeting.status == .ready && !audioExports.contains(meeting.id)
+        !demo && activeMeeting?.id != meeting.id && processingID != meeting.id && !isQueued(meeting.id) && !purgingMeetingIDs.contains(meeting.id) && meeting.status == .ready && !audioExports.contains(meeting.id) && voiceAssignmentRequests[meeting.id] == nil
     }
 
     func clearAudioCleanupResult() {

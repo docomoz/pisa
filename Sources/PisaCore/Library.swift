@@ -224,7 +224,7 @@ public final class MeetingLibrary: @unchecked Sendable {
     public func folders() throws -> [MeetingFolder] {
         let url = root.appendingPathComponent("folders.json")
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        return try JSONDecoder().decode([MeetingFolder].self, from: Data(contentsOf: url))
+        return try JSONDecoder().decode(LossyDecodableArray<MeetingFolder>.self, from: Data(contentsOf: url)).elements
     }
     public func saveFolders(_ folders: [MeetingFolder]) throws {
         try JSONEncoder().encode(folders).write(to: root.appendingPathComponent("folders.json"), options: .atomic)
@@ -533,7 +533,7 @@ extension MeetingLibrary {
             (error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError)
     }
 
-    private static func isPermissionDenied(_ error: Error) -> Bool {
+    public static func isPermissionDenied(_ error: Error) -> Bool {
         var current = error as NSError
         for _ in 0..<16 {
             if current.domain == NSCocoaErrorDomain &&

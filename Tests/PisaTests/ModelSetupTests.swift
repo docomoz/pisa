@@ -91,6 +91,20 @@ enum ModelSetupTests {
         try check(managed.ready && !managed.installedUsingCustom && !managed.installedUsingCustomVerifier,
                   "Verified managed primary and verifier not ready")
         try check(managed.missingDownloadBytes == 0, "Installed files were included in the download estimate")
+        let speakerFileForRecheck = root.appendingPathComponent(speakerPath)
+        try files.removeItem(at: speakerFileForRecheck)
+        managed.checkIfNeeded()
+        try check(managed.phase == .ready && !managed.busy,
+                  "Reopening main window via checkIfNeeded() reset ready state or started re-hashing models")
+        managed.check(presentWhenNeeded: false)
+        try check(managed.phase == .checking && managed.busy,
+                  "Explicit check() did not restart model verification")
+        try await wait(managed)
+        try check(managed.phase == .available,
+                  "Explicit check() did not detect missing model files after ready state")
+        try write(weights, to: speakerFileForRecheck)
+        try await refresh(managed)
+        try check(managed.ready, "Model setup did not return to ready after restoring speaker file")
         var managedInstallCompleted = false
         managed.install(onReady: { managedInstallCompleted = true })
         try await wait(managed)

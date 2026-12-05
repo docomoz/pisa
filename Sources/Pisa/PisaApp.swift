@@ -134,7 +134,7 @@ private struct MainWindowConnection: View {
     let delegate: PisaDelegate
     @Environment(\.openWindow) private var openWindow
     var body: some View {
-        Color.clear.onAppear { delegate.connect(state, openMain: { openWindow(id: "main") }); state.modelSetup.check() }
+        Color.clear.onAppear { delegate.connect(state, openMain: { openWindow(id: "main") }); state.modelSetup.checkIfNeeded() }
     }
 }
 

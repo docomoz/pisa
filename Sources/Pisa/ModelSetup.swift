@@ -48,6 +48,10 @@ final class ModelSetup: ObservableObject {
             !(usingCustomVerifier && $0.path.hasPrefix(SpeechModelFiles.verifierDirectoryName + "/"))
         })
     }
+    func checkIfNeeded(presentWhenNeeded: Bool = true) {
+        guard !didCheck else { return }
+        check(presentWhenNeeded: presentWhenNeeded)
+    }
     func check(presentWhenNeeded: Bool = true) {
         guard !busy || !didCheck else { return }
         didCheck = true; phase = .checking; error = nil; progress = nil

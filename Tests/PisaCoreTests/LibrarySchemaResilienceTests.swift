@@ -340,4 +340,85 @@ final class LibrarySchemaResilienceTests: XCTestCase {
         let message = try XCTUnwrap(content.first?["text"] as? String)
         XCTAssertTrue(message.contains("Доступ к библиотеке Pisa запрещён"))
     }
+
+    func testCorruptFolderElementsAreIsolatedAndCorruptPreferencesOrFoldersDoNotBreakLibrary() throws {
+        let library = try temporaryLibrary()
+
+        var meeting = Meeting(title: "Встреча при сбое настроек", source: "Толк")
+        meeting.date = Date(timeIntervalSince1970: 1_700_000_500)
+        meeting.status = .ready
+        meeting.segments = [TranscriptSegment(start: 0, end: 4, speaker: "Анна", text: "Изоляция сбоев папок")]
+        try library.save(meeting)
+
+        let firstFolderID = UUID()
+        let secondFolderID = UUID()
+        let partialFoldersJSON = """
+        [
+            {
+                "id": "\(firstFolderID.uuidString)",
+                "name": "Продукт"
+            },
+            {
+                "id": "not-a-uuid",
+                "name": "Битая папка"
+            },
+            {
+                "name": "Папка без ID"
+            },
+            {
+                "id": "\(secondFolderID.uuidString)",
+                "name": "Команда"
+            }
+        ]
+        """
+        try Data(partialFoldersJSON.utf8).write(to: library.root.appendingPathComponent("folders.json"))
+
+        let folders = try library.folders()
+        XCTAssertEqual(folders.map(\.id), [firstFolderID, secondFolderID])
+        XCTAssertEqual(folders.map(\.name), ["Продукт", "Команда"])
+
+        var prefs = Preferences()
+        prefs.mcpEnabled = true
+        try library.savePreferences(prefs)
+        try Data("{corrupt".utf8).write(to: library.root.appendingPathComponent("folders.json"))
+
+        XCTAssertThrowsError(try library.folders())
+        XCTAssertEqual(try library.all().map(\.id), [meeting.id])
+
+        let handler = MCPHandler(library: library)
+        _ = handler.handle(["jsonrpc": "2.0", "id": 1, "method": "initialize"])
+        let listReply = try XCTUnwrap(handler.handle([
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": ["name": "list_meetings", "arguments": [:]]
+        ]))
+        let listResult = try XCTUnwrap(listReply["result"] as? [String: Any])
+        XCTAssertEqual(listResult["isError"] as? Bool, false)
+        let listPayload = try XCTUnwrap(listResult["structuredContent"] as? [String: Any])
+        XCTAssertEqual(listPayload["total"] as? Int, 1)
+
+        try Data("{corrupt".utf8).write(to: library.root.appendingPathComponent("preferences.json"))
+        XCTAssertThrowsError(try library.preferences())
+        XCTAssertEqual(try library.all().map(\.id), [meeting.id])
+
+        let failClosedReply = try XCTUnwrap(handler.handle([
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": ["name": "list_meetings", "arguments": [:]]
+        ]))
+        let failClosedResult = try XCTUnwrap(failClosedReply["result"] as? [String: Any])
+        XCTAssertEqual(failClosedResult["isError"] as? Bool, true)
+    }
+
+    func testPermissionDeniedFoldersFileThrowsInsteadOfReturningEmpty() throws {
+        try XCTSkipIf(geteuid() == 0, "Root bypasses POSIX file permissions")
+
+        let library = try temporaryLibrary()
+        try library.saveFolders([MeetingFolder(name: "Закрытая папка")])
+        let foldersURL = library.root.appendingPathComponent("folders.json")
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: foldersURL.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: foldersURL.path) }
+
+        XCTAssertThrowsError(try library.folders()) { error in
+            XCTAssertTrue(MeetingLibrary.isPermissionDenied(error))
+        }
+    }
 }

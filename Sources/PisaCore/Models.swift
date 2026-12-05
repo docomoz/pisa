@@ -567,7 +567,7 @@ public func recordingTimecode(_ seconds: Double) -> String {
     return t >= 3600 ? String(format: "%02d:%02d:%02d", t / 3600, (t % 3600) / 60, t % 60) : String(format: "%02d:%02d", t / 60, t % 60)
 }
 public func timecode(_ seconds: Double) -> String {
-    let t = max(0, Int(seconds))
+    let t = seconds.isFinite ? Int(min(max(0, seconds), Double(Int.max / 2))) : 0
     return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, (t % 3600) / 60, t % 60) : String(format: "%02d:%02d", t / 60, t % 60)
 }
 
