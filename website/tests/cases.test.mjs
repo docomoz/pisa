@@ -185,6 +185,8 @@ test('all internal /cases/ and /assets/ links across HTML pages resolve in ASSET
       if (ref.startsWith('http://') || ref.startsWith('https://') || ref.startsWith('#')) continue;
       const resolved = new URL(ref, `${ORIGIN}${route}`).pathname;
       if (!resolved.startsWith('/cases/') && !resolved.startsWith('/assets/')) continue;
+      // Large video assets are streamed from disk by scripts/serve.mjs instead of being base64-inlined into ASSETS.
+      if (resolved === '/assets/demo.mp4') continue;
       if (!checkedPaths.has(resolved)) {
         const res = await get(resolved);
         checkedPaths.set(resolved, res.status);

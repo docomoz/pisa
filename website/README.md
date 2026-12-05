@@ -42,3 +42,14 @@ cp /tmp/pisa-website-screenshots/settings-storage.png dist/assets/settings-stora
 
 cp /tmp/pisa-website-screenshots/*.png ../docs/images/
 ```
+
+## Видео-скринкаст для Hero
+
+Для генерации видео `dist/assets/demo.mp4` сначала снимите кадры через тестовый таргет `PisaTests.app`, а затем соберите MP4 скриптом `scripts/render-screencast.swift`:
+
+```sh
+/path/to/PisaTests.app/Contents/MacOS/PisaTests --website-screencast-frames "$PWD/fixtures/meeting.json" /tmp/pisa-website-frames
+swift scripts/render-screencast.swift /tmp/pisa-website-frames dist/assets/demo.mp4
+```
+
+Файл `dist/assets/demo.mp4` не встраивается в base64-воркер (`scripts/build.mjs`), а отдаётся с диска сервером `scripts/serve.mjs` с поддержкой HTTP `Range` (`206 Partial Content`).

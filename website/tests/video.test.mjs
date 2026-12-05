@@ -1,0 +1,297 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { runInNewContext } from 'node:vm';
+import worker from '../dist/server/index.js';
+import { createRequestHandler, parseByteRange } from '../scripts/serve.mjs';
+
+const ORIGIN = 'https://getpisa.app';
+
+test('homepage embeds hero demo video with 3 switcher tabs and 4 chapter controls', async () => {
+  const res = await worker.fetch(new Request(`${ORIGIN}/`), {}, {});
+  assert.equal(res.status, 200);
+  const html = await res.text();
+
+  assert.match(html, /id="tab-demo"[^>]*aria-selected="true"/);
+  assert.match(html, /id="tab-theme-light"[^>]*aria-selected="false"/);
+  assert.match(html, /id="tab-theme-dark"[^>]*aria-selected="false"/);
+  assert.match(html, /<video\b[^>]*id="hero-demo-video"[^>]*poster="assets\/meeting\.png"/);
+  assert.match(html, /<source\b[^>]*src="assets\/demo\.mp4"[^>]*type="video\/mp4"/);
+  assert.doesNotMatch(html, /Новая стратегия на старых слайдах/);
+  assert.match(html, /Итоги квартала: позитивная упаковка/);
+
+  const chapters = [...html.matchAll(/class="video-chapter[^"]*"[^>]*data-start="([^"]+)"[^>]*data-end="([^"]+)"[\s\S]*?<span class="video-chapter-label">([^<]+)<\/span>/g)];
+  assert.deepEqual(
+    chapters.map(([, start, end, label]) => ({ start, end, label })),
+    [
+      { start: '0', end: '6.5', label: 'Плеер' },
+      { start: '6.5', end: '14.0', label: 'Поиск' },
+      { start: '14.0', end: '20.8', label: 'Голоса' },
+      { start: '20.8', end: '28.0', label: 'Термины' },
+    ],
+  );
+
+  // Worker bundle must not inline demo.mp4 as base64.
+  const workerResponse = await worker.fetch(new Request(`${ORIGIN}/assets/demo.mp4`), {}, {});
+  assert.equal(workerResponse.status, 404);
+});
+
+test('parseByteRange handles valid, open, suffix, and invalid ranges', () => {
+  assert.deepEqual(parseByteRange('bytes=0-1023', 4096), { start: 0, end: 1023 });
+  assert.deepEqual(parseByteRange('bytes=1024-', 4096), { start: 1024, end: 4095 });
+  assert.deepEqual(parseByteRange('bytes=3000-99999', 4096), { start: 3000, end: 4095 });
+  assert.deepEqual(parseByteRange('bytes=-512', 4096), { start: 3584, end: 4095 });
+  assert.equal(parseByteRange('bytes=500-100', 4096), null);
+  assert.equal(parseByteRange('bytes=4096-', 4096), null);
+  assert.equal(parseByteRange('bytes=0-1,2-3', 4096), null);
+  assert.equal(parseByteRange('items=0-10', 4096), null);
+  assert.equal(parseByteRange('bytes=-', 4096), null);
+});
+
+async function withServer(handler, fn) {
+  const server = createServer(handler);
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    await fn(`http://127.0.0.1:${port}`);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+test('serve.mjs streams /assets/demo.mp4 with 200, HEAD, 206 Partial Content, and 416', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'pisa-video-test-'));
+  const fixturePath = path.join(dir, 'demo.mp4');
+  const payload = Buffer.alloc(4096);
+  for (let i = 0; i < payload.length; i++) payload[i] = (i * 31) & 0xff;
+  await writeFile(fixturePath, payload);
+
+  try {
+    await withServer(createRequestHandler({ demoPath: fixturePath }), async baseUrl => {
+      const fullRes = await fetch(`${baseUrl}/assets/demo.mp4`);
+      assert.equal(fullRes.status, 200);
+      assert.equal(fullRes.headers.get('accept-ranges'), 'bytes');
+      assert.equal(fullRes.headers.get('content-type'), 'video/mp4');
+      assert.equal(fullRes.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+      assert.equal(fullRes.headers.get('content-length'), String(payload.length));
+      assert.deepEqual(Buffer.from(await fullRes.arrayBuffer()), payload);
+
+      const headRes = await fetch(`${baseUrl}/assets/demo.mp4`, { method: 'HEAD' });
+      assert.equal(headRes.status, 200);
+      assert.equal(headRes.headers.get('accept-ranges'), 'bytes');
+      assert.equal(headRes.headers.get('content-type'), 'video/mp4');
+      assert.equal(headRes.headers.get('content-length'), String(payload.length));
+      assert.equal((await headRes.arrayBuffer()).byteLength, 0);
+
+      const rangeRes = await fetch(`${baseUrl}/assets/demo.mp4`, { headers: { Range: 'bytes=0-1023' } });
+      assert.equal(rangeRes.status, 206);
+      assert.equal(rangeRes.headers.get('accept-ranges'), 'bytes');
+      assert.equal(rangeRes.headers.get('content-type'), 'video/mp4');
+      assert.equal(rangeRes.headers.get('content-range'), `bytes 0-1023/${payload.length}`);
+      assert.equal(rangeRes.headers.get('content-length'), '1024');
+      assert.deepEqual(Buffer.from(await rangeRes.arrayBuffer()), payload.subarray(0, 1024));
+
+      const midRes = await fetch(`${baseUrl}/assets/demo.mp4`, { headers: { Range: 'bytes=1024-2047' } });
+      assert.equal(midRes.status, 206);
+      assert.equal(midRes.headers.get('content-range'), `bytes 1024-2047/${payload.length}`);
+      assert.deepEqual(Buffer.from(await midRes.arrayBuffer()), payload.subarray(1024, 2048));
+
+      const invalidRes = await fetch(`${baseUrl}/assets/demo.mp4`, { headers: { Range: 'bytes=999999-' } });
+      assert.equal(invalidRes.status, 416);
+      assert.equal(invalidRes.headers.get('content-range'), `bytes */${payload.length}`);
+
+      const pageRes = await fetch(`${baseUrl}/`);
+      assert.equal(pageRes.status, 200);
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('serve.mjs default handler serves dist/assets/demo.mp4 when present on disk', async t => {
+  const defaultDemo = path.resolve(new URL('../dist/assets/demo.mp4', import.meta.url).pathname);
+  let info;
+  try {
+    info = await stat(defaultDemo);
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      t.skip('dist/assets/demo.mp4 not yet copied');
+      return;
+    }
+    throw error;
+  }
+
+  await withServer(createRequestHandler(), async baseUrl => {
+    const headRes = await fetch(`${baseUrl}/assets/demo.mp4`, { method: 'HEAD' });
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers.get('content-length'), String(info.size));
+    assert.equal(headRes.headers.get('accept-ranges'), 'bytes');
+
+    const chunkSize = Math.min(1024, info.size);
+    const rangeRes = await fetch(`${baseUrl}/assets/demo.mp4`, { headers: { Range: `bytes=0-${chunkSize - 1}` } });
+    assert.equal(rangeRes.status, 206);
+    assert.equal(rangeRes.headers.get('content-range'), `bytes 0-${chunkSize - 1}/${info.size}`);
+    assert.equal(rangeRes.headers.get('content-length'), String(chunkSize));
+    assert.equal((await rangeRes.arrayBuffer()).byteLength, chunkSize);
+  });
+});
+
+test('script.js manages hero demo video playback, chapters, tab switching, and reduced-motion', async () => {
+  const scriptSource = await readFile(new URL('../dist/script.js', import.meta.url), 'utf8');
+
+  const createHarness = ({ reducedMotion = false } = {}) => {
+    const makeClassList = () => {
+      const set = new Set();
+      return {
+        add: (...names) => names.forEach(n => set.add(n)),
+        remove: (...names) => names.forEach(n => set.delete(n)),
+        toggle: (name, force) => {
+          if (force === undefined) {
+            if (set.has(name)) { set.delete(name); return false; }
+            set.add(name); return true;
+          }
+          if (force) set.add(name); else set.delete(name);
+          return Boolean(force);
+        },
+        contains: name => set.has(name),
+      };
+    };
+
+    const makeEl = (attrs = {}) => {
+      const listeners = {};
+      const styles = {};
+      return {
+        ...attrs,
+        classList: makeClassList(),
+        style: { setProperty: (k, v) => { styles[k] = v; }, getPropertyValue: k => styles[k] ?? '' },
+        dataset: Object.fromEntries(
+          Object.entries(attrs)
+            .filter(([k]) => k.startsWith('data-'))
+            .map(([k, v]) => [k.slice(5), v]),
+        ),
+        addEventListener: (type, fn) => { (listeners[type] ??= []).push(fn); },
+        dispatchEvent: event => {
+          for (const fn of listeners[event.type] ?? []) fn(event);
+        },
+        setAttribute: (k, v) => { attrs[k] = String(v); },
+        getAttribute: k => attrs[k] ?? null,
+        removeAttribute: k => { delete attrs[k]; },
+        focus() {},
+      };
+    };
+
+    let playCalls = 0;
+    let pauseCalls = 0;
+    const video = makeEl({ id: 'hero-demo-video', autoplay: true, paused: false, ended: false, currentTime: 0 });
+    video.play = () => {
+      playCalls++;
+      video.paused = false;
+      video.dispatchEvent({ type: 'play' });
+      return Promise.resolve();
+    };
+    video.pause = () => {
+      pauseCalls++;
+      video.paused = true;
+      video.dispatchEvent({ type: 'pause' });
+    };
+
+    const panelDemo = makeEl({ id: 'panel-demo', hidden: false });
+    const panelLight = makeEl({ id: 'panel-theme-light', hidden: true });
+    const tabDemo = makeEl({ id: 'tab-demo', 'aria-controls': 'panel-demo', 'aria-selected': 'true' });
+    const tabLight = makeEl({ id: 'tab-theme-light', 'aria-controls': 'panel-theme-light', 'aria-selected': 'false' });
+    const tablist = makeEl({ class: 'shot-tabs' });
+    tablist.querySelectorAll = selector => (selector === '[role="tab"]' ? [tabDemo, tabLight] : []);
+
+    const toggleButton = makeEl({ class: 'video-toggle', 'aria-label': 'Пауза' });
+    const chapters = [
+      makeEl({ 'data-start': '0', 'data-end': '6.5' }),
+      makeEl({ 'data-start': '6.5', 'data-end': '14.0' }),
+      makeEl({ 'data-start': '14.0', 'data-end': '20.8' }),
+      makeEl({ 'data-start': '20.8', 'data-end': '28.0' }),
+    ];
+
+    const byId = new Map([
+      ['hero-demo-video', video],
+      ['panel-demo', panelDemo],
+      ['panel-theme-light', panelLight],
+    ]);
+
+    const document = {
+      getElementById: id => byId.get(id) ?? null,
+      querySelector: selector => {
+        if (selector === '.shot-tabs') return tablist;
+        if (selector === '.video-toggle') return toggleButton;
+        return null;
+      },
+      querySelectorAll: selector => {
+        if (selector === '[role="tablist"]') return [tablist];
+        if (selector === '.video-chapter') return chapters;
+        return [];
+      },
+      documentElement: { classList: makeClassList() },
+    };
+
+    const window = {
+      location: { origin: ORIGIN, pathname: '/', search: '', hash: '' },
+      matchMedia: query => ({ matches: query.includes('prefers-reduced-motion') ? reducedMotion : false }),
+      setTimeout,
+      clearTimeout,
+    };
+
+    class CustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    }
+
+    runInNewContext(scriptSource, { document, window, navigator: {}, CustomEvent, URL });
+    return { video, toggleButton, chapters, tabDemo, tabLight, panelDemo, panelLight, getCounts: () => ({ playCalls, pauseCalls }) };
+  };
+
+  const normal = createHarness({ reducedMotion: false });
+  assert.equal(normal.video.paused, false);
+  assert.equal(normal.toggleButton.getAttribute('aria-label'), 'Пауза');
+
+  // Clicking chapter 2 jumps time and updates progress/active state.
+  normal.chapters[1].dispatchEvent({ type: 'click' });
+  assert.equal(normal.video.currentTime, 6.5);
+  assert.equal(normal.chapters[0].classList.contains('is-done'), true);
+  assert.equal(normal.chapters[1].classList.contains('is-active'), true);
+  assert.equal(normal.chapters[1].getAttribute('aria-current'), 'true');
+  assert.equal(normal.chapters[0].style.getPropertyValue('--progress'), '100.00%');
+
+  // Mid-chapter timeupdate sets proportional --progress.
+  normal.video.currentTime = 10.25;
+  normal.video.dispatchEvent({ type: 'timeupdate' });
+  assert.equal(normal.chapters[1].style.getPropertyValue('--progress'), '50.00%');
+
+  // Switching hero tab away from Demo pauses video; switching back resumes.
+  normal.tabLight.dispatchEvent({ type: 'click' });
+  assert.equal(normal.panelDemo.hidden, true);
+  assert.equal(normal.video.paused, true);
+
+  normal.tabDemo.dispatchEvent({ type: 'click' });
+  assert.equal(normal.panelDemo.hidden, false);
+  assert.equal(normal.video.paused, false);
+
+  // Explicit user pause prevents auto-resume on tab return.
+  normal.toggleButton.dispatchEvent({ type: 'click' });
+  assert.equal(normal.video.paused, true);
+  assert.equal(normal.toggleButton.getAttribute('aria-label'), 'Воспроизвести');
+  assert.equal(normal.toggleButton.classList.contains('is-paused'), true);
+
+  normal.tabLight.dispatchEvent({ type: 'click' });
+  normal.tabDemo.dispatchEvent({ type: 'click' });
+  assert.equal(normal.video.paused, true);
+
+  // Reduced motion prevents autoplay on load.
+  const reduced = createHarness({ reducedMotion: true });
+  assert.equal(reduced.video.paused, true);
+  assert.equal(reduced.video.autoplay, false);
+  assert.equal(reduced.toggleButton.getAttribute('aria-label'), 'Воспроизвести');
+  assert.equal(reduced.toggleButton.classList.contains('is-paused'), true);
+});

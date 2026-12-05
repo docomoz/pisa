@@ -233,7 +233,129 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   margin-bottom: 14px;
 }
 
-.hero-shot[hidden], [role="tabpanel"][hidden] { display: none; }
+.hero-demo[hidden], .hero-shot[hidden], [role="tabpanel"][hidden] { display: none; }
+
+.shot-frame.hero-video-wrap {
+  overflow: hidden;
+  border: 1px solid #dcdcdc;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 24px 70px -28px rgb(0 0 0 / .28);
+}
+
+.hero-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1920 / 1168;
+  object-fit: cover;
+  cursor: pointer;
+  background: var(--surface);
+}
+
+.video-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(600px, 100%);
+  margin: 14px auto 0;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--soft);
+}
+
+.video-toggle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .04);
+  transition: border-color .15s ease, background .15s ease;
+}
+
+.video-toggle:hover { border-color: #cfcfcf; }
+.video-toggle .icon { width: 15px; height: 15px; }
+.video-toggle .video-icon-play { display: none; }
+.video-toggle.is-paused .video-icon-pause { display: none; }
+.video-toggle.is-paused .video-icon-play { display: block; }
+
+.video-chapters {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.video-chapter {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 6px 10px 7px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.2;
+  text-align: left;
+  transition: color .15s ease, background .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+
+.video-chapter:hover { color: var(--ink); }
+.video-chapter:focus-visible, .video-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.video-chapter.is-active {
+  border-color: var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .05);
+}
+
+.video-chapter-label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.video-chapter-bar {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(0 0 0 / .09);
+}
+
+.video-chapter-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--progress, 0%);
+  border-radius: inherit;
+  background: rgb(0 0 0 / .28);
+}
+
+.video-chapter.is-active .video-chapter-bar::after {
+  background: var(--ink);
+}
 
 .hero-shot a {
   position: relative;
@@ -1352,6 +1474,34 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   .hero-theme-head {
     padding-inline: var(--gutter);
   }
+  .hero-demo {
+    width: calc(100% - 2 * var(--gutter));
+    margin-inline: auto;
+  }
+  .shot-frame.hero-video-wrap {
+    border-radius: 10px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / .04), 0 14px 36px -22px rgb(0 0 0 / .24);
+  }
+  .video-controls {
+    width: 100%;
+    max-width: none;
+    gap: 6px;
+    margin-top: 10px;
+    padding: 4px;
+  }
+  .video-toggle {
+    width: 32px;
+    height: 32px;
+  }
+  .video-chapters {
+    gap: 3px;
+  }
+  .video-chapter {
+    align-items: center;
+    padding: 5px 4px 6px;
+    font-size: 11.5px;
+    text-align: center;
+  }
   .hero-shot {
     width: calc(100% - var(--gutter));
     margin-inline: var(--gutter) 0;
@@ -1382,7 +1532,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .button, .text-link span, .chat-tab, .zoom-hint, .case-card-link, .case-card-more span, .hub-filter { transition: none; }
+  .button, .text-link span, .chat-tab, .zoom-hint, .case-card-link, .case-card-more span, .hub-filter, .video-toggle, .video-chapter { transition: none; }
   .hero-shot a, .feature-gallery a, .case-shot a { transition: none; }
   .hero-shot a:hover, .feature-gallery a:hover, .case-shot a:hover { transform: none; }
   .lightbox[open], .lightbox::backdrop { animation: none; }

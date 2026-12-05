@@ -10,7 +10,7 @@ if (process.argv.length !== 3) {
 const archive = resolve(process.argv[2]);
 for (const [command, args] of [
   [process.execPath, ['scripts/build.mjs']],
-  ['tar', ['-czf', archive, 'package.json', 'scripts/serve.mjs', 'dist/server/index.js', 'deploy/pisa-site.service', 'deploy/Caddyfile', 'deploy/install.sh', 'deploy/README.md']],
+  ['tar', ['-czf', archive, 'package.json', 'scripts/serve.mjs', 'dist/server/index.js', 'dist/assets/demo.mp4', 'deploy/pisa-site.service', 'deploy/Caddyfile', 'deploy/install.sh', 'deploy/README.md']],
 ]) {
   const result = spawnSync(command, args, { cwd: root, stdio: 'inherit' });
   if (result.error) throw result.error;

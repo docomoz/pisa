@@ -7,7 +7,7 @@ command -v systemctl >/dev/null
 command -v /usr/bin/node >/dev/null || { echo 'Install Node.js 22 or newer at /usr/bin/node' >&2; exit 1; }
 /usr/bin/node -e 'if (+process.versions.node.split(".")[0] < 22) process.exit(1)' || { echo 'Node.js 22 or newer is required' >&2; exit 1; }
 cd "$(dirname "$0")/.."
-for file in package.json scripts/serve.mjs dist/server/index.js deploy/pisa-site.service; do
+for file in package.json scripts/serve.mjs dist/server/index.js dist/assets/demo.mp4 deploy/pisa-site.service; do
   [ -f "$file" ] || { echo "Missing $file" >&2; exit 1; }
 done
 unit=/etc/systemd/system/pisa-site.service
@@ -22,10 +22,11 @@ id pisa-site >/dev/null 2>&1 || useradd --system --user-group --home-dir /nonexi
 install -d -m 755 "$base/releases"
 release=$(mktemp -d "$base/releases/release.XXXXXXXX")
 chmod 755 "$release"
-install -d -m 755 "$release/scripts" "$release/dist/server"
+install -d -m 755 "$release/scripts" "$release/dist/server" "$release/dist/assets"
 install -m 644 package.json "$release/package.json"
 install -m 644 scripts/serve.mjs "$release/scripts/serve.mjs"
 install -m 644 dist/server/index.js "$release/dist/server/index.js"
+install -m 644 dist/assets/demo.mp4 "$release/dist/assets/demo.mp4"
 install -m 644 deploy/pisa-site.service "$unit"
 ln -s "$release" "$base/current.new"
 mv -Tf "$base/current.new" "$base/current"

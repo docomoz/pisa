@@ -21,7 +21,7 @@ document.querySelectorAll('.code').forEach(block => {
   });
 });
 
-// Accessible tablists (MCP assistant scenarios and screenshot gallery).
+// Accessible tablists (hero demo/theme switcher, MCP assistant scenarios, screenshot gallery).
 document.querySelectorAll('[role="tablist"]').forEach(tablist => {
   const tabs = [...tablist.querySelectorAll('[role="tab"]')];
   if (!tabs.length) return;
@@ -33,6 +33,9 @@ document.querySelectorAll('[role="tablist"]').forEach(tablist => {
       const panel = document.getElementById(tab.getAttribute('aria-controls'));
       if (panel) panel.hidden = !active;
     });
+    if (typeof CustomEvent === 'function' && typeof tablist.dispatchEvent === 'function') {
+      tablist.dispatchEvent(new CustomEvent('pisa:tabchange', { detail: { tab: next } }));
+    }
   };
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => selectTab(tab));
@@ -88,6 +91,134 @@ if (lightbox && typeof lightbox.showModal === 'function') {
   lightbox.addEventListener('close', () => {
     document.documentElement.classList.remove('lightbox-open');
     opener?.focus({ preventScroll: true });
+  });
+}
+
+// Hero demo screencast player with chapter progress and reduced-motion support.
+const heroVideo = document.getElementById?.('hero-demo-video');
+if (heroVideo) {
+  const demoPanel = document.getElementById?.('panel-demo');
+  const heroTablist = document.querySelector('.shot-tabs');
+  const toggleButton = document.querySelector('.video-toggle');
+  const chapters = [...document.querySelectorAll('.video-chapter')];
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
+  let userPaused = reducedMotion;
+  let rafId = 0;
+
+  const syncToggle = () => {
+    if (!toggleButton) return;
+    const paused = Boolean(heroVideo.paused);
+    toggleButton.classList?.toggle('is-paused', paused);
+    toggleButton.setAttribute('aria-label', paused ? 'Воспроизвести' : 'Пауза');
+  };
+
+  const updateChapters = time => {
+    if (!chapters.length) return;
+    const t = Number.isFinite(time) ? time : 0;
+    let activeIndex = chapters.findIndex((chapter, index) => {
+      const start = Number(chapter.dataset?.start ?? chapter.getAttribute('data-start') ?? 0);
+      const end = Number(chapter.dataset?.end ?? chapter.getAttribute('data-end') ?? 0);
+      return index === chapters.length - 1 ? t >= start : t >= start && t < end;
+    });
+    if (activeIndex < 0) activeIndex = 0;
+
+    chapters.forEach((chapter, index) => {
+      const start = Number(chapter.dataset?.start ?? chapter.getAttribute('data-start') ?? 0);
+      const end = Number(chapter.dataset?.end ?? chapter.getAttribute('data-end') ?? 0);
+      const active = index === activeIndex;
+      const done = index < activeIndex;
+      chapter.classList?.toggle('is-active', active);
+      chapter.classList?.toggle('is-done', done);
+      if (active) chapter.setAttribute('aria-current', 'true');
+      else chapter.removeAttribute('aria-current');
+
+      let progress = 0;
+      if (done) progress = 100;
+      else if (active) {
+        const span = Math.max(0.01, end - start);
+        progress = Math.max(0, Math.min(100, ((t - start) / span) * 100));
+      }
+      chapter.style?.setProperty('--progress', `${progress.toFixed(2)}%`);
+    });
+  };
+
+  const stopRaf = () => {
+    if (!rafId) return;
+    window.cancelAnimationFrame?.(rafId);
+    rafId = 0;
+  };
+
+  const startRaf = () => {
+    if (rafId || typeof window.requestAnimationFrame !== 'function') return;
+    const tick = () => {
+      rafId = 0;
+      updateChapters(heroVideo.currentTime);
+      if (!heroVideo.paused && !heroVideo.ended && !demoPanel?.hidden) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+  };
+
+  const playVideo = () => {
+    const result = heroVideo.play?.();
+    if (result && typeof result.catch === 'function') result.catch(() => syncToggle());
+  };
+
+  const togglePlayPause = () => {
+    if (heroVideo.paused) {
+      userPaused = false;
+      playVideo();
+    } else {
+      userPaused = true;
+      heroVideo.pause?.();
+    }
+    syncToggle();
+  };
+
+  if (reducedMotion) {
+    heroVideo.autoplay = false;
+    heroVideo.removeAttribute?.('autoplay');
+    heroVideo.pause?.();
+  }
+  syncToggle();
+  updateChapters(heroVideo.currentTime || 0);
+
+  toggleButton?.addEventListener('click', togglePlayPause);
+  heroVideo.addEventListener('click', togglePlayPause);
+
+  chapters.forEach(chapter => {
+    chapter.addEventListener('click', () => {
+      const start = Number(chapter.dataset?.start ?? chapter.getAttribute('data-start') ?? 0);
+      heroVideo.currentTime = start;
+      userPaused = false;
+      updateChapters(start);
+      playVideo();
+      syncToggle();
+    });
+  });
+
+  heroVideo.addEventListener('play', () => {
+    syncToggle();
+    startRaf();
+  });
+  heroVideo.addEventListener('pause', () => {
+    stopRaf();
+    syncToggle();
+  });
+  heroVideo.addEventListener('timeupdate', () => updateChapters(heroVideo.currentTime));
+  heroVideo.addEventListener('seeked', () => updateChapters(heroVideo.currentTime));
+  heroVideo.addEventListener('loadedmetadata', () => updateChapters(heroVideo.currentTime));
+
+  heroTablist?.addEventListener('pisa:tabchange', () => {
+    if (demoPanel?.hidden) {
+      stopRaf();
+      heroVideo.pause?.();
+      syncToggle();
+    } else if (!userPaused && !reducedMotion) {
+      playVideo();
+      syncToggle();
+    }
   });
 }
 
