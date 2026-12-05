@@ -1975,6 +1975,7 @@ private final class LayoutSuite {
             host.blur()
         }
         try checkLargeLibrarySidebarStability(root: state.library.root)
+        checkMainToolbarTitleBarZoom(root: state.library.root)
         if mainWindowOnly { return }
         try checkSavedAudioModelReadiness(state: state, saved: saved)
         checkSettingsWindowLifecycle(state: state)
@@ -2758,8 +2759,130 @@ private final class LayoutSuite {
         let reopened = NSApp.windows.first { $0.identifier == SettingsWindowController.windowIdentifier && $0.isVisible }
         check(reopened != nil && state.settingsSection == .voices && state.showingSettings,
               "reopening Settings after close creates a fresh visible window")
+        if let reopened {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            reopened.contentView?.layoutSubtreeIfNeeded()
+            let initialFrame = reopened.frame
+            let contentPoint = CGPoint(x: initialFrame.width * 0.65, y: reopened.contentLayoutRect.midY)
+            LayoutHost.sendMouseClick(at: contentPoint, in: reopened, clickCount: 2, throughApplication: true)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.015))
+            check(reopened.frame == initialFrame && !reopened.isZoomed,
+                  "double-clicking inside Settings content does not zoom the real Settings window")
+
+            let titlebarPoint = CGPoint(
+                x: initialFrame.width * 0.65,
+                y: (reopened.contentLayoutRect.maxY + initialFrame.height) * 0.5
+            )
+            LayoutHost.sendMouseClick(at: titlebarPoint, in: reopened, clickCount: 2, throughApplication: true)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.015))
+            check(reopened.frame != initialFrame || reopened.isZoomed,
+                  "double-clicking the Settings title bar zooms the real Settings window")
+            reopened.setFrame(initialFrame, display: false)
+        }
         reopened?.close()
         check(!state.showingSettings, "closing the Settings window directly resets showingSettings without recursing")
+        checkSettingsTitleBarZoom(state: state)
+    }
+
+    private func checkSettingsTitleBarZoom(state: AppState) {
+        scenario = "settings title bar zoom"
+        let host = LayoutHost(
+            SettingsView(initialSection: .general).environmentObject(state),
+            size: SettingsWindowController.defaultSize,
+            scale: 1.0,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            transparentTitlebar: true
+        )
+        defer { host.close() }
+        let initialFrame = host.windowFrame
+        guard let detailFrame = frames([.settingsContent(SettingsSection.general.rawValue)], in: host)?.first else { return }
+        let contentPoint = detailFrame.center
+        check(host.windowPoint(for: contentPoint).y < host.contentLayoutRect.maxY,
+              "settings general detail content sits below the title bar strip")
+
+        let beforeContentClick = host.deliveredMouseDownCount
+        host.doubleClick(contentPoint, throughApplication: true)
+        check(host.zoomCallCount == 0 && host.windowFrame == initialFrame && !host.isWindowZoomed,
+              "double-clicking inside Settings content does not zoom the window")
+        check(host.deliveredMouseDownCount == beforeContentClick + 1,
+              "double-clicking inside Settings content is not intercepted by TitleBarZoom")
+
+        let titlebarPoint = CGPoint(
+            x: initialFrame.width * 0.65,
+            y: (host.contentLayoutRect.maxY + initialFrame.height) * 0.5
+        )
+        let beforeTitlebarClick = host.deliveredMouseDownCount
+        host.doubleClickWindowPoint(titlebarPoint, throughApplication: true)
+        check(host.zoomCallCount == 1 && (host.windowFrame != initialFrame || host.isWindowZoomed),
+              "double-clicking the Settings title bar zooms the window")
+        check(host.deliveredMouseDownCount == beforeTitlebarClick,
+              "TitleBarZoom consumes double-clicks in the Settings title bar")
+        host.restoreWindowFrame(initialFrame)
+    }
+
+    private func checkMainToolbarTitleBarZoom(root: URL) {
+        scenario = "main toolbar title bar zoom"
+        let tempRoot = root.appendingPathComponent("main-toolbar-zoom-" + UUID().uuidString)
+        let state = AppState(rootURL: tempRoot)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        let host = LayoutHost(
+            MainView(installUpdate: {}, canInstallUpdate: false).environmentObject(state),
+            size: CGSize(width: 1200, height: 800),
+            scale: 1.0,
+            styleMask: [.titled, .closable, .miniaturizable, .resizable]
+        )
+        defer { host.close() }
+        let initialFrame = host.windowFrame
+
+        if let measured = frames([.mainToolbarLeading, .brandMood, .mainToolbarActions], in: host) {
+            let (leading, brandMood, actions) = (measured[0], measured[1], measured[2])
+            let beforeMoodClick = host.deliveredMouseDownCount
+            let beforeMoodZoom = host.zoomCallCount
+            host.doubleClick(brandMood.center, throughApplication: true)
+            check(host.zoomCallCount == beforeMoodZoom && host.windowFrame == initialFrame && !host.isWindowZoomed,
+                  "double-clicking BrandMoodView in the main toolbar does not zoom the window")
+            check(host.deliveredMouseDownCount == beforeMoodClick + 1,
+                  "double-clicking BrandMoodView is not intercepted by TitleBarZoom")
+
+            check(actions.minX - leading.maxX > 20,
+                  "main toolbar keeps empty zoomable space between leading and actions")
+            let emptyToolbarPoint = CGPoint(x: (leading.maxX + actions.minX) * 0.5, y: leading.midY)
+            let beforeEmptyClick = host.deliveredMouseDownCount
+            let beforeEmptyZoom = host.zoomCallCount
+            host.doubleClick(emptyToolbarPoint, throughApplication: true)
+            check(host.zoomCallCount == beforeEmptyZoom + 1 && (host.windowFrame != initialFrame || host.isWindowZoomed),
+                  "double-clicking empty space in the main toolbar zooms the window")
+            check(host.deliveredMouseDownCount == beforeEmptyClick,
+                  "TitleBarZoom consumes double-clicks on empty main toolbar space")
+            host.restoreWindowFrame(initialFrame)
+        }
+
+        state.recordingStarted = Date()
+        state.recording = true
+        host.settle()
+        if let measured = frames([.mainToolbarLeading, .mainToolbarActions], in: host) {
+            let (leading, actions) = (measured[0], measured[1])
+            let emptyToolbarPoint = CGPoint(x: (leading.maxX + actions.minX) * 0.5, y: leading.midY)
+            let beforeEmptyClick = host.deliveredMouseDownCount
+            let beforeEmptyZoom = host.zoomCallCount
+            host.doubleClick(emptyToolbarPoint, throughApplication: true)
+            check(host.zoomCallCount == beforeEmptyZoom + 1 && (host.windowFrame != initialFrame || host.isWindowZoomed),
+                  "double-clicking empty space next to RecordingIndicator zooms the window")
+            check(host.deliveredMouseDownCount == beforeEmptyClick,
+                  "TitleBarZoom consumes double-clicks on empty toolbar space while recording")
+            host.restoreWindowFrame(initialFrame)
+
+            let levelsButtonPoint = CGPoint(x: max(leading.minX + 4, leading.maxX - 10), y: leading.midY)
+            let beforeIndicatorClick = host.deliveredMouseDownCount
+            let beforeIndicatorZoom = host.zoomCallCount
+            host.doubleClick(levelsButtonPoint, throughApplication: true)
+            check(host.zoomCallCount == beforeIndicatorZoom && host.windowFrame == initialFrame && !host.isWindowZoomed,
+                  "double-clicking RecordingIndicator in the main toolbar does not zoom the window")
+            check(host.deliveredMouseDownCount == beforeIndicatorClick + 1,
+                  "double-clicking RecordingIndicator is not intercepted by TitleBarZoom")
+        }
+        state.recording = false
+        state.recordingStarted = nil
     }
 
     func checkTranscriptPlayback(state: AppState) async throws {
@@ -5919,10 +6042,21 @@ private final class LayoutLoginItem: LoginItemRegistration {
 }
 
 private final class OffscreenLayoutWindow: NSWindow {
+    private(set) var zoomCallCount = 0
+    private(set) var deliveredMouseDownCount = 0
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     override var isKeyWindow: Bool { true }
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    override func zoom(_ sender: Any?) {
+        zoomCallCount += 1
+        super.zoom(sender)
+    }
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { deliveredMouseDownCount += 1 }
+        super.sendEvent(event)
+    }
 }
 
 @MainActor
@@ -5934,12 +6068,28 @@ private final class LayoutHost {
     var effectiveAppearance: NSAppearance { window.effectiveAppearance }
     var hasSheet: Bool { window.attachedSheet != nil }
     var isSuggestionListFocused: Bool { window.firstResponder is ListKeyboardFocus.Target }
+    var windowFrame: NSRect { window.frame }
+    var isWindowZoomed: Bool { window.isZoomed }
+    var contentLayoutRect: NSRect { window.contentLayoutRect }
+    var zoomCallCount: Int { window.zoomCallCount }
+    var deliveredMouseDownCount: Int { window.deliveredMouseDownCount }
 
-    init<Content: View>(_ content: Content, size: CGSize, scale: CGFloat?, appearance: AppAppearance? = .light) {
+    init<Content: View>(
+        _ content: Content,
+        size: CGSize,
+        scale: CGFloat?,
+        appearance: AppAppearance? = .light,
+        styleMask: NSWindow.StyleMask = [.titled],
+        transparentTitlebar: Bool = false
+    ) {
         let bounds = CGRect(x: -32_000, y: -32_000, width: size.width, height: size.height)
         view = NSHostingView(rootView: AnyView(EmptyView()))
-        window = OffscreenLayoutWindow(contentRect: bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window = OffscreenLayoutWindow(contentRect: bounds, styleMask: styleMask, backing: .buffered, defer: false)
         window.appearance = appearance?.windowAppearance
+        if transparentTitlebar {
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+        }
         window.isReleasedWhenClosed = false
         window.alphaValue = 0
         window.animationBehavior = .none
@@ -5988,13 +6138,34 @@ private final class LayoutHost {
         return false
     }
 
-    func click(_ point: CGPoint, throughApplication: Bool = false) {
+    func restoreWindowFrame(_ frame: NSRect) {
+        window.setFrame(frame, display: false)
+        settle()
+    }
+
+    func windowPoint(for point: CGPoint) -> CGPoint {
         let local = CGPoint(x: point.x, y: view.isFlipped ? point.y : view.bounds.height - point.y)
-        let location = view.convert(local, to: nil)
+        return view.convert(local, to: nil)
+    }
+
+    static func sendMouseClick(
+        at location: CGPoint,
+        in targetWindow: NSWindow,
+        clickCount: Int = 1,
+        throughApplication: Bool = false
+    ) {
         func mouseEvent(_ type: NSEvent.EventType) -> NSEvent? {
-            NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                               pressure: type == .leftMouseDown ? 1 : 0)
+            NSEvent.mouseEvent(
+                with: type,
+                location: location,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: targetWindow.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: clickCount,
+                pressure: type == .leftMouseDown ? 1 : 0
+            )
         }
         guard let down = mouseEvent(.leftMouseDown), let up = mouseEvent(.leftMouseUp) else { return }
         if throughApplication {
@@ -6006,9 +6177,23 @@ private final class LayoutHost {
                 NSApp.sendEvent(pending)
             }
         } else {
-            window.sendEvent(down)
-            window.sendEvent(up)
+            targetWindow.sendEvent(down)
+            targetWindow.sendEvent(up)
         }
+    }
+
+    func click(_ point: CGPoint, throughApplication: Bool = false) {
+        Self.sendMouseClick(at: windowPoint(for: point), in: window, clickCount: 1, throughApplication: throughApplication)
+        settle()
+    }
+
+    func doubleClick(_ point: CGPoint, throughApplication: Bool = true) {
+        Self.sendMouseClick(at: windowPoint(for: point), in: window, clickCount: 2, throughApplication: throughApplication)
+        settle()
+    }
+
+    func doubleClickWindowPoint(_ location: CGPoint, throughApplication: Bool = true) {
+        Self.sendMouseClick(at: location, in: window, clickCount: 2, throughApplication: throughApplication)
         settle()
     }
 

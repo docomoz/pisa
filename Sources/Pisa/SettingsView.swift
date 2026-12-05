@@ -254,7 +254,7 @@ struct SettingsView: View {
         .controlSize(.large)
         .actionControls()
         .popupCanvas()
-        .background(TitleBarZoom().allowsHitTesting(false))
+        .background(TitleBarZoom(titleBarOnly: true).allowsHitTesting(false))
         .background(SettingsInitialFocus().allowsHitTesting(false))
         .background(ClickToUnfocus(onEscape: { escapeCoordinator?.cancelInlineEdit?() ?? false }))
         .onAppear {

@@ -226,20 +226,27 @@ struct MainView: View {
     private func topbarControls(compact: Bool) -> some View {
         let spacing = compact ? PisaDesign.Spacing.inline : PisaDesign.Spacing.related
         return HStack(spacing: spacing) {
-            Group {
-                if state.recording, let started = state.recordingStarted {
-                    RecordingIndicator(monitor: state.recordingMonitor, started: started)
+            HStack(spacing: PisaDesign.Spacing.none) {
+                Group {
+                    if state.recording, let started = state.recordingStarted {
+                        RecordingIndicator(monitor: state.recordingMonitor, started: started)
+                            .measuredForInterfaceTest(.mainToolbarLeading)
+                    } else {
+                        HStack(spacing: PisaDesign.Spacing.inline) {
+                            BrandMark.headerIcon(size: 24)
+                            BrandMoodView(isTranscribing: state.processingID != nil || state.hasQueuedTranscriptions)
+                        }
                         .measuredForInterfaceTest(.mainToolbarLeading)
-                } else {
-                    HStack(spacing: PisaDesign.Spacing.inline) {
-                        BrandMark.headerIcon(size: 24)
-                        BrandMoodView(isTranscribing: state.processingID != nil || state.hasQueuedTranscriptions)
                     }
-                    .measuredForInterfaceTest(.mainToolbarLeading)
                 }
+                .frame(maxHeight: .infinity, alignment: .leading)
+                .layoutPriority(1)
+
+                Spacer(minLength: PisaDesign.Spacing.none)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(TitleBarZoom().allowsHitTesting(false))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(TitleBarZoom().allowsHitTesting(false))
 
             HStack(spacing: spacing) {
                 Button { state.openSettings() } label: {
@@ -323,11 +330,23 @@ private struct UpdateInstallLink: View {
 }
 
 struct TitleBarZoom: NSViewRepresentable {
-    func makeNSView(context: Context) -> Observer { Observer() }
-    func updateNSView(_ nsView: Observer, context: Context) {}
+    var titleBarOnly = false
+
+    func makeNSView(context: Context) -> Observer {
+        let view = Observer()
+        view.titleBarOnly = titleBarOnly
+        return view
+    }
+
+    func updateNSView(_ nsView: Observer, context: Context) {
+        nsView.titleBarOnly = titleBarOnly
+    }
 
     final class Observer: NSView {
+        var titleBarOnly = false
         private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -337,11 +356,13 @@ struct TitleBarZoom: NSViewRepresentable {
             monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
                 guard let self, let window, event.window === window,
                       event.clickCount == 2, window.attachedSheet == nil,
-                      !window.styleMask.contains(.fullScreen) else { return event }
+                      !window.styleMask.contains(.fullScreen),
+                      !isHiddenOrHasHiddenAncestor else { return event }
 
                 let location = event.locationInWindow
-                guard location.y >= window.contentLayoutRect.maxY ||
-                        bounds.contains(convert(location, from: nil)) else { return event }
+                let inTitleBar = location.y >= window.contentLayoutRect.maxY
+                let inObserverBounds = !titleBarOnly && !bounds.isEmpty && bounds.contains(convert(location, from: nil))
+                guard inTitleBar || inObserverBounds else { return event }
 
                 // Let the traffic lights handle their own clicks inside the title bar.
                 let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
@@ -349,6 +370,14 @@ struct TitleBarZoom: NSViewRepresentable {
                     guard let button = window.standardWindowButton(type), !button.isHidden else { return false }
                     return button.bounds.contains(button.convert(location, from: nil))
                 }) else { return event }
+
+                // Never swallow double-clicks over AppKit controls or selectable/editable text views.
+                let hitPoint = window.contentView?.superview.map { $0.convert(location, from: nil) } ?? location
+                var hit = window.contentView?.hitTest(hitPoint)
+                while let view = hit {
+                    if view is NSControl || view is NSTextView { return event }
+                    hit = view.superview
+                }
 
                 window.zoom(nil)
                 return nil
