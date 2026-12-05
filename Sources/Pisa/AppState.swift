@@ -603,7 +603,28 @@ final class AppState: ObservableObject {
     func removeFolder(_ folder: MeetingFolder) {
         guard !demo else { return }
         do {
-            for var m in meetings where m.folderID == folder.id { m.folderID = nil; try library.save(m); upsert(m) }
+            var candidateIDs = meetings
+                .filter { $0.folderID == folder.id && !purgingMeetingIDs.contains($0.id) }
+                .map(\.id)
+            if let active = activeMeeting, active.folderID == folder.id,
+               !purgingMeetingIDs.contains(active.id),
+               !candidateIDs.contains(active.id) {
+                candidateIDs.append(active.id)
+            }
+            _ = try library.clearFolder(folder.id, for: candidateIDs)
+            let candidateSet = Set(candidateIDs)
+            var needsSearchRefresh = false
+            for index in meetings.indices where candidateSet.contains(meetings[index].id) && meetings[index].folderID == folder.id {
+                meetings[index].folderID = nil
+                searchIndex.upsert(meetings[index])
+                needsSearchRefresh = true
+            }
+            if needsSearchRefresh, !search.isEmpty {
+                refreshSearch()
+            }
+            if activeMeeting?.folderID == folder.id {
+                activeMeeting?.folderID = nil
+            }
             let updated = folders.filter { $0.id != folder.id }; try library.saveFolders(updated); folders = updated
             if folderFilter == folder.id { openFolder() }
         } catch { message = error.localizedDescription }
@@ -2028,9 +2049,17 @@ final class AppState: ObservableObject {
         }
         let example = VoiceExample(file: clipName, meetingID: meetingID, segmentID: sample.id, embedding: embedding)
             .withCurrentEmbedding(embedding)
-        let updated = preservingAudioFiles(in: applyingName(to: latest))
+        let speakerBySegmentID = Dictionary(
+            latest.segments
+                .filter { $0.id == segmentID || (allMatching && $0.speaker == sample.speaker) }
+                .map { ($0.id, clean) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         let profiles = voiceProfilesAdding(example, name: clean)
-        try saveVoiceChanges([(before: latest, after: updated)], profiles: profiles)
+        try saveVoiceChanges(
+            [SegmentSpeakerPatch(meetingID: meetingID, speakerBySegmentID: speakerBySegmentID, preserveAudioTrackOnRoleChange: true)],
+            profiles: profiles
+        )
         saved = true
         Analytics.voiceAssigned(remembered: true, allMatching: allMatching)
     }
@@ -2396,16 +2425,24 @@ final class AppState: ObservableObject {
         try saveVoiceChanges(changes, profiles: updated)
         return created.id
     }
-    private func transcriptChangesMovingExample(_ example: VoiceExample, from oldName: String, to newName: String) throws -> [(before: Meeting, after: Meeting)] {
-        guard oldName != newName else { return [] }
-        guard let original = try? library.read(example.meetingID) else {
+    private struct SegmentSpeakerPatch {
+        let meetingID: UUID
+        let speakerBySegmentID: [UUID: String]
+        let preserveAudioTrackOnRoleChange: Bool
+    }
+    private func transcriptChangesMovingExample(_ example: VoiceExample, from oldName: String, to newName: String) throws -> [SegmentSpeakerPatch] {
+        guard oldName != newName, !purgingMeetingIDs.contains(example.meetingID) else { return [] }
+        guard let original = try? library.read(example.meetingID),
+              original.segments.contains(where: { $0.id == example.segmentID && $0.speaker == oldName }) else {
             return []
         }
-        var meeting = original
-        guard let segIndex = meeting.segments.firstIndex(where: { $0.id == example.segmentID }),
-              meeting.segments[segIndex].speaker == oldName else { return [] }
-        meeting.segments[segIndex].speaker = newName
-        return [(original, meeting)]
+        return [
+            SegmentSpeakerPatch(
+                meetingID: example.meetingID,
+                speakerBySegmentID: [example.segmentID: newName],
+                preserveAudioTrackOnRoleChange: false
+            )
+        ]
     }
     private func validateSavedVoiceName(_ name: String) throws {
         guard !isAutomaticSpeakerName(name) else {
@@ -2424,13 +2461,12 @@ final class AppState: ObservableObject {
         let needsMatcher = renamedSources.contains { $0.name == "Я" || isAutomaticSpeakerName($0.name) }
         let matcher = needsMatcher ? VoiceMatcher(profiles: voiceProfiles) : nil
         let sourceByName = Dictionary(grouping: renamedSources, by: \.name)
-        let changes = try library.all(includeDeleted: true).compactMap { original -> (before: Meeting, after: Meeting)? in
-            var meeting = original
-            var changed = false
-            for index in meeting.segments.indices {
-                let oldName = meeting.segments[index].speaker
+        let patches = try library.all(includeDeleted: true).compactMap { original -> SegmentSpeakerPatch? in
+            guard !purgingMeetingIDs.contains(original.id) else { return nil }
+            var speakerBySegmentID: [UUID: String] = [:]
+            for segment in original.segments {
+                let oldName = segment.speaker
                 guard let matchingProfiles = sourceByName[oldName] else { continue }
-                let segment = meeting.segments[index]
                 let isDefaultLabel = oldName == "Я" || isAutomaticSpeakerName(oldName)
                 let sampleIDs = Set(matchingProfiles.flatMap { $0.examples ?? [] }
                     .filter { $0.meetingID == original.id }
@@ -2441,31 +2477,43 @@ final class AppState: ObservableObject {
                     guard oldName != "Я" || isRemote, let embedding = segment.embedding,
                           matcher?.identify(embedding) == oldName else { continue }
                 }
-                if segment.audioFile == nil, (oldName == "Я") != (newName == "Я") {
-                    meeting.segments[index].audioFile = meeting.audioFiles.first {
-                        oldName == "Я" ? $0.contains("-mic.") : $0.contains("-remote.")
-                    } ?? meeting.audioFiles.first
-                }
-                meeting.segments[index].speaker = newName
-                changed = true
+                speakerBySegmentID[segment.id] = newName
             }
-            return changed ? (original, meeting) : nil
+            guard !speakerBySegmentID.isEmpty else { return nil }
+            return SegmentSpeakerPatch(
+                meetingID: original.id,
+                speakerBySegmentID: speakerBySegmentID,
+                preserveAudioTrackOnRoleChange: true
+            )
         }
-        try saveVoiceChanges(changes, profiles: profiles)
+        try saveVoiceChanges(patches, profiles: profiles)
     }
-    private func saveVoiceChanges(_ changes: [(before: Meeting, after: Meeting)], profiles: [VoiceProfile]) throws {
-        var saved: [Meeting] = []
+    private func saveVoiceChanges(_ patches: [SegmentSpeakerPatch], profiles: [VoiceProfile]) throws {
+        var applied: [(meetingID: UUID, previousSpeakers: [UUID: String])] = []
+        var updatedMeetings: [Meeting] = []
         do {
-            for change in changes {
-                try library.save(change.after)
-                saved.append(change.before)
+            for patch in patches {
+                guard !purgingMeetingIDs.contains(patch.meetingID) else { continue }
+                guard let result = try library.updateSegmentSpeakers(
+                    in: patch.meetingID,
+                    speakerBySegmentID: patch.speakerBySegmentID,
+                    preserveMissingAudioTrackOnSpeakerRoleChange: patch.preserveAudioTrackOnRoleChange
+                ) else { continue }
+                applied.append((meetingID: patch.meetingID, previousSpeakers: result.previousSpeakers))
+                updatedMeetings.append(result.updated)
             }
             try saveVoiceProfiles(profiles)
         } catch {
             var rollbackFailed = false
-            for meeting in saved.reversed() {
-                do { try library.save(meeting) }
-                catch { rollbackFailed = true }
+            for entry in applied.reversed() {
+                do {
+                    _ = try library.updateSegmentSpeakers(
+                        in: entry.meetingID,
+                        speakerBySegmentID: entry.previousSpeakers
+                    )
+                } catch {
+                    rollbackFailed = true
+                }
             }
             if rollbackFailed {
                 throw PisaError.message("Не удалось сохранить изменение и восстановить все прежние подписи. Проверьте доступ к библиотеке и повторите действие.")
@@ -2473,9 +2521,52 @@ final class AppState: ObservableObject {
             throw error
         }
         if !demo {
-            for change in changes { upsert(change.after) }
-            for change in changes where change.after.status == .ready { exportIfConfigured(change.after) }
+            var needsSearchRefresh = false
+            var exportedMeetings: [Meeting] = []
+            for updated in updatedMeetings {
+                guard !purgingMeetingIDs.contains(updated.id),
+                      let index = meetings.firstIndex(where: { $0.id == updated.id }) else {
+                    continue
+                }
+                let updatedSegmentsByID = Dictionary(
+                    updated.segments.map { ($0.id, $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                let audioChanged = meetings[index].audioFiles != updated.audioFiles || meetings[index].audioOffsets != updated.audioOffsets
+                mergeSpeakerAndAudioState(from: updated, segmentsByID: updatedSegmentsByID, into: &meetings[index])
+                if var active = activeMeeting, active.id == updated.id {
+                    mergeSpeakerAndAudioState(from: updated, segmentsByID: updatedSegmentsByID, into: &active)
+                    activeMeeting = active
+                }
+                if audioChanged {
+                    invalidateAudioStatus(for: meetings[index].id)
+                }
+                searchIndex.upsert(meetings[index])
+                needsSearchRefresh = true
+                if meetings[index].status == .ready { exportedMeetings.append(meetings[index]) }
+            }
+            if needsSearchRefresh, !search.isEmpty {
+                refreshSearch()
+            }
+            for meeting in exportedMeetings {
+                exportIfConfigured(meeting)
+            }
         }
+    }
+    private func mergeSpeakerAndAudioState(
+        from updated: Meeting,
+        segmentsByID: [UUID: TranscriptSegment],
+        into target: inout Meeting
+    ) {
+        for segIndex in target.segments.indices {
+            if let savedSegment = segmentsByID[target.segments[segIndex].id] {
+                target.segments[segIndex].speaker = savedSegment.speaker
+                target.segments[segIndex].audioFile = savedSegment.audioFile
+            }
+        }
+        target.audioFiles = updated.audioFiles
+        target.audioOffsets = updated.audioOffsets
+        target.interruptedBatchProgress = updated.interruptedBatchProgress
     }
     func removeVoiceExample(_ exampleID: UUID, from profileID: UUID) throws {
         guard let index = voiceProfiles.firstIndex(where: { $0.id == profileID }),

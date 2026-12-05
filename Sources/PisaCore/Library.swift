@@ -111,6 +111,68 @@ public final class MeetingLibrary: @unchecked Sendable {
             return latest
         }
     }
+    @discardableResult
+    public func updateMeetingIfPresent(
+        _ id: UUID,
+        mutate: (inout Meeting) -> Bool
+    ) throws -> Meeting? {
+        try withIOLock {
+            var latest: Meeting
+            do {
+                latest = try read(id)
+            } catch where Self.fileIsMissing(error) {
+                return nil
+            }
+            guard mutate(&latest) else { return nil }
+            try save(latest)
+            return latest
+        }
+    }
+    @discardableResult
+    public func clearFolder(_ folderID: UUID, for meetingIDs: [UUID]) throws -> [Meeting] {
+        var updated: [Meeting] = []
+        for id in meetingIDs {
+            if let meeting = try updateMeetingIfPresent(id, mutate: { latest in
+                guard latest.folderID == folderID else { return false }
+                latest.folderID = nil
+                return true
+            }) {
+                updated.append(meeting)
+            }
+        }
+        return updated
+    }
+    @discardableResult
+    public func updateSegmentSpeakers(
+        in id: UUID,
+        speakerBySegmentID: [UUID: String],
+        preserveMissingAudioTrackOnSpeakerRoleChange: Bool = false
+    ) throws -> (updated: Meeting, previousSpeakers: [UUID: String])? {
+        guard !speakerBySegmentID.isEmpty else { return nil }
+        var previousSpeakers: [UUID: String] = [:]
+        guard let updated = try updateMeetingIfPresent(id, mutate: { latest in
+            previousSpeakers.removeAll(keepingCapacity: true)
+            for index in latest.segments.indices {
+                let segment = latest.segments[index]
+                guard let newSpeaker = speakerBySegmentID[segment.id] else { continue }
+                let oldSpeaker = segment.speaker
+                guard oldSpeaker != newSpeaker else { continue }
+                previousSpeakers[segment.id] = oldSpeaker
+                if preserveMissingAudioTrackOnSpeakerRoleChange,
+                   segment.audioFile == nil,
+                   (oldSpeaker == "Я") != (newSpeaker == "Я") {
+                    latest.segments[index].audioFile = latest.audioFiles.first {
+                        oldSpeaker == "Я" ? $0.contains("-mic.") : $0.contains("-remote.")
+                    } ?? latest.audioFiles.first
+                }
+                latest.segments[index].speaker = newSpeaker
+            }
+            return !previousSpeakers.isEmpty
+        }) else {
+            return nil
+        }
+        return (updated, previousSpeakers)
+    }
     func batchTranscriptionURL(_ id: UUID) -> URL {
         meetingsDirectory.appendingPathComponent(id.uuidString + ".transcription")
     }

@@ -454,6 +454,158 @@ final class LibraryStorageTests: XCTestCase {
         XCTAssertNil(reloadedC.titleOrigin)
     }
 
+    func testClearFolderAndUpdateMeetingIfPresentRespectPurgedAndAudioCleanedMeetings() throws {
+        let library = try temporaryLibrary()
+        let folderID = UUID()
+        let otherFolderID = UUID()
+
+        var purged = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: ["purged.caf"],
+            deletedAt: Date(timeIntervalSince1970: 5_000)
+        )
+        purged.folderID = folderID
+        try library.save(purged)
+        try writeFile(to: library.audioURL("purged.caf"))
+        try library.purgeTrashed(purged.id)
+
+        let purgedJSON = library.meetingsDirectory.appendingPathComponent(purged.id.uuidString + ".json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: purgedJSON.path))
+        XCTAssertNil(try library.updateMeetingIfPresent(purged.id) {
+            $0.folderID = nil
+            return true
+        })
+        XCTAssertTrue(try library.clearFolder(folderID, for: [purged.id]).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: purgedJSON.path))
+
+        var cleaned = try saveMeeting(in: library, date: .distantPast, files: ["cleaned.caf"])
+        cleaned.folderID = folderID
+        try library.save(cleaned)
+        try writeFile(to: library.audioURL("cleaned.caf"))
+
+        var trashedInFolder = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: [],
+            deletedAt: Date(timeIntervalSince1970: 6_000)
+        )
+        trashedInFolder.folderID = folderID
+        try library.save(trashedInFolder)
+
+        var untouched = try saveMeeting(in: library, date: .distantPast, files: ["untouched.caf"])
+        untouched.folderID = otherFolderID
+        try library.save(untouched)
+
+        let removal = try library.removeAudio(from: cleaned, names: ["cleaned.caf"])
+        XCTAssertEqual(removal.failedFiles, 0)
+        XCTAssertTrue(removal.meeting.audioFiles.isEmpty)
+
+        let cleared = try library.clearFolder(
+            folderID,
+            for: [purged.id, cleaned.id, trashedInFolder.id, untouched.id]
+        )
+        XCTAssertEqual(Set(cleared.map(\.id)), Set([cleaned.id, trashedInFolder.id]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: purgedJSON.path))
+
+        let reloadedCleaned = try library.read(cleaned.id)
+        XCTAssertNil(reloadedCleaned.folderID)
+        XCTAssertTrue(reloadedCleaned.audioFiles.isEmpty)
+        XCTAssertTrue(reloadedCleaned.audioOffsets.isEmpty)
+        XCTAssertEqual(reloadedCleaned.segments, cleaned.segments)
+        XCTAssertEqual(reloadedCleaned.title, cleaned.title)
+
+        let reloadedTrashed = try library.read(trashedInFolder.id)
+        XCTAssertNil(reloadedTrashed.folderID)
+        XCTAssertEqual(reloadedTrashed.deletedAt, trashedInFolder.deletedAt)
+
+        let reloadedUntouched = try library.read(untouched.id)
+        XCTAssertEqual(reloadedUntouched.folderID, otherFolderID)
+        XCTAssertEqual(reloadedUntouched.audioFiles, ["untouched.caf"])
+    }
+
+    func testUpdateSegmentSpeakersAndRollbackRespectPurgedAndAudioCleanedMeetings() throws {
+        let library = try temporaryLibrary()
+
+        let purged = try saveMeeting(
+            in: library,
+            date: .distantPast,
+            files: ["purged-speaker.caf"],
+            deletedAt: Date(timeIntervalSince1970: 5_000)
+        )
+        try writeFile(to: library.audioURL("purged-speaker.caf"))
+        try library.purgeTrashed(purged.id)
+
+        let purgedJSON = library.meetingsDirectory.appendingPathComponent(purged.id.uuidString + ".json")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: purgedJSON.path))
+        XCTAssertNil(try library.updateSegmentSpeakers(
+            in: purged.id,
+            speakerBySegmentID: [purged.segments[0].id: "Новое имя"]
+        ))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: purgedJSON.path))
+
+        var meeting = Meeting(title: "Разговор", source: "Test")
+        meeting.date = .distantPast
+        meeting.status = .ready
+        meeting.folderID = UUID()
+        meeting.audioFiles = ["track-mic.caf"]
+        meeting.audioOffsets = ["track-mic.caf": 2]
+        let seg1 = TranscriptSegment(start: 2, end: 5, speaker: "Анна", text: "Первая реплика")
+        let seg2 = TranscriptSegment(start: 6, end: 9, speaker: "Борис", text: "Вторая реплика")
+        meeting.segments = [seg1, seg2]
+        try library.save(meeting)
+        try writeFile(to: library.audioURL("track-mic.caf"))
+
+        let removal = try library.removeAudio(from: meeting, names: ["track-mic.caf"])
+        XCTAssertEqual(removal.failedFiles, 0)
+
+        let update = try XCTUnwrap(try library.updateSegmentSpeakers(
+            in: meeting.id,
+            speakerBySegmentID: [seg1.id: "Мария"]
+        ))
+        XCTAssertEqual(update.previousSpeakers, [seg1.id: "Анна"])
+        XCTAssertEqual(update.updated.segments.map(\.speaker), ["Мария", "Борис"])
+        XCTAssertTrue(update.updated.audioFiles.isEmpty)
+        XCTAssertTrue(update.updated.audioOffsets.isEmpty)
+
+        let reloadedAfterUpdate = try library.read(meeting.id)
+        XCTAssertEqual(reloadedAfterUpdate.segments.map(\.speaker), ["Мария", "Борис"])
+        XCTAssertTrue(reloadedAfterUpdate.audioFiles.isEmpty)
+        XCTAssertTrue(reloadedAfterUpdate.audioOffsets.isEmpty)
+        XCTAssertEqual(reloadedAfterUpdate.folderID, meeting.folderID)
+        XCTAssertEqual(reloadedAfterUpdate.title, meeting.title)
+
+        let rollback = try XCTUnwrap(try library.updateSegmentSpeakers(
+            in: meeting.id,
+            speakerBySegmentID: update.previousSpeakers
+        ))
+        XCTAssertEqual(rollback.updated.segments.map(\.speaker), ["Анна", "Борис"])
+        XCTAssertTrue(rollback.updated.audioFiles.isEmpty)
+        XCTAssertTrue(rollback.updated.audioOffsets.isEmpty)
+
+        let reloadedAfterRollback = try library.read(meeting.id)
+        XCTAssertEqual(reloadedAfterRollback.segments.map(\.speaker), ["Анна", "Борис"])
+        XCTAssertTrue(reloadedAfterRollback.audioFiles.isEmpty)
+        XCTAssertTrue(reloadedAfterRollback.audioOffsets.isEmpty)
+
+        var micMeeting = Meeting(title: "Микрофон", source: "Test")
+        micMeeting.date = .distantPast
+        micMeeting.status = .ready
+        micMeeting.audioFiles = ["call-mic.caf", "call-remote.caf"]
+        let micSeg = TranscriptSegment(start: 0, end: 3, speaker: "Я", text: "Моя реплика")
+        micMeeting.segments = [micSeg]
+        try library.save(micMeeting)
+
+        let roleUpdate = try XCTUnwrap(try library.updateSegmentSpeakers(
+            in: micMeeting.id,
+            speakerBySegmentID: [micSeg.id: "Ведущий"],
+            preserveMissingAudioTrackOnSpeakerRoleChange: true
+        ))
+        XCTAssertEqual(roleUpdate.previousSpeakers, [micSeg.id: "Я"])
+        XCTAssertEqual(roleUpdate.updated.segments[0].speaker, "Ведущий")
+        XCTAssertEqual(roleUpdate.updated.segments[0].audioFile, "call-mic.caf")
+    }
+
     func testMeetingDecodingDeduplicatesIdenticalLegacyAndExplicitDuplicateSegmentIDs() throws {
         let legacyMeetingID = UUID()
         let legacyJSON = """

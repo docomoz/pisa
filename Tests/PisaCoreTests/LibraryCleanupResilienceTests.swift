@@ -141,6 +141,80 @@ final class LibraryCleanupResilienceTests: XCTestCase {
         XCTAssertEqual(persisted.title, "Переименованная встреча")
     }
 
+    func testRemoveAudioPreservesConcurrentFolderClearAndSpeakerUpdateAcrossLibraryInstances() throws {
+        let library = try temporaryLibrary()
+        let folderID = UUID()
+        var target = try saveMeeting(in: library, files: ["target-concurrent.caf"], text: "Реплика")
+        target.folderID = folderID
+        try library.save(target)
+        let targetURL = try library.audioURL("target-concurrent.caf")
+        try Data(repeating: 6, count: 8_192).write(to: targetURL)
+
+        final class RollbackSpeakersBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value: [UUID: String]?
+            func set(_ next: [UUID: String]?) {
+                lock.lock()
+                value = next
+                lock.unlock()
+            }
+            func get() -> [UUID: String]? {
+                lock.lock()
+                defer { lock.unlock() }
+                return value
+            }
+        }
+
+        let secondaryLibrary = try MeetingLibrary(root: library.root)
+        let targetID = target.id
+        let segmentID = target.segments[0].id
+        let rollbackBox = RollbackSpeakersBox()
+
+        let removal = try library.removeAudio(
+            from: target,
+            names: ["target-concurrent.caf"],
+            beforeCommit: {
+                _ = try! secondaryLibrary.clearFolder(folderID, for: [targetID])
+                let speakerUpdate = try! secondaryLibrary.updateSegmentSpeakers(
+                    in: targetID,
+                    speakerBySegmentID: [segmentID: "Ведущий"]
+                )
+                rollbackBox.set(speakerUpdate?.previousSpeakers)
+            }
+        )
+
+        XCTAssertEqual(removal.failedFiles, 0)
+        XCTAssertGreaterThan(removal.bytes, 0)
+        XCTAssertNil(removal.meeting.folderID)
+        XCTAssertEqual(removal.meeting.segments[0].speaker, "Ведущий")
+        XCTAssertTrue(removal.meeting.audioFiles.isEmpty)
+        XCTAssertTrue(removal.meeting.audioOffsets.isEmpty)
+
+        let persistedAfterRemoval = try library.read(target.id)
+        XCTAssertNil(persistedAfterRemoval.folderID)
+        XCTAssertEqual(persistedAfterRemoval.segments[0].speaker, "Ведущий")
+        XCTAssertTrue(persistedAfterRemoval.audioFiles.isEmpty)
+        XCTAssertTrue(persistedAfterRemoval.audioOffsets.isEmpty)
+
+        let previousSpeakers = try XCTUnwrap(rollbackBox.get())
+        XCTAssertEqual(previousSpeakers, [segmentID: "Я"])
+
+        let rolledBack = try XCTUnwrap(try secondaryLibrary.updateSegmentSpeakers(
+            in: target.id,
+            speakerBySegmentID: previousSpeakers
+        ))
+        XCTAssertEqual(rolledBack.updated.segments[0].speaker, "Я")
+        XCTAssertTrue(rolledBack.updated.audioFiles.isEmpty)
+        XCTAssertTrue(rolledBack.updated.audioOffsets.isEmpty)
+        XCTAssertNil(rolledBack.updated.folderID)
+
+        let persistedAfterRollback = try library.read(target.id)
+        XCTAssertEqual(persistedAfterRollback.segments[0].speaker, "Я")
+        XCTAssertTrue(persistedAfterRollback.audioFiles.isEmpty)
+        XCTAssertTrue(persistedAfterRollback.audioOffsets.isEmpty)
+        XCTAssertNil(persistedAfterRollback.folderID)
+    }
+
     func testMeetingLibrarySerializesConcurrentReadsAndSavesAcrossInstances() throws {
         let library = try temporaryLibrary()
         let meeting = try saveMeeting(in: library, files: ["track.caf"], text: "initial")
