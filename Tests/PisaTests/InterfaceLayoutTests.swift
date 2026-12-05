@@ -717,6 +717,10 @@ enum InterfaceLayoutTests {
             guard let field = host.field(in: .zero, placeholder: "Слово") else {
                 throw PisaError.message("Term Tab fixture editor is missing")
             }
+            try await wait { search.stringValue.isEmpty && (search.currentEditor()?.string ?? "").isEmpty }
+            guard field.stringValue == "MapKit" else {
+                throw PisaError.message("Clicking candidate MapKit did not keep its term open on the right")
+            }
             let rows = candidates.snapshot?.candidates.map { InterfaceLayoutElement.termCandidate($0.observedLabel) } ?? []
             guard !rows.isEmpty else { throw PisaError.message("No candidates in the Tab fixture") }
 
@@ -935,11 +939,47 @@ enum InterfaceLayoutTests {
                 throw PisaError.message("Correction changed unrelated rows or the fixture cannot detect a rescan")
             }
 
-            try capture("02-corrected", in: host)
-            try click(.termCandidate("LLM"), relativeTo: .termSearch, placeholder: "Слово или фраза", in: host)
-            guard host.field(in: .zero, placeholder: "Слово")?.stringValue == "LLM" else {
-                throw PisaError.message("The next candidate did not open")
+            guard try await wait(in: host, for: {
+                search.stringValue.isEmpty && (search.currentEditor()?.string ?? "").isEmpty
+            }) else {
+                throw PisaError.message("Term review did not clear the search field after replacement")
             }
+            let correctedOccurrences = TranscriptTerms.matches("Kubernetes", in: current.segments, vocabulary: state.preferences.vocabulary)
+            guard let firstCorrected = correctedOccurrences.first,
+                  try await wait(in: host, for: { host.frames[.termOccurrence(firstCorrected.id)] != nil }),
+                  let correctedField = host.field(in: .zero, placeholder: "Слово"),
+                  correctedField.stringValue == "Kubernetes",
+                  correctedField.isEnabled,
+                  host.frames[.termApply] != nil,
+                  host.frames[.termUndo] != nil else {
+                throw PisaError.message("Term review did not keep the corrected term and occurrences visible on the right")
+            }
+
+            try capture("02-corrected", in: host)
+            try captureLayout("term-review-corrected-100", in: host)
+            guard host.focus(search) else {
+                throw PisaError.message("Search field could not be focused after replacement")
+            }
+            host.tab()
+            guard host.focusedElement != .termSearch else {
+                throw PisaError.message("Search clear button remained visible after replacement cleared the search field")
+            }
+            guard host.type("резюме", into: search),
+                  try await wait(in: host, for: { host.field(in: .zero, placeholder: "Слово")?.stringValue == "резюме" }) else {
+                throw PisaError.message("Live search did not switch to the typed query after replacement")
+            }
+            try click(.termCandidate("LLM"), relativeTo: .termSearch, placeholder: "Слово или фраза", in: host)
+            let llmOccurrences = TranscriptTerms.matches("LLM", in: current.segments, vocabulary: state.preferences.vocabulary)
+            guard let firstLLM = llmOccurrences.first,
+                  try await wait(in: host, for: {
+                      search.stringValue.isEmpty &&
+                      (search.currentEditor()?.string ?? "").isEmpty &&
+                      host.field(in: .zero, placeholder: "Слово")?.stringValue == "LLM" &&
+                      host.frames[.termOccurrence(firstLLM.id)] != nil
+                  }) else {
+                throw PisaError.message("Clicking candidate LLM did not clear the search field and keep LLM open on the right")
+            }
+            try captureLayout("term-review-candidate-selected-100", in: host)
             try click(.termAdd, relativeTo: .termReplacement, placeholder: "Слово", in: host)
             let expectedAfterAddition = expectedAfterCorrection.filter { $0 != "LLM" }
             guard state.preferences.vocabulary == TranscriptTerms.adding("LLM", to: originalVocabulary) else {
@@ -982,6 +1022,56 @@ enum InterfaceLayoutTests {
             throw PisaError.message("Reopening showed an old candidate after the scan")
         }
         try capture("05-large-reopen", in: reopened)
+        guard let reopenedSearch = reopened.field(in: .zero, placeholder: "Слово или фраза"),
+              reopened.type("MapKit", into: reopenedSearch) else {
+            throw PisaError.message("Reopened term review search field did not accept MapKit")
+        }
+        reopened.pressReturn()
+        guard try await wait(in: reopened, for: { reopened.field(in: .zero, placeholder: "Слово") != nil }),
+              let reopenedField = reopened.field(in: .zero, placeholder: "Слово"),
+              reopened.type("Kubernetes", into: reopenedField) else {
+            throw PisaError.message("Reopened term review editor was not ready for the first replacement")
+        }
+        guard try await wait(in: reopened, for: {
+            reopened.pressReturn(settle: false)
+            return state.meetings.first(where: { $0.id == current.id }).map {
+                TranscriptTerms.matches("Kubernetes", in: $0.segments, vocabulary: state.preferences.vocabulary).count == 1_800
+            } ?? false
+        }) else {
+            throw PisaError.message("Reopened term review did not apply the first replacement")
+        }
+        guard try await wait(in: reopened, for: {
+            !reopened.isEditing(reopenedField) &&
+            reopenedSearch.stringValue.isEmpty &&
+            (reopenedSearch.currentEditor()?.string ?? "").isEmpty &&
+            reopenedField.stringValue == "Kubernetes" &&
+            reopened.frames[.termUndo] != nil
+        }) else {
+            throw PisaError.message("Reopened term review did not clear search while keeping Kubernetes editable")
+        }
+        guard reopened.type("Kubeflow", into: reopenedField) else {
+            throw PisaError.message("Reopened term review field could not be edited a second time in place")
+        }
+        guard try await wait(in: reopened, for: {
+            reopened.pressReturn(settle: false)
+            return state.meetings.first(where: { $0.id == current.id }).map {
+                TranscriptTerms.matches("Kubeflow", in: $0.segments, vocabulary: state.preferences.vocabulary).count == 1_800
+            } ?? false
+        }) else {
+            throw PisaError.message("Reopened term review did not apply a second replacement on the same term")
+        }
+        let kubeflowOccurrences = state.meetings.first(where: { $0.id == current.id })
+            .map { TranscriptTerms.matches("Kubeflow", in: $0.segments, vocabulary: state.preferences.vocabulary) } ?? []
+        guard let firstKubeflow = kubeflowOccurrences.first,
+              try await wait(in: reopened, for: {
+                  reopenedSearch.stringValue.isEmpty &&
+                  (reopenedSearch.currentEditor()?.string ?? "").isEmpty &&
+                  reopenedField.stringValue == "Kubeflow" &&
+                  reopened.frames[.termOccurrence(firstKubeflow.id)] != nil &&
+                  reopened.frames[.termUndo] != nil
+              }) else {
+            throw PisaError.message("Reopened term review did not stay on Kubeflow after the second replacement")
+        }
         print("TERM_REVIEW_INTERFACE_OK observed_labels stable_corrections stable_dictionary_add undo fresh_reopen")
     }
 }

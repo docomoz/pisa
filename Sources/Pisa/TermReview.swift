@@ -337,6 +337,7 @@ struct TermReview: View {
         let isSelected = source == candidate.text
         return Button {
             isSearchSelection = false
+            query = ""
             select(candidate.text, label: candidate.observedLabel)
             guard input == self.input else { return }
             let request = MatchRequest(input: input, source: candidate.text, selectionID: selectionID)
@@ -748,6 +749,8 @@ struct TermReview: View {
             source = correctedSource
             sourceLabel = nil
             replacement = corrected
+            isSearchSelection = false
+            query = ""
             suggestionSelection.close()
             replacementFocused = false
             noticeIsError = false
