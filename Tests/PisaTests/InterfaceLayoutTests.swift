@@ -2990,6 +2990,15 @@ private final class LayoutSuite {
         } else {
             check(false, "meeting title attaches an NSTextView field editor at \(percent)%")
         }
+        if let meta = host.frames[.meetingMetadata] {
+            host.click(meta.center, throughApplication: true)
+            check(host.wait { !host.isEditing(titleField) },
+                  "clicking non-editable meeting metadata ends title editing at \(percent)%")
+        }
+        check(host.focus(titleField), "meeting title refocuses before Escape check at \(percent)%")
+        host.pressKey("\u{1b}", keyCode: 53, throughApplication: true)
+        check(host.wait { !host.isEditing(titleField) },
+              "pressing Escape ends title editing at \(percent)%")
 
         host.blur()
         if let blurredFrame = host.frames[.meetingTitle] {
@@ -3225,6 +3234,8 @@ private final class LayoutSuite {
                   "speaker filter row stays hidden when no speaker is selected")
             if let editFrame = host.frames[.transcriptEditButton(colleague.id)],
                let segFrame = host.frames[.transcriptSegment(colleague.id)] {
+                check(editFrame.width >= 24 && editFrame.height >= 24,
+                      "segment edit button keeps at least a 24x24 hit target (got \(editFrame.size))")
                 host.blur()
                 let neutral = host.snapshotBitmap()
                 if let neutral {
@@ -3303,6 +3314,7 @@ private final class LayoutSuite {
                 check(host.wait { host.hasSheet }, "clicking the utterance body opens the segment editor sheet")
                 check(host.sheetTextEditorTexts() == [colleague.displayText],
                       "segment editor sheet opens with the clicked colleague utterance text")
+                try host.checkSegmentEditorTabOrder(expectedText: colleague.displayText)
                 check(host.dismissAttachedSheet(), "segment editor sheet dismisses cleanly")
 
                 // Negative control: when modification is disallowed (canModify == false), clicking the utterance body does not open an edit sheet.
@@ -4320,7 +4332,12 @@ private final class LayoutSuite {
     }
 
     func checkSetup(_ setup: ModelSetup, scale: CGFloat) {
-        defer { setup.phase = .ready; setup.upgradeDownloadBytes = nil }
+        defer {
+            setup.phase = .ready
+            setup.upgradeDownloadBytes = nil
+            setup.error = nil
+            setup.progress = nil
+        }
         for upgrade in [false, true] {
             setup.upgradeDownloadBytes = upgrade ? 2_509_042_622 : nil
             for phase in [ModelSetup.Phase.available, .ready] {
@@ -4333,6 +4350,15 @@ private final class LayoutSuite {
                     check(measured[1].maxY <= host.bounds.maxY, "primary action remains inside the window")
                 }
             }
+        }
+        scenario = "model setup failed, \(Int(scale * 100))%"
+        setup.upgradeDownloadBytes = nil
+        setup.phase = .failed
+        setup.error = "Не удалось загрузить модели"
+        let failedHost = LayoutHost(ModelSetupView(setup: setup, onReady: {}), size: CGSize(width: 600, height: 660), scale: scale)
+        defer { failedHost.close() }
+        if let action = frames([.setupAction], in: failedHost)?.first {
+            check(action.maxY <= failedHost.bounds.maxY, "retry action remains inside the window on setup error")
         }
     }
 
@@ -7497,6 +7523,88 @@ private final class LayoutHost {
         }
         collect(content)
         return texts
+    }
+
+    func checkSegmentEditorTabOrder(expectedText: String) throws {
+        guard let sheet = window.attachedSheet, let content = sheet.contentView else {
+            throw PisaError.message("Segment editor sheet is missing for Tab order check")
+        }
+        func findTextEditor(in node: NSView) -> NSTextView? {
+            if let textView = node as? NSTextView, textView.isEditable, !textView.isFieldEditor {
+                return textView
+            }
+            for child in node.subviews {
+                if let found = findTextEditor(in: child) { return found }
+            }
+            return nil
+        }
+        guard let editor = findTextEditor(in: content) else {
+            throw PisaError.message("Segment editor sheet did not expose an editable TextEditor")
+        }
+        guard wait(seconds: 0.5, for: {
+            sheet.firstResponder === editor || sheet.initialFirstResponder === editor
+        }) else {
+            throw PisaError.message("Segment editor did not target TextEditor for initial focus")
+        }
+        if sheet.firstResponder !== editor {
+            guard sheet.makeFirstResponder(editor), sheet.firstResponder === editor else {
+                throw PisaError.message("Could not focus segment editor TextEditor")
+            }
+            settle()
+        }
+        guard editor.string == expectedText else {
+            throw PisaError.message("Unexpected segment editor text before Tab: \(editor.string)")
+        }
+
+        func responderRectInSheet() -> CGRect? {
+            guard let view = sheet.firstResponder as? NSView else { return nil }
+            return view.convert(view.bounds, to: nil)
+        }
+        func buttonRectInSheet(titled title: String) -> CGRect? {
+            if let button = findNSButton(titled: title, in: content) {
+                return button.convert(button.bounds, to: nil)
+            }
+            if let ax = findAccessibleButton(titled: title, in: content) {
+                let screenFrame = ax.accessibilityFrame()
+                if !screenFrame.isEmpty { return sheet.convertFromScreen(screenFrame) }
+            }
+            return nil
+        }
+
+        pressKey("\t", keyCode: 48, throughApplication: true)
+        guard editor.string == expectedText else {
+            throw PisaError.message("Tab inserted a literal tab character into SegmentEditor")
+        }
+        guard sheet.firstResponder !== editor, !(sheet.firstResponder is NSTextView) else {
+            throw PisaError.message("Tab did not leave SegmentEditor TextEditor")
+        }
+        let cancelResponder = sheet.firstResponder
+        if let cancelRect = buttonRectInSheet(titled: "Отмена"), let rect = responderRectInSheet() {
+            guard cancelRect.insetBy(dx: -8, dy: -8).intersects(rect) else {
+                throw PisaError.message("First Tab from SegmentEditor did not focus Отмена (got \(rect), expected \(cancelRect))")
+            }
+        }
+
+        pressKey("\t", keyCode: 48, throughApplication: true)
+        guard sheet.firstResponder !== editor, sheet.firstResponder !== cancelResponder,
+              !(sheet.firstResponder is NSTextView) else {
+            throw PisaError.message("Second Tab from Отмена did not advance to Сохранить")
+        }
+        if let saveRect = buttonRectInSheet(titled: "Сохранить"), let rect = responderRectInSheet() {
+            guard saveRect.insetBy(dx: -8, dy: -8).intersects(rect) else {
+                throw PisaError.message("Second Tab in SegmentEditor did not focus Сохранить (got \(rect), expected \(saveRect))")
+            }
+        }
+
+        pressKey("\u{19}", keyCode: 48, modifiers: .shift, throughApplication: true)
+        guard sheet.firstResponder === cancelResponder else {
+            throw PisaError.message("Shift+Tab from Сохранить did not return to Отмена")
+        }
+
+        pressKey("\u{19}", keyCode: 48, modifiers: .shift, throughApplication: true)
+        guard sheet.firstResponder === editor else {
+            throw PisaError.message("Shift+Tab from Отмена did not return to SegmentEditor TextEditor")
+        }
     }
 
     func dismissAttachedSheet() -> Bool {

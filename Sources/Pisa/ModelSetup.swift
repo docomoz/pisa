@@ -220,12 +220,12 @@ struct ModelSetupView: View {
                     if let p = setup.progress { ProgressView(value: p.fraction).tint(Color.moss) }
                     else { ProgressView().controlSize(.small) }
                     if let p = setup.progress {
-                        screenText(p.verifying ? "Большой файл проверяется на Mac. Это может занять немного времени" : "Файл \(min(p.completedFiles + 1, p.totalFiles)) из \(p.totalFiles) · \(ByteCountFormatter.string(fromByteCount: p.downloadedBytes, countStyle: .file))")
+                        screenText(p.verifying ? "Большой файл проверяется на Mac. Это может занять немного времени." : "Файл \(min(p.completedFiles + 1, p.totalFiles)) из \(p.totalFiles) · \(ByteCountFormatter.string(fromByteCount: p.downloadedBytes, countStyle: .file))")
                             .textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.mutedInk).fixedSize(horizontal: false, vertical: true)
                     }
                 }.frame(minHeight: 66, alignment: .top)
             } else if let error = setup.error {
-                screenText(error).textStyle(PisaDesign.Typography.detail).foregroundStyle(Color.red).fixedSize(horizontal: false, vertical: true).frame(minHeight: 66, alignment: .top)
+                screenText(error).textStyle(PisaDesign.Typography.detail).foregroundStyle(Color.recordingRed).fixedSize(horizontal: false, vertical: true).frame(minHeight: 66, alignment: .top)
             } else {
                 screenLabel(setup.ready ? (isUpgrade ? "Можно расшифровывать" : "Можно начинать")
                             : (isUpgrade ? "Для расшифровки нужно завершить обновление" : "Модели загрузятся из интернета"),

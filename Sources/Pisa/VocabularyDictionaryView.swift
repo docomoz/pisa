@@ -1073,19 +1073,8 @@ private struct VocabularyTableRow: View {
         .frame(minHeight: PisaDesign.Metrics.regularHeight)
         .background(rowBackground, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
         .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-        .onHover { inside in
-            hovered = inside
-            if inside {
-                NSCursor.pointingHand.set()
-            } else if NSCursor.current == NSCursor.pointingHand {
-                NSCursor.arrow.set()
-            }
-        }
-        .onDisappear {
-            if hovered && NSCursor.current == NSCursor.pointingHand {
-                NSCursor.arrow.set()
-            }
-        }
+        .onHover { hovered = $0 }
+        .pointingHandCursor()
     }
 }
 

@@ -654,7 +654,6 @@ struct MeetingView: View {
         .padding(.top, PisaDesign.Spacing.related)
         .padding(.horizontal, PisaDesign.Spacing.page)
         .background(SlimScrollbars().allowsHitTesting(false))
-        .background(ClickToUnfocus())
     }
 
     @ViewBuilder
@@ -1531,6 +1530,7 @@ private struct SegmentEditIcon: View {
         Image(systemName: "pencil")
             .textStyle(PisaDesign.Typography.detail)
             .opacity(hovered || focused ? 1 : 0)
+            .frame(minWidth: 24, minHeight: 24)
             .contentShape(Rectangle())
     }
 }
@@ -1619,6 +1619,8 @@ private struct TranscriptionProgress: View {
 private struct SegmentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
+    @State private var tabOrder = WindowTabOrder()
+    @FocusState private var editorFocused: Bool
     private let speaker: String
     private let segment: TranscriptSegment
     private let meeting: Meeting
@@ -1638,14 +1640,23 @@ private struct SegmentEditor: View {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                 screenText(speaker).textStyle(PisaDesign.Typography.detailStrong)
                 SegmentAudioPlayer(segment: segment, meeting: meeting)
-                FormTextEditor(text: $text).accessibilityLabel("Текст реплики")
+                FormTextEditor(text: $text)
+                    .focused($editorFocused)
+                    .background(TabOrderRegion(order: tabOrder, role: .tabExitsTextEditor))
+                    .accessibilityLabel("Текст реплики")
             }
             HStack(spacing: PisaDesign.Spacing.related) {
                 screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction)
                 Spacer()
                 screenButton("Сохранить") { save(text) }.actionButton(.primary).keyboardShortcut(.return, modifiers: .command)
             }
-        }.dialogContent().frame(width: 520)
+        }
+        .dialogContent()
+        .frame(width: 520)
+        .background(TabOrderRegion(order: tabOrder, role: .region(0)))
+        .background(TabOrderRegion(order: tabOrder, role: .installer))
+        .defaultFocus($editorFocused, true)
+        .onAppear { editorFocused = true }
     }
 }
 

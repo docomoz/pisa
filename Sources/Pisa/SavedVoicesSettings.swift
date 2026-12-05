@@ -408,10 +408,22 @@ struct SavedVoicesSettings: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .plainSurface()
                     } else {
+                        let sortedTransferTargets = sortedProfiles.filter { $0.id != profile.id }
+                        let meetingsByID = Dictionary(
+                            state.meetings.map { ($0.id, $0) },
+                            uniquingKeysWith: { first, _ in first }
+                        )
                         LazyVStack(spacing: PisaDesign.Spacing.inline) {
                             ForEach(Array(examples.enumerated()), id: \.element.id) { index, example in
-                                sampleCard(example, number: index + 1, profile: profile, isOnlySample: examples.count == 1)
-                                    .id(example.id)
+                                sampleCard(
+                                    example,
+                                    number: index + 1,
+                                    profile: profile,
+                                    isOnlySample: examples.count == 1,
+                                    sortedTransferTargets: sortedTransferTargets,
+                                    meetingsByID: meetingsByID
+                                )
+                                .id(example.id)
                             }
                         }
                     }
@@ -796,9 +808,16 @@ struct SavedVoicesSettings: View {
 
     // MARK: - Sample Card
 
-    private func sampleCard(_ example: VoiceExample, number: Int, profile: VoiceProfile, isOnlySample: Bool) -> some View {
+    private func sampleCard(
+        _ example: VoiceExample,
+        number: Int,
+        profile: VoiceProfile,
+        isOnlySample: Bool,
+        sortedTransferTargets: [VoiceProfile],
+        meetingsByID: [UUID: Meeting]
+    ) -> some View {
         let playing = state.playingSegmentID == example.id
-        let meeting = state.meetings.first { $0.id == example.meetingID }
+        let meeting = meetingsByID[example.meetingID]
         let segment = meeting?.segments.first { $0.id == example.segmentID }
         let quoteText: String = {
             if let text = segment?.displayText.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
@@ -814,7 +833,7 @@ struct SavedVoicesSettings: View {
         let meetingDate: String? = meeting.map { meetingDateLabel($0.date, now: dateReference) }
         let canOpenMeeting = meeting != nil && meeting?.deletedAt == nil
         let qualityBadge = sampleQualityBadge(for: example)
-        let otherProfiles = sortedProfiles.filter { $0.id != profile.id }
+        let otherProfiles = sortedTransferTargets
         let willRemoveSource = state.willRemoveProfileAfterMovingExample(example.id, from: profile)
         let popoverPresented = Binding<Bool>(
             get: { transferPopoverExampleID == example.id },
