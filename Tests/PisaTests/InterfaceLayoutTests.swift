@@ -2540,12 +2540,15 @@ private final class LayoutSuite {
             check(host.frames[.sidebarDateSectionHeading("today")] != nil,
                   "ordinary library feed begins with the pinned today section")
             checkField(.meetingTitle, placeholder: false, in: host)
+            checkMeetingTitleTraits(in: host, state: state, meeting: ready, scale: scale)
             checkField(.transcriptSearch, placeholder: true, value: "ПППППП", in: host)
             checkField(.librarySearch, placeholder: true, value: "ПППППП", in: host)
             state.search = ""
             host.blur()
+            checkSidebarKeyboardFocus(in: host, state: state, selected: ready)
         }
         try checkLargeLibrarySidebarStability(root: state.library.root)
+        try checkSidebarFilterScrollReset(root: state.library.root)
         checkMainToolbarTitleBarZoom(root: state.library.root)
         if mainWindowOnly { return }
         try checkSavedAudioModelReadiness(state: state, saved: saved)
@@ -2783,42 +2786,54 @@ private final class LayoutSuite {
 
     func checkLargeLibrarySidebarStability(root: URL) throws {
         let largeRoot = root.appendingPathComponent("LargeLibrary", isDirectory: true)
-        try FileManager.default.createDirectory(at: largeRoot, withIntermediateDirectories: true)
-        let state = AppState(rootURL: largeRoot)
-        state.modelSetup.phase = .ready
-        let folderIDs = (1...10).compactMap { state.saveFolder("Рабочая папка \($0) с длинным названием") }
-        var meetings: [Meeting] = []
-        for index in 0..<65 {
-            var meeting = Meeting(title: "Встреча #\(index + 1): обсуждение плана и результатов проекта с командой", source: "Zoom")
-            meeting.date = Calendar.current.date(byAdding: .day, value: -(index * 2), to: .now) ?? .now
-            meeting.duration = TimeInterval(600 + (index % 7) * 420)
-            if !folderIDs.isEmpty { meeting.folderID = folderIDs[index % folderIDs.count] }
-            meeting.status = index % 5 == 0 ? .failed : .ready
-            if meeting.status == .failed {
-                meeting.error = "Обработка остановлена. Аудио сохранено."
-            } else if index == 1 {
-                var lines: [TranscriptSegment] = []
-                for line in 0..<24 {
-                    let start = TimeInterval(line * 15)
-                    let end = start + 12
-                    let speaker = line.isMultiple(of: 2) ? "Спикер" : "Собеседники"
-                    let number = line + 1
-                    lines.append(TranscriptSegment(
-                        start: start,
-                        end: end,
-                        speaker: speaker,
-                        text: "Обсуждаем динамику метрик и результаты этапа #\(number), сверяя планы команды по кварталу и следующие шаги."
-                    ))
-                }
-                meeting.segments = lines
-            }
-            meetings.append(meeting)
-        }
-        state.meetings = meetings
-        state.select(meetings.first?.id)
 
         for (size, scale) in [(CGSize(width: 980, height: 660), 1.0), (CGSize(width: 1200, height: 800), 1.2)] {
             scenario = "large library sidebar \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+            let scaleRoot = largeRoot.appendingPathComponent("scale-\(Int(scale * 100))", isDirectory: true)
+            try FileManager.default.createDirectory(at: scaleRoot, withIntermediateDirectories: true)
+            let state = AppState(rootURL: scaleRoot)
+            state.modelSetup.phase = .ready
+            let folderIDs = (1...10).compactMap { state.saveFolder("Рабочая папка \($0) с длинным названием") }
+            let now = Date()
+            let calendar = Calendar.current
+            let startOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: now)) ?? now
+            let startOfWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? startOfMonth
+            let olderMonthAnchor = calendar.date(byAdding: .day, value: -2, to: min(startOfMonth, startOfWeek)) ?? now
+            var meetings: [Meeting] = []
+            for index in 0..<65 {
+                var meeting = Meeting(title: "Встреча #\(index + 1): обсуждение плана и результатов проекта с командой", source: "Zoom")
+                switch index {
+                case 0:
+                    meeting.date = now
+                case 1:
+                    meeting.date = calendar.date(byAdding: .day, value: -1, to: now) ?? now
+                default:
+                    meeting.date = calendar.date(byAdding: .day, value: -((index - 2) * 2), to: olderMonthAnchor) ?? olderMonthAnchor
+                }
+                meeting.duration = TimeInterval(600 + (index % 7) * 420)
+                if !folderIDs.isEmpty { meeting.folderID = folderIDs[index % folderIDs.count] }
+                meeting.status = index % 5 == 0 ? .failed : .ready
+                if meeting.status == .failed {
+                    meeting.error = "Обработка остановлена. Аудио сохранено."
+                } else if index == 1 {
+                    var lines: [TranscriptSegment] = []
+                    for line in 0..<24 {
+                        let start = TimeInterval(line * 15)
+                        let end = start + 12
+                        let speaker = line.isMultiple(of: 2) ? "Спикер" : "Собеседники"
+                        let number = line + 1
+                        lines.append(TranscriptSegment(
+                            start: start,
+                            end: end,
+                            speaker: speaker,
+                            text: "Обсуждаем динамику метрик и результаты этапа #\(number), сверяя планы команды по кварталу и следующие шаги."
+                        ))
+                    }
+                    meeting.segments = lines
+                }
+                meetings.append(meeting)
+            }
+            state.meetings = meetings
             state.select(meetings.first?.id)
             var bodyEvaluations = 0
             LibrarySidebar.interfaceTestBodyObserver = { bodyEvaluations += 1 }
@@ -2844,9 +2859,15 @@ private final class LayoutSuite {
                 let grouped = SidebarDateGrouping.sections(for: meetings, now: .now, calendar: .current)
                 if let oldSection = grouped.first(where: \.isCollapsible),
                    let hiddenMeeting = oldSection.meetings.first {
-                    if host.frames[.sidebarDateSectionToggle(oldSection.id)] == nil {
-                        state.select(hiddenMeeting.id)
-                        _ = host.wait { host.frames[.sidebarDateSectionToggle(oldSection.id)] != nil }
+                    if host.frames[.sidebarDateSectionToggle(oldSection.id)] == nil ||
+                        host.frames[.sidebarRecording(hiddenMeeting.id)] == nil {
+                        state.revealMeeting(hiddenMeeting.id)
+                        _ = host.wait {
+                            host.frames[.sidebarDateSectionToggle(oldSection.id)] != nil &&
+                                host.frames[.sidebarRecording(hiddenMeeting.id)] != nil
+                        }
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+                        host.settle()
                     }
                     guard let toggle = host.frames[.sidebarDateSectionToggle(oldSection.id)] else {
                         check(false, "large library test fixture exposes an older collapsible month at \(Int(scale * 100))%")
@@ -2924,6 +2945,212 @@ private final class LayoutSuite {
                 }
             }
         }
+    }
+
+    private func checkMeetingTitleTraits(in host: LayoutHost, state: AppState, meeting: Meeting, scale: CGFloat) {
+        let percent = Int((scale * 100).rounded())
+        guard let initialFrame = frames([.meetingTitle], in: host)?.first,
+              let titleField = host.field(in: initialFrame) else {
+            check(false, "meeting title exposes an NSTextField at \(percent)%")
+            return
+        }
+        check(!titleField.isBordered && !titleField.isBezeled && !titleField.drawsBackground && titleField.focusRingType == .none,
+              "meeting title uses borderless chromeless SingleLineTextField without a focus ring at \(percent)%")
+        check(titleField.contentType == nil,
+              "meeting title disables AutoFill contentType at \(percent)%")
+
+        check(host.focus(titleField), "meeting title accepts focus for trait checks at \(percent)%")
+        if let focusedFrame = host.frames[.meetingTitle] {
+            equal(focusedFrame.minX, initialFrame.minX, "meeting title keeps X origin when focused at \(percent)%")
+            equal(focusedFrame.minY, initialFrame.minY, "meeting title keeps Y origin when focused at \(percent)%")
+        }
+        if let editor = titleField.currentEditor() as? NSTextView {
+            check(editor.inlinePredictionType == .no && !editor.isAutomaticTextCompletionEnabled,
+                  "meeting title disables inlinePredictionType and automatic text completion at \(percent)%")
+        } else {
+            check(false, "meeting title attaches an NSTextView field editor at \(percent)%")
+        }
+
+        host.blur()
+        if let blurredFrame = host.frames[.meetingTitle] {
+            equal(blurredFrame.minX, initialFrame.minX, "meeting title restores X origin on blur at \(percent)%")
+            equal(blurredFrame.minY, initialFrame.minY, "meeting title restores Y origin on blur at \(percent)%")
+        }
+
+        let originalTitle = meeting.title
+        check(host.type("Обновлённое название", into: titleField), "meeting title accepts native typing at \(percent)%")
+        host.pressReturn()
+        check(host.wait {
+            state.meetings.first(where: { $0.id == meeting.id })?.title == "Обновлённое название" &&
+                !host.isEditing(titleField)
+        }, "pressing Return submits the meeting title and exits editing at \(percent)%")
+        state.rename(meeting, to: originalTitle)
+        host.settle()
+
+        state.demo = true
+        host.settle()
+        if let disabledFrame = frames([.meetingTitle], in: host)?.first,
+           let disabledField = host.field(in: disabledFrame) {
+            check(!disabledField.isEnabled && !host.focus(disabledField),
+                  "meeting title disables editing when renaming is unavailable at \(percent)%")
+        } else {
+            check(false, "meeting title remains rendered when renaming is disabled at \(percent)%")
+        }
+        state.demo = false
+        host.blur()
+    }
+
+    private func checkSidebarKeyboardFocus(in host: LayoutHost, state: AppState, selected: Meeting) {
+        guard let searchFrame = frames([.librarySearch], in: host)?.first,
+              let searchField = host.field(in: searchFrame, placeholder: "Название, фраза, участник"),
+              let scrollFrame = frames([.sidebarRecordingsScroll], in: host)?.first else {
+            check(false, "sidebar search and recordings scroll are present for keyboard focus checks")
+            return
+        }
+
+        func focusRecordingsList() -> Bool {
+            guard host.focus(searchField) else { return false }
+            host.tab()
+            if let focusedRect = host.focusedViewFrame,
+               abs(focusedRect.width - scrollFrame.width) <= 4,
+               abs(focusedRect.height - scrollFrame.height) <= 4,
+               scrollFrame.intersects(focusedRect) {
+                return true
+            }
+            return host.focusScrollContainer(for: .sidebarRecordingsScroll)
+        }
+
+        func verifyFocusFill(for element: InterfaceLayoutElement, label: String, from neutral: NSBitmapImageRep?) {
+            guard let cardFrame = frames([element], in: host)?.first,
+                  let neutral,
+                  let focused = host.snapshotBitmap() else {
+                check(false, "\(label): could not snapshot card focus fill")
+                return
+            }
+            let interior = cardFrame.insetBy(dx: 4, dy: 3)
+            var changed = 0
+            for y in stride(from: interior.minY, to: interior.maxY, by: 3) {
+                for x in stride(from: interior.minX, to: interior.maxX, by: 3) {
+                    let point = CGPoint(x: x, y: y)
+                    if let before = host.pixelColor(at: point, in: neutral),
+                       let after = host.pixelColor(at: point, in: focused),
+                       abs(before.redComponent - after.redComponent) +
+                           abs(before.greenComponent - after.greenComponent) +
+                           abs(before.blueComponent - after.blueComponent) > 0.02 {
+                        changed += 1
+                    }
+                }
+            }
+            let cardExterior = LayoutHost.exteriorChanges(between: neutral, and: focused, around: cardFrame, bounds: host.bounds)
+            let scrollExterior = LayoutHost.exteriorChanges(between: neutral, and: focused, around: scrollFrame, bounds: host.bounds)
+            check(changed >= 8, "\(label): keyboard focus paints an interior fill on the active recording card (changed=\(changed))")
+            check(cardExterior == 0, "\(label): keyboard focus draws no exterior ring around the recording card (exterior=\(cardExterior))")
+            check(scrollExterior == 0, "\(label): keyboard focus draws no exterior ring around the recordings scroll view (exterior=\(scrollExterior))")
+        }
+
+        state.select(selected.id)
+        state.search = ""
+        host.blur()
+        let neutralSelected = host.snapshotBitmap()
+        check(focusRecordingsList(), "recordings list accepts keyboard focus with an active selection")
+        verifyFocusFill(for: .sidebarRecording(selected.id), label: "selected recording keyboard focus", from: neutralSelected)
+
+        state.select(nil)
+        host.blur()
+        if let firstID = SidebarDateGrouping.sections(for: state.visibleMeetings, now: .now, calendar: .current).first?.meetings.first?.id {
+            let neutralUnselected = host.snapshotBitmap()
+            check(focusRecordingsList(), "recordings list accepts keyboard focus without a selection")
+            verifyFocusFill(for: .sidebarRecording(firstID), label: "first recording keyboard focus without selection", from: neutralUnselected)
+            host.pressKey("\u{f701}", keyCode: 125)
+            check(state.selection == firstID, "pressing Down in the focused recordings list selects the first visible recording")
+        } else {
+            check(false, "recordings list exposes a first visible meeting for keyboard focus")
+        }
+
+        host.blur()
+        state.select(selected.id)
+        host.settle()
+    }
+
+    private func checkSidebarFilterScrollReset(root: URL) throws {
+        let scrollRoot = root.appendingPathComponent("SidebarScrollReset", isDirectory: true)
+        try FileManager.default.createDirectory(at: scrollRoot, withIntermediateDirectories: true)
+        let state = AppState(rootURL: scrollRoot, launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()))
+        state.modelSetup.phase = .ready
+        guard let folderID = state.saveFolder("Папка для прокрутки") else {
+            throw PisaError.message("Could not create test folder for sidebar scroll reset")
+        }
+
+        var folderMeetings: [Meeting] = []
+        var unfiledMeetings: [Meeting] = []
+        var trashedMeetings: [Meeting] = []
+        let now = Date()
+
+        for index in 0..<25 {
+            var folderMeeting = Meeting(title: "Встреча папки #\(index + 1)", source: "Zoom")
+            folderMeeting.date = Calendar.current.date(byAdding: .minute, value: -index, to: now) ?? now
+            folderMeeting.folderID = folderID
+            folderMeeting.status = .ready
+            folderMeetings.append(folderMeeting)
+
+            var unfiledMeeting = Meeting(title: "Без папки #\(index + 1)", source: "Zoom")
+            unfiledMeeting.date = Calendar.current.date(byAdding: .minute, value: -(index + 30), to: now) ?? now
+            unfiledMeeting.folderID = nil
+            unfiledMeeting.status = .ready
+            unfiledMeetings.append(unfiledMeeting)
+
+            var trashedMeeting = Meeting(title: "Корзина #\(index + 1)", source: "Zoom")
+            trashedMeeting.date = Calendar.current.date(byAdding: .minute, value: -(index + 60), to: now) ?? now
+            trashedMeeting.deletedAt = now
+            trashedMeeting.status = .ready
+            trashedMeetings.append(trashedMeeting)
+        }
+
+        state.meetings = folderMeetings + unfiledMeetings + trashedMeetings
+        state.openFolder()
+
+        scenario = "sidebar filter scroll reset"
+        let host = LayoutHost(MainView(installUpdate: {}, canInstallUpdate: false).environmentObject(state),
+                              size: CGSize(width: 980, height: 660), scale: 1.0)
+        defer { host.close() }
+
+        guard let scrollFrame = frames([.sidebarRecordingsScroll], in: host)?.first,
+              let firstAll = folderMeetings.first,
+              let firstFolder = folderMeetings.first,
+              let firstUnfiled = unfiledMeetings.first,
+              let firstTrashed = trashedMeetings.first else {
+            throw PisaError.message("Missing sidebar recordings scroll frame for scroll-reset test")
+        }
+
+        func assertScrolledDown(_ firstID: UUID, scope: String) {
+            check(host.scroll(containing: scrollFrame.center, by: 600), "\(scope): sidebar scrolls down")
+            let scrolledOff = (host.frames[.sidebarRecording(firstID)]?.minY ?? (scrollFrame.minY - 1)) < scrollFrame.minY
+            check(scrolledOff, "\(scope): first recording moves above the scroll viewport after scrolling down")
+        }
+
+        func assertAtTop(_ firstID: UUID, scope: String) {
+            check(host.wait {
+                guard let firstFrame = host.frames[.sidebarRecording(firstID)] else { return false }
+                return firstFrame.minY >= scrollFrame.minY - 0.5 && firstFrame.minY <= scrollFrame.minY + 80
+            }, "\(scope): switching filter resets the recordings scroll to the top")
+            check(host.frames[.sidebarTopFade] == nil, "\(scope): top scroll fade stays hidden at the top")
+        }
+
+        assertScrolledDown(firstAll.id, scope: "all recordings")
+        state.openFolder(folderID)
+        assertAtTop(firstFolder.id, scope: "folder")
+
+        assertScrolledDown(firstFolder.id, scope: "folder")
+        state.openFolder(unfiled: true)
+        assertAtTop(firstUnfiled.id, scope: "unfiled")
+
+        assertScrolledDown(firstUnfiled.id, scope: "unfiled")
+        state.openFolder(trash: true)
+        assertAtTop(firstTrashed.id, scope: "trash")
+
+        assertScrolledDown(firstTrashed.id, scope: "trash")
+        state.openFolder()
+        assertAtTop(firstAll.id, scope: "back to all recordings")
     }
 
     func checkSpeakerFilter(state: AppState) throws {
@@ -6942,6 +7169,26 @@ private final class LayoutHost {
         collect(view)
         guard let control = matches.min(by: { $0.area < $1.area })?.view,
               window.makeFirstResponder(control) else { return false }
+        settle()
+        return true
+    }
+
+    func focusScrollContainer(for element: InterfaceLayoutElement) -> Bool {
+        guard let frame = frames[element] else { return false }
+        var best: (view: NSView, area: CGFloat)?
+        func collect(_ node: NSView) {
+            if node.acceptsFirstResponder, !(node is NSScroller) {
+                let rect = layoutRect(for: node)
+                if abs(rect.width - frame.width) <= 4, abs(rect.height - frame.height) <= 4,
+                   frame.intersects(rect) {
+                    let area = rect.width * rect.height
+                    if best == nil || area > best!.area { best = (node, area) }
+                }
+            }
+            for child in node.subviews { collect(child) }
+        }
+        collect(view)
+        guard let target = best?.view, window.makeFirstResponder(target) else { return false }
         settle()
         return true
     }

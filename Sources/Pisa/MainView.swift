@@ -416,7 +416,7 @@ struct MeetingView: View {
     @State private var followRequest = 0
     @State private var showsMeetingDetails = false
     @State private var showsDetailsKeyboardFocus = false
-    @FocusState private var titleFocused: Bool
+    @State private var titleFocused = false
     @State private var transcriptSearchFocused = false
     // Keep at least this much space for the transcript and the gap beside it.
     private static let transcriptWidthWithDetails: CGFloat = 529
@@ -605,17 +605,22 @@ struct MeetingView: View {
             .foregroundStyle(Color.mutedInk)
             .measuredForInterfaceTest(.meetingMetadata)
             .padding(.bottom, PisaDesign.Spacing.related)
-            TextField("Название встречи", text: titleInput).textFieldStyle(.plain)
-                .textStyle(PisaDesign.Typography.pageTitle).focused($titleFocused)
-                .layoutPriority(1)
-                .disabled(!state.canRename(meeting))
-                .onSubmit { saveTitle(resetIfEmpty: true); titleFocused = false }
-                .onChange(of: titleFocused) { _, focused in if !focused { saveTitle() } }
-                .onAppear { title = meeting.headingTitle }.onChange(of: meeting.headingTitle) { old, value in
-                    if !titleFocused || title == old { title = value }
-                }
-                .onDisappear { if title != meeting.headingTitle { state.rename(meeting, to: title) } }
-                .measuredForInterfaceTest(.meetingTitle)
+            SingleLineTextField(
+                title: "Название встречи",
+                text: titleInput,
+                fontStyle: PisaDesign.Typography.pageTitle,
+                isFocused: $titleFocused,
+                onSubmit: { saveTitle(resetIfEmpty: true); titleFocused = false }
+            )
+            .layoutPriority(1)
+            .disabled(!state.canRename(meeting))
+            .onChange(of: titleFocused) { _, focused in if !focused { saveTitle() } }
+            .onAppear { title = meeting.headingTitle }
+            .onChange(of: meeting.headingTitle) { old, value in
+                if !titleFocused || title == old { title = value }
+            }
+            .onDisappear { if title != meeting.headingTitle { state.rename(meeting, to: title) } }
+            .measuredForInterfaceTest(.meetingTitle)
             GeometryReader { geometry in
                 let detailsWidth = Self.detailsColumnWidth(for: textScale)
                 let showsColumn = showsTranscriptTools && geometry.size.width >= Self.transcriptWidthWithDetails + detailsWidth

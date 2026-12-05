@@ -146,21 +146,45 @@ struct LibrarySidebar: View {
             + CGFloat(max(0, count - 1)) * PisaDesign.Spacing.hairline
     }
 
+    private struct RecordingsFilterKey: Equatable {
+        let folderFilter: UUID?
+        let unfiledOnly: Bool
+        let showingTrash: Bool
+    }
+
+    private var recordingsFilterKey: RecordingsFilterKey {
+        RecordingsFilterKey(
+            folderFilter: state.folderFilter,
+            unfiledOnly: state.unfiledOnly,
+            showingTrash: state.showingTrash
+        )
+    }
+
+    private var keyboardFocusedMeetingID: UUID? {
+        guard recordingsFocused, !state.searchInProgress else { return nil }
+        let rows = keyboardNavigableMeetings
+        if let selection = state.selection, rows.contains(where: { $0.id == selection }) {
+            return selection
+        }
+        return rows.first?.id
+    }
+
     private var recordingsList: some View {
-        ScrollViewReader { proxy in
+        let focusedMeetingID = keyboardFocusedMeetingID
+        return ScrollViewReader { proxy in
             ScrollView {
                 Group {
                     if state.searchInProgress {
                         EmptyView()
                     } else if state.showingTrash {
-                        flatMeetings(state.filtered)
+                        flatMeetings(state.filtered, focusedMeetingID: focusedMeetingID)
                     } else if state.isScopedFolderSearch {
                         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
                             if !state.filtered.isEmpty || state.otherFolderMatches.isEmpty {
                                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                                     sectionHeader(scopedFolderHeading, count: state.filtered.count)
                                         .measuredForInterfaceTest(.sidebarSectionHeading)
-                                    if !state.filtered.isEmpty { groupedMeetings(state.filtered) }
+                                    if !state.filtered.isEmpty { groupedMeetings(state.filtered, focusedMeetingID: focusedMeetingID) }
                                 }
                             }
                             if !state.otherFolderMatches.isEmpty {
@@ -172,16 +196,23 @@ struct LibrarySidebar: View {
                                     } else {
                                         heading
                                     }
-                                    groupedMeetings(state.otherFolderMatches)
+                                    groupedMeetings(state.otherFolderMatches, focusedMeetingID: focusedMeetingID)
                                 }
                             }
                         }
                     } else {
-                        groupedMeetings(state.filtered)
+                        groupedMeetings(state.filtered, focusedMeetingID: focusedMeetingID)
                     }
                 }
                 .padding(.horizontal, PisaDesign.Spacing.content)
                 .frame(width: width, alignment: .leading)
+                .background(
+                    SidebarScrollResetter(
+                        filterKey: recordingsFilterKey,
+                        revealToken: state.revealMeetingToken
+                    )
+                    .allowsHitTesting(false)
+                )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .scrollEdgeFade(.sidebarTint, topElement: .sidebarTopFade, bottomElement: .sidebarBottomFade)
@@ -231,14 +262,14 @@ struct LibrarySidebar: View {
     }
 
     @ViewBuilder
-    private func groupedMeetings(_ meetings: [Meeting]) -> some View {
+    private func groupedMeetings(_ meetings: [Meeting], focusedMeetingID: UUID?) -> some View {
         let sections = SidebarDateGrouping.sections(for: meetings, now: dateReference, calendar: .current)
         LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.compact, pinnedViews: [.sectionHeaders]) {
             ForEach(sections) { section in
                 Section {
                     if !collapsedSections.contains(section.id) {
                         ForEach(section.meetings) { meeting in
-                            recordingRow(meeting, dateSection: section)
+                            recordingRow(meeting, dateSection: section, isKeyboardFocused: focusedMeetingID == meeting.id)
                         }
                     }
                 } header: {
@@ -294,9 +325,47 @@ struct LibrarySidebar: View {
         }
     }
 
-    private func flatMeetings(_ meetings: [Meeting]) -> some View {
+    private func flatMeetings(_ meetings: [Meeting], focusedMeetingID: UUID?) -> some View {
         LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-            ForEach(meetings) { meeting in recordingRow(meeting) }
+            ForEach(meetings) { meeting in
+                recordingRow(meeting, isKeyboardFocused: focusedMeetingID == meeting.id)
+            }
+        }
+    }
+
+    private struct SidebarScrollResetter<Key: Equatable>: NSViewRepresentable {
+        let filterKey: Key
+        let revealToken: UUID
+
+        func makeNSView(context: Context) -> NSView {
+            NSView(frame: .zero)
+        }
+
+        func updateNSView(_ nsView: NSView, context: Context) {
+            let coordinator = context.coordinator
+            defer {
+                coordinator.lastFilterKey = filterKey
+                coordinator.lastRevealToken = revealToken
+            }
+            guard let previousKey = coordinator.lastFilterKey, previousKey != filterKey else { return }
+            guard coordinator.lastRevealToken == revealToken else { return }
+            DispatchQueue.main.async { [weak nsView] in
+                guard let scrollView = nsView?.enclosingScrollView,
+                      let document = scrollView.documentView else { return }
+                let clip = scrollView.contentView
+                let topY = document.isFlipped
+                    ? document.frame.minY - scrollView.contentInsets.top
+                    : max(document.frame.minY, document.frame.maxY - clip.bounds.height + scrollView.contentInsets.top)
+                clip.scroll(to: CGPoint(x: clip.bounds.minX, y: topY))
+                scrollView.reflectScrolledClipView(clip)
+            }
+        }
+
+        func makeCoordinator() -> Coordinator { Coordinator() }
+
+        final class Coordinator {
+            var lastFilterKey: Key?
+            var lastRevealToken: UUID?
         }
     }
 
@@ -324,11 +393,11 @@ struct LibrarySidebar: View {
     }
 
     @ViewBuilder
-    private func recordingRow(_ meeting: Meeting, dateSection: SidebarDateSection? = nil) -> some View {
+    private func recordingRow(_ meeting: Meeting, dateSection: SidebarDateSection? = nil, isKeyboardFocused: Bool) -> some View {
         let canMove = state.canMove(meeting)
         let canTrash = meeting.deletedAt == nil && state.canTrash(meeting)
         if !state.demo && (canMove || canTrash) {
-            recordingCard(meeting, dateSection: dateSection).onDrag {
+            recordingCard(meeting, dateSection: dateSection, isKeyboardFocused: isKeyboardFocused).onDrag {
                 let provider = NSItemProvider()
                 let id = Data(meeting.id.uuidString.utf8)
                 let types = [
@@ -344,11 +413,11 @@ struct LibrarySidebar: View {
                 return provider
             }
         } else {
-            recordingCard(meeting, dateSection: dateSection)
+            recordingCard(meeting, dateSection: dateSection, isKeyboardFocused: isKeyboardFocused)
         }
     }
 
-    private func recordingCard(_ meeting: Meeting, dateSection: SidebarDateSection? = nil) -> some View {
+    private func recordingCard(_ meeting: Meeting, dateSection: SidebarDateSection? = nil, isKeyboardFocused: Bool) -> some View {
         let isAutomatic = meeting.hasAutomaticTitle
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
             if isAutomatic {
@@ -380,6 +449,13 @@ struct LibrarySidebar: View {
         .padding(.vertical, PisaDesign.Spacing.related).padding(.horizontal, PisaDesign.Spacing.related)
         .frame(maxWidth: .infinity, alignment: .leading)
         .plainSelection(state.selection == meeting.id)
+        .overlay {
+            if isKeyboardFocused {
+                RoundedRectangle(cornerRadius: PisaDesign.Metrics.selectionRadius)
+                    .fill(Color.moss.opacity(0.12))
+                    .allowsHitTesting(false)
+            }
+        }
         .measuredForInterfaceTest(.sidebarRecording(meeting.id))
         .contentShape(Rectangle()).onTapGesture { recordingsFocused = true; state.selectLibraryResult(meeting.id) }.pointingHandCursor().id(meeting.id)
         .accessibilityAddTraits(state.selection == meeting.id ? .isSelected : [])
