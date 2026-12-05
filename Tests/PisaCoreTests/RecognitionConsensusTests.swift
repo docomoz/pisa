@@ -795,4 +795,104 @@ final class RecognitionConsensusTests: XCTestCase {
             corroboration: "мы вчера видели моптех на стенде", vocabulary: "Маптех"))
     }
 
+    func testResolveLocalDisagreementsPreservesAndRestoresYoAcrossCaseCBranches() {
+        // prefersGovernedForm: "по отчётом" + "по отчетам" -> "по отчётам"
+        let governedPrep = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Мы сверили данные по отчётом за квартал.",
+            corroboration: "мы сверили данные по отчетам за квартал",
+            vocabulary: "")
+        XCTAssertEqual(governedPrep.text, "Мы сверили данные по отчётам за квартал.")
+        XCTAssertTrue(governedPrep.fullyResolved)
+        XCTAssertEqual(governedPrep.localEdits, 1)
+
+        // governedCase: "для лёгкому" + "для легкого" -> "для лёгкого"
+        let governedGen = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Мы нашли решение для лёгкому сценария.",
+            corroboration: "мы нашли решение для легкого сценария",
+            vocabulary: "")
+        XCTAssertEqual(governedGen.text, "Мы нашли решение для лёгкого сценария.")
+        XCTAssertTrue(governedGen.fullyResolved)
+        XCTAssertEqual(governedGen.localEdits, 1)
+
+        // governedExistentialNet: "здесь нет отчётом" + "здесь нет отчета" -> "здесь нет отчёта"
+        let existentialNet = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Здесь нет отчётом по проекту.",
+            corroboration: "здесь нет отчета по проекту",
+            vocabulary: "")
+        XCTAssertEqual(existentialNet.text, "Здесь нет отчёта по проекту.")
+        XCTAssertTrue(existentialNet.fullyResolved)
+        XCTAssertEqual(existentialNet.localEdits, 1)
+
+        // oldValid != newValid: "берёться" + "берется" -> "берётся", and "отчёть" + "отчет" -> "отчёт"
+        let reflexiveYo = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Он берёться за сложный проект.",
+            corroboration: "он берется за сложный проект",
+            vocabulary: "")
+        XCTAssertEqual(reflexiveYo.text, "Он берётся за сложный проект.")
+        XCTAssertTrue(reflexiveYo.fullyResolved)
+        XCTAssertEqual(reflexiveYo.localEdits, 1)
+
+        let typoYo = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Мы проверили наш отчёть сегодня.",
+            corroboration: "мы проверили наш отчет сегодня",
+            vocabulary: "")
+        XCTAssertEqual(typoYo.text, "Мы проверили наш отчёт сегодня.")
+        XCTAssertTrue(typoYo.fullyResolved)
+        XCTAssertEqual(typoYo.localEdits, 1)
+
+        // -ть vs -ться: "подчёркиваться задачу" + "подчеркивать задачу" -> "подчёркивать задачу"
+        let infYo = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Нужно подчёркиваться задачу перед встречей.",
+            corroboration: "нужно подчеркивать задачу перед встречей",
+            vocabulary: "")
+        XCTAssertEqual(infYo.text, "Нужно подчёркивать задачу перед встречей.")
+        XCTAssertTrue(infYo.fullyResolved)
+        XCTAssertEqual(infYo.localEdits, 1)
+
+        // Negative control: when replacement cannot validly restore lost ё, do not drop ё blindly.
+        let rejected = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Для своё проекта нужно время.",
+            corroboration: "для своего проекта нужно время",
+            vocabulary: "")
+        XCTAssertEqual(rejected.text, "Для своё проекта нужно время.")
+        XCTAssertFalse(rejected.fullyResolved)
+        XCTAssertEqual(rejected.localEdits, 0)
+    }
+
+    func testBoundedLocalRevisionAndIslandRepairPreserveAndRestoreYo() {
+        // boundedLocalRevision: matching word ("берёт" vs "берет") inside a multi-word span keeps ё,
+        // and Qwen's ё ("пошёл") is kept when GigaAM outputs "пошел".
+        let original = "Сегодня он ушёл и берёт всё новое."
+        let giga = "сегодня он пошел и берет это новое"
+        let qwen = "Сегодня он пошёл и берёт это новое."
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(original: original, candidate: qwen, corroboration: giga, vocabulary: ""),
+            "Сегодня он пошёл и берёт это новое."
+        )
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(original: original, candidate: giga, corroboration: giga, vocabulary: ""),
+            "Сегодня он пошел и берёт это новое."
+        )
+
+        // boundedLocalRevision: inflected word with ё in stem ("отчётом" -> "отчетам") restores ё.
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(
+                original: "Сегодня мы проверили по отчётом все задачи.",
+                candidate: "Сегодня мы проверили по отчетам все задачи.",
+                corroboration: "сегодня мы проверили по отчетам все задачи",
+                vocabulary: ""),
+            "Сегодня мы проверили по отчётам все задачи."
+        )
+
+        // islandAnchoredPhraseRepair: >4-word span restores ё from source stem ("отчётом" -> "отчётам").
+        let islandOriginal = "Сегодня мы быстро проверили новую таблицу по отчётом перед большим релизом."
+        let islandGiga = "сегодня мы быстро проверили все новые таблицы по новым отчетам перед большим релизом"
+        let islandQwen = "Сегодня мы быстро проверили все новые таблицы по новым отчетам перед большим релизом."
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(
+                original: islandOriginal, candidate: islandQwen, corroboration: islandGiga, vocabulary: ""),
+            "Сегодня мы быстро проверили все новые таблицы по новым отчётам перед большим релизом."
+        )
+    }
+
 }

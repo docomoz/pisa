@@ -49,7 +49,7 @@ enum RecognitionVocabulary {
                 if AbbreviationFamilies.isBase(term), RecognitionVocabulary.numericForms(for: term) == nil { continue }
                 let digits = String(term.prefix(while: \.isNumber))
                 var pattern = term.split(whereSeparator: \.isWhitespace)
-                    .map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"\s+"#)
+                    .map { RecognitionVocabulary.escapedTokenPattern(for: String($0)) }.joined(separator: #"\s+"#)
                 var numericAcronym = false
                 var required: [String] = []
                 if let forms = RecognitionVocabulary.numericForms(for: term) {
@@ -60,10 +60,10 @@ enum RecognitionVocabulary {
                     }.joined(separator: "|")
                     pattern = "(?:\(NSRegularExpression.escapedPattern(for: digits))|\(spoken))[\\p{Zs}\\t\\-‐‑]*(\(stems))(\(AbbreviationFamilies.writtenEndingPattern(numeric: true)))?"
                     numericAcronym = true
-                    required = aliasStems.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }.filter { !$0.isEmpty }
+                    required = aliasStems.map(RecognitionVocabulary.fold).filter { !$0.isEmpty }
                 } else {
                     if let firstWord = term.split(whereSeparator: \.isWhitespace).first {
-                        required = [String(firstWord).lowercased().replacingOccurrences(of: "ё", with: "е")]
+                        required = [RecognitionVocabulary.fold(String(firstWord))]
                     }
                 }
                 guard let expression = RecognitionVocabulary.expression(for: #"(?<![\p{L}\p{N}])(?:"# + pattern + #")(?![\p{L}\p{N}])"#) else { continue }
@@ -88,7 +88,7 @@ enum RecognitionVocabulary {
                 let endingPattern = "(" + endings.joined(separator: "|") + ")"
                 let pattern = #"(?<![\p{L}\p{N}])(?:"# + alternatives.joined(separator: "|") + ")" + endingPattern + #"(?![\p{L}\p{N}])"#
                 guard let expression = RecognitionVocabulary.expression(for: pattern) else { continue }
-                let foldedStem = stem.lowercased().replacingOccurrences(of: "ё", with: "е")
+                let foldedStem = RecognitionVocabulary.fold(stem)
                 let parts = foldedStem.split { $0 == "-" || $0 == "." }
                 let firstPart = String(parts.first ?? Substring(foldedStem))
                 let lastPart = String(parts.last ?? Substring(foldedStem))
@@ -159,9 +159,9 @@ enum RecognitionVocabulary {
                     let foldedAliases: [String]
                     if RecognitionVocabulary.numericForms(for: term) != nil {
                         let digitsCount = term.prefix(while: \.isNumber).count
-                        foldedAliases = rawAliases.map { String($0.dropFirst(digitsCount)).lowercased().replacingOccurrences(of: "ё", with: "е") }
+                        foldedAliases = rawAliases.map { RecognitionVocabulary.fold(String($0.dropFirst(digitsCount))) }
                     } else {
-                        foldedAliases = rawAliases.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
+                        foldedAliases = rawAliases.map(RecognitionVocabulary.fold)
                     }
                     if !foldedAliases.isEmpty && foldedAliases.allSatisfy(isSimpleKey) {
                         foldedAny = foldedAliases
@@ -169,16 +169,16 @@ enum RecognitionVocabulary {
                 }
             } else if let (stem, endings) = RecognitionVocabulary.cyrillicForm(term) {
                 body = RecognitionVocabulary.spellingPattern(stem) + "(?:" + endings.joined(separator: "|") + ")"
-                let parts = stem.lowercased().replacingOccurrences(of: "ё", with: "е")
+                let parts = RecognitionVocabulary.fold(stem)
                     .split { $0 == "-" || $0 == "." }.map(String.init)
                 if !parts.isEmpty && parts.allSatisfy(isSimpleKey) {
                     foldedAll = parts
                 }
             } else {
                 let parts = term.split(whereSeparator: \.isWhitespace).map(String.init)
-                body = parts.map(NSRegularExpression.escapedPattern)
+                body = parts.map(RecognitionVocabulary.escapedTokenPattern(for:))
                     .joined(separator: #"\s+"#) + #"(?:['’]?(?:ками|кой|ках|кам|ка|ку|ке|ки|ами|ями|ого|ому|ов|ом|ем|ам|ах|ям|ях|а|у|е|ы|и))?"#
-                let foldedParts = parts.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
+                let foldedParts = parts.map(RecognitionVocabulary.fold)
                 if !foldedParts.isEmpty && foldedParts.allSatisfy(isSimpleKey) {
                     foldedAll = foldedParts
                 }
@@ -216,7 +216,7 @@ enum RecognitionVocabulary {
         guard !text.isEmpty, !vocabulary.isEmpty else { return text }
         let vocab = prepared(for: vocabulary)
         var result = vocab.families.normalize(in: text)
-        var folded = result.lowercased().replacingOccurrences(of: "ё", with: "е")
+        var folded = fold(result)
         for rule in vocab.directRules {
             if !rule.requiredSubstrings.isEmpty && !rule.requiredSubstrings.contains(where: folded.contains) {
                 continue
@@ -253,7 +253,7 @@ enum RecognitionVocabulary {
             }
             if changed {
                 result = output as String
-                folded = result.lowercased().replacingOccurrences(of: "ё", with: "е")
+                folded = fold(result)
             }
         }
         return normalizeCyrillicSpelling(in: result, folded: folded, rules: vocab.cyrillicRules)
@@ -305,7 +305,7 @@ enum RecognitionVocabulary {
             }
             if changed {
                 result = output as String
-                folded = result.lowercased().replacingOccurrences(of: "ё", with: "е")
+                folded = fold(result)
             }
         }
         return result
@@ -317,10 +317,10 @@ enum RecognitionVocabulary {
         if !rule.exactCaseAnySubstrings.isEmpty {
             guard rule.exactCaseAnySubstrings.contains(where: text.contains) else { return false }
         } else if !rule.foldedAnySubstrings.isEmpty {
-            let folded = foldedText ?? text.lowercased().replacingOccurrences(of: "ё", with: "е")
+            let folded = foldedText ?? fold(text)
             guard rule.foldedAnySubstrings.contains(where: folded.contains) else { return false }
         } else if !rule.foldedAllSubstrings.isEmpty {
-            let folded = foldedText ?? text.lowercased().replacingOccurrences(of: "ё", with: "е")
+            let folded = foldedText ?? fold(text)
             guard rule.foldedAllSubstrings.allSatisfy(folded.contains) else { return false }
         }
         let range = NSRange(text.startIndex..., in: text)
@@ -347,17 +347,16 @@ enum RecognitionVocabulary {
         if numericForms(for: term) != nil {
             let digits = String(term.prefix(while: \.isNumber))
             let stems = AbbreviationFamilies.aliases(for: term)
-                .map { String($0.dropFirst(digits.count)).lowercased().replacingOccurrences(of: "ё", with: "е") }
+                .map { fold(String($0.dropFirst(digits.count))) }
                 .filter { !$0.isEmpty }
             return (!stems.isEmpty && stems.allSatisfy(isSimpleKey)) ? (stems, []) : nil
         }
         if AbbreviationFamilies.isBase(term) {
-            let aliases = AbbreviationFamilies.aliases(for: term)
-                .map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
+            let aliases = AbbreviationFamilies.aliases(for: term).map(fold)
             return (!aliases.isEmpty && aliases.allSatisfy(isSimpleKey)) ? (aliases, []) : nil
         }
         if let (stem, _) = cyrillicForm(term) {
-            let folded = stem.lowercased().replacingOccurrences(of: "ё", with: "е")
+            let folded = fold(stem)
             let parts = folded.split { $0 == "-" || $0 == "." }.map(String.init)
             guard let first = parts.first, let last = parts.last,
                   isSimpleKey(first), isSimpleKey(last) else { return nil }
@@ -365,8 +364,7 @@ enum RecognitionVocabulary {
             let suffix = String(last.suffix(min(3, last.count)))
             return ([], prefix == suffix ? [prefix] : [prefix, suffix])
         }
-        let parts = term.split(whereSeparator: \.isWhitespace)
-            .map { String($0).lowercased().replacingOccurrences(of: "ё", with: "е") }
+        let parts = term.split(whereSeparator: \.isWhitespace).map { fold(String($0)) }
         guard !parts.isEmpty, parts.allSatisfy(isSimpleKey) else { return nil }
         return ([], parts)
     }
@@ -400,8 +398,25 @@ enum RecognitionVocabulary {
         return spelling.prefix(1).uppercased() + spelling.dropFirst()
     }
 
+    private static func fold(_ text: String) -> String {
+        text.lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+            .replacingOccurrences(of: "’", with: "'")
+    }
+
+    private static func escapedTokenPattern(for word: String) -> String {
+        word.map { character in
+            switch character {
+            case "е", "ё": return "[её]"
+            case "Е", "Ё": return "[ЕЁ]"
+            case "'", "’": return "['’]"
+            default: return NSRegularExpression.escapedPattern(for: String(character))
+            }
+        }.joined()
+    }
+
     private static func spellingKey(_ text: String) -> String {
-        text.filter { !$0.isWhitespace && $0 != "-" && $0 != "." }.lowercased().replacingOccurrences(of: "ё", with: "е")
+        fold(text.filter { !$0.isWhitespace && $0 != "-" && $0 != "." })
     }
 
     private static func spellingPattern(_ text: String) -> String {

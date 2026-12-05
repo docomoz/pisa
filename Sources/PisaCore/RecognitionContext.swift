@@ -3160,8 +3160,9 @@ extension RecognitionContext {
             }
             guard let edit = edits.first else { return nil }
             if !initialisms.isEmpty {
-                return prefixBeforeInitialisms(original: original, initialisms: initialisms, kept: kept, edits: edits,
-                    acoustic: narrowKeys, verifier: checked)
+                let keptSurfaces = Array(indices.prefix(count).map { tokens[$0].text })
+                return prefixBeforeInitialisms(original: original, initialisms: initialisms, kept: kept,
+                    keptSurfaces: keptSurfaces, edits: edits, acoustic: narrowKeys, verifier: checked)
             }
             let last = first + count - 1
             let strong = count >= 4 && count * 3 >= max(original.count, narrow.count) * 2
@@ -3195,12 +3196,13 @@ extension RecognitionContext {
                   (0..<count).allSatisfy({ $0 == edit || original[$0].key == kept[$0] }),
                   !RecognitionContext.markers.contains(kept[edit]), !RecognitionConsensus.isNumberWord(kept[edit]),
                   original[edit].text.first?.isLowercase == true else { return nil }
-            return source.replacingCharacters(in: original[edit].range, with: kept[edit])
+            return source.replacingCharacters(in: original[edit].range, with: tokens[first + edit].text.lowercased())
         }
 
         /// Spelling evidence for the opening is independent of the rendering
         /// of a following abbreviation. Keep all words after that site verbatim.
-        private func prefixBeforeInitialisms(original: [Token], initialisms: [Int], kept: [String], edits: [Int],
+        private func prefixBeforeInitialisms(original: [Token], initialisms: [Int], kept: [String],
+                                             keptSurfaces: [String], edits: [Int],
                                              acoustic: [String], verifier: [String]) -> String? {
             guard let first = initialisms.first, let last = initialisms.last, kept.count == first, first >= 3,
                   initialisms == Array(first...last), last + 2 < original.count,
@@ -3245,7 +3247,10 @@ extension RecognitionContext {
             }
             if let gap = missing { result.replaceCharacters(in: NSRange(RecognitionContext.range(in: original, gap), in: source), with: "…") }
             for i in changes.reversed() {
-                let word = original[i].text.first?.isUppercase == true ? kept[i].capitalized : kept[i]
+                let surface = keptSurfaces[i].lowercased()
+                let word = original[i].text.first?.isUppercase == true
+                    ? surface.prefix(1).uppercased() + surface.dropFirst()
+                    : surface
                 result.replaceCharacters(in: NSRange(original[i].range, in: source), with: word)
             }
             return result as String

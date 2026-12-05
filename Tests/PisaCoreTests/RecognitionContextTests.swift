@@ -321,6 +321,54 @@ final class RecognitionContextTests: XCTestCase {
         XCTAssertNotNil(RecognitionContext(segments: [before, target, separate]).scriptRepair(for: target, vocabulary: ""))
     }
 
+    func testTimedPrefixPreservesYoFromAcousticText() throws {
+        let before = segment(1, 8, "Давайте теперь обсудим план работ.")
+        let target = segment(10, 13, "Мы берєм ті речи біля вокзалу.")
+        let plan = try XCTUnwrap(RecognitionContext(segments: [before, target]).scriptRepair(for: target, vocabulary: ""))
+        let words = ["Мы", "берём", "посылки", "перед", "обедом"]
+        let audio = RecognitionAcousticResult(text: words.joined(separator: " "), words: words.enumerated().map { i, word in
+            .init(text: word, start: Double(i) * 0.6, end: Double(i + 1) * 0.6)
+        })
+        let exact = RecognitionContext.ContextualScriptRepair.IsolatedReading(
+            acoustic: audio,
+            verifier: "Мы берём заявки по телефону.",
+            language: "Russian"
+        )
+        XCTAssertEqual(
+            plan.timedPrefix(
+                acoustic: audio,
+                target: 0..<3,
+                primary: "Мы берём заявки для почты.",
+                verifier: "Мы берём письма для почты.",
+                language: "Russian",
+                exact: { exact },
+                exactPrimary: { "" }
+            ),
+            "Мы берём ті речи біля вокзалу."
+        )
+
+        // prefixBeforeInitialisms branch also preserves ё from acoustic.text.
+        let initialismTarget = segment(10, 14, "Ми берєм нашу заявку ABC QR, у нее два.")
+        let initialismPrefix = "Мы берём нашу заявку"
+        let wide = initialismPrefix + " AX QR у неё два"
+        let wideAudio = RecognitionAcousticResult(text: wide, words: wide.split(separator: " ").enumerated().map { i, word in
+            .init(text: String(word), start: Double(i) * 0.4, end: Double(i + 1) * 0.4)
+        })
+        let initialismPlan = try XCTUnwrap(RecognitionContext(segments: [before, initialismTarget]).scriptRepair(for: initialismTarget, vocabulary: ""))
+        XCTAssertEqual(
+            initialismPlan.timedPrefix(
+                acoustic: wideAudio,
+                target: 0..<4,
+                primary: initialismPrefix + " иные буквы у него два.",
+                verifier: initialismPrefix + " иная серия у него два.",
+                language: "Russian",
+                exact: { .init(acoustic: wideAudio, verifier: initialismPrefix + " иная серия у него два.", language: "Russian") },
+                exactPrimary: { "" }
+            ),
+            initialismPrefix + " … QR, у нее два."
+        )
+    }
+
     func testScriptRepairUsesExactIsolatedWordsWhenWideReadsDisagreeOnACaseEnding() throws {
         let target = segment(10, 11.4, "Каталога й табліца.")
         let previous = segment(4, 9, "Сегодня мы проверим новую версию.")

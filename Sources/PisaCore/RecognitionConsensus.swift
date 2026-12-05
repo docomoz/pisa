@@ -80,6 +80,109 @@ enum RecognitionConsensus {
         }
     }
 
+    private static func copyingYo(from source: String, into target: String) -> String {
+        let sourceChars = Array(source)
+        var targetChars = Array(target)
+        guard sourceChars.count == targetChars.count else { return target }
+        var changed = false
+        for i in sourceChars.indices {
+            if sourceChars[i].lowercased() == "ё", targetChars[i].lowercased() == "е" {
+                targetChars[i] = targetChars[i].isUppercase ? "Ё" : "ё"
+                changed = true
+            }
+        }
+        return changed ? String(targetChars) : target
+    }
+
+    static func restoringYo(from old: String, into new: String) -> String {
+        guard !preservesYo(from: old, in: new) else { return new }
+        let oldChars = Array(old)
+        var newChars = Array(new)
+        var sharedPrefix = 0
+        for (oc, nc) in zip(oldChars, newChars) {
+            let of = oc.lowercased() == "ё" ? "е" : oc.lowercased()
+            let nf = nc.lowercased() == "ё" ? "е" : nc.lowercased()
+            guard of == nf else { break }
+            sharedPrefix += 1
+        }
+        guard sharedPrefix > 0 else { return new }
+        if let canonical = TranscriptOrthography.yoSpelling(for: Substring(new)),
+           preservesYo(from: old, in: canonical) {
+            let canonicalChars = Array(canonical)
+            if canonicalChars.count == newChars.count,
+               (0..<sharedPrefix).contains(where: {
+                   oldChars[$0].lowercased() == "ё" && newChars[$0].lowercased() == "е" && canonicalChars[$0] == "ё"
+               }) {
+                return copyingYo(from: canonical, into: new)
+            }
+        }
+        guard sharedPrefix >= 6 else { return new }
+        var restored = false
+        for i in 0..<(sharedPrefix - 1) where oldChars[i].lowercased() == "ё" && newChars[i].lowercased() == "е" {
+            newChars[i] = newChars[i].isUppercase ? "Ё" : "ё"
+            restored = true
+        }
+        guard restored else { return new }
+        let candidate = String(newChars)
+        return RussianLexicon.isKnownRussianWord(candidate) ? candidate : new
+    }
+
+    private static func spanPreservingYo(
+        from original: String, source: [Token], old: Range<Int>, first: [String],
+        into evidence: String, evidenceTokens: [Token], new: Range<Int>, evidenceKeys: [String],
+        evidenceRange: Range<String.Index>,
+        candidate: String, candidateTokens: [Token], candidateSpan: Range<Int>, candidateKeys: [String]
+    ) -> String {
+        guard !new.isEmpty else { return String(evidence[evidenceRange]) }
+        let oldSlice = Array(first[old])
+        let newSlice = Array(evidenceKeys[new])
+        let diff = newSlice.difference(from: oldSlice)
+        let removed = Set(diff.removals.compactMap { if case .remove(let i, _, _) = $0 { return i }; return nil })
+        let inserted = Set(diff.insertions.compactMap { if case .insert(let i, _, _) = $0 { return i }; return nil })
+        let pairedOffsets = Array(zip(oldSlice.indices.filter { !removed.contains($0) },
+                                      newSlice.indices.filter { !inserted.contains($0) }))
+        let pairedOldByNewOffset = Dictionary(uniqueKeysWithValues: pairedOffsets.map { ($0.1, old.lowerBound + $0.0) })
+        let pairedOldIndices = Set(pairedOffsets.map { old.lowerBound + $0.0 })
+        let unpairedOldSurfaces = old.filter { !pairedOldIndices.contains($0) }.map { String(original[source[$0].range]) }
+
+        let baseLocation = NSRange(evidenceRange, in: evidence).location
+        let output = NSMutableString(string: String(evidence[evidenceRange]))
+        for offset in (0..<new.count).reversed() {
+            let ni = new.lowerBound + offset
+            let rawSurface = String(evidence[evidenceTokens[ni].range])
+            var updatedSurface = rawSurface
+            if let oi = pairedOldByNewOffset[offset] {
+                let oldSurface = String(original[source[oi].range])
+                if !preservesYo(from: oldSurface, in: updatedSurface) {
+                    updatedSurface = copyingYo(from: oldSurface, into: updatedSurface)
+                }
+            } else {
+                for oldSurface in unpairedOldSurfaces where !preservesYo(from: oldSurface, in: updatedSurface) {
+                    let restored = restoringYo(from: oldSurface, into: updatedSurface)
+                    if restored != updatedSurface {
+                        updatedSurface = restored
+                        break
+                    }
+                }
+            }
+            if candidateSpan.count == new.count {
+                let ci = candidateSpan.lowerBound + offset
+                if candidateKeys[ci] == evidenceKeys[ni] {
+                    let candidateSurface = String(candidate[candidateTokens[ci].range])
+                    if !preservesYo(from: candidateSurface, in: updatedSurface) {
+                        updatedSurface = copyingYo(from: candidateSurface, into: updatedSurface)
+                    }
+                }
+            }
+            if updatedSurface != rawSurface {
+                let tokenNS = NSRange(evidenceTokens[ni].range, in: evidence)
+                let localRange = NSRange(location: tokenNS.location - baseLocation, length: tokenNS.length)
+                output.replaceCharacters(in: localRange, with: updatedSurface)
+            }
+        }
+        return output as String
+    }
+
     /// Retain speech that both unprompted decoders heard on the same long turn.
     /// Keep disagreements visible without losing corroborated speech after them.
     static func corroboratedRussianTurn(original: String, candidate: String, corroboration: String) -> String? {
@@ -826,7 +929,12 @@ enum RecognitionConsensus {
                     // Include the word separators, so a split can remove a stale hyphen.
                     // Avoid moving a sentence or opening quote across an anchor.
                     guard boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
-                    return String(original[..<sourceRange.lowerBound]) + corrText[evidenceRange] + original[sourceRange.upperBound...]
+                    let replacement = spanPreservingYo(
+                        from: original, source: source, old: old, first: first,
+                        into: corrText, evidenceTokens: corrTokens, new: new, evidenceKeys: corrKeys,
+                        evidenceRange: evidenceRange,
+                        candidate: candidate, candidateTokens: retry, candidateSpan: position, candidateKeys: checked)
+                    return String(original[..<sourceRange.lowerBound]) + replacement + original[sourceRange.upperBound...]
                 }
                 if !vocabTerms.isEmpty, first.count >= 3, corrKeys.count >= 3, checked.count >= 3 {
                     for leading in [true, false] {
@@ -1792,7 +1900,12 @@ enum RecognitionConsensus {
                   !intersectsLiteral(candidateRange, in: candidate),
                   !intersectsLiteral(evidenceRange, in: corroboration),
                   boundaryMarks(original[sourceRange]) == boundaryMarks(corroboration[evidenceRange]) else { continue }
-            edits.append((sourceRange, String(corroboration[evidenceRange])))
+            let replacement = spanPreservingYo(
+                from: original, source: source, old: old, first: first,
+                into: corroboration, evidenceTokens: evidence, new: new, evidenceKeys: heard,
+                evidenceRange: evidenceRange,
+                candidate: candidate, candidateTokens: retry, candidateSpan: pos, candidateKeys: checked)
+            edits.append((sourceRange, replacement))
         }
         guard (1...2).contains(edits.count) else { return nil }
         let ordered = edits.sorted { $0.0.lowerBound < $1.0.lowerBound }
@@ -2254,6 +2367,13 @@ enum RecognitionConsensus {
                     allResolved = false
                     continue
                 }
+                let oldSurface = String(original[oldRange])
+                let newSurface = String(cleanedCorroboration[newRange])
+                func yoSafeReplacement(from oldSurface: String, to newSurface: String) -> String? {
+                    let restored = restoringYo(from: oldSurface, into: newSurface)
+                    guard preservesYo(from: oldSurface, in: restored) else { return nil }
+                    return matchCase(restored, like: oldSurface)
+                }
                 let oldValid = TranscriptTerms.isCommonRussianWord(oldWord)
                 let newValid = TranscriptTerms.isCommonRussianWord(newWord)
                 if oldValid, newValid, left.0 >= 0, left.1 >= 0,
@@ -2266,7 +2386,11 @@ enum RecognitionConsensus {
                     if [oldGap, newGap].allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isWhitespace && !$0.isNewline } }) {
                         let preposition = first[left.0]
                         if prefersGovernedForm(newWord, over: oldWord, after: preposition) {
-                            edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                            if let replacement = yoSafeReplacement(from: oldSurface, to: newSurface) {
+                                edits.append((oldRange, replacement))
+                            } else {
+                                allResolved = false
+                            }
                             continue
                         }
                         if prefersGovernedForm(oldWord, over: newWord, after: preposition) { continue }
@@ -2290,8 +2414,6 @@ enum RecognitionConsensus {
                     }
                 }
                 // Single-word OOV garble -> GigaAM valid Russian word or city.
-                let oldSurface = String(original[oldRange])
-                let newSurface = String(cleanedCorroboration[newRange])
                 if oldSurface != oldSurface.uppercased(),
                    !RussianLexicon.isKnownRussianWord(oldSurface),
                    !RussianLexicon.isKnownRussianWord(oldWord),
@@ -2327,7 +2449,11 @@ enum RecognitionConsensus {
                     let newFits = newValid && matchesCase(newWord, caseName: governed)
                     if oldFits != newFits {
                         if newFits {
-                            edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                            if let replacement = yoSafeReplacement(from: oldSurface, to: newSurface) {
+                                edits.append((oldRange, replacement))
+                            } else {
+                                allResolved = false
+                            }
                         }
                         continue
                     }
@@ -2341,7 +2467,11 @@ enum RecognitionConsensus {
                     let newFits = matchesCase(newWord, caseName: "gen")
                     if oldFits != newFits {
                         if newFits {
-                            edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                            if let replacement = yoSafeReplacement(from: oldSurface, to: newSurface) {
+                                edits.append((oldRange, replacement))
+                            } else {
+                                allResolved = false
+                            }
                         }
                         continue
                     }
@@ -2367,7 +2497,11 @@ enum RecognitionConsensus {
                             : ParakeetRecognitionPolicy.isSlavicBareKIntrusion(newWord, russianReplacement: oldWord))
                     if SpokenVocabulary.distance(oldWord, newWord) <= 1 || slavicBareK {
                         if newValid {
-                            edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                            if let replacement = yoSafeReplacement(from: oldSurface, to: newSurface) {
+                                edits.append((oldRange, replacement))
+                            } else {
+                                allResolved = false
+                            }
                         }
                         continue
                     }
@@ -2380,7 +2514,11 @@ enum RecognitionConsensus {
                    TranscriptTerms.isCommonRussianWord(nextWord),
                    !AbbreviationFamilies.isRussianFunctionWord(nextWord) {
                     if newIsPlainInf {
-                        edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                        if let replacement = yoSafeReplacement(from: oldSurface, to: newSurface) {
+                            edits.append((oldRange, replacement))
+                        } else {
+                            allResolved = false
+                        }
                     }
                     continue
                 }
@@ -2394,13 +2532,21 @@ enum RecognitionConsensus {
                         let prevWord = first[old.lowerBound - 1]
                         if Self.infinitiveMarkers.contains(prevWord) {
                             if oldIsTsa {
-                                edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                                if let replacement = yoSafeReplacement(from: oldSurface, to: newSurface) {
+                                    edits.append((oldRange, replacement))
+                                } else {
+                                    allResolved = false
+                                }
                             }
                             continue
                         }
                         if Self.thirdPersonSubjects.contains(prevWord) {
                             if newIsTsa {
-                                edits.append((oldRange, matchCase(String(cleanedCorroboration[newRange]), like: String(original[oldRange]))))
+                                if let replacement = yoSafeReplacement(from: oldSurface, to: newSurface) {
+                                    edits.append((oldRange, replacement))
+                                } else {
+                                    allResolved = false
+                                }
                             }
                             continue
                         }

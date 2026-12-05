@@ -104,4 +104,29 @@ final class RecognitionVocabularyTests: XCTestCase {
                        "2 ГИС и 2 ГИСа")
         XCTAssertTrue(RecognitionVocabulary.contains("2GIS", in: "в 2 ГИС'а"))
     }
+
+    func testMultiWordYoTermsAndTypographicApostrophesMatchInApplyAndContains() {
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(to: "Артем Иванович сказал", vocabulary: "Артём Иванович"),
+            "Артём Иванович сказал"
+        )
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(to: "Пришли в зеленый банк утром.", vocabulary: "Зелёный банк"),
+            "Пришли в Зелёный банк утром."
+        )
+        XCTAssertTrue(RecognitionVocabulary.contains("Артём Иванович", in: "Артем Иванович сказал"))
+        XCTAssertTrue(RecognitionVocabulary.contains("Зелёный банк", in: "в зеленый банк"))
+        XCTAssertFalse(RecognitionVocabulary.contains("Артём Иванович", in: "Артём Петрович сказал"))
+
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(to: "читали O’Reilly и O'Reilly", vocabulary: "O'Reilly"),
+            "читали O'Reilly и O'Reilly"
+        )
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(to: "читали O'Reilly и O’Reilly", vocabulary: "O’Reilly"),
+            "читали O’Reilly и O’Reilly"
+        )
+        XCTAssertTrue(RecognitionVocabulary.contains("O'Reilly", in: "читали O’Reilly вчера"))
+        XCTAssertTrue(RecognitionVocabulary.contains("O’Reilly", in: "читали O'Reilly вчера"))
+    }
 }
