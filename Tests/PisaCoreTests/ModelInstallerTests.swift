@@ -428,6 +428,102 @@ final class ModelInstallerTests: XCTestCase {
         }
     }
 
+    func test206WithoutContentRangeAtPositiveOffsetRestartsFromZeroWithoutCorruptingPart() async throws {
+        // Case A: server answers 206 without Content-Range on a Range request -> discards .part and restarts cleanly from 0.
+        do {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let fullData = Data((0..<1024).map { UInt8(($0 + 31) & 0xff) })
+            let url = URL(string: "https://example.com/\(UUID().uuidString)/range206-no-content-range")!
+            let asset = ModelAsset(path: "GigaAM-v3/encoder.int8.onnx", url: url, sha256: Self.sha256Hex(fullData), bytes: Int64(fullData.count))
+            defer { MockURLProtocol.unregister(for: url) }
+
+            let dest = root.appendingPathComponent(asset.path)
+            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let partURL = ModelInstaller.partURL(for: dest)
+            let metaURL = ModelInstaller.metaURL(for: partURL)
+            try fullData.prefix(512).write(to: partURL)
+            try ModelInstaller.writeMeta(PartialDownloadMeta(sha256: asset.sha256, expectedBytes: Int64(fullData.count), etag: "\"v1\""), to: metaURL)
+
+            let state = LockedBox(value: (count: 0, ranges: [String?]()))
+            MockURLProtocol.register(for: url) { request, client, proto in
+                let attempt = state.withLock { box -> Int in
+                    box.count += 1
+                    box.ranges.append(request.value(forHTTPHeaderField: "Range"))
+                    return box.count
+                }
+                if attempt == 1 {
+                    let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1",
+                                                   headerFields: ["Content-Length": "512"])!
+                    client.urlProtocol(proto, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    client.urlProtocol(proto, didLoad: fullData.prefix(512))
+                    client.urlProtocolDidFinishLoading(proto)
+                } else {
+                    let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                                   headerFields: ["Content-Length": "1024"])!
+                    client.urlProtocol(proto, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    client.urlProtocol(proto, didLoad: fullData)
+                    client.urlProtocolDidFinishLoading(proto)
+                }
+            }
+
+            let installer = ModelInstaller(root: root, assets: [asset], retryDelays: [.milliseconds(10)], sessionConfiguration: mockSessionConfiguration())
+            try await installer.install()
+            let snapshot = state.withLock { $0 }
+            XCTAssertEqual(snapshot.count, 2)
+            XCTAssertEqual(snapshot.ranges, ["bytes=512-", nil])
+            XCTAssertEqual(try Data(contentsOf: dest), fullData)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: partURL.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: metaURL.path))
+        }
+
+        // Case B: persistent 206 with blank Content-Range does not loop infinitely after restarting from 0.
+        do {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+
+            let fullData = Data((0..<1024).map { UInt8(($0 + 41) & 0xff) })
+            let url = URL(string: "https://example.com/\(UUID().uuidString)/persistent-206-blank-range")!
+            let asset = ModelAsset(path: "GigaAM-v3/encoder.int8.onnx", url: url, sha256: Self.sha256Hex(fullData), bytes: Int64(fullData.count))
+            defer { MockURLProtocol.unregister(for: url) }
+
+            let dest = root.appendingPathComponent(asset.path)
+            try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let partURL = ModelInstaller.partURL(for: dest)
+            let metaURL = ModelInstaller.metaURL(for: partURL)
+            try fullData.prefix(512).write(to: partURL)
+            try ModelInstaller.writeMeta(PartialDownloadMeta(sha256: asset.sha256, expectedBytes: Int64(fullData.count), etag: "\"v1\""), to: metaURL)
+
+            let state = LockedBox(value: (count: 0, ranges: [String?]()))
+            MockURLProtocol.register(for: url) { request, client, proto in
+                state.withLock { box in
+                    box.count += 1
+                    box.ranges.append(request.value(forHTTPHeaderField: "Range"))
+                }
+                let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Range": "   ", "Content-Length": "512"])!
+                client.urlProtocol(proto, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client.urlProtocolDidFinishLoading(proto)
+            }
+
+            let installer = ModelInstaller(root: root, assets: [asset], retryDelays: [], sessionConfiguration: mockSessionConfiguration())
+            do {
+                try await installer.install()
+                XCTFail("Expected URLError.badServerResponse")
+            } catch let error as URLError {
+                XCTAssertEqual(error.code, .badServerResponse)
+            }
+            let snapshot = state.withLock { $0 }
+            XCTAssertEqual(snapshot.count, 2)
+            XCTAssertEqual(snapshot.ranges, ["bytes=512-", nil])
+            XCTAssertFalse(FileManager.default.fileExists(atPath: partURL.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: metaURL.path))
+        }
+    }
+
     func testManifestSha256ChangeInvalidatesStalePartAndDownloadsFromZero() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -339,6 +339,14 @@ final class MCPContextTests: XCTestCase {
         }
     }
 
+    func testReadTranscriptMissingMeetingReturnsNotFoundError() throws {
+        let reply = response("read_transcript", ["meeting_id": UUID().uuidString])
+        XCTAssertNil(reply["result"])
+        let error = try XCTUnwrap(reply["error"] as? [String: Any])
+        XCTAssertEqual(error["code"] as? Int, -32602)
+        XCTAssertEqual(error["message"] as? String, "Meeting not found")
+    }
+
     func testClientConfigurationPreservesSpacesUnicodeQuotesAndControlCharacters() throws {
         for path in ["/Applications/Pisa.app/Contents/Helpers/pisa-mcp",
                      "/Папка с пробелами/\"Pisa\"\\test\n\t\u{7F}.app/Contents/Helpers/pisa-mcp"] {

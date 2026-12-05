@@ -72,12 +72,11 @@ final class RecognitionDecodeCache<Input, Output> {
 
     private func archive(_ clip: Clip) {
         guard retainEvictedResults, !clip.results.isEmpty else { return }
-        if archivedResults[clip.digest] == nil {
-            archivedOrder.append(clip.digest)
-            while archivedOrder.count > archivedClipLimit {
-                let oldest = archivedOrder.removeFirst()
-                archivedResults.removeValue(forKey: oldest)
-            }
+        archivedOrder.removeAll { $0 == clip.digest }
+        archivedOrder.append(clip.digest)
+        while archivedOrder.count > archivedClipLimit {
+            let oldest = archivedOrder.removeFirst()
+            archivedResults.removeValue(forKey: oldest)
         }
         archivedResults[clip.digest] = clip.results
     }
@@ -121,7 +120,13 @@ final class RecognitionDecodeCache<Input, Output> {
                 retainedSamples -= evicted.sampleCost
                 archive(evicted)
             }
-            let restored = retainEvictedResults ? (archivedResults.removeValue(forKey: digest) ?? []) : []
+            let restored: [Result]
+            if retainEvictedResults, let archived = archivedResults.removeValue(forKey: digest) {
+                archivedOrder.removeAll { $0 == digest }
+                restored = archived
+            } else {
+                restored = []
+            }
             clip = Clip(digest: digest, pcm: pcm, sampleCost: cost, input: prepare(), results: restored)
             clips.append(clip)
             retainedSamples += cost

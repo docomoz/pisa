@@ -678,23 +678,20 @@ public final class NativeModelDownload: NSObject, URLSessionDataDelegate, @unche
         }
 
         if status == 206 {
-            if let contentRange = http.value(forHTTPHeaderField: "Content-Range")?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               !contentRange.isEmpty {
-                let expectedPrefix = "bytes \(requestedOffset)-"
-                if !contentRange.lowercased().hasPrefix(expectedPrefix) {
+            let contentRange = http.value(forHTTPHeaderField: "Content-Range")?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let expectedPrefix = "bytes \(requestedOffset)-"
+            if contentRange.isEmpty || !contentRange.lowercased().hasPrefix(expectedPrefix) {
+                if requestedOffset > 0 {
                     if let metaURL {
                         ModelInstaller.removePartialFiles(partURL: partURL, metaURL: metaURL)
+                    } else {
+                        try? FileManager.default.removeItem(at: partURL)
                     }
                     shouldRestartFromZero = true
-                    completionHandler(.cancel)
-                    return
+                } else {
+                    failureError = URLError(.badServerResponse)
                 }
-            } else if requestedOffset == 0 {
-                if let metaURL {
-                    ModelInstaller.removePartialFiles(partURL: partURL, metaURL: metaURL)
-                }
-                shouldRestartFromZero = true
                 completionHandler(.cancel)
                 return
             }

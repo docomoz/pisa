@@ -167,7 +167,15 @@ public final class MCPHandler {
             let id = try uuid("meeting_id", in: args, required: true)!
             let offset = try integer("offset", in: args, default: 0, range: 0...1_000_000_000)
             let limit = try integer("limit", in: args, default: 100, range: 1...100)
-            let meeting = try library.read(id)
+            let meeting: Meeting
+            do {
+                meeting = try library.read(id)
+            } catch {
+                if Self.isNoSuchFileError(error) {
+                    throw InvalidArgument("Meeting not found")
+                }
+                throw error
+            }
             guard meeting.deletedAt == nil else { throw InvalidArgument("Meeting is in Trash") }
             let indexes = Array(meeting.segments.indices.dropFirst(offset).prefix(limit))
             var payload = pagination(offset: offset, limit: limit, returned: indexes.count, total: meeting.segments.count)
@@ -222,6 +230,20 @@ public final class MCPHandler {
     }
 
     private struct InvalidArgument: Error { let message: String; init(_ message: String) { self.message = message } }
+
+    private static func isNoSuchFileError(_ error: Error) -> Bool {
+        var cause: NSError? = error as NSError
+        for _ in 0..<16 {
+            guard let current = cause else { break }
+            if (current.domain == NSCocoaErrorDomain &&
+                (current.code == NSFileReadNoSuchFileError || current.code == NSFileNoSuchFileError)) ||
+                (current.domain == NSPOSIXErrorDomain && current.code == Int(ENOENT)) {
+                return true
+            }
+            cause = current.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
 
     private func integer(_ name: String, in args: [String: Any], default fallback: Int, range: ClosedRange<Int>) throws -> Int {
         guard let value = args[name] else { return fallback }
