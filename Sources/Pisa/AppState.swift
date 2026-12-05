@@ -609,6 +609,7 @@ final class AppState: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     lazy var modelSetup = ModelSetup(root: library.root.appendingPathComponent("Models"),
+        memoryPolicy: memoryPolicy,
         customModel: { [weak self] in self?.modelURL() },
         usesCustomModel: { [weak self] in self?.preferences.parakeetModelBookmark != nil },
         customVerifier: { [weak self] in self?.verifierModelURL() },

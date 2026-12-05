@@ -8,7 +8,8 @@ enum Launcher {
             Task {
                 do {
                     guard let manifest = Bundle.main.url(forResource: "models", withExtension: "json") else { throw ModelInstallError.invalidManifest }
-                    let assets = try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: manifest))
+                    let decoded = try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: manifest))
+                    let assets = ModelAsset.select(decoded, for: .current)
                     let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa/Models")
                     try await ModelInstaller(root: root, assets: assets).install { value in
                         if value.verifying { print("Verifying", value.path) }

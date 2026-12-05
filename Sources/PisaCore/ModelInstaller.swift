@@ -1,13 +1,40 @@
 import Foundation
 import CryptoKit
 
+public enum ModelMemoryProfile: String, Codable, Sendable {
+    case standard
+    case constrained
+}
+
 public struct ModelAsset: Codable, Sendable {
     public let path: String
     public let url: URL
     public let sha256: String
     public let bytes: Int64?
-    public init(path: String, url: URL, sha256: String, bytes: Int64? = nil) {
-        self.path = path; self.url = url; self.sha256 = sha256; self.bytes = bytes
+    public let memoryProfile: ModelMemoryProfile?
+
+    public init(
+        path: String,
+        url: URL,
+        sha256: String,
+        bytes: Int64? = nil,
+        memoryProfile: ModelMemoryProfile? = nil
+    ) {
+        self.path = path
+        self.url = url
+        self.sha256 = sha256
+        self.bytes = bytes
+        self.memoryProfile = memoryProfile
+    }
+
+    public static func select(
+        _ assets: [ModelAsset],
+        for memoryPolicy: SystemMemoryPolicy = .current
+    ) -> [ModelAsset] {
+        let target: ModelMemoryProfile = memoryPolicy.isConstrained ? .constrained : .standard
+        return assets.filter { asset in
+            asset.memoryProfile == nil || asset.memoryProfile == target
+        }
     }
 }
 
@@ -384,7 +411,7 @@ public struct ModelInstaller: Sendable {
         return try freshURL.resourceValues(forKeys: keys)
     }
 
-    private func validateManifest() throws {
+    func validateManifest() throws {
         guard !assets.isEmpty, Set(assets.map(\.path)).count == assets.count else { throw ModelInstallError.invalidManifest }
         for asset in assets {
             let components = asset.path.split(separator: "/", omittingEmptySubsequences: false)

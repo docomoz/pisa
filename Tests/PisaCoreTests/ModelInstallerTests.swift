@@ -487,6 +487,107 @@ final class ModelInstallerTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: metaURL.path))
     }
 
+    // MARK: - Memory Profile Selection Tests
+
+    func testModelAssetSelectChoosesEightBitOnStandardAndFourBitOnConstrainedMacs() throws {
+        let sharedHash = String(repeating: "a", count: 64)
+        let eightBitHash = String(repeating: "b", count: 64)
+        let fourBitHash = String(repeating: "c", count: 64)
+
+        let manifestJSON = """
+        [
+          {
+            "path": "Parakeet-TDT-v3/model.safetensors",
+            "url": "https://example.com/parakeet/model.safetensors",
+            "sha256": "\(sharedHash)",
+            "bytes": 100
+          },
+          {
+            "path": "Qwen3-ASR/model.safetensors",
+            "url": "https://example.com/Qwen3-ASR-1.7B-8bit/model.safetensors",
+            "sha256": "\(eightBitHash)",
+            "bytes": 200,
+            "memoryProfile": "standard"
+          },
+          {
+            "path": "Qwen3-ASR/model.safetensors",
+            "url": "https://example.com/Qwen3-ASR-1.7B-4bit/model.safetensors",
+            "sha256": "\(fourBitHash)",
+            "bytes": 120,
+            "memoryProfile": "constrained"
+          }
+        ]
+        """
+        let decoded = try JSONDecoder().decode([ModelAsset].self, from: Data(manifestJSON.utf8))
+        XCTAssertNil(decoded[0].memoryProfile)
+        XCTAssertEqual(decoded[1].memoryProfile, .standard)
+        XCTAssertEqual(decoded[2].memoryProfile, .constrained)
+
+        let constrainedPolicy = SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
+        let standardPolicy = SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+        XCTAssertTrue(constrainedPolicy.isConstrained)
+        XCTAssertFalse(standardPolicy.isConstrained)
+
+        let constrainedAssets = ModelAsset.select(decoded, for: constrainedPolicy)
+        XCTAssertEqual(constrainedAssets.map(\.path), ["Parakeet-TDT-v3/model.safetensors", "Qwen3-ASR/model.safetensors"])
+        XCTAssertEqual(constrainedAssets[1].sha256, fourBitHash)
+        XCTAssertEqual(constrainedAssets[1].bytes, 120)
+
+        let standardAssets = ModelAsset.select(decoded, for: standardPolicy)
+        XCTAssertEqual(standardAssets.map(\.path), ["Parakeet-TDT-v3/model.safetensors", "Qwen3-ASR/model.safetensors"])
+        XCTAssertEqual(standardAssets[1].sha256, eightBitHash)
+        XCTAssertEqual(standardAssets[1].bytes, 200)
+
+        let legacyAssets = [
+            ModelAsset(path: "Speakers/model.onnx", url: URL(string: "https://example.com/speakers.onnx")!, sha256: sharedHash)
+        ]
+        XCTAssertEqual(ModelAsset.select(legacyAssets, for: constrainedPolicy).map(\.path), ["Speakers/model.onnx"])
+        XCTAssertEqual(ModelAsset.select(legacyAssets, for: standardPolicy).map(\.path), ["Speakers/model.onnx"])
+    }
+
+    func testBundledModelsManifestValidatesForBothStandardAndConstrainedMemoryPolicies() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let manifestURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("scripts/models.json")
+        let decoded = try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: manifestURL))
+
+        let constrainedPolicy = SystemMemoryPolicy(physicalMemoryBytes: 8 * 1024 * 1024 * 1024)
+        let standardPolicy = SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+
+        let constrainedAssets = ModelAsset.select(decoded, for: constrainedPolicy)
+        let standardAssets = ModelAsset.select(decoded, for: standardPolicy)
+
+        try ModelInstaller(root: root, assets: constrainedAssets).validateManifest()
+        try ModelInstaller(root: root, assets: standardAssets).validateManifest()
+
+        XCTAssertEqual(constrainedAssets.count, 22)
+        XCTAssertEqual(Set(constrainedAssets.map(\.path)).count, 22)
+        XCTAssertEqual(standardAssets.count, 22)
+        XCTAssertEqual(Set(standardAssets.map(\.path)).count, 22)
+
+        let constrainedQwenWeights = try XCTUnwrap(constrainedAssets.first { $0.path == "Qwen3-ASR/model.safetensors" })
+        let standardQwenWeights = try XCTUnwrap(standardAssets.first { $0.path == "Qwen3-ASR/model.safetensors" })
+
+        XCTAssertTrue(standardQwenWeights.url.absoluteString.contains("Qwen3-ASR-1.7B-8bit"))
+        XCTAssertEqual(standardQwenWeights.bytes, 2_463_307_541)
+
+        XCTAssertTrue(constrainedQwenWeights.url.absoluteString.contains("Qwen3-ASR-1.7B-4bit"))
+        XCTAssertEqual(constrainedQwenWeights.bytes, 1_603_081_617)
+
+        let standardTotalBytes = standardAssets.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
+        let constrainedTotalBytes = constrainedAssets.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
+        let savings = standardTotalBytes - constrainedTotalBytes
+        XCTAssertEqual(savings, 2_463_307_541 - 1_603_081_617)
+        XCTAssertGreaterThan(savings, 850_000_000)
+        XCTAssertLessThan(savings, 870_000_000)
+    }
+
 }
 
 private final class DeferredURLFailure: @unchecked Sendable {

@@ -221,7 +221,8 @@ enum TestLauncher {
                 defer { try? FileManager.default.removeItem(at: root) }
                 do {
                     guard let manifest = Bundle.main.url(forResource: "models", withExtension: "json") else { throw ModelInstallError.invalidManifest }
-                    let assets = try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: manifest))
+                    let decoded = try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: manifest))
+                    let assets = ModelAsset.select(decoded, for: .current)
                     guard let small = assets.first(where: { $0.path == SpeechModelFiles.primaryDirectoryName + "/config.json" }) else { throw ModelInstallError.invalidManifest }
                     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                     let fixture = root.appendingPathComponent("manifest.json")

@@ -17,6 +17,7 @@ final class ModelSetup: ObservableObject {
     private(set) var installedUsingCustomVerifier = false
     private let root: URL
     private let manifestURL: URL?
+    private let memoryPolicy: SystemMemoryPolicy
     private let customModel: () -> URL?
     private let usesCustomModel: () -> Bool
     private let customVerifier: () -> URL?
@@ -25,12 +26,14 @@ final class ModelSetup: ObservableObject {
     var ready: Bool { phase == .ready }
     init(root: URL,
          manifestURL: URL? = Bundle.main.url(forResource: "models", withExtension: "json"),
+         memoryPolicy: SystemMemoryPolicy = .current,
          customModel: @escaping () -> URL?,
          usesCustomModel: @escaping () -> Bool,
          customVerifier: @escaping () -> URL? = { nil },
          usesCustomVerifier: @escaping () -> Bool = { false }) {
         self.root = root
         self.manifestURL = manifestURL
+        self.memoryPolicy = memoryPolicy
         self.customModel = customModel
         self.usesCustomModel = usesCustomModel
         self.customVerifier = customVerifier
@@ -38,7 +41,8 @@ final class ModelSetup: ObservableObject {
     }
     private func installer(usingCustom: Bool = false, usingCustomVerifier: Bool = false) throws -> ModelInstaller {
         guard let manifestURL else { throw ModelInstallError.invalidManifest }
-        let assets = try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: manifestURL))
+        let decoded = try JSONDecoder().decode([ModelAsset].self, from: Data(contentsOf: manifestURL))
+        let assets = ModelAsset.select(decoded, for: memoryPolicy)
         return ModelInstaller(root: root, assets: assets.filter {
             !(usingCustom && $0.path.hasPrefix(SpeechModelFiles.primaryDirectoryName + "/")) &&
             !(usingCustomVerifier && $0.path.hasPrefix(SpeechModelFiles.verifierDirectoryName + "/"))
@@ -80,11 +84,16 @@ final class ModelSetup: ObservableObject {
                 }
                 let primaryPrefix = SpeechModelFiles.primaryDirectoryName + "/"
                 let verifierPrefix = SpeechModelFiles.verifierDirectoryName + "/"
+                let installedPrimary = useCustom || (
+                    installer.assets.contains { $0.path.hasPrefix(primaryPrefix) } &&
+                    !missing.contains { $0.path.hasPrefix(primaryPrefix) }
+                )
                 let installedQwen = useCustomVerifier || (
                     installer.assets.contains { $0.path.hasPrefix(verifierPrefix) } &&
                     !missing.contains { $0.path.hasPrefix(verifierPrefix) }
                 )
-                if installedQwen && missing.contains(where: { $0.path.hasPrefix(primaryPrefix) }) {
+                if (installedQwen && missing.contains(where: { $0.path.hasPrefix(primaryPrefix) })) ||
+                   (installedPrimary && missing.contains(where: { $0.path.hasPrefix(verifierPrefix) })) {
                     self.upgradeDownloadBytes = bytes
                 }
                 self.phase = !invalidCustom && missing.isEmpty ? .ready : .available
