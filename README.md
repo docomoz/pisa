@@ -4,14 +4,12 @@
 
 Pisa работает на Mac с Apple Silicon и macOS 15 или новее.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/transcript-dark.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/images/transcript.png">
-  <img alt="Окно Pisa с расшифровкой вымышленной встречи, плеером с волной и списком записей" src="docs/images/transcript.png">
-</picture>
+[![Демо интерфейса Pisa: плеер с волной, сквозной поиск, разметка голосов и терминов](docs/images/demo.png)](https://getpisa.app)
+
+*Плеер с волной, сквозной поиск, разметка голосов и терминов · [Смотреть в HD с главами на getpisa.app](https://getpisa.app)*
 
 <details>
-<summary>Показать обе темы оформления (светлую и тёмную)</summary>
+<summary>Скриншоты главного окна (светлая и тёмная темы)</summary>
 
 ![Светлая тема Pisa](docs/images/transcript.png)
 

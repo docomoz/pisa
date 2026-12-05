@@ -53,3 +53,17 @@ swift scripts/render-screencast.swift /tmp/pisa-website-frames dist/assets/demo.
 ```
 
 Файл `dist/assets/demo.mp4` не встраивается в base64-воркер (`scripts/build.mjs`), а отдаётся с диска сервером `scripts/serve.mjs` с поддержкой HTTP `Range` (`206 Partial Content`).
+
+## Open Graph и демо для README
+
+- Карточка предпросмотра `dist/assets/og-image.png` генерируется из `dist/assets/meeting.png` скриптом `scripts/render-og-image.swift`:
+
+```sh
+swift scripts/render-og-image.swift dist/assets/meeting.png dist/assets/og-image.png
+```
+
+- Анимированный APNG `../docs/images/demo.png` для корневого `README.md` собирается из `dist/assets/demo.mp4` скриптом `scripts/render-readme-demo.swift`:
+
+```sh
+swift scripts/render-readme-demo.swift dist/assets/demo.mp4 ../docs/images/demo.png
+```
