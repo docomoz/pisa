@@ -233,25 +233,62 @@ private struct SettingsRowHighlight: ViewModifier {
     }
 }
 
+@MainActor
+enum PointingHandCursorState {
+    enum CursorAction: Equatable {
+        case pointingHand
+        case arrow
+    }
+
+    static var activeCount = 0
+
+    static func acquire() -> CursorAction {
+        activeCount += 1
+        return .pointingHand
+    }
+
+    static func release(currentIsPointingHand: Bool) -> CursorAction? {
+        activeCount = max(0, activeCount - 1)
+        if activeCount > 0 {
+            return .pointingHand
+        }
+        return currentIsPointingHand ? .arrow : nil
+    }
+}
+
 private struct PointingHandCursor: ViewModifier {
     @Environment(\.isEnabled) private var enabled
     @State private var hovered = false
+    @State private var isCursorActive = false
 
     func body(content: Content) -> some View {
         content
             .onHover { inside in
                 hovered = inside
-                updateCursor()
+                setCursorActive(hovered && enabled)
             }
-            .onChange(of: enabled) { updateCursor() }
+            .onChange(of: enabled) { setCursorActive(hovered && enabled) }
             .onDisappear {
-                if hovered && NSCursor.current == NSCursor.pointingHand { NSCursor.arrow.set() }
+                hovered = false
+                setCursorActive(false)
             }
     }
 
-    private func updateCursor() {
-        if hovered && enabled { NSCursor.pointingHand.set() }
-        else if NSCursor.current == NSCursor.pointingHand { NSCursor.arrow.set() }
+    @MainActor
+    private func setCursorActive(_ shouldBeActive: Bool) {
+        guard isCursorActive != shouldBeActive else { return }
+        isCursorActive = shouldBeActive
+        let action = shouldBeActive
+            ? PointingHandCursorState.acquire()
+            : PointingHandCursorState.release(currentIsPointingHand: NSCursor.current == NSCursor.pointingHand)
+        switch action {
+        case .pointingHand:
+            NSCursor.pointingHand.set()
+        case .arrow:
+            NSCursor.arrow.set()
+        case nil:
+            break
+        }
     }
 }
 

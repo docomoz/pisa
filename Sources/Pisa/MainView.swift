@@ -1345,6 +1345,8 @@ private struct TranscriptSegmentRow: View {
     let onEdit: () -> Void
     @State private var hovered = false
 
+    private var canClickToEdit: Bool { showsTranscriptTools && canEdit }
+
     var body: some View {
         HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
             if isRecording {
@@ -1371,20 +1373,34 @@ private struct TranscriptSegmentRow: View {
                 .screenHelp(label)
                 .measuredForInterfaceTest(.transcriptPlaybackButton(segment.id))
             }
-            VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                screenText(segment.speaker, highlighting: query).textStyle(PisaDesign.Typography.detailStrong).foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
-                screenText(segment.displayText, highlighting: query).textStyle(PisaDesign.Typography.body).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            if showsTranscriptTools {
-                Button(action: onEdit) {
-                    SegmentEditIcon(hovered: hovered)
+            HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                    screenText(segment.speaker, highlighting: query).textStyle(PisaDesign.Typography.detailStrong).foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
+                    segmentBodyText
                 }
-                .buttonStyle(AccentIconStyle())
-                .controlKeyboardFocus()
-                .disabled(!canEdit)
-                .screenHelp("Исправить реплику…")
-                .accessibilityLabel(typographicText("Исправить реплику…"))
-                .measuredForInterfaceTest(.transcriptEditButton(segment.id))
+                .allowsHitTesting(!canClickToEdit)
+                if showsTranscriptTools {
+                    Button(action: onEdit) {
+                        SegmentEditIcon(hovered: hovered)
+                    }
+                    .buttonStyle(AccentIconStyle())
+                    .controlKeyboardFocus()
+                    .disabled(!canEdit)
+                    .screenHelp("Исправить реплику…")
+                    .accessibilityLabel(typographicText("Исправить реплику…"))
+                    .measuredForInterfaceTest(.transcriptEditButton(segment.id))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if canClickToEdit {
+                    Button(action: onEdit) {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .buttonStyle(TranscriptSegmentTapButtonStyle())
+                    .focusable(false)
+                    .accessibilityHidden(true)
+                }
             }
         }
         .contentShape(Rectangle())
@@ -1421,6 +1437,27 @@ private struct TranscriptSegmentRow: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+
+    @ViewBuilder
+    private var segmentBodyText: some View {
+        let base = screenText(segment.displayText, highlighting: query)
+            .textStyle(PisaDesign.Typography.body)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        if canClickToEdit {
+            base
+        } else {
+            base.textSelection(.enabled)
+        }
+    }
+}
+
+private struct TranscriptSegmentTapButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .focusEffectDisabled()
+            .pointingHandCursor()
     }
 }
 

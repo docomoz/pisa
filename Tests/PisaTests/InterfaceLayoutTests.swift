@@ -1461,6 +1461,12 @@ private final class LayoutSuite {
                 check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
                       "recording header separator is visible above live transcript")
                 try saveScreenshot("recording-header-live-\(Int(size.width))-\(Int(scale * 100))", in: host)
+                if let firstSegment = meeting.segments.first,
+                   let segFrame = host.frames[.transcriptSegment(firstSegment.id)] {
+                    host.click(segFrame.center)
+                    host.settle()
+                    check(!host.hasSheet, "clicking an utterance during live recording does not open an edit sheet")
+                }
 
                 check(host.scroll(containing: scroll.center, by: 140), "live transcript scrolls during recording")
                 if let fade = frames([.transcriptTopFade], in: host)?.first {
@@ -2125,6 +2131,31 @@ private final class LayoutSuite {
             }
             try saveScreenshot("speakers-\(percent)", in: host)
 
+            if let segFrame = host.frames[.transcriptSegment(colleague.id)],
+               let playFrame = host.frames[.transcriptPlaybackButton(colleague.id)],
+               let editFrame = host.frames[.transcriptEditButton(colleague.id)] {
+                let bodyPoint = CGPoint(x: (playFrame.maxX + editFrame.minX) / 2, y: segFrame.midY)
+                check(segFrame.contains(bodyPoint) && bodyPoint.x > playFrame.maxX && bodyPoint.x < editFrame.minX,
+                      "utterance body click target sits between playback and edit buttons")
+                check(!host.hasSheet, "no edit sheet is open before clicking the utterance body")
+                host.click(bodyPoint)
+                check(host.wait { host.hasSheet }, "clicking the utterance body opens the segment editor sheet")
+                check(host.sheetTextEditorTexts() == [colleague.displayText],
+                      "segment editor sheet opens with the clicked colleague utterance text")
+                check(host.dismissAttachedSheet(), "segment editor sheet dismisses cleanly")
+
+                // Negative control: when modification is disallowed (canModify == false), clicking the utterance body does not open an edit sheet.
+                state.processingID = meeting.id
+                host.settle()
+                host.click(bodyPoint)
+                host.settle()
+                check(!host.hasSheet, "clicking the utterance body does not open an edit sheet when meeting cannot be modified")
+                state.processingID = nil
+                host.settle()
+            } else {
+                check(false, "colleague segment, playback, and edit frames are measured for click-to-edit")
+            }
+
             host.click(longRow.center)
             check(host.wait { host.frames[.transcriptSegment(colleague.id)] != nil && host.frames[.transcriptSegment(own.id)] == nil
                 && host.frames[.transcriptSegment(unidentified.id)] == nil && host.frames[.participantsReset] != nil
@@ -2217,6 +2248,11 @@ private final class LayoutSuite {
                 state.meetings = [failed, another]
                 check(host.wait { host.frames[.transcriptSearch] == nil && host.frames[.transcriptSpeakerFilter] == nil
                     && host.frames[.transcriptSpeakerReset] == nil }, "leaving the ready state hides transcript tools")
+                if let failedSeg = host.frames[.transcriptSegment(colleague.id)] {
+                    host.click(failedSeg.center)
+                    host.settle()
+                    check(!host.hasSheet, "clicking the utterance body does not open an edit sheet when transcript tools are hidden")
+                }
                 state.meetings = [meeting, another]
                 check(host.wait { host.frames[.transcriptSegment(unidentified.id)] != nil && host.frames[.transcriptSpeakerReset] == nil },
                       "returning to ready clears the speaker filter")
@@ -2412,6 +2448,7 @@ private final class LayoutSuite {
                         state.savedAudioPlayer.timeControlStatus == .playing
                 }
                 check(started, "a transcript timecode opens the meeting player and plays its turn")
+                check(!host.hasSheet, "clicking the transcript playback button does not open the edit sheet")
                 guard started,
                       let layout = frames([.waveform, .savedAudioFollow(true), .savedAudioTimecodes, .transcriptScroll,
                                           .transcriptPlaybackButton(other.id)], in: host) else { continue }
@@ -2424,6 +2461,7 @@ private final class LayoutSuite {
                 host.click(layout[4].center)
                 let pausedByTurn = try await wait(in: host) { state.savedAudioPlayer.timeControlStatus == .paused }
                 check(pausedByTurn, "clicking the playing turn pauses the meeting player")
+                check(!host.hasSheet, "pausing via the transcript playback button does not open the edit sheet")
                 state.savedAudioPlaybackTrigger &+= 1
                 let resumedBySpace = try await wait(in: host) { state.savedAudioPlayer.timeControlStatus == .playing }
                 check(resumedBySpace, "the Space shortcut trigger resumes the same player")
@@ -5977,6 +6015,116 @@ private final class LayoutHost {
         }
         guard let content = window.attachedSheet?.contentView else { return false }
         return contains(content)
+    }
+
+    func sheetTextEditorTexts() -> [String] {
+        guard let content = window.attachedSheet?.contentView else { return [] }
+        var texts: [String] = []
+        func collect(_ node: NSView) {
+            if let textView = node as? NSTextView, textView.isEditable, !textView.isFieldEditor {
+                texts.append(textView.string)
+            }
+            for child in node.subviews { collect(child) }
+        }
+        collect(content)
+        return texts
+    }
+
+    func dismissAttachedSheet() -> Bool {
+        guard let sheet = window.attachedSheet else { return true }
+        if let content = sheet.contentView {
+            if let button = findNSButton(titled: "Отмена", in: content) {
+                button.performClick(nil)
+                if wait(seconds: 0.5, for: { self.window.attachedSheet == nil }) { return true }
+            }
+            if let cancelButton = findAccessibleButton(titled: "Отмена", in: content) {
+                if cancelButton.accessibilityPerformPress(),
+                   wait(seconds: 0.5, for: { self.window.attachedSheet == nil }) {
+                    return true
+                }
+                let screenFrame = cancelButton.accessibilityFrame()
+                if !screenFrame.isEmpty {
+                    let windowRect = sheet.convertFromScreen(screenFrame)
+                    sendClick(at: CGPoint(x: windowRect.midX, y: windowRect.midY), in: sheet)
+                    if wait(seconds: 0.5, for: { self.window.attachedSheet == nil }) { return true }
+                }
+            }
+        }
+        if let escape = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: sheet.windowNumber,
+            context: nil,
+            characters: "\u{1b}",
+            charactersIgnoringModifiers: "\u{1b}",
+            isARepeat: false,
+            keyCode: 53
+        ) {
+            _ = sheet.performKeyEquivalent(with: escape)
+            if wait(seconds: 0.5, for: { self.window.attachedSheet == nil }) { return true }
+        }
+        pressKey("\u{1b}", keyCode: 53)
+        if wait(seconds: 0.5, for: { self.window.attachedSheet == nil }) { return true }
+        window.endSheet(sheet)
+        return wait { self.window.attachedSheet == nil }
+    }
+
+    private func sendClick(at windowPoint: CGPoint, in targetWindow: NSWindow) {
+        func mouseEvent(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(
+                with: type,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: targetWindow.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: 1,
+                pressure: type == .leftMouseDown ? 1 : 0
+            )
+        }
+        guard let down = mouseEvent(.leftMouseDown), let up = mouseEvent(.leftMouseUp) else { return }
+        targetWindow.sendEvent(down)
+        targetWindow.sendEvent(up)
+        settle()
+    }
+
+    private func findNSButton(titled title: String, in root: NSView) -> NSButton? {
+        if let button = root as? NSButton, button.title == title { return button }
+        for child in root.subviews {
+            if let found = findNSButton(titled: title, in: child) { return found }
+        }
+        return nil
+    }
+
+    private func findAccessibleButton(titled title: String, in root: NSView) -> NSAccessibilityProtocol? {
+        var visited = Set<ObjectIdentifier>()
+        func search(_ node: Any) -> NSAccessibilityProtocol? {
+            let object = node as AnyObject
+            guard visited.insert(ObjectIdentifier(object)).inserted else { return nil }
+            if let ax = node as? NSAccessibilityProtocol {
+                let isButton = ax.accessibilityRole() == NSAccessibility.Role.button
+                let axTitle = ax.accessibilityTitle()
+                let axLabel = ax.accessibilityLabel()
+                if isButton && (axTitle == title || axLabel == title) {
+                    return ax
+                }
+                if let children = ax.accessibilityChildren() {
+                    for child in children {
+                        if let found = search(child) { return found }
+                    }
+                }
+            }
+            if let view = node as? NSView {
+                for subview in view.subviews {
+                    if let found = search(subview) { return found }
+                }
+            }
+            return nil
+        }
+        return search(root)
     }
 
     func isEditing(_ field: NSTextField) -> Bool {

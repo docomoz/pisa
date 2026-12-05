@@ -612,6 +612,25 @@ private final class Probe {
                   "palette: disabledInk remains AA-legible on disabledSurface (\(contrast(disInk, disSrf)))")
         }
     }
+
+    func checkPointingHandCursorNesting() {
+        PointingHandCursorState.activeCount = 0
+        defer { PointingHandCursorState.activeCount = 0 }
+
+        check(PointingHandCursorState.acquire() == .pointingHand && PointingHandCursorState.activeCount == 1,
+              "cursor: entering outer clickable region activates pointing hand (count=1)")
+        check(PointingHandCursorState.acquire() == .pointingHand && PointingHandCursorState.activeCount == 2,
+              "cursor: entering nested clickable control increments active count (count=2)")
+        check(PointingHandCursorState.release(currentIsPointingHand: true) == .pointingHand && PointingHandCursorState.activeCount == 1,
+              "cursor: leaving nested control while still inside outer region keeps pointing hand")
+        check(PointingHandCursorState.release(currentIsPointingHand: true) == .arrow && PointingHandCursorState.activeCount == 0,
+              "cursor: leaving last clickable region restores arrow when pointing hand is active")
+        check(PointingHandCursorState.release(currentIsPointingHand: false) == nil && PointingHandCursorState.activeCount == 0,
+              "cursor: releasing at zero count clamps at zero without resetting unrelated cursors")
+        _ = PointingHandCursorState.acquire()
+        check(PointingHandCursorState.release(currentIsPointingHand: false) == nil && PointingHandCursorState.activeCount == 0,
+              "cursor: leaving outer region does not override an unrelated active cursor")
+    }
 }
 
 @main
@@ -650,6 +669,7 @@ enum InterfaceControlsProbe {
 
         let probe = Probe(output: output)
         probe.checkNeutralPalette()
+        probe.checkPointingHandCursorNesting()
         let configurations: [(Int, ControlSize)] = [(100, .regular), (110, .regular), (120, .large)]
         let selected = requestedScale.map { scale in configurations.filter { $0.0 == scale } } ?? configurations
         for (percent, size) in selected {
