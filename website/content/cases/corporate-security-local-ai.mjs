@@ -15,6 +15,13 @@ export default {
   lead: 'Когда звонок нельзя отправлять в&nbsp;публичное облако, обычные облачные транскрибаторы и&nbsp;боты сразу отпадают. Pisa записывает и&nbsp;распознаёт речь полностью на&nbsp;вашем Mac, работает в&nbsp;App&nbsp;Sandbox и&nbsp;связывается с&nbsp;локальной или корпоративной LLM по&nbsp;stdio без сетевых портов.',
   cardSummary: 'Аудио и&nbsp;модели на&nbsp;Mac от&nbsp;8&nbsp;ГБ&nbsp;RAM, открытый код на&nbsp;GitHub, App&nbsp;Sandbox, локальный поиск и&nbsp;связка с&nbsp;корпоративной или локальной&nbsp;LLM',
   screenshot: {
+    src: '/assets/settings-storage.png',
+    width: 1920,
+    height: 1320,
+    alt: 'Настройки Pisa, раздел «Хранилище». Статус локальной модели распознавания, объём данных на Mac и очистка аудиозаписей.',
+    caption: 'Локальная модель и&nbsp;все файлы встреч хранятся на&nbsp;диске Mac, а&nbsp;обработанные аудиозаписи можно регулярно очищать, оставляя текст',
+  },
+  secondaryScreenshot: {
     src: '/assets/settings-voices.png',
     width: 1920,
     height: 1320,

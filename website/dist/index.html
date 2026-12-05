@@ -79,13 +79,13 @@
         </div>
         <figure class="hero-shot" role="tabpanel" id="panel-theme-light" aria-labelledby="tab-theme-light">
           <a data-lightbox href="assets/meeting.png" aria-label="Открыть снимок главного окна Pisa в светлой теме в полном размере">
-            <img src="assets/meeting.png" width="2960" height="1800" fetchpriority="high" alt="Вымышленная встреча «Новая стратегия на старых слайдах» в светлой теме Pisa. Слева библиотека записей с группировкой по датам, в центре синхронный плеер с волной и расшифровка, справа баланс речи собеседников.">
+            <img src="assets/meeting.png" width="2960" height="1800" fetchpriority="high" alt="Вымышленная встреча «Новая стратегия на старых слайдах» в светлой теме Pisa. Слева папки и библиотека записей с группировкой по датам, в центре синхронный плеер с волной и расшифровка, справа баланс речи собеседников.">
             <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
           </a>
         </figure>
         <figure class="hero-shot hero-shot-dark" role="tabpanel" id="panel-theme-dark" aria-labelledby="tab-theme-dark" hidden>
           <a data-lightbox href="assets/meeting-dark.png" aria-label="Открыть снимок главного окна Pisa в тёмной теме в полном размере">
-            <img src="assets/meeting-dark.png" width="2960" height="1800" loading="lazy" alt="Вымышленная встреча «Новая стратегия на старых слайдах» в тёмной теме Pisa. Слева библиотека записей с группировкой по датам, в центре синхронный плеер с волной и расшифровка, справа баланс речи собеседников.">
+            <img src="assets/meeting-dark.png" width="2960" height="1800" loading="lazy" alt="Вымышленная встреча «Новая стратегия на старых слайдах» в тёмной теме Pisa. Слева папки и библиотека записей с группировкой по датам, в центре синхронный плеер с волной и расшифровка, справа баланс речи собеседников.">
             <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
           </a>
         </figure>
@@ -192,12 +192,13 @@
         </article>
       </div>
       <div class="gallery-head">
-        <div class="gallery-tabs" role="tablist" aria-label="Снимки экрана разметки и настроек">
-          <button class="gallery-tab" type="button" role="tab" id="tab-in-meeting" aria-selected="true" aria-controls="panel-in-meeting">Разметка во&nbsp;встрече</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-in-settings" aria-selected="false" aria-controls="panel-in-settings" tabindex="-1">В&nbsp;настройках</button>
+        <div class="gallery-tabs" role="tablist" aria-label="Снимки экрана разметки, поиска и настроек">
+          <button class="gallery-tab" type="button" role="tab" id="tab-labeling" aria-selected="true" aria-controls="panel-labeling">Разметка во&nbsp;встрече</button>
+          <button class="gallery-tab" type="button" role="tab" id="tab-navigation" aria-selected="false" aria-controls="panel-navigation" tabindex="-1">Поиск и&nbsp;фильтр</button>
+          <button class="gallery-tab" type="button" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings" tabindex="-1">В&nbsp;настройках</button>
         </div>
       </div>
-      <div class="feature-gallery" role="tabpanel" id="panel-in-meeting" aria-labelledby="tab-in-meeting">
+      <div class="feature-gallery" role="tabpanel" id="panel-labeling" aria-labelledby="tab-labeling">
         <figure>
           <a data-lightbox href="assets/speaker-labeling.png" aria-label="Открыть снимок разметки собеседников в полном размере">
             <img src="assets/speaker-labeling.png" width="1880" height="1320" loading="lazy" alt="Голоса встречи в Pisa. Слева список реплик, справа имя собеседника и сохранение образца голоса.">
@@ -211,7 +212,21 @@
           </a>
         </figure>
       </div>
-      <div class="feature-gallery" role="tabpanel" id="panel-in-settings" aria-labelledby="tab-in-settings" hidden>
+      <div class="feature-gallery" role="tabpanel" id="panel-navigation" aria-labelledby="tab-navigation" hidden>
+        <figure>
+          <a data-lightbox href="assets/search.png" aria-label="Открыть снимок сквозного поиска и поиска по встрече в полном размере">
+            <img src="assets/search.png" width="2960" height="1800" loading="lazy" alt="Поиск по библиотеке и внутри встречи в Pisa. Слева найденные встречи со сниппетами, в центре подсветка совпадений и переключение между контекстом и фильтром совпадений.">
+            <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
+          </a>
+        </figure>
+        <figure>
+          <a data-lightbox href="assets/speaker-filter.png" aria-label="Открыть снимок фильтра реплик по собеседнику в полном размере">
+            <img src="assets/speaker-filter.png" width="2960" height="1800" loading="lazy" alt="Фильтр по собеседнику в Pisa. Справа выбран участник из баланса речи, в центре показаны только его реплики с кнопкой сброса.">
+            <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
+          </a>
+        </figure>
+      </div>
+      <div class="feature-gallery" role="tabpanel" id="panel-settings" aria-labelledby="tab-settings" hidden>
         <figure>
           <a data-lightbox href="assets/settings-voices.png" aria-label="Открыть снимок раздела настроек «Голоса» в полном размере">
             <img src="assets/settings-voices.png" width="1920" height="1320" loading="lazy" alt="Настройки Pisa, раздел «Голоса». Слева разделы настроек, в центре список сохранённых собеседников, справа образцы голоса из встреч.">
@@ -221,6 +236,18 @@
         <figure>
           <a data-lightbox href="assets/settings-dictionary.png" aria-label="Открыть снимок раздела настроек «Словарь» в полном размере">
             <img src="assets/settings-dictionary.png" width="1920" height="1320" loading="lazy" alt="Настройки Pisa, раздел «Словарь». Список сохранённых терминов и названий с поиском и быстрым добавлением.">
+            <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
+          </a>
+        </figure>
+        <figure>
+          <a data-lightbox href="assets/settings-recording.png" aria-label="Открыть снимок раздела настроек «Запись» в полном размере">
+            <img src="assets/settings-recording.png" width="1920" height="1320" loading="lazy" alt="Настройки Pisa, раздел «Запись». Разрешения на микрофон и системный звук, экспериментальная автозапись и режимы расшифровки.">
+            <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
+          </a>
+        </figure>
+        <figure>
+          <a data-lightbox href="assets/settings-storage.png" aria-label="Открыть снимок раздела настроек «Хранилище» в полном размере">
+            <img src="assets/settings-storage.png" width="1920" height="1320" loading="lazy" alt="Настройки Pisa, раздел «Хранилище». Статус локальных моделей распознавания, объём записей на Mac и очистка старого аудио.">
             <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
           </a>
         </figure>

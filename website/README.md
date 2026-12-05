@@ -24,18 +24,21 @@ Pisa снимает интерфейс в изолированном режим
 /path/to/PisaTests.app/Contents/MacOS/PisaTests --website-screenshots "$PWD/fixtures/meeting.json" /tmp/pisa-website-screenshots
 ```
 
-Команда сохраняет снимки главного окна, первой настройки, разметки голосов и терминов, а также разделов настроек «Голоса», «Словарь» и «Экспорт и MCP». Скопируйте их в каталоги сайта и документации.
+Команда сохраняет 12 снимков: главного окна (в светлой и тёмной темах), первой настройки, сквозного поиска, фильтра по собеседнику, разметки голосов и терминов, а также разделов настроек «Голоса», «Словарь», «Экспорт и MCP», «Запись» и «Хранилище». Скопируйте их в каталоги сайта и документации.
 
 ```sh
 cp /tmp/pisa-website-screenshots/transcript.png dist/assets/meeting.png
-cp /tmp/pisa-website-screenshots/transcript.png ../docs/images/transcript.png
 cp /tmp/pisa-website-screenshots/transcript-dark.png dist/assets/meeting-dark.png
-cp /tmp/pisa-website-screenshots/transcript-dark.png ../docs/images/transcript-dark.png
 cp /tmp/pisa-website-screenshots/welcome.png dist/assets/welcome.png
-cp /tmp/pisa-website-screenshots/welcome.png ../docs/images/welcome.png
+cp /tmp/pisa-website-screenshots/search.png dist/assets/search.png
+cp /tmp/pisa-website-screenshots/speaker-filter.png dist/assets/speaker-filter.png
 cp /tmp/pisa-website-screenshots/speaker-labeling.png dist/assets/speaker-labeling.png
 cp /tmp/pisa-website-screenshots/term-labeling.png dist/assets/term-labeling.png
 cp /tmp/pisa-website-screenshots/settings-voices.png dist/assets/settings-voices.png
 cp /tmp/pisa-website-screenshots/settings-dictionary.png dist/assets/settings-dictionary.png
 cp /tmp/pisa-website-screenshots/settings-mcp.png dist/assets/settings-mcp.png
+cp /tmp/pisa-website-screenshots/settings-recording.png dist/assets/settings-recording.png
+cp /tmp/pisa-website-screenshots/settings-storage.png dist/assets/settings-storage.png
+
+cp /tmp/pisa-website-screenshots/*.png ../docs/images/
 ```

@@ -329,6 +329,43 @@ test('it-meetings uses dark screenshot inside .case-shot-dark', async () => {
   assert.match(shotMatch[1], /src="\/assets\/meeting-dark\.png"/);
 });
 
+test('every case page renders both hero and workflow screenshots and worker serves all 12 assets', async () => {
+  for (const slug of SLUGS) {
+    const route = `/cases/${slug}/`;
+    const html = await (await get(route)).text();
+    const shots = html.match(/<figure class="case-shot(?:\s+case-shot-dark)?">/g) ?? [];
+    assert.equal(shots.length, 2, `Expected 2 <figure class="case-shot"> elements on ${route}, got ${shots.length}`);
+
+    const heroSection = html.match(/<section class="case-hero wrap"[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert.match(heroSection, /<figure class="case-shot/, `Expected hero screenshot on ${route}`);
+
+    const workflowSection = html.match(/<section class="section wrap" aria-labelledby="workflow-title">[\s\S]*?<\/section>/)?.[0] ?? '';
+    assert.match(workflowSection, /<figure class="case-shot/, `Expected workflow screenshot on ${route}`);
+  }
+
+  const assets = [
+    '/assets/meeting.png',
+    '/assets/meeting-dark.png',
+    '/assets/welcome.png',
+    '/assets/search.png',
+    '/assets/speaker-filter.png',
+    '/assets/speaker-labeling.png',
+    '/assets/term-labeling.png',
+    '/assets/settings-voices.png',
+    '/assets/settings-dictionary.png',
+    '/assets/settings-mcp.png',
+    '/assets/settings-recording.png',
+    '/assets/settings-storage.png',
+  ];
+  for (const asset of assets) {
+    const res = await get(asset);
+    assert.equal(res.status, 200, `GET ${asset} should return 200`);
+    assert.equal(res.headers.get('content-type'), 'image/png', `Unexpected content-type for ${asset}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.deepEqual([...bytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10], `Invalid PNG header for ${asset}`);
+  }
+});
+
 test('cases hub and pages reflect updated RAM requirements, MCP guidance, and remove stale wording', async () => {
   const routes = ['/cases/', ...SLUGS.map(slug => `/cases/${slug}/`)];
   for (const route of routes) {

@@ -560,6 +560,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   font-size: 13.5px;
   font-weight: 550;
   line-height: 1.25;
+  white-space: nowrap;
   transition: background .15s ease, color .15s ease, border-color .15s ease, box-shadow .15s ease;
 }
 
@@ -1342,6 +1343,8 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   .chat-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 2px; }
   .chat-tabs::-webkit-scrollbar { display: none; }
   .chat-tab { padding: 6px 7px; font-size: 12.5px; }
+  .gallery-tabs { max-width: 100%; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .gallery-tabs::-webkit-scrollbar { display: none; }
   .hero-product {
     width: 100%;
     margin-inline: 0;

@@ -392,15 +392,32 @@ function renderComparisonSection(comparison) {
 `;
 }
 
+function renderCaseShot(shot, { priority = false } = {}) {
+  if (!shot || !shot.src) return '';
+  const src = normalizeRootPath(shot.src);
+  const isDark = Boolean(shot.dark) || shot.theme === 'dark' || src.endsWith('-dark.png');
+  const width = Number(shot.width) || 2960;
+  const height = Number(shot.height) || 1800;
+  const alt = String(shot.alt ?? '');
+  const caption = shot.caption ?? escapeHtml(alt);
+  const imgAttrs = priority
+    ? 'fetchpriority="high"'
+    : 'loading="lazy" decoding="async"';
+  return `      <figure class="case-shot${isDark ? ' case-shot-dark' : ''}">
+        <a data-lightbox data-caption="${escapeHtml(stripHtml(caption))}" href="${escapeHtml(src)}" aria-label="Открыть снимок экрана в полном размере">
+          <img src="${escapeHtml(src)}" width="${width}" height="${height}" ${imgAttrs} alt="${escapeHtml(alt)}">
+          <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
+        </a>
+        <figcaption>${caption}</figcaption>
+      </figure>`;
+}
+
 function renderCasePage(item, caseBySlug, totalCases) {
   const slug = String(item.slug);
   const canonical = `${SITE_ORIGIN}/cases/${slug}/`;
   const screenshotSrc = normalizeRootPath(item.screenshot?.src);
-  const screenshotIsDark = screenshotSrc.endsWith('-dark.png') || item.screenshot?.theme === 'dark';
-  const screenshotWidth = Number(item.screenshot?.width) || 2960;
-  const screenshotHeight = Number(item.screenshot?.height) || 1800;
-  const screenshotAlt = String(item.screenshot?.alt ?? '');
-  const screenshotCaption = item.screenshot?.caption ?? escapeHtml(screenshotAlt);
+  const heroShotHtml = renderCaseShot(item.screenshot, { priority: true });
+  const secondaryShotHtml = renderCaseShot(item.secondaryScreenshot, { priority: false });
   const ogImage = `${SITE_ORIGIN}/assets/og-image.png`;
   const ogImageAlt = String(item.seoTitle ?? `Pisa — ${item.navTitle ?? ''}`);
   const articleImage = `${SITE_ORIGIN}${screenshotSrc}`;
@@ -497,13 +514,7 @@ ${renderHeader({ isHub: false })}
         <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
       </div>
       <p class="requirements">${item.requirements ?? DEFAULT_REQUIREMENTS}</p>
-      <figure class="case-shot${screenshotIsDark ? ' case-shot-dark' : ''}">
-        <a data-lightbox href="${escapeHtml(screenshotSrc)}" aria-label="Открыть снимок экрана в полном размере">
-          <img src="${escapeHtml(screenshotSrc)}" width="${screenshotWidth}" height="${screenshotHeight}" fetchpriority="high" alt="${escapeHtml(screenshotAlt)}">
-          <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
-        </a>
-        <figcaption>${screenshotCaption}</figcaption>
-      </figure>
+${heroShotHtml}
     </section>
 
     <section class="section wrap" aria-labelledby="problems-title">
@@ -526,7 +537,7 @@ ${steps.map((step, index) => `        <li class="step-card">
           <p>${step.text ?? step.description ?? ''}</p>
         </li>`).join('\n')}
       </ol>
-    </section>
+${secondaryShotHtml ? `${secondaryShotHtml}\n` : ''}    </section>
 
     <section class="section wrap" aria-labelledby="ai-title">
       <h2 id="ai-title">${ai.title ?? ''}</h2>

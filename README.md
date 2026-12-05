@@ -61,6 +61,60 @@ xattr -dr com.apple.quarantine "/Applications/Pisa.app"
 - **Экспорт.** Сохраняйте расшифровку в Markdown или аудио встречи отдельным файлом. Автоэкспорт сохраняет текст, участников и временные метки в выбранную папку, например в хранилище Obsidian, и обновляет файл после правок.
 - **Доступ через MCP.** Подключённый MCP-клиент, например ИИ-ассистент, может искать реплики вместе с соседними фрагментами, находить встречи по датам, участникам и папкам, читать расшифровки и узнавать состояние обработки. Ссылки на источники открывают нужный фрагмент в Pisa. MCP предоставляет доступ только для чтения, работает без сетевого порта и не передаёт аудиофайлы. Доступ включён по умолчанию и отключается в настройках.
 
+<details>
+<summary>Другие экраны: поиск, фильтр, разметка и настройки</summary>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/search.png" alt="Поиск по библиотеке и внутри встречи"><br>
+      <sub>Поиск по библиотеке и внутри встречи</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/speaker-filter.png" alt="Фильтр реплик по собеседнику"><br>
+      <sub>Фильтр реплик по собеседнику</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/speaker-labeling.png" alt="Разметка голосов встречи"><br>
+      <sub>Разметка голосов встречи</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/term-labeling.png" alt="Разметка терминов и названий"><br>
+      <sub>Разметка терминов и названий</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/settings-voices.png" alt="Настройки: раздел «Голоса»"><br>
+      <sub>Настройки: «Голоса»</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/settings-dictionary.png" alt="Настройки: раздел «Словарь»"><br>
+      <sub>Настройки: «Словарь»</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/settings-recording.png" alt="Настройки: раздел «Запись»"><br>
+      <sub>Настройки: «Запись»</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/settings-storage.png" alt="Настройки: раздел «Хранилище»"><br>
+      <sub>Настройки: «Хранилище»</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/settings-mcp.png" alt="Настройки: раздел «Экспорт и MCP»"><br>
+      <sub>Настройки: «Экспорт и MCP»</sub>
+    </td>
+    <td width="50%" valign="top"></td>
+  </tr>
+</table>
+
+</details>
 
 ## Приватность
 
