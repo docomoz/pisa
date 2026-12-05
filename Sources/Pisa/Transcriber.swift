@@ -894,6 +894,7 @@ actor Transcriber {
                 let totalSamples: Int
                 let endSeconds: Double
                 var jobs: [BatchRegionJob]
+                var stitchedWithNext = false
             }
             struct BatchTrackPlan {
                 let track: String
@@ -1817,6 +1818,7 @@ actor Transcriber {
                                     )
                                     trackPlans[tIdx].ranges[rIdx].jobs.removeLast()
                                     trackPlans[tIdx].ranges[rIdx + 1].jobs[0] = stitched
+                                    trackPlans[tIdx].ranges[rIdx].stitchedWithNext = true
                                 }
                             }
                             rIdx += 1
@@ -1946,7 +1948,13 @@ actor Transcriber {
                         var rCursor = 0
                         while rCursor < trackPlan.ranges.count {
                             try Task.checkCancellation()
-                            let groupEnd = limits.endIndex(from: rCursor, to: trackPlan.ranges.count) { trackPlan.ranges[$0].jobs.count }
+                            let groupEnd = BatchTranscriptionCheckpoint.batchEndIndex(
+                                from: rCursor,
+                                to: trackPlan.ranges.count,
+                                limits: limits,
+                                jobCount: { trackPlan.ranges[$0].jobs.count },
+                                stitchedWithNext: { trackPlan.ranges[$0].stitchedWithNext }
+                            )
                             let groupJobs = trackPlan.ranges[rCursor..<groupEnd].flatMap(\.jobs)
                             rCursor = groupEnd
                             guard !groupJobs.isEmpty else { continue }
@@ -2107,7 +2115,13 @@ actor Transcriber {
                         var rCursor = 0
                         while rCursor < trackPlan.ranges.count {
                             try Task.checkCancellation()
-                            let groupEnd = limits.endIndex(from: rCursor, to: trackPlan.ranges.count) { trackPlan.ranges[$0].jobs.count }
+                            let groupEnd = BatchTranscriptionCheckpoint.batchEndIndex(
+                                from: rCursor,
+                                to: trackPlan.ranges.count,
+                                limits: limits,
+                                jobCount: { trackPlan.ranges[$0].jobs.count },
+                                stitchedWithNext: { trackPlan.ranges[$0].stitchedWithNext }
+                            )
                             let groupRanges = trackPlan.ranges[rCursor..<groupEnd]
                             let groupJobs = groupRanges.flatMap(\.jobs)
                             rCursor = groupEnd
@@ -2224,7 +2238,13 @@ actor Transcriber {
                         )
                         var rCursor = 0
                         while rCursor < trackPlan.ranges.count {
-                            let groupEnd = limits.endIndex(from: rCursor, to: trackPlan.ranges.count) { trackPlan.ranges[$0].jobs.count }
+                            let groupEnd = BatchTranscriptionCheckpoint.batchEndIndex(
+                                from: rCursor,
+                                to: trackPlan.ranges.count,
+                                limits: limits,
+                                jobCount: { trackPlan.ranges[$0].jobs.count },
+                                stitchedWithNext: { trackPlan.ranges[$0].stitchedWithNext }
+                            )
                             let groupRanges = trackPlan.ranges[rCursor..<groupEnd]
                             let groupJobs = groupRanges.flatMap(\.jobs)
                             rCursor = groupEnd
@@ -3026,7 +3046,8 @@ actor Transcriber {
                                        "Проверяю фрагменты · \(timecode(jobTime))", true)
                 }
                 if !removedIDs.isEmpty {
-                    firstPass.segments.removeAll { removedIDs.contains($0.id) }
+                    firstPass.removeSegments(withIDs: removedIDs)
+                    committedSegmentCount = firstPass.segments.count
                 }
                 firstPass.pendingFirstPassVerification.removeAll()
                 Memory.clearCache()

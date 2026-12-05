@@ -110,4 +110,160 @@ final class BatchTranscriptionCheckpointTests: XCTestCase {
         XCTAssertEqual(restored.revisions[s0.id], "Проверенный текст")
         XCTAssertNil(restored.revisions[s1.id])
     }
+
+    func testTrimUncommittedSegmentsHandlesCountsAtOrAboveLengthAndNegativeCounts() throws {
+        let model = FileManager.default.temporaryDirectory
+        let inputs = try BatchTranscriptionCheckpoint.Inputs(files: [], model: model, vocabulary: "", variants: [:])
+        let kept = TranscriptSegment(start: 0, end: 1, speaker: "Анна", text: "Угу")
+        let dropped = TranscriptSegment(start: 1, end: 2, speaker: "Борис", text: "Да")
+        let checkpoint = BatchTranscriptionCheckpoint(inputs: inputs)
+        checkpoint.recognition.segments = [kept, dropped]
+        checkpoint.recognition.lexicalBackchannels = [kept.id: "угу", dropped.id: "да"]
+        checkpoint.recognition.uncertainShortLanguage = [kept.id, dropped.id]
+        checkpoint.recognition.bounds = [kept.id: 0..<1, dropped.id: 1..<2]
+        checkpoint.recognition.pendingFirstPassVerification = [kept.id, dropped.id]
+
+        // Simulate Phase C Part 1 removing a deferred segment after committedSegmentCount was recorded.
+        let committedBeforeRemoval = checkpoint.recognition.segments.count
+        checkpoint.recognition.removeSegments(withIDs: [dropped.id])
+
+        checkpoint.trimUncommittedSegments(after: committedBeforeRemoval)
+        checkpoint.trimUncommittedSegments(after: committedBeforeRemoval + 5)
+
+        XCTAssertEqual(checkpoint.recognition.segments, [kept])
+        XCTAssertEqual(checkpoint.recognition.lexicalBackchannels, [kept.id: "угу"])
+        XCTAssertEqual(checkpoint.recognition.uncertainShortLanguage, [kept.id])
+        XCTAssertEqual(checkpoint.recognition.bounds, [kept.id: 0..<1])
+        XCTAssertEqual(checkpoint.recognition.pendingFirstPassVerification, [kept.id])
+
+        // Negative counts clamp to zero without crashing, both on non-empty and empty checkpoints.
+        checkpoint.trimUncommittedSegments(after: -1)
+        XCTAssertEqual(checkpoint.recognition.segments, [])
+        XCTAssertEqual(checkpoint.recognition.lexicalBackchannels, [:])
+        XCTAssertEqual(checkpoint.recognition.uncertainShortLanguage, [])
+        XCTAssertEqual(checkpoint.recognition.bounds, [:])
+        XCTAssertEqual(checkpoint.recognition.pendingFirstPassVerification, [])
+
+        checkpoint.trimUncommittedSegments(after: -3)
+        XCTAssertEqual(checkpoint.recognition.segments, [])
+    }
+
+    func testCheckpointBatchGroupingKeepsStitchedRangesTogetherAcrossCheckpointsAndResume() throws {
+        func partition(
+            jobCounts: [Int],
+            stitchedWithNext: [Bool],
+            checkpointed: Bool,
+            isConstrainedMemory: Bool = false
+        ) -> [Range<Int>] {
+            let limits = TranscriptionPerformance.RecognitionBatchLimits(
+                checkpointed: checkpointed,
+                totalRanges: jobCounts.count,
+                isConstrainedMemory: isConstrainedMemory
+            )
+            var batches: [Range<Int>] = []
+            var cursor = 0
+            while cursor < jobCounts.count {
+                let end = BatchTranscriptionCheckpoint.batchEndIndex(
+                    from: cursor,
+                    to: jobCounts.count,
+                    limits: limits,
+                    jobCount: { jobCounts[$0] },
+                    stitchedWithNext: { stitchedWithNext[$0] }
+                )
+                XCTAssertGreaterThan(end, cursor)
+                batches.append(cursor..<end)
+                cursor = end
+            }
+            return batches
+        }
+
+        // Single stitch across the maxRanges = 12 boundary (11 -> 12).
+        var singleStitch = Array(repeating: false, count: 16)
+        singleStitch[11] = true
+        let singleBatches = partition(
+            jobCounts: Array(repeating: 1, count: 16),
+            stitchedWithNext: singleStitch,
+            checkpointed: true
+        )
+        XCTAssertEqual(singleBatches, [0..<11, 11..<16])
+        XCTAssertFalse(singleBatches.contains { $0.upperBound == 12 })
+
+        // Chain of 2 consecutive stitches (11 -> 12 -> 13) across the maxRanges boundary.
+        var chained = Array(repeating: false, count: 16)
+        chained[11] = true
+        chained[12] = true
+        let chainedBatches = partition(
+            jobCounts: Array(repeating: 1, count: 16),
+            stitchedWithNext: chained,
+            checkpointed: true
+        )
+        XCTAssertEqual(chainedBatches, [0..<11, 11..<16])
+        XCTAssertFalse(chainedBatches.contains { $0.upperBound == 12 || $0.upperBound == 13 })
+
+        // Chain starting at the batch start where the first range already exceeds softJobs.
+        var headChain = Array(repeating: false, count: 6)
+        headChain[0] = true
+        headChain[1] = true
+        let headBatches = partition(
+            jobCounts: [35, 0, 4, 2, 2, 2],
+            stitchedWithNext: headChain,
+            checkpointed: true
+        )
+        XCTAssertEqual(headBatches, [0..<3, 3..<6])
+
+        // Without checkpoint: un-stitched keeps normal 12-range split; stitched preserves pairs.
+        XCTAssertEqual(
+            partition(jobCounts: Array(repeating: 1, count: 16), stitchedWithNext: Array(repeating: false, count: 16), checkpointed: false),
+            [0..<12, 12..<16]
+        )
+        XCTAssertEqual(
+            partition(jobCounts: Array(repeating: 1, count: 16), stitchedWithNext: singleStitch, checkpointed: false),
+            [0..<11, 11..<16]
+        )
+
+        // End-to-end resume simulation: interrupting after any committed batch never loses transferred jobs.
+        let originalWindows: [[String]] = (0..<15).map { idx in
+            idx == 11 ? ["w11-0"] : ["w\(idx)-0", "w\(idx)-1"]
+        }
+        var stitchedWindows = originalWindows
+        var stitchFlags = Array(repeating: false, count: originalWindows.count)
+        // Stitch 3 -> 4, and chain 11 -> 12 -> 13 (leaving range 11 empty after transfer).
+        for rIdx in [3, 11, 12] {
+            let moved = stitchedWindows[rIdx].removeLast()
+            stitchedWindows[rIdx + 1][0] = "\(moved)+\(stitchedWindows[rIdx + 1][0])"
+            stitchFlags[rIdx] = true
+        }
+        let batches = partition(
+            jobCounts: stitchedWindows.map(\.count),
+            stitchedWithNext: stitchFlags,
+            checkpointed: true,
+            isConstrainedMemory: true
+        )
+        for batch in batches where batch.upperBound < stitchFlags.count {
+            XCTAssertFalse(stitchFlags[batch.upperBound - 1])
+        }
+
+        let model = FileManager.default.temporaryDirectory
+        let inputs = try BatchTranscriptionCheckpoint.Inputs(files: [], model: model, vocabulary: "", variants: [:])
+        let checkpoint = BatchTranscriptionCheckpoint(inputs: inputs)
+        var committedTokens: [String] = []
+        for batch in batches {
+            committedTokens.append(contentsOf: stitchedWindows[batch].flatMap { $0 })
+            checkpoint.rangesCompleted["remote.caf"] = batch.upperBound
+
+            // Simulate cancelling right after committing this batch and resuming from rangesCompleted.
+            let completed = checkpoint.rangesCompleted["remote.caf"] ?? 0
+            var resumedWindows = Array(originalWindows.dropFirst(completed))
+            for idx in 0..<max(0, resumedWindows.count - 1) {
+                let originalIndex = completed + idx
+                if [3, 11, 12].contains(originalIndex) {
+                    let moved = resumedWindows[idx].removeLast()
+                    resumedWindows[idx + 1][0] = "\(moved)+\(resumedWindows[idx + 1][0])"
+                }
+            }
+            let combinedTokens = (committedTokens + resumedWindows.flatMap { $0 })
+                .flatMap { $0.split(separator: "+").map(String.init) }
+            XCTAssertEqual(combinedTokens, originalWindows.flatMap { $0 })
+        }
+    }
 }

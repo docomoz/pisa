@@ -78,6 +78,24 @@ final class BatchTranscriptionCheckpoint: Codable {
             recoveredAudio = try container.decode([UUID: RecoveredAudio].self, forKey: .recoveredAudio)
             pendingFirstPassVerification = try container.decodeIfPresent(Set<UUID>.self, forKey: .pendingFirstPassVerification) ?? []
         }
+
+        func removeMetadata(for id: UUID) {
+            backchannels[id] = nil
+            lexicalBackchannels[id] = nil
+            uncertainShortLanguage.remove(id)
+            hypotheses[id] = nil
+            bounds[id] = nil
+            recoveredAudio[id] = nil
+            pendingFirstPassVerification.remove(id)
+        }
+
+        func removeSegments(withIDs ids: Set<UUID>) {
+            guard !ids.isEmpty else { return }
+            for id in ids {
+                removeMetadata(for: id)
+            }
+            segments.removeAll { ids.contains($0.id) }
+        }
     }
 
     let inputs: Inputs
@@ -99,16 +117,40 @@ final class BatchTranscriptionCheckpoint: Codable {
     init(inputs: Inputs) { self.inputs = inputs }
 
     func trimUncommittedSegments(after count: Int) {
-        for segment in recognition.segments.dropFirst(count) {
-            recognition.backchannels[segment.id] = nil
-            recognition.lexicalBackchannels[segment.id] = nil
-            recognition.uncertainShortLanguage.remove(segment.id)
-            recognition.hypotheses[segment.id] = nil
-            recognition.bounds[segment.id] = nil
-            recognition.recoveredAudio[segment.id] = nil
-            recognition.pendingFirstPassVerification.remove(segment.id)
+        let safeCount = max(0, count)
+        guard safeCount < recognition.segments.count else { return }
+        for segment in recognition.segments.dropFirst(safeCount) {
+            recognition.removeMetadata(for: segment.id)
         }
-        recognition.segments.removeLast(recognition.segments.count - count)
+        recognition.segments.removeLast(recognition.segments.count - safeCount)
+    }
+
+    /// Returns the exclusive end index for the next batch starting at `start`,
+    /// never cutting between adjacent ranges linked by cross-window stitching.
+    static func batchEndIndex(
+        from start: Int,
+        to end: Int,
+        limits: TranscriptionPerformance.RecognitionBatchLimits,
+        jobCount: (Int) -> Int,
+        stitchedWithNext: (Int) -> Bool
+    ) -> Int {
+        guard start < end else { return start }
+        let proposed = limits.endIndex(from: start, to: end, jobCount: jobCount)
+        guard proposed < end, stitchedWithNext(proposed - 1) else {
+            return proposed
+        }
+        var back = proposed - 1
+        while back > start && stitchedWithNext(back - 1) {
+            back -= 1
+        }
+        if back > start {
+            return back
+        }
+        var forward = proposed
+        while forward < end && stitchedWithNext(forward - 1) {
+            forward += 1
+        }
+        return forward
     }
 
     func recordRevision(index: Int, segment: TranscriptSegment, text: String, progress: Double) {
