@@ -741,4 +741,81 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertEqual(maptech.apply(to: "«Моптех»"), "«Моптех»")
     }
 
+    func testTwoGisTwoGsAndDualScriptNormalization() {
+        XCTAssertEqual(SpokenVocabulary("2GIS").apply(to: "2GS, в 2GS'е, 2 gs и 2Gс."),
+                       "2GIS, в 2GIS'е, 2GIS и 2GIS.")
+        XCTAssertEqual(SpokenVocabulary("2ГИС").apply(to: "2GS, в 2GS'е и 2GC."),
+                       "2ГИС, в 2ГИС'е и 2ГИС.")
+        XCTAssertEqual(SpokenVocabulary("2GIS, 2ГИС").apply(to: "2GS, 2GC'а и 2 ГС."),
+                       "2GIS, 2GIS'а и 2ГИС.")
+        XCTAssertEqual(SpokenVocabulary("2GIS, 2ГИС").apply(to: "Сравнили ту гис."),
+                       "Сравнили ту гис.")
+        XCTAssertEqual(SpokenVocabulary("2ГИС, 2GIS").apply(to: "2GS, 2GC'а, 2ГС, 2Gс и 2гs."),
+                       "2GIS, 2GIS'а, 2ГИС, 2ГИС и 2ГИС.")
+        XCTAssertEqual(SpokenVocabulary("2GIS, 2ГИС").apply(to: "2ГИС и 2GIS, с 2ГИС'ом и 2GIS'ом."),
+                       "2ГИС и 2GIS, с 2ГИС'ом и 2GIS'ом.")
+        XCTAssertEqual(SpokenVocabulary("2GIS, 2GS").apply(to: "2GS, в 2GS'е и 2GC."),
+                       "2GS, в 2GS'е и 2GIS.")
+        XCTAssertEqual(SpokenVocabulary("").apply(to: "2GS, в 2GS'е, 2G, 2Gе, 5G и 3ГИС."),
+                       "2GS, в 2GS'е, 2G, 2Gе, 5G и 3ГИС.")
+        XCTAssertEqual(SpokenVocabulary("2GIS, 2ГИС").apply(to: "2G, 2Gе, 5G, 3ГИС"),
+                       "2G, 2Gе, 5G, 3ГИС")
+    }
+
+    func testVerificationVocabularyRetainsShortAcronymsAlnumAndRanksCloserMatches() throws {
+        let extra = (1...30).map { "Термин\($0)" } + ["2GIS", "API", "Альфа-Банк", "Битрикс24", "Контур.Толк"]
+        let large = SpokenVocabulary(extra.joined(separator: ", "))
+        let shortlisted = large.verificationVocabulary(in: [
+            "В 2GS обсудили эй пи ай и апи, перевели в Альфабанк, завели в Битрикс 24 и созвонились в Контур Толк."
+        ], maxTerms: 24)
+        for expected in ["2GIS", "API", "Альфа-Банк", "Битрикс24", "Контур.Толк"] {
+            XCTAssertTrue(shortlisted.contains(expected), "\(expected) missing in: \(shortlisted)")
+        }
+
+        let dist2Terms = ["Баломир", "Валомир", "Галомир", "Даломир", "Жаломир",
+                          "Заломир", "Каломир", "Лаломир", "Маломир", "Наломир",
+                          "Паломир", "Раломир", "Саломир", "Таломир", "Фаломир",
+                          "Халомир", "Цаломир", "Чаломир", "Шаломир", "Щаломир",
+                          "Беломир", "Веломир"]
+        let dist2Text = ["Банопир", "Ванопир", "Ганопир", "Данопир", "Жанопир",
+                         "Занопир", "Канопир", "Ланопир", "Манопир", "Нанопир",
+                         "Панопир", "Ранопир", "Санопир", "Танопир", "Фанопир",
+                         "Ханопир", "Цанопир", "Чанопир", "Шанопир", "Щанопир",
+                         "Бенопир", "Венопир"]
+        let dist1Terms = ["Бронемир", "Кронемир", "Тронемир", "Дронемир", "Пронемир"]
+        let dist1Text = ["Бронепир", "Кронепир", "Тронепир", "Дронепир", "Пронепир"]
+        let rankedVocab = SpokenVocabulary((dist2Terms + dist1Terms + ["Запасной1", "Запасной2", "Запасной3", "Запасной4"]).joined(separator: ", "))
+        let rankedList = rankedVocab.verificationVocabulary(in: [(dist2Text + dist1Text).joined(separator: " ")], maxTerms: 24)
+            .components(separatedBy: ", ")
+        XCTAssertEqual(rankedList.count, 24)
+        for term in dist1Terms {
+            XCTAssertTrue(rankedList.contains(term), "\(term) missing in \(rankedList)")
+        }
+        let firstDist2Index = try XCTUnwrap(rankedList.firstIndex(where: { dist2Terms.contains($0) }))
+        let lastDist1Index = try XCTUnwrap(rankedList.lastIndex(where: { dist1Terms.contains($0) }))
+        XCTAssertLessThan(lastDist1Index, firstDist2Index)
+    }
+
+    func testPromptHypothesisCatchesCyrillicCustomTermGarblesAndPreservesNegativeControls() {
+        let vocab = SpokenVocabulary("Бронегис, Геопэй")
+        let garbled = "Бронегиз, Пронегис, Бронгис, Броне гиз, Геобэй, Геопэей и Гео пей."
+        XCTAssertEqual(vocab.apply(to: garbled), garbled)
+        XCTAssertEqual(vocab.promptHypothesis("Бронегиз, Пронегис, Бронгис и Броне гиз."),
+                       "Бронегис, Бронегис, Бронегис и Бронегис.")
+        XCTAssertEqual(vocab.promptHypothesis("Геобэй, Геопэей и Гео пей."),
+                       "Геопэй, Геопэй и Геопэй.")
+        XCTAssertEqual(vocab.promptHypothesis("В Броне гиза и с Бронегизом."),
+                       "В Бронегиса и с Бронегисом.")
+        XCTAssertTrue(vocab.hasCyrillicHints(in: "Проверим Броне гиз."))
+
+        XCTAssertEqual(SpokenVocabulary("Бронегис, Бронигис").promptHypothesis("Бронгис"), "Бронгис")
+
+        let guarded = SpokenVocabulary("2ГИС, Бронегис, Пелекан, Марина, Спутник, Сбер")
+        for untouched in ["Дагестан", "Доге", "Догисев", "Двусом", "Дугисон", "Двух Гисоном",
+                          "до Гисе", "на ГИСе", "Марена и Спутнек", "пеликан", "СБР", "сбор", "тыс",
+                          "«Бронегиз»", "`Броне гис`", "https://example.com/Бронегиз"] {
+            XCTAssertEqual(guarded.promptHypothesis(untouched), untouched, untouched)
+        }
+        XCTAssertEqual(SpokenVocabulary("7АБВ, 7АБГ").promptHypothesis("С СемиАБДом."), "С СемиАБДом.")
+    }
 }

@@ -5042,22 +5042,30 @@ actor Transcriber {
                 ? RecognitionConsensus.unlistedCrossScriptEdges(original: text, corroboration: rawHypothesis, vocabulary: vocabulary)
                 : []
             let checkUnlistedEdge = !unlistedEdges.isEmpty
-            if checkUnlistedEdge || (!agreedAfterNormalization
+            let hasNumericNearMiss = !vocabulary.isEmpty
+                && RussianRecognition.hasUnresolvedNumericAcronymNearMiss(in: text, vocabulary: vocabulary)
+            let hasSuspiciousOOV = agreedAfterNormalization
+                && !hasNumericNearMiss
+                && RussianRecognition.hasSuspiciousGarbledRussianWord(in: text, vocabulary: vocabulary)
+            let isPureSuspiciousOOV = hasSuspiciousOOV
+                && !checkUnlistedEdge
+                && RussianRecognition.words(text) == RussianRecognition.words(canonical)
+            if checkUnlistedEdge || hasNumericNearMiss || hasSuspiciousOOV || (!agreedAfterNormalization
                 && RussianRecognition.shouldRecheck(language: "Russian", duration: duration, original: text, alternative: hypothesis)) {
                 try Task.checkCancellation()
-                if checkUnlistedEdge || RussianRecognition.canRevise(original: text, corroboration: rawHypothesis,
+                if checkUnlistedEdge || hasSuspiciousOOV || RussianRecognition.canRevise(original: text, corroboration: rawHypothesis,
                     hypothesis: hypothesis, vocabulary: vocabulary, dictionaryCorroboration: canonical) {
                     // Use compact observed/near-miss glossary shortlist instead of huge 200+ term
                     // dictionaries so Qwen prefill stays fast while keeping small dictionaries and
                     // rare Cyrillic/Latin near-misses visible for acoustic confirmation.
-                    let compactVocabulary = spokenVocabulary.verificationVocabulary(in: [text, rawHypothesis])
+                    let compactVocabulary = isPureSuspiciousOOV ? "" : spokenVocabulary.verificationVocabulary(in: [text, rawHypothesis])
                     func promptTerms(_ value: String) -> [String] {
                         value.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
                             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                     }
                     var handledByCrop = false
                     let cropDuration = Double(samples.count) / 16_000
-                    let needsFullGlossaryContext = !checkUnlistedEdge && !compactVocabulary.isEmpty && {
+                    let needsFullGlossaryContext = !isPureSuspiciousOOV && !checkUnlistedEdge && !compactVocabulary.isEmpty && {
                         let sourceHits = TranscriptOrthography.glossaryRanges(
                             in: text, vocabulary: compactVocabulary, range: NSRange(text.startIndex..., in: text)
                         ).count
@@ -5068,7 +5076,103 @@ actor Transcriber {
                     }()
                     let projected = allowVerifier && !needsFullGlossaryContext && cropDuration >= FirstPassCrop.minimumDuration
                         ? spokenVocabulary.projectedAcoustic(rawResult, canonicalText: canonical) : nil
-                    if let projected,
+                    if isPureSuspiciousOOV, let projected {
+                        let suspicious = Set(RussianLexicon.suspiciousGarbledWords(in: text, vocabulary: vocabulary).map(\.word))
+                        if !suspicious.isEmpty {
+                            let tokenRanges = RecognitionTimedWords.tokenRanges(in: text)
+                            let targetRanges = tokenRanges.filter { suspicious.contains(String(text[$0])) }
+                            let focusWindows = RecognitionAudioFocus.windows(
+                                original: text, targets: targetRanges, words: projected.words, duration: cropDuration)
+                            if !focusWindows.isEmpty {
+                                let normalizedTokenRanges = tokenRanges.map { $0 }
+                                var spliceEdits: [(Range<String.Index>, String)] = []
+                                var allWindowsMatched = true
+                                for window in focusWindows {
+                                    let lo = max(0, min(samples.count, Int((window.audioRange.lowerBound * 16_000).rounded())))
+                                    let hi = max(lo, min(samples.count, Int((window.audioRange.upperBound * 16_000).rounded())))
+                                    guard hi > lo else { allWindowsMatched = false; break }
+                                    let cropClip = Array(samples[lo..<hi])
+                                    let cropDur = Double(cropClip.count) / 16_000
+                                    let cropMaxTokens = min(128, max(32, Int(cropDur * 12) + 16))
+                                    performanceDiagnostics?["qwenFirstPassCropCalls", default: 0] += 1
+                                    let cropChecked = try await generate(language: "Russian", context: "",
+                                                                         audioSamples: cropClip, promptVocabulary: "",
+                                                                         maxTokensOverride: cropMaxTokens)
+                                    guard (cropChecked.language?.lowercased() ?? "russian") == "russian" else {
+                                        allWindowsMatched = false
+                                        break
+                                    }
+                                    let cropText = cropChecked.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    guard let firstTok = normalizedTokenRanges.firstIndex(where: { $0.overlaps(window.target) }),
+                                          let lastTok = normalizedTokenRanges.lastIndex(where: { $0.overlaps(window.target) }) else {
+                                        allWindowsMatched = false
+                                        break
+                                    }
+                                    let keyOf: (String) -> String = { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
+                                    let origKeys = normalizedTokenRanges.map { keyOf(String(text[$0])) }
+                                    let cropRanges = RecognitionTimedWords.tokenRanges(in: cropText)
+                                    let cropKeys = cropRanges.map { keyOf(String(cropText[$0])) }
+                                    func uniqueAnchor(_ anchor: [String], in keys: [String]) -> Int? {
+                                        guard !anchor.isEmpty, keys.count >= anchor.count else { return nil }
+                                        let hits = (0...(keys.count - anchor.count)).filter { keys[$0..<($0 + anchor.count)].elementsEqual(anchor) }
+                                        return hits.count == 1 ? hits.first : nil
+                                    }
+                                    if firstTok < 2, lastTok + 3 < origKeys.count {
+                                        let rightAnchor = Array(origKeys[(lastTok + 1)...(lastTok + 3)])
+                                        if uniqueAnchor(rightAnchor, in: origKeys) != nil,
+                                           let cropRight = uniqueAnchor(rightAnchor, in: cropKeys), cropRight > 0 {
+                                            let gapRange = text.startIndex..<normalizedTokenRanges[lastTok + 1].lowerBound
+                                            let cropReplacement = String(cropText[cropText.startIndex..<cropRanges[cropRight].lowerBound])
+                                            spliceEdits.append((gapRange, cropReplacement))
+                                            continue
+                                        }
+                                    } else if origKeys.count - lastTok - 1 < 2, firstTok >= 3 {
+                                        let leftAnchor = Array(origKeys[(firstTok - 3)..<firstTok])
+                                        if uniqueAnchor(leftAnchor, in: origKeys) != nil,
+                                           let cropLeft = uniqueAnchor(leftAnchor, in: cropKeys), cropLeft + 3 < cropRanges.count {
+                                            let gapRange = normalizedTokenRanges[firstTok - 1].upperBound..<normalizedTokenRanges[lastTok].upperBound
+                                            let cropReplacement = String(cropText[cropRanges[cropLeft + 2].upperBound..<cropRanges.last!.upperBound])
+                                            spliceEdits.append((gapRange, cropReplacement))
+                                            continue
+                                        }
+                                    } else if firstTok >= 2, lastTok + 2 < origKeys.count {
+                                        let leftAnchor = Array(origKeys[(firstTok - 2)..<firstTok])
+                                        let rightAnchor = Array(origKeys[(lastTok + 1)...(lastTok + 2)])
+                                        if uniqueAnchor(leftAnchor, in: origKeys) != nil,
+                                           uniqueAnchor(rightAnchor, in: origKeys) != nil,
+                                           let cropLeft = uniqueAnchor(leftAnchor, in: cropKeys),
+                                           let cropRight = uniqueAnchor(rightAnchor, in: cropKeys),
+                                           cropLeft + 2 <= cropRight {
+                                            let gapRange = normalizedTokenRanges[firstTok - 1].upperBound..<normalizedTokenRanges[lastTok + 1].lowerBound
+                                            let cropReplacement = String(cropText[cropRanges[cropLeft + 1].upperBound..<cropRanges[cropRight].lowerBound])
+                                            spliceEdits.append((gapRange, cropReplacement))
+                                            continue
+                                        }
+                                    }
+                                    allWindowsMatched = false
+                                    break
+                                }
+                                let ordered = spliceEdits.sorted { $0.0.lowerBound < $1.0.lowerBound }
+                                if allWindowsMatched, !ordered.isEmpty,
+                                   zip(ordered, ordered.dropFirst()).allSatisfy({ $0.0.upperBound <= $1.0.lowerBound }) {
+                                    handledByCrop = true
+                                    performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
+                                    var splicedCandidate = text
+                                    for (range, replacement) in ordered.reversed() {
+                                        splicedCandidate.replaceSubrange(range, with: replacement)
+                                    }
+                                    if let revised = RecognitionConsensus.revisedText(
+                                        original: text, candidate: splicedCandidate,
+                                        corroboration: rawHypothesis, vocabulary: vocabulary,
+                                        dictionaryCorroboration: canonical) {
+                                        text = revised
+                                    }
+                                } else {
+                                    performanceDiagnostics?["qwenFirstPassCropFallbacks", default: 0] += 1
+                                }
+                            }
+                        }
+                    } else if let projected,
                        let cropWindows = FirstPassCrop.plan(original: text, canonicalAcoustic: projected,
                                                             duration: cropDuration, rawAcoustic: rawResult, agreeingEdges: unlistedEdges),
                        FirstPassCrop.covers(cyrillicSites, in: canonical, words: projected.words, windows: cropWindows) {
@@ -5133,17 +5237,30 @@ actor Transcriber {
                     }
                     if !handledByCrop {
                         performanceDiagnostics?["qwenFirstPassFullAttempts", default: 0] += 1
-                        let promptContext = RussianRecognition.context(vocabulary: compactVocabulary, hypothesis: hypothesis, previousTail: priorSpeakerTail)
-                        let checked = try await generate(language: nil, context: promptContext, promptVocabulary: compactVocabulary)
-                        let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
-                        if checked.language?.lowercased() == "russian" {
-                            let terms = promptTerms(compactVocabulary)
-                            if !terms.isEmpty { recordPromptedTerms(terms) }
-                            if let revised = RussianRecognition.revisedText(original: text, candidate: candidate,
-                                corroboration: rawHypothesis, hypothesis: hypothesis, vocabulary: vocabulary,
-                                usesCyrillicHints: usesCyrillicHints, dictionaryCorroboration: canonical,
-                                rawCandidate: checked.text) {
-                                text = revised
+                        if isPureSuspiciousOOV {
+                            let checked = try await generate(language: "Russian", context: "", promptVocabulary: "")
+                            if (checked.language?.lowercased() ?? "russian") == "russian" {
+                                let rawCandidate = checked.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                if let revised = RecognitionConsensus.revisedText(
+                                    original: text, candidate: rawCandidate,
+                                    corroboration: rawHypothesis, vocabulary: vocabulary,
+                                    dictionaryCorroboration: canonical) {
+                                    text = revised
+                                }
+                            }
+                        } else {
+                            let promptContext = RussianRecognition.context(vocabulary: compactVocabulary, hypothesis: hypothesis, previousTail: priorSpeakerTail)
+                            let checked = try await generate(language: nil, context: promptContext, promptVocabulary: compactVocabulary)
+                            let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                            if checked.language?.lowercased() == "russian" {
+                                let terms = promptTerms(compactVocabulary)
+                                if !terms.isEmpty { recordPromptedTerms(terms) }
+                                if let revised = RussianRecognition.revisedText(original: text, candidate: candidate,
+                                    corroboration: rawHypothesis, hypothesis: hypothesis, vocabulary: vocabulary,
+                                    usesCyrillicHints: usesCyrillicHints, dictionaryCorroboration: canonical,
+                                    rawCandidate: checked.text) {
+                                    text = revised
+                                }
                             }
                         }
                     }

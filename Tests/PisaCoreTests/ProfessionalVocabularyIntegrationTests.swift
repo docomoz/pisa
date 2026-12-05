@@ -64,8 +64,9 @@ final class ProfessionalVocabularyIntegrationTests: XCTestCase {
             XCTAssertEqual(normalizer.apply(to: input), "Проверим \(term), \(term) и результат \(term)'а после обновления.")
             XCTAssertEqual(normalizer.contextualVocabulary(in: ["Проверим ту гис."]), term)
             XCTAssertEqual(normalizer.relevantTerms(in: ["Проверим ту гис."]), term)
-            XCTAssertEqual(normalizer.apply(to: "Остались 2GS и обычный термин."), "Остались 2GS и обычный термин.")
+            XCTAssertEqual(normalizer.apply(to: "Остались 2GS и обычный термин."), "Остались \(term) и обычный термин.")
         }
+        XCTAssertEqual(SpokenVocabulary("").apply(to: "Остались 2GS и обычный термин."), "Остались 2GS и обычный термин.")
         let competing = SpokenVocabulary("2GIS, 2ГИС, 2GS")
         XCTAssertEqual(competing.apply(to: "Сравнили 2GIS, 2ГИС и 2GS."), "Сравнили 2GIS, 2ГИС и 2GS.")
         XCTAssertEqual(competing.apply(to: "Сравнили ту гис."), "Сравнили ту гис.")
@@ -84,39 +85,51 @@ final class ProfessionalVocabularyIntegrationTests: XCTestCase {
     }
 
     func testOmittedNumericAcronymLetterRequiresExactIndependentlyHeardBrand() {
-        let source = "Мы вчера проверили 2GS после обновления карты."
-        for term in ["2GIS", "2ГИС"] {
-            let vocabulary = "API, " + term
+        func revised(_ source: String, heard: String, candidate: String, vocabulary: String) -> String? {
             let normalizer = SpokenVocabulary(vocabulary)
-            let confirmed = "Мы вчера проверили \(term) после обновления карты."
-            let heard = "Мы вчера проверили ту гис после обновления карты."
-            func revised(_ source: String, heard: String, candidate: String, vocabulary: String) -> String? {
-                let normalizer = SpokenVocabulary(vocabulary)
-                return RussianRecognition.revisedText(original: source, candidate: normalizer.apply(to: candidate),
-                    corroboration: heard, hypothesis: normalizer.promptHypothesis(heard), vocabulary: vocabulary,
-                    usesCyrillicHints: false, dictionaryCorroboration: normalizer.apply(to: heard), rawCandidate: candidate)
-            }
-            XCTAssertEqual(normalizer.apply(to: source), source)
-            XCTAssertEqual(revised(source, heard: heard, candidate: confirmed, vocabulary: vocabulary), confirmed)
-            XCTAssertNil(revised(source, heard: source, candidate: confirmed, vocabulary: vocabulary))
-            XCTAssertNil(revised(source, heard: heard, candidate: source, vocabulary: vocabulary))
-            XCTAssertNil(revised(source, heard: heard, candidate: confirmed, vocabulary: vocabulary + ", 2GS"))
-            XCTAssertNil(revised("Мы вчера проверили проект после обновления карты.", heard: heard,
-                                 candidate: confirmed, vocabulary: vocabulary))
-            XCTAssertNil(revised("Мы вчера проверили `2GS` после обновления карты.", heard: heard,
-                                 candidate: confirmed, vocabulary: vocabulary))
-            XCTAssertNil(revised("Мы вчера проверили тест-2GS после обновления карты.",
-                                 heard: "Мы вчера проверили тест-ту гис после обновления карты.",
-                                 candidate: "Мы вчера проверили тест-\(term) после обновления карты.", vocabulary: vocabulary))
-            let inflected = "Мы вчера работали с 2GS’ом до обновления карты."
-            let independent = "Мы вчера работали с ту гисом до обновления карты."
-            let spelled = "Мы вчера работали с \(term)'ом до обновления карты."
-            XCTAssertEqual(revised(inflected, heard: independent, candidate: spelled, vocabulary: vocabulary), spelled)
-            XCTAssertNil(revised(inflected, heard: independent, candidate: spelled, vocabulary: vocabulary + ", 2GS"))
-            XCTAssertNil(revised(inflected.replacingOccurrences(of: "2GS", with: "3GS"),
-                                 heard: independent, candidate: spelled, vocabulary: vocabulary))
-            XCTAssertNil(revised(inflected.replacingOccurrences(of: "’ом", with: "’е"),
-                                 heard: independent, candidate: spelled, vocabulary: vocabulary))
+            return RussianRecognition.revisedText(original: source, candidate: normalizer.apply(to: candidate),
+                corroboration: heard, hypothesis: normalizer.promptHypothesis(heard), vocabulary: vocabulary,
+                usesCyrillicHints: false, dictionaryCorroboration: normalizer.apply(to: heard), rawCandidate: candidate)
+        }
+
+        let source = "Мы вчера проверили 7АВ после обновления карты."
+        let vocabulary = "API, 7АБВ"
+        let normalizer = SpokenVocabulary(vocabulary)
+        let confirmed = "Мы вчера проверили 7АБВ после обновления карты."
+        let heard = "Мы вчера проверили семь АБВ после обновления карты."
+        XCTAssertEqual(normalizer.apply(to: source), source)
+        XCTAssertEqual(revised(source, heard: heard, candidate: confirmed, vocabulary: vocabulary), confirmed)
+        // Catch-22 shared numeric near-miss: both acoustic reads hear 7АВ while Qwen confirms 7АБВ.
+        XCTAssertEqual(revised(source, heard: source, candidate: confirmed, vocabulary: vocabulary), confirmed)
+        XCTAssertNil(revised(source, heard: heard, candidate: source, vocabulary: vocabulary))
+        XCTAssertNil(revised(source, heard: heard, candidate: confirmed, vocabulary: vocabulary + ", 7АВ"))
+        XCTAssertNil(revised("Мы вчера проверили проект после обновления карты.", heard: heard,
+                             candidate: confirmed, vocabulary: vocabulary))
+        XCTAssertNil(revised("Мы вчера проверили `7АВ` после обновления карты.", heard: heard,
+                             candidate: confirmed, vocabulary: vocabulary))
+        XCTAssertNil(revised("Мы вчера проверили тест-7АВ после обновления карты.",
+                             heard: "Мы вчера проверили тест-семь АБВ после обновления карты.",
+                             candidate: "Мы вчера проверили тест-7АБВ после обновления карты.", vocabulary: vocabulary))
+        let inflected = "Мы вчера работали с 7АВ’ом до обновления карты."
+        let independent = "Мы вчера работали с семи АБВом до обновления карты."
+        let spelled = "Мы вчера работали с 7АБВ'ом до обновления карты."
+        XCTAssertEqual(revised(inflected, heard: independent, candidate: spelled, vocabulary: vocabulary), spelled)
+        XCTAssertNil(revised(inflected, heard: independent, candidate: spelled, vocabulary: vocabulary + ", 7АВ"))
+        XCTAssertNil(revised(inflected.replacingOccurrences(of: "7АВ", with: "8АВ"),
+                             heard: independent, candidate: spelled, vocabulary: vocabulary))
+        XCTAssertNil(revised(inflected.replacingOccurrences(of: "’ом", with: "’е"),
+                             heard: "Мы вчера работали с семи АБВе до обновления карты.",
+                             candidate: spelled, vocabulary: vocabulary))
+
+        for term in ["2GIS", "2ГИС"] {
+            let brandVocabulary = "API, " + term
+            let brandNormalizer = SpokenVocabulary(brandVocabulary)
+            XCTAssertEqual(brandNormalizer.apply(to: "Мы вчера проверили 2GS после обновления карты."),
+                           "Мы вчера проверили \(term) после обновления карты.")
+            XCTAssertEqual(brandNormalizer.apply(to: "Мы вчера проверили `2GS` и 3GS после обновления карты."),
+                           "Мы вчера проверили `2GS` и 3GS после обновления карты.")
+            XCTAssertEqual(SpokenVocabulary(brandVocabulary + ", 2GS").apply(to: "Мы вчера проверили 2GS после обновления карты."),
+                           "Мы вчера проверили 2GS после обновления карты.")
         }
     }
 

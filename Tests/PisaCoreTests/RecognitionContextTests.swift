@@ -1794,4 +1794,78 @@ final class RecognitionContextTests: XCTestCase {
         XCTAssertTrue(ycNegPlan?.glossaryNearMissTerms.isEmpty ?? true)
     }
 
+    func testArticulatoryFirstConsonantBucketingCatchesVoicingOnsetGarbles() throws {
+        for (garbled, term) in [
+            ("Пронегис", "Бронегис"),
+            ("Токаленс", "Докаленс"),
+            ("Кибернет", "Гибернет")
+        ] {
+            let source = "Мы вчера подключили \(garbled) для нашего сервиса."
+            let expected = "Мы вчера подключили \(term) для нашего сервиса."
+            let seg = segment(10, 16, source)
+            let retry = try XCTUnwrap(RecognitionContext(segments: [seg]).plan(
+                for: seg, independent: source, vocabulary: term, spokenVocabulary: SpokenVocabulary(term)), garbled)
+            XCTAssertTrue(retry.glossaryNearMissTerms.contains(term), garbled)
+            XCTAssertEqual(
+                RecognitionContext.revisedText(
+                    original: source, candidate: expected, corroboration: source,
+                    retry: retry, vocabulary: term, candidateIsAcoustic: true),
+                expected,
+                garbled
+            )
+        }
+    }
+
+    func testSharedNumericNearMissAndExpandedHintForms() throws {
+        // Shared Catch-22 numeric near-miss without prior context schedules and repairs.
+        for (nearMiss, term) in [("2GS", "2GIS"), ("7АБД", "7АБВ")] {
+            let source = "Мы вчера открыли \(nearMiss) на новом стенде."
+            let expected = "Мы вчера открыли \(term) на новом стенде."
+            let seg = segment(10, 16, source)
+            let retry = try XCTUnwrap(RecognitionContext(segments: [seg]).plan(
+                for: seg, independent: source, vocabulary: term, spokenVocabulary: SpokenVocabulary(term)), nearMiss)
+            XCTAssertTrue(retry.plannedTerms.contains(term), nearMiss)
+            XCTAssertEqual(
+                RecognitionContext.revisedText(
+                    original: source, candidate: expected, corroboration: source,
+                    retry: retry, vocabulary: term, candidateIsAcoustic: true),
+                expected,
+                nearMiss
+            )
+        }
+
+        // Negative controls: wireless standards, wrong numeral, and explicit near-miss stay unscheduled/unrevised.
+        for (source, term, vocab) in [
+            ("Мы вчера открыли 2G на новом телефоне.", "2GIS", "2GIS"),
+            ("Мы вчера открыли 2Gе на новом телефоне.", "2ГИС", "2ГИС"),
+            ("Мы вчера открыли 5G на новом телефоне.", "2GIS", "2GIS"),
+            ("Мы вчера открыли 3ГИС на новом телефоне.", "2ГИС", "2ГИС"),
+            ("Мы вчера открыли 2GC на новом телефоне.", "2GIS", "2GIS, 2GC")
+        ] {
+            let seg = segment(20, 26, source)
+            let plan = RecognitionContext(segments: [seg]).plan(
+                for: seg, independent: source, vocabulary: vocab, spokenVocabulary: SpokenVocabulary(vocab))
+            XCTAssertFalse(plan?.plannedTerms.contains(term) ?? false, source)
+        }
+
+        // Non-initialism Latin and non-uppercase Cyrillic custom terms populate hintForms and schedule when garbled.
+        let kubeSeg = segment(30, 36, "Мы вчера обновили кубирнетис на сервере.")
+        let kubePlan = try XCTUnwrap(RecognitionContext(segments: [kubeSeg]).plan(
+            for: kubeSeg, independent: "мы вчера обновили кубернетес на сервере",
+            vocabulary: "Kubernetes", spokenVocabulary: SpokenVocabulary("Kubernetes")))
+        XCTAssertTrue(kubePlan.plannedTerms.contains("Kubernetes"))
+
+        let lowercaseCyrSeg = segment(40, 46, "Мы вчера подключили моптех для нашего теста.")
+        let lowercaseCyrPlan = try XCTUnwrap(RecognitionContext(segments: [lowercaseCyrSeg]).plan(
+            for: lowercaseCyrSeg, independent: "мы вчера подключили маптех для нашего теста",
+            vocabulary: "маптех", spokenVocabulary: SpokenVocabulary("маптех")))
+        XCTAssertTrue(lowercaseCyrPlan.plannedTerms.contains("маптех"))
+
+        // Common Russian words remain protected from non-initialism Latin hint matching.
+        let panelSeg = segment(50, 56, "Проверь верхнюю панель для отчёта.")
+        XCTAssertNil(RecognitionContext(segments: [panelSeg]).plan(
+            for: panelSeg, independent: "проверь нижнюю панель для отчёта",
+            vocabulary: "Grafana", spokenVocabulary: SpokenVocabulary("Grafana")))
+    }
+
 }

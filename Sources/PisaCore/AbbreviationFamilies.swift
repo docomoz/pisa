@@ -178,7 +178,7 @@ struct AbbreviationFamilies {
         }
     }
 
-    static func isNumericAcronymNearMiss(_ source: String, of form: Form) -> Bool {
+    static func isNumericAcronymNearMiss(_ source: String, of form: Form, allowEndingMismatch: Bool = false) -> Bool {
         let digits = String(form.base.prefix(while: \.isNumber))
         guard !digits.isEmpty, isBase(form.base) else { return false }
         let targetAcronym = String(form.base.dropFirst(digits.count))
@@ -208,7 +208,11 @@ struct AbbreviationFamilies {
             sourceEnding = ""
         }
 
-        guard sourceEnding == form.ending else { return false }
+        if !allowEndingMismatch {
+            guard sourceEnding == form.ending else { return false }
+        } else if !form.ending.isEmpty {
+            guard ending(form.ending, numeric: true, separator: nil) != nil else { return false }
+        }
         guard sourceAcronym.count >= 2, sourceAcronym.allSatisfy({ character in
             character.isLetter && character.isUppercase && character.unicodeScalars.allSatisfy {
                 (65...90).contains($0.value) || (0x410...0x42F).contains($0.value) || $0.value == 0x401
@@ -375,9 +379,17 @@ struct AbbreviationFamilies {
             guard Self.isBase(exact), Self.matchesBaseCasing(token, as: exact) else { return nil }
             return Form(base: exact, ending: "")
         }
-        let matches = matchingEntries(for: token).compactMap { Self.parse(token, as: $0.base, aliases: $0.aliases) }
-        guard Set(matches.map { Self.key($0.base) }).count == 1 else { return nil }
-        return matches.first
+        let matched = matchingEntries(for: token).compactMap { entry -> (entry: Entry, form: Form)? in
+            guard let form = Self.parse(token, as: entry.base, aliases: entry.aliases) else { return nil }
+            return (entry, form)
+        }
+        guard let first = matched.first else { return nil }
+        if Set(matched.map { Self.key($0.form.base) }).count == 1 {
+            return first.form
+        }
+        guard Set(matched.map(\.entry.aliases)).count == 1 else { return nil }
+        let tokenKey = Self.key(token)
+        return matched.first(where: { tokenKey.hasPrefix(Self.key($0.form.base)) })?.form ?? first.form
     }
 
     func form(_ token: String) -> Form? {

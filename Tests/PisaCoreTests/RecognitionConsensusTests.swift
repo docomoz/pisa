@@ -672,4 +672,127 @@ final class RecognitionConsensusTests: XCTestCase {
         }
     }
 
+    func testResolveLocalDisagreementsRepairsOOVGarblesSplitFusedWordsAndCompoundCities() {
+        let oovWord = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Коллеги сагласовали новый график встречи.",
+            corroboration: "коллеги согласовали новый график встречи",
+            vocabulary: "")
+        XCTAssertEqual(oovWord.text, "Коллеги согласовали новый график встречи.")
+        XCTAssertTrue(oovWord.fullyResolved)
+        XCTAssertEqual(oovWord.localEdits, 1)
+
+        let oovCity = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Мы вчера приехали в навасибирск утром.",
+            corroboration: "мы вчера приехали в новосибирск утром",
+            vocabulary: "")
+        XCTAssertEqual(oovCity.text, "Мы вчера приехали в Новосибирск утром.")
+        XCTAssertTrue(oovCity.fullyResolved)
+        XCTAssertEqual(oovCity.localEdits, 1)
+
+        for (original, corroboration, expected) in [
+            ("Мы поехали в Улануде на неделю.", "мы поехали в улан-удэ на неделю", "Мы поехали в Улан-Удэ на неделю."),
+            ("Мы поехали в Улан уде на неделю.", "мы поехали в улан-удэ на неделю", "Мы поехали в Улан-Удэ на неделю."),
+            ("Мы поехали в Ростов на дону вчера.", "мы поехали в ростов-на-дону вчера", "Мы поехали в Ростов-на-Дону вчера."),
+            ("Мы поехали в Санкт Петербург вчера.", "мы поехали в санкт-петербург вчера", "Мы поехали в Санкт-Петербург вчера."),
+            ("Мы поехали в ново сибирск вчера.", "мы поехали в новосибирск вчера", "Мы поехали в Новосибирск вчера."),
+            ("Мы решили как нибудь встретиться.", "мы решили как-нибудь встретиться", "Мы решили как-нибудь встретиться."),
+            ("Это произошло из за ошибки.", "это произошло из-за ошибки", "Это произошло из-за ошибки."),
+            ("Мы всё таки успели на встречу.", "мы всё-таки успели на встречу", "Мы всё-таки успели на встречу.")
+        ] {
+            let res = RecognitionConsensus.resolveLocalDisagreements(
+                original: original, corroboration: corroboration, vocabulary: "")
+            XCTAssertEqual(res.text, expected, original)
+            XCTAssertTrue(res.fullyResolved, original)
+            XCTAssertEqual(res.localEdits, 1, original)
+        }
+
+        // Negative controls: garbled user glossary terms, valid separate phrases ("в начале"), literals, and non-Russian context stay intact.
+        for (original, corroboration, vocabulary) in [
+            ("Мы вчера видели Моптех на стенде.", "мы вчера видели мостик на стенде", "Маптех"),
+            ("Мы пришли в начале встречи.", "мы пришли вначале встречи", ""),
+            ("Мы вчера приехали в «навасибирск» утром.", "мы вчера приехали в новосибирск утром", ""),
+            ("Мы гатовы паказаць картки сегодня.", "мы готовы показать карты сегодня", "")
+        ] {
+            let res = RecognitionConsensus.resolveLocalDisagreements(
+                original: original, corroboration: corroboration, vocabulary: vocabulary)
+            XCTAssertEqual(res.text, original, original)
+            XCTAssertEqual(res.localEdits, 0, original)
+        }
+    }
+
+    func testEdgeOOVRepairAndIslandRepairWithCities() {
+        for (original, agreed, expected) in [
+            ("Навасибирске встреча прошла отлично вчера.", "Новосибирске встреча прошла отлично вчера.", "Новосибирске встреча прошла отлично вчера."),
+            ("Коллеги вчера уехали в Навасибирск", "Коллеги вчера уехали в Новосибирск", "Коллеги вчера уехали в Новосибирск"),
+            ("Сегодня утром команда быстро обсудила планы в Навасибирске перед большим запуском.",
+             "Сегодня утром команда быстро обсудила планы в Новосибирске перед большим запуском.",
+             "Сегодня утром команда быстро обсудила планы в Новосибирске перед большим запуском.")
+        ] {
+            XCTAssertTrue(
+                RecognitionConsensus.hasRepairableDisagreement(original: original, corroboration: agreed, vocabulary: ""),
+                original
+            )
+            XCTAssertEqual(
+                RecognitionConsensus.revisedText(original: original, candidate: agreed, corroboration: agreed, vocabulary: ""),
+                expected,
+                original
+            )
+        }
+
+        // Island-anchored multi-word repair with a Russian city.
+        let islandOriginal = "Сегодня утром мы быстро обсудили по навасибирске наш проект перед большим запуском."
+        let islandAgreed = "Сегодня утром мы обсуждали в Новосибирске новый проект перед большим запуском."
+        XCTAssertTrue(RecognitionConsensus.hasRepairableDisagreement(
+            original: islandOriginal, corroboration: islandAgreed, vocabulary: ""))
+        XCTAssertEqual(RecognitionConsensus.revisedText(
+            original: islandOriginal, candidate: islandAgreed, corroboration: islandAgreed, vocabulary: ""), islandAgreed)
+
+        // Negative controls: ordinary words at edges, negations, and literals remain untouched.
+        for (original, agreed) in [
+            ("Вчера встреча прошла отлично.", "Сегодня встреча прошла отлично."),
+            ("Не приехали в город вчера.", "Приехали в город вчера."),
+            ("«Навасибирске» встреча прошла отлично.", "Новосибирске встреча прошла отлично.")
+        ] {
+            XCTAssertNil(
+                RecognitionConsensus.revisedText(original: original, candidate: agreed, corroboration: agreed, vocabulary: ""),
+                original
+            )
+        }
+    }
+
+    func testLexiconCorroboratedRevisionRepairsOOVWhenBothPrimaryDecodersGarbled() {
+        let original = "Утром мы приехали в Навасибирск на конференцию."
+        let giga = "утром мы приехали в навасибирск на конференцию"
+        let qwen = "Вечером они приехали в Новосибирск на встречу."
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(original: original, candidate: qwen, corroboration: giga, vocabulary: ""),
+            "Утром мы приехали в Новосибирск на конференцию."
+        )
+
+        let ulanOriginal = "Мы вчера приехали в Улануде на встречу."
+        let ulanGiga = "мы вчера приехали в улануде на встречу"
+        let ulanQwen = "Мы вчера приехали в Улан-Удэ на встречу."
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(original: ulanOriginal, candidate: ulanQwen, corroboration: ulanGiga, vocabulary: ""),
+            ulanQwen
+        )
+
+        // Negative controls: contradicting GigaAM city, unrelated Qwen word, non-OOV diff, or custom vocabulary term.
+        XCTAssertNil(RecognitionConsensus.revisedText(
+            original: original, candidate: qwen,
+            corroboration: "утром мы приехали в казан на конференцию", vocabulary: ""))
+        XCTAssertNil(RecognitionConsensus.revisedText(
+            original: "Мы вчера добавили фалбык на случай сбоя.",
+            candidate: "Мы вчера добавили факел на случай сбоя.",
+            corroboration: "мы вчера добавили фалбык на случай сбоя", vocabulary: ""))
+        XCTAssertNil(RecognitionConsensus.revisedText(
+            original: "Мы проверили старый план до запуска.",
+            candidate: "Мы согласовали новый план до запуска.",
+            corroboration: "мы проверили старый план до запуска", vocabulary: ""))
+        XCTAssertNil(RecognitionConsensus.revisedText(
+            original: "Мы вчера видели Моптех на стенде.",
+            candidate: "Мы вчера видели мостик на стенде.",
+            corroboration: "мы вчера видели моптех на стенде", vocabulary: "Маптех"))
+    }
+
 }

@@ -48,8 +48,11 @@ struct SpokenVocabulary {
     private struct TermVerificationInfo {
         let term: String
         let lower: String
+        let foldedLetters: String
         let soundKey: String
+        let initialismKeys: Set<String>
         let isRussian: Bool
+        let isNumericAcronym: Bool
         let eligibleForNearMiss: Bool
     }
     private let vocabulary: String
@@ -174,13 +177,61 @@ struct SpokenVocabulary {
         self.phones = phones
         self.termVerificationInfo = terms.map { term in
             let lower = term.lowercased().replacingOccurrences(of: "ё", with: "е")
-            let eligible = lower.filter(\.isLetter).count >= 4
-                && !TechnologyVocabulary.requiresCompanyContext(term)
-                && !TechnologyVocabulary.requiresNearbyContext(term)
+            let foldedLetters = String(lower.filter { $0.isLetter || $0.isNumber })
+            let isBase = AbbreviationFamilies.isBase(term)
+            let isNumericAcronym = term.first?.isNumber == true
+                && term.drop(while: \.isNumber).allSatisfy(\.isLetter)
+                && term.contains(where: \.isLetter)
+                && term == term.uppercased() && term != term.lowercased()
+            let blocked = TechnologyVocabulary.requiresCompanyContext(term)
+                || TechnologyVocabulary.requiresNearbyContext(term)
+                || AbbreviationFamilies.isRussianFunctionWord(term)
+            let hasCyrillic = foldedLetters.unicodeScalars.contains { (0x430...0x44f).contains($0.value) }
+            let eligible = !blocked && (
+                isNumericAcronym
+                    || isBase
+                    || (hasCyrillic && foldedLetters.count >= 5)
+                    || lower.filter(\.isLetter).count >= 4
+            )
             let soundKey = eligible ? Self.key(Self.sound(term, phones: phones)) : ""
-            return TermVerificationInfo(term: term, lower: lower, soundKey: soundKey,
-                                        isRussian: Self.isRussianWord(lower),
-                                        eligibleForNearMiss: eligible && soundKey.count >= 3)
+            var initKeys: Set<String> = []
+            if eligible && (isBase || isNumericAcronym) {
+                var initSounds = [Self.sound(term, phones: phones)]
+                let hasLatin = term.unicodeScalars.contains { (65...90).contains($0.value) || (97...122).contains($0.value) }
+                if hasLatin {
+                    initSounds.append(Self.transliterate(lower))
+                    initSounds.append(contentsOf: Self.russianInitialismSounds(for: term))
+                }
+                if isBase && hasCyrillic {
+                    initSounds.append(Self.expandSpokenCyrillicInitialisms(in: lower, allowSingleToken: true))
+                }
+                if isNumericAcronym && !isBase, let first = term.first, let tail = term.drop(while: \.isNumber).first {
+                    let numeral = first == "1" ? "один" : (first == "2" ? "два" : "")
+                    let letterLower = String(tail).lowercased()
+                    if let letterChar = letterLower.first {
+                        let letterName = Self.russianInitialismLetterMap[letterChar]?.first
+                            ?? Self.cyrillicConsonantLetterNames[letterChar]
+                            ?? letterLower
+                        if !numeral.isEmpty {
+                            initSounds.append(numeral + letterName)
+                        }
+                        if letterChar == "с" {
+                            initSounds.append(Self.sound(String(term.prefix(while: \.isNumber)) + "C", phones: phones))
+                        }
+                    }
+                }
+                initKeys = Set(initSounds.map(Self.key).filter { $0.count >= 3 })
+            }
+            return TermVerificationInfo(
+                term: term,
+                lower: lower,
+                foldedLetters: foldedLetters,
+                soundKey: soundKey,
+                initialismKeys: initKeys,
+                isRussian: Self.isRussianWord(lower),
+                isNumericAcronym: isNumericAcronym,
+                eligibleForNearMiss: eligible && (isNumericAcronym || !initKeys.isEmpty || (hasCyrillic && foldedLetters.count >= 5) || soundKey.count >= 3)
+            )
         }
         self.entries = english.filter {
             !TechnologyVocabulary.requiresCompanyContext($0) && !TechnologyVocabulary.requiresNearbyContext($0)
@@ -600,9 +651,9 @@ struct SpokenVocabulary {
                 append(term)
             }
             if selected.count < maxTerms {
-                let candidateWords = texts.flatMap { Self.words($0).map { $0.text.lowercased().replacingOccurrences(of: "ё", with: "е") } }
-                    .filter { $0.count >= 4 }
-                var candidateKeys = candidateWords.map { Self.key(Self.sound($0, phones: phones)) }.filter { $0.count >= 3 }
+                let rawWords = texts.flatMap { Self.words($0).map(\.text) }
+                var rawTwoWordSpans: [String] = []
+                var rawSpans: [String] = []
                 for text in texts {
                     let words = Self.words(text)
                     guard words.count >= 2 else { continue }
@@ -613,24 +664,147 @@ struct SpokenVocabulary {
                             let spanRange = NSRange(location: words[start].range.location,
                                                     length: NSMaxRange(words[end].range) - words[start].range.location)
                             let spanText = ns.substring(with: spanRange)
-                            guard Self.joinable(spanText), spanText.filter(\.isLetter).count >= 5 else { continue }
-                            let spanKey = Self.key(Self.sound(spanText.lowercased().replacingOccurrences(of: "ё", with: "е"), phones: phones))
-                            if spanKey.count >= 4 {
-                                candidateKeys.append(spanKey)
+                            if Self.joinable(spanText) {
+                                rawSpans.append(spanText)
+                                if width == 2 { rawTwoWordSpans.append(spanText) }
+                            } else if width == 2,
+                                      spanText.allSatisfy({ $0.isLetter || $0.isNumber || $0.isWhitespace || "-.'’".contains($0) }) {
+                                rawTwoWordSpans.append(spanText)
                             }
                         }
                     }
                 }
-                for info in termVerificationInfo where selected.count < maxTerms && info.eligibleForNearMiss {
-                    guard !seen.contains(info.lower) else { continue }
-                    let maxDist = info.soundKey.count >= 6 ? 2 : 1
-                    let matched = candidateWords.contains { word in
-                        (word.count >= 5 && (info.lower.hasPrefix(word) || word.hasPrefix(info.lower)))
-                            || (info.isRussian && Self.isRussianWord(word) && abs(word.count - info.lower.count) <= 2 && Self.distance(word, info.lower) <= 2)
-                    } || candidateKeys.contains { key in
-                        abs(key.count - info.soundKey.count) <= maxDist && Self.distance(key, info.soundKey) <= maxDist
+
+                let numericCandidates = rawWords.filter { $0.first?.isNumber == true }
+                    + rawTwoWordSpans.filter { $0.first?.isNumber == true }
+
+                var candidateInitialismKeys: [String] = []
+                for word in rawWords {
+                    let folded = word.lowercased().replacingOccurrences(of: "ё", with: "е")
+                    guard !AbbreviationFamilies.isRussianFunctionWord(folded),
+                          !TranscriptTerms.isCommonRussianWord(folded) else { continue }
+                    let k = Self.key(Self.sound(word, phones: phones))
+                    if k.count >= 3 { candidateInitialismKeys.append(k) }
+                    if Self.isRussianWord(folded) {
+                        let expanded = Self.expandSpokenCyrillicInitialisms(
+                            in: word, excluding: explicitTerms, allowSingleToken: true
+                        )
+                        if expanded != word {
+                            let ek = Self.key(Self.sound(expanded, phones: phones))
+                            if ek.count >= 3 { candidateInitialismKeys.append(ek) }
+                        }
                     }
-                    if matched { append(info.term) }
+                }
+                for spanText in rawSpans {
+                    let foldedSpan = spanText.lowercased().replacingOccurrences(of: "ё", with: "е")
+                    let k = Self.key(Self.sound(foldedSpan, phones: phones))
+                    if k.count >= 3 { candidateInitialismKeys.append(k) }
+                    let expanded = Self.expandSpokenCyrillicInitialisms(in: spanText, excluding: explicitTerms)
+                    if expanded != spanText {
+                        let ek = Self.key(Self.sound(expanded.lowercased().replacingOccurrences(of: "ё", with: "е"), phones: phones))
+                        if ek.count >= 3 { candidateInitialismKeys.append(ek) }
+                    }
+                }
+
+                let candidateFoldedWords = (rawWords + rawTwoWordSpans).map {
+                    String($0.lowercased().replacingOccurrences(of: "ё", with: "е").filter { $0.isLetter || $0.isNumber })
+                }.filter { $0.count >= 5 && $0.contains(where: \.isLetter) }
+
+                let candidateWords = rawWords.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
+                    .filter { $0.count >= 4 }
+                var candidateKeys = candidateWords.map { Self.key(Self.sound($0, phones: phones)) }.filter { $0.count >= 3 }
+                for spanText in rawSpans where spanText.filter(\.isLetter).count >= 5 {
+                    let spanKey = Self.key(Self.sound(spanText.lowercased().replacingOccurrences(of: "ё", with: "е"), phones: phones))
+                    if spanKey.count >= 4 {
+                        candidateKeys.append(spanKey)
+                    }
+                }
+
+                var ranked: [(score: Int, order: Int, term: String)] = []
+                for (order, info) in termVerificationInfo.enumerated() where info.eligibleForNearMiss && !seen.contains(info.lower) {
+                    var bestScore: Int?
+                    func record(_ score: Int) {
+                        if let current = bestScore {
+                            if score < current { bestScore = score }
+                        } else {
+                            bestScore = score
+                        }
+                    }
+
+                    if info.isNumericAcronym, AbbreviationFamilies.isBase(info.term) {
+                        let form = AbbreviationFamilies.Form(base: info.term, ending: "")
+                        if numericCandidates.contains(where: {
+                            AbbreviationFamilies.isNumericAcronymNearMiss($0, of: form, allowEndingMismatch: true)
+                        }) {
+                            record(0)
+                        }
+                    }
+
+                    if !info.initialismKeys.isEmpty {
+                        for key in candidateInitialismKeys {
+                            if info.initialismKeys.contains(key) {
+                                record(0)
+                                break
+                            }
+                            for target in info.initialismKeys where min(key.count, target.count) >= 5
+                                && abs(key.count - target.count) <= 1 && key.first == target.first {
+                                if Self.distance(key, target) == 1 {
+                                    record(1)
+                                }
+                            }
+                        }
+                    }
+
+                    if info.foldedLetters.count >= 5,
+                       info.foldedLetters.unicodeScalars.contains(where: { (0x430...0x44f).contains($0.value) }) {
+                        for candidate in candidateFoldedWords {
+                            if candidate == info.foldedLetters {
+                                record(0)
+                                break
+                            }
+                            if candidate.hasPrefix(info.foldedLetters) || info.foldedLetters.hasPrefix(candidate) {
+                                let diff = abs(candidate.count - info.foldedLetters.count)
+                                if diff <= 2 { record(diff) }
+                            }
+                            let minLen = min(candidate.count, info.foldedLetters.count)
+                            let maxDist = minLen >= 7 ? 2 : 1
+                            if abs(candidate.count - info.foldedLetters.count) <= maxDist {
+                                let dist = Self.distance(candidate, info.foldedLetters)
+                                if dist <= maxDist { record(dist) }
+                            }
+                        }
+                    }
+
+                    if info.soundKey.count >= 3 {
+                        let maxDist = info.soundKey.count >= 6 ? 2 : 1
+                        for word in candidateWords {
+                            if word.count >= 5 && (info.lower.hasPrefix(word) || word.hasPrefix(info.lower)) {
+                                let diff = abs(word.count - info.lower.count)
+                                record(min(2, max(1, diff)))
+                            } else if info.isRussian && Self.isRussianWord(word) && abs(word.count - info.lower.count) <= 2 {
+                                let dist = Self.distance(word, info.lower)
+                                if dist <= 2 { record(dist) }
+                            }
+                        }
+                        for key in candidateKeys {
+                            if abs(key.count - info.soundKey.count) <= maxDist {
+                                let dist = Self.distance(key, info.soundKey)
+                                if dist <= maxDist { record(dist) }
+                            }
+                        }
+                    }
+
+                    if let score = bestScore {
+                        ranked.append((score, order, info.term))
+                    }
+                }
+                ranked.sort { lhs, rhs in
+                    if lhs.score != rhs.score { return lhs.score < rhs.score }
+                    return lhs.order < rhs.order
+                }
+                for item in ranked {
+                    guard selected.count < maxTerms else { break }
+                    append(item.term)
                 }
             }
         }
@@ -721,6 +895,11 @@ struct SpokenVocabulary {
                     guard !surrounding.contains(where: { ":/\\@=_`\"«»“”".contains($0) }) else { continue }
                 } else if !Self.joinable(source) { continue }
                 if count > 1, Self.standaloneWords.contains(words[index].text.lowercased()) || Self.standaloneWords.contains(words[index + count - 1].text.lowercased()) { continue }
+                if count == 2, !source.contains(where: \.isNewline),
+                   let suggestion = cyrillicJoinedSuggestion(words[index].text, words[index + 1].text, presentTerms: presentTerms) {
+                    cyrillicSites.append(range)
+                    found = (range, suggestion, count); break
+                }
                 if let suggestion = suggestion(source, presentTerms: presentTerms) { found = (range, suggestion, count); break }
             }
             if let found { replacements.append((found.0, found.1)); index += found.2 }
@@ -784,30 +963,124 @@ struct SpokenVocabulary {
            !TranscriptTerms.hasRussianSurnameEnding(folded),
            !AbbreviationFamilies.isRussianFunctionWord(folded) {
             let vowelSet = Set("еиэао")
-            var matches: [String] = []
+            var candidates: [(term: String, replacement: String, distance: Int)] = []
             for term in terms {
                 guard term.count >= 4, Self.isRussianWord(term), term != term.uppercased(),
                       !TechnologyVocabulary.requiresCompanyContext(term),
                       !TechnologyVocabulary.requiresNearbyContext(term),
-                      term.filter({ !Self.russianVowels.contains($0.lowercased().first ?? $0) }).count >= 3 else { continue }
+                      term.filter(Self.isCyrillicConsonant).count >= 3 else { continue }
                 let termFolded = term.lowercased().replacingOccurrences(of: "ё", with: "е")
                 guard !TranscriptTerms.isCommonRussianWord(termFolded),
                       !TranscriptTerms.isKnownEntityForm(termFolded) else { continue }
+                let allowExtendedCustom = term.count >= 5 && source.count >= 5
                 for inflection in RecognitionVocabulary.cyrillicInflections(of: term) {
                     let infFolded = inflection.lowercased().replacingOccurrences(of: "ё", with: "е")
-                    guard infFolded.count == folded.count else { continue }
-                    let diffs = zip(infFolded, folded).filter { $0.0 != $0.1 }
-                    if diffs.count == 1, let diff = diffs.first,
-                       vowelSet.contains(diff.0), vowelSet.contains(diff.1) {
-                        matches.append(inflection)
+                    if infFolded.count == folded.count {
+                        let diffs = zip(infFolded, folded).filter { $0.0 != $0.1 }
+                        if diffs.count == 1, let diff = diffs.first {
+                            if vowelSet.contains(diff.0) && vowelSet.contains(diff.1) {
+                                candidates.append((term, Self.matchingSentenceCase(inflection, for: source), 1))
+                            } else if allowExtendedCustom && Self.isVoicingPair(diff.0, diff.1) {
+                                candidates.append((term, Self.matchingSentenceCase(inflection, for: source), 1))
+                            }
+                        }
+                    } else if allowExtendedCustom,
+                              abs(infFolded.count - folded.count) == 1,
+                              min(infFolded.count, folded.count) >= 5,
+                              let infFirst = infFolded.first, let srcFirst = folded.first,
+                              infFirst == srcFirst || Self.isVoicingPair(infFirst, srcFirst),
+                              Self.sharedConsonantCount(infFolded, folded) >= 3,
+                              Self.distance(infFolded, folded) == 1 {
+                        candidates.append((term, Self.matchingSentenceCase(inflection, for: source), 1))
                     }
                 }
             }
-            if Set(matches).count == 1, let match = matches.first {
-                return match
+            if let best = candidates.map(\.distance).min() {
+                let winners = candidates.filter { $0.distance == best }
+                if Set(winners.map(\.term)).count == 1, Set(winners.map(\.replacement)).count == 1 {
+                    return winners.first?.replacement
+                }
             }
         }
         return nil
+    }
+
+    private func cyrillicJoinedSuggestion(_ firstWord: String, _ secondWord: String, presentTerms: [String]? = nil) -> String? {
+        guard Self.isRussianWord(firstWord), Self.isRussianWord(secondWord),
+              !(firstWord.count >= 2 && firstWord == firstWord.uppercased()),
+              !(secondWord.count >= 2 && secondWord == secondWord.uppercased()) else { return nil }
+        let firstFolded = firstWord.lowercased().replacingOccurrences(of: "ё", with: "е")
+        let secondFolded = secondWord.lowercased().replacingOccurrences(of: "ё", with: "е")
+        guard !Self.standaloneWords.contains(firstFolded),
+              !Self.standaloneWords.contains(secondFolded),
+              !AbbreviationFamilies.isRussianFunctionWord(firstFolded),
+              !AbbreviationFamilies.isRussianFunctionWord(secondFolded) else { return nil }
+        let activeTerms = presentTerms ?? terms
+        let spaced = firstWord + " " + secondWord
+        guard !activeTerms.contains(where: { RecognitionVocabulary.contains($0, in: spaced) }) else { return nil }
+        let joined = firstWord + secondWord
+        let joinedFolded = firstFolded + secondFolded
+        guard joinedFolded.count >= 6,
+              !explicitTerms.contains(joined.lowercased()), !explicitTerms.contains(joinedFolded),
+              !TranscriptTerms.isCommonRussianWord(joinedFolded),
+              !TranscriptTerms.isKnownEntityForm(joinedFolded),
+              !TranscriptTerms.hasRussianSurnameEnding(joinedFolded) else { return nil }
+
+        var candidates: [(term: String, replacement: String, distance: Int)] = []
+        for term in terms {
+            guard term.count >= 5, Self.isRussianWord(term), term != term.uppercased(),
+                  !TechnologyVocabulary.requiresCompanyContext(term),
+                  !TechnologyVocabulary.requiresNearbyContext(term),
+                  term.filter(Self.isCyrillicConsonant).count >= 3 else { continue }
+            let termFolded = term.lowercased().replacingOccurrences(of: "ё", with: "е")
+            guard !TranscriptTerms.isCommonRussianWord(termFolded),
+                  !TranscriptTerms.isKnownEntityForm(termFolded) else { continue }
+            for inflection in RecognitionVocabulary.cyrillicInflections(of: term) {
+                let infFolded = inflection.lowercased().replacingOccurrences(of: "ё", with: "е")
+                guard abs(infFolded.count - joinedFolded.count) <= 1,
+                      min(infFolded.count, joinedFolded.count) >= 5 else { continue }
+                let dist = Self.distance(infFolded, joinedFolded)
+                guard dist <= 1 else { continue }
+                if dist == 1 {
+                    guard let infFirst = infFolded.first, let srcFirst = joinedFolded.first,
+                          infFirst == srcFirst || Self.isVoicingPair(infFirst, srcFirst),
+                          Self.sharedConsonantCount(infFolded, joinedFolded) >= 3 else { continue }
+                }
+                candidates.append((term, Self.matchingSentenceCase(inflection, for: firstWord), dist))
+            }
+        }
+        guard let best = candidates.map(\.distance).min() else { return nil }
+        let winners = candidates.filter { $0.distance == best }
+        guard Set(winners.map(\.term)).count == 1, Set(winners.map(\.replacement)).count == 1 else { return nil }
+        return winners.first?.replacement
+    }
+
+    private static func isCyrillicConsonant(_ character: Character) -> Bool {
+        let lower = character.lowercased().first ?? character
+        return !russianVowels.contains(lower) && lower != "ь" && lower != "ъ"
+    }
+
+    private static func sharedConsonantCount(_ lhs: String, _ rhs: String) -> Int {
+        Set(lhs.filter(isCyrillicConsonant)).intersection(rhs.filter(isCyrillicConsonant)).count
+    }
+
+    private static func isVoicingPair(_ lhs: Character, _ rhs: Character) -> Bool {
+        switch (lhs, rhs) {
+        case ("б", "п"), ("п", "б"),
+             ("в", "ф"), ("ф", "в"),
+             ("г", "к"), ("к", "г"),
+             ("д", "т"), ("т", "д"),
+             ("ж", "ш"), ("ш", "ж"),
+             ("з", "с"), ("с", "з"):
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func matchingSentenceCase(_ suggestion: String, for source: String) -> String {
+        guard suggestion.first?.isLowercase == true, source.first?.isUppercase == true else { return suggestion }
+        return suggestion.prefix(1).uppercased() + suggestion.dropFirst()
     }
 
     /// A hint requires a whole fused numeral, acronym and recognized ending.

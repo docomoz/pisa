@@ -77,6 +77,7 @@
 		3228A1C6182038DDA1585CBD /* MCPAnalytics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F945507AE7C0953D9172D0 /* MCPAnalytics.swift */; };
 		32F6136A7779C0B49B70D726 /* TechnologyVocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3F3D0B0073B28BFA7077E41 /* TechnologyVocabulary.swift */; };
 		3385E42BEAD2A3980BA1B148 /* SpeechDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51B6C940C98537F8DD98594 /* SpeechDetector.swift */; };
+		33B61CBCB5679F2E5248A9EE /* RussianLexicon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F52C3E48B99911D752F5981 /* RussianLexicon.swift */; };
 		33D7EFD43518243A849945AB /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 627AE7B2515D927A148C3718 /* SettingsView.swift */; };
 		3680DB59FA766B06DDBA5DF9 /* LaunchAtLogin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 477A14A5A5C183AD1541A92F /* LaunchAtLogin.swift */; };
 		3932CE5ADF3FA35A399B6937 /* TranscriptLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 532BF576342D75A89052C231 /* TranscriptLink.swift */; };
@@ -155,6 +156,7 @@
 		6B795BEC807ECD0ED0FAC2EF /* DockIconState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B0BA3511BCCA63368A8647A /* DockIconState.swift */; };
 		6BD7A07A73ECE82C7F875B92 /* SpeakerRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34BB806F20397CE99C3D62C0 /* SpeakerRecovery.swift */; };
 		6C3D4A93A8C36151588DF87B /* SavedAudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65ADF6186BEFA77C171DFEAE /* SavedAudioPlayer.swift */; };
+		6C954A6CC75E825EBA86A89C /* RussianGeoLexicon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578F2DBB3E45088AA9040BF3 /* RussianGeoLexicon.swift */; };
 		6CA437543B39FE7DE6DF1ABA /* SpeakerTurnPartition.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E3D7361B9BBE73329828EA4 /* SpeakerTurnPartition.swift */; };
 		6CA52EFE3F167A208612F74C /* Silero-LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = F5F6C98F227D1F37D18F11DD /* Silero-LICENSE */; };
 		6DE306D946A48F655E624BDC /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7803AC9848D7A70B3A3C4096 /* Models.swift */; };
@@ -248,6 +250,7 @@
 		A24D7735941F9290A6AA27D7 /* TranscriptPlaybackSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F0AA68F8EF751B6CC5CEC7E /* TranscriptPlaybackSync.swift */; };
 		A2CB15DF851127FA28FBE900 /* VocabularyDictionaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C28EA28290822CFC9A82B4E8 /* VocabularyDictionaryView.swift */; };
 		A3266430B19264BBD26A8D01 /* ModelInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26B179D0C5A09CBBBF692B80 /* ModelInstaller.swift */; };
+		A41721835AE7DEE222480EE4 /* RussianGeoLexicon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578F2DBB3E45088AA9040BF3 /* RussianGeoLexicon.swift */; };
 		A51EABDC839B7D8328F22A2C /* SidebarDateGrouping.swift in Sources */ = {isa = PBXBuildFile; fileRef = E476FAA003201DBBC6C314B1 /* SidebarDateGrouping.swift */; };
 		A520CBEC455040B5C48C55E7 /* EchoDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9475082911CD34C65D7FEBA /* EchoDiagnostics.swift */; };
 		A65A88B5B390947497F8F9DE /* AudioImportFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FDC70F6AABC97EDC4564217 /* AudioImportFilter.swift */; };
@@ -300,6 +303,7 @@
 		C4348409AC35E86708AA0B43 /* HorizontalWheelScroll.swift in Sources */ = {isa = PBXBuildFile; fileRef = E362F69823EB290411A34C68 /* HorizontalWheelScroll.swift */; };
 		C4EEAE31BF38B47EFE706812 /* libc++.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = AC07B603173D8C455213156C /* libc++.tbd */; };
 		C50D9F8132B5573056DC996C /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5517DF5750CF205195C82361 /* main.swift */; };
+		C5F4B5D7BDFCB6E61B31A7FB /* RussianLexicon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F52C3E48B99911D752F5981 /* RussianLexicon.swift */; };
 		C645B859000C9849BEBB8DFE /* PyannotePowerset.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F5DFA48EDD960F27FB2C25C /* PyannotePowerset.swift */; };
 		C7904F1EEA8BB448AF0A01BF /* SpeechModelFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90EE6E587FFC4FDB83CC2192 /* SpeechModelFiles.swift */; };
 		C9040AC40EA085A926EDA646 /* MeetingTitleModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4D7327E0618067A637D24DD /* MeetingTitleModel.swift */; };
@@ -319,6 +323,7 @@
 		D2B497C3EDC24F30082E6787 /* BrandMoodView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19AEC8BD0CE6D2DA0BDD124B /* BrandMoodView.swift */; };
 		D432D947C37D68FDE32C3061 /* VoiceNameDraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0347D0455DAA355634A8D0 /* VoiceNameDraft.swift */; };
 		D49FE42B91C6D025EEB3CAB6 /* RecognitionVocabulary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 786046F58651B62B0F30E5BD /* RecognitionVocabulary.swift */; };
+		D4A42E75550F024838A0F8C2 /* RussianGeoLexicon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 578F2DBB3E45088AA9040BF3 /* RussianGeoLexicon.swift */; };
 		D55A01C4E400DD0734305E92 /* MeetingAudioArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E0C6D268FE7B700EB176DE7 /* MeetingAudioArchive.swift */; };
 		D576B7B317C72A5682A50ACF /* VoiceSampleSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FF747222BA02786F315EC7 /* VoiceSampleSelection.swift */; };
 		D58503B4E5A60F8FE9F1908F /* Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = F030621FC30FB917D6F662A0 /* Appearance.swift */; };
@@ -373,6 +378,7 @@
 		FC9EFC4A2A2EEDF7F4C7BF1F /* MLXAudioCore in Frameworks */ = {isa = PBXBuildFile; productRef = 0DF01DDFE086C0F3C7BB9CF6 /* MLXAudioCore */; };
 		FD27A5A0199E44FDD6985D4E /* TermReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = E98B392D76D70282F794112C /* TermReview.swift */; };
 		FEED613544D40E2762EE81D3 /* WaveformCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABAD33E0B86FFC47A2755566 /* WaveformCache.swift */; };
+		FF873A4EFF778D5D33CAE651 /* RussianLexicon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F52C3E48B99911D752F5981 /* RussianLexicon.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -458,6 +464,7 @@
 		5571B690F7272D8BA144824C /* AudioClipNormalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioClipNormalization.swift; sourceTree = "<group>"; };
 		5577F898C44123AA01F39078 /* PreparedTrackReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparedTrackReader.swift; sourceTree = "<group>"; };
 		55E86E83BA6D1E57205A21C5 /* TestLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestLauncher.swift; sourceTree = "<group>"; };
+		578F2DBB3E45088AA9040BF3 /* RussianGeoLexicon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RussianGeoLexicon.swift; sourceTree = "<group>"; };
 		5876C31605FCDE488079838B /* TranscriptTerms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptTerms.swift; sourceTree = "<group>"; };
 		5E0C6D268FE7B700EB176DE7 /* MeetingAudioArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingAudioArchive.swift; sourceTree = "<group>"; };
 		5EB2BC3CE9F8D4B68842F961 /* PisaEntityForms.deflate */ = {isa = PBXFileReference; path = PisaEntityForms.deflate; sourceTree = "<group>"; };
@@ -493,6 +500,7 @@
 		8C4A9D654E07720102E9905E /* RecognitionDecodeCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecognitionDecodeCache.swift; sourceTree = "<group>"; };
 		8D914A6B3157FBA63372BE23 /* SlimScrollbars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlimScrollbars.swift; sourceTree = "<group>"; };
 		8E37E625BACF4128885E4DC0 /* AudioArchiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioArchiveTests.swift; sourceTree = "<group>"; };
+		8F52C3E48B99911D752F5981 /* RussianLexicon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RussianLexicon.swift; sourceTree = "<group>"; };
 		90391FF4B4FA8508C90F7BEC /* MeetingTitles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTitles.swift; sourceTree = "<group>"; };
 		90EE6E587FFC4FDB83CC2192 /* SpeechModelFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelFiles.swift; sourceTree = "<group>"; };
 		9482F1B1B0A9B95D250338FD /* MeetingTitleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetingTitleTests.swift; sourceTree = "<group>"; };
@@ -758,6 +766,8 @@
 				5520B1A444827B410D00C8FA /* RecognitionPromptEcho.swift */,
 				17B3A2E5D6CB7484B235B837 /* RecognitionTimedWords.swift */,
 				786046F58651B62B0F30E5BD /* RecognitionVocabulary.swift */,
+				578F2DBB3E45088AA9040BF3 /* RussianGeoLexicon.swift */,
+				8F52C3E48B99911D752F5981 /* RussianLexicon.swift */,
 				11076B2E54B2005BDFD63793 /* RussianRecognition.swift */,
 				D17C7F1A4A8D18B933CA84C0 /* SegmentAudioRange.swift */,
 				E476FAA003201DBBC6C314B1 /* SidebarDateGrouping.swift */,
@@ -1072,6 +1082,8 @@
 				3220D104F5A6EF428879057F /* RecognitionPromptEcho.swift in Sources */,
 				942CCFFAAEB9BE3C30C42A2C /* RecognitionTimedWords.swift in Sources */,
 				D49FE42B91C6D025EEB3CAB6 /* RecognitionVocabulary.swift in Sources */,
+				D4A42E75550F024838A0F8C2 /* RussianGeoLexicon.swift in Sources */,
+				FF873A4EFF778D5D33CAE651 /* RussianLexicon.swift in Sources */,
 				9529D5BB0A3EAA5B9D0CA744 /* RussianRecognition.swift in Sources */,
 				99A0EC605E0D122F03EDE747 /* SegmentAudioRange.swift in Sources */,
 				759B39B8284D2FDFA66C567C /* SidebarDateGrouping.swift in Sources */,
@@ -1181,6 +1193,8 @@
 				D72265B37D85926A97DD443C /* RecognitionPromptEcho.swift in Sources */,
 				96EFD859521E8478CB64D222 /* RecognitionTimedWords.swift in Sources */,
 				26257421E87E68B6C1788144 /* RecognitionVocabulary.swift in Sources */,
+				A41721835AE7DEE222480EE4 /* RussianGeoLexicon.swift in Sources */,
+				33B61CBCB5679F2E5248A9EE /* RussianLexicon.swift in Sources */,
 				92962CD8AF8946FC7CD96154 /* RussianRecognition.swift in Sources */,
 				47E4D21394D2347D0A74AB36 /* RussianSpeechRecognizer.swift in Sources */,
 				6C3D4A93A8C36151588DF87B /* SavedAudioPlayer.swift in Sources */,
@@ -1319,6 +1333,8 @@
 				8BB447AEA6B0A29594C14396 /* RecognitionQualityTests.swift in Sources */,
 				6E3748E19896286EE19ACD6D /* RecognitionTimedWords.swift in Sources */,
 				30C0B4EE1BD3C3726D769A97 /* RecognitionVocabulary.swift in Sources */,
+				6C954A6CC75E825EBA86A89C /* RussianGeoLexicon.swift in Sources */,
+				C5F4B5D7BDFCB6E61B31A7FB /* RussianLexicon.swift in Sources */,
 				F892EE53D60138019ACBCB79 /* RussianRecognition.swift in Sources */,
 				BE1DA4C8168C61E0B86F6E78 /* RussianSpeechRecognizer.swift in Sources */,
 				D0622ACEE69C10E36F617B1F /* SavedAudioPlayer.swift in Sources */,

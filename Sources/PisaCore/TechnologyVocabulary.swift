@@ -128,7 +128,7 @@ struct TechnologyVocabulary {
     private let personalKeys: Set<String>
     private let personalSpokenKeys: Set<String>
     private let preferredSpellings: [String: String]
-    private let preferredNumericSpellings: [String: Set<String>]
+    private let preferredNumericSpellings: [String: [String]]
     private let personalFamilies: AbbreviationFamilies
     private let personalPhrases: NSRegularExpression?
 
@@ -136,9 +136,15 @@ struct TechnologyVocabulary {
         personalTerms = VocabularyDictionary.entries(in: personalVocabulary).map(\.text)
         preferredSpellings = Dictionary(personalTerms.map { (Self.key($0), $0) },
                                        uniquingKeysWith: { first, _ in first })
-        preferredNumericSpellings = Dictionary(grouping: personalTerms.compactMap { term in
-            Self.canonicalNumericSpelling(term).map { (canonical: $0, personal: term) }
-        }, by: \.canonical).mapValues { Set($0.map(\.personal)) }
+        var numericByCanonical: [String: [String]] = [:]
+        var seenNumeric: [String: Set<String>] = [:]
+        for term in personalTerms {
+            if let canonical = Self.canonicalNumericSpelling(term),
+               seenNumeric[canonical, default: []].insert(term).inserted {
+                numericByCanonical[canonical, default: []].append(term)
+            }
+        }
+        preferredNumericSpellings = numericByCanonical
         personalKeys = Set(personalTerms.flatMap(TranscriptTerms.dictionaryForms).map(Self.key))
         personalSpokenKeys = Set(personalKeys.map(Self.spokenKey))
         personalFamilies = AbbreviationFamilies(personalVocabulary)
@@ -207,7 +213,13 @@ struct TechnologyVocabulary {
                 let lastIndex = index + pattern.words.count - 1
                 guard lastIndex < tokens.count else { continue }
                 let numericSpellings = preferredNumericSpellings[pattern.term] ?? []
-                guard numericSpellings.count <= 1 else { continue }
+                let resolvedNumeric: String?
+                if numericSpellings.count > 1 {
+                    guard let picked = Self.resolvedNumericTerm(for: pattern, spellings: numericSpellings) else { continue }
+                    resolvedNumeric = picked
+                } else {
+                    resolvedNumeric = numericSpellings.first
+                }
                 if pattern.personalOnly {
                     guard !numericSpellings.isEmpty,
                           !tokens[index...lastIndex].contains(where: { personalKeys.contains(Self.key($0.1)) }) else { continue }
@@ -271,7 +283,7 @@ struct TechnologyVocabulary {
                     || (pattern.inflectable && ending == "е" && Self.hasPlatformPreposition(in: text, before: range, protecting: protected)) else { continue }
                 // A personal entry chooses the spelling; it must not disable
                 // the curated pronunciations and written aliases of that term.
-                let term = numericSpellings.first ?? preferredSpellings[Self.key(pattern.term)] ?? pattern.term
+                let term = resolvedNumeric ?? preferredSpellings[Self.key(pattern.term)] ?? pattern.term
                 // Abbreviations keep apostrophe + Russian ending (API'шкой, 2ГИС'ом);
                 // non-abbreviation Latin brands stay in invariant base form (в Jira, из Kafka, на HeadHunter).
                 let canonical = ending.isEmpty || !AbbreviationFamilies.isBase(term) ? term : term + "'" + ending
@@ -367,6 +379,33 @@ struct TechnologyVocabulary {
     static func canonicalNumericSpelling(_ term: String) -> String? {
         guard term.first?.isNumber == true, AbbreviationFamilies.isBase(term) else { return nil }
         return index[key(term)]?.first { !$0.spoken && $0.spelling == term }.map(\.term)
+    }
+
+    private static func resolvedNumericTerm(for pattern: Pattern, spellings: [String]) -> String? {
+        guard spellings.count > 1 else { return spellings.first }
+        let letters = pattern.words.joined().filter(\.isLetter)
+        let hasLatin = letters.unicodeScalars.contains { (65...90).contains($0.value) || (97...122).contains($0.value) }
+        let hasCyrillic = letters.unicodeScalars.contains {
+            (0x410...0x44f).contains($0.value) || $0.value == 0x401 || $0.value == 0x451
+        }
+        if hasLatin && !hasCyrillic {
+            return spellings.first(where: {
+                $0.unicodeScalars.contains { (65...90).contains($0.value) || (97...122).contains($0.value) }
+            })
+        }
+        if hasLatin && hasCyrillic {
+            return spellings.first
+        }
+        if hasCyrillic {
+            let hasDigits = pattern.words.contains { $0.contains(where: \.isNumber) }
+            let joined = pattern.words.joined()
+            if hasDigits || joined.hasPrefix("два") || joined.hasPrefix("дву") {
+                return spellings.first(where: {
+                    $0.unicodeScalars.contains { (0x410...0x44f).contains($0.value) || $0.value == 0x401 || $0.value == 0x451 }
+                })
+            }
+        }
+        return nil
     }
 
     static func supportsEndings(for term: String) -> Bool {

@@ -815,6 +815,45 @@ enum RussianRecognition {
         return !first.isEmpty && first != second && similarLength(first, second)
     }
 
+    static func hasSuspiciousGarbledRussianWord(in text: String, vocabulary: String) -> Bool {
+        !RussianLexicon.suspiciousGarbledWords(in: text, vocabulary: vocabulary).isEmpty
+    }
+
+    private static let compoundTokenPattern = try! NSRegularExpression(
+        pattern: #"[\p{L}\p{N}]+(?:['’\-‐‑][\p{L}\p{N}]+)*"#
+    )
+
+    static func hasUnresolvedNumericAcronymNearMiss(in text: String, vocabulary: String) -> Bool {
+        guard !vocabulary.isEmpty, !text.isEmpty else { return false }
+        let parsed = parsedTerms(for: vocabulary)
+        let numericTerms = parsed.singleOrHyphenated.filter { RecognitionVocabulary.numericForms(for: $0) != nil }
+        guard !numericTerms.isEmpty else { return false }
+        let families = AbbreviationFamilies(vocabulary)
+        let literals = TranscriptOrthography.literalRanges(in: text)
+        let attached = "_/@\\"
+        let matches = compoundTokenPattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        for match in matches {
+            guard !literals.contains(where: { NSIntersectionRange($0, match.range).length > 0 }),
+                  let range = Range(match.range, in: text) else { continue }
+            let token = String(text[range])
+            guard token.first?.isNumber == true, token.contains(where: \.isLetter) else { continue }
+            if let before = text[..<range.lowerBound].last, attached.contains(before) { continue }
+            if let after = text[range.upperBound...].first, attached.contains(after) { continue }
+            let baseToken = String(token.prefix(while: { $0 != "'" && $0 != "’" }))
+            guard !families.isExplicit(token),
+                  !families.isExplicit(baseToken),
+                  !families.hasKnownBase(token),
+                  !parsed.all.contains(where: { RecognitionVocabulary.contains($0, in: token) }) else { continue }
+            for term in numericTerms {
+                guard let form = AbbreviationFamilies.parse(term, as: term) else { continue }
+                if AbbreviationFamilies.isNumericAcronymNearMiss(token, of: form, allowEndingMismatch: true) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     private final class CachedNormalizer {
         let value: SpokenVocabulary
         init(_ value: SpokenVocabulary) { self.value = value }
@@ -868,11 +907,17 @@ enum RussianRecognition {
             return true
         }
         let folded = term.lowercased().replacingOccurrences(of: "ё", with: "е")
-        return term.count >= 4
-            && words(term).count == 1
-            && isCyrillic(folded)
-            && !TranscriptTerms.isCommonRussianWord(folded)
-            && !TranscriptTerms.isKnownEntityForm(folded)
+        guard term.count >= 4,
+              folded.unicodeScalars.contains(where: { (0x0430...0x044F).contains($0.value) }),
+              folded.allSatisfy({
+                  $0.unicodeScalars.allSatisfy {
+                      (0x0430...0x044F).contains($0.value) || (0x30...0x39).contains($0.value) || $0.value == 0x2D
+                  }
+              }),
+              !TranscriptTerms.isCommonRussianWord(folded),
+              !TranscriptTerms.isKnownEntityForm(folded) else { return false }
+        let parts = term.split(separator: "-", omittingEmptySubsequences: false)
+        return parts.count <= 2 && parts.allSatisfy { !$0.isEmpty }
     }
 
     private static let parsedTermsCache: NSCache<NSData, ParsedTerms> = {
@@ -1037,10 +1082,12 @@ enum RussianRecognition {
                             let left = source[i - 1].key, right = source[i + width].key
                             guard anchorMatches(source, left: left, right: right, maximum: 3) == [old] else { continue }
                             heardMatches = anchorMatches(evidence, left: left, right: right, maximum: 3)
-                        } else if width == 1, i == 0 || i == source.count - 1 {
+                        } else if (i == 0 || i + width == source.count),
+                                  (width == 1 || (width == 2 && (oldText.contains("'") || oldText.contains("’")))),
+                                  source.count >= width + 2 {
                             let leading = i == 0
-                            let anchor = leading ? [source[1].key, source[2].key] : [source[i - 2].key, source[i - 1].key]
-                            guard edgeAnchorMatches(source, anchor: anchor, leading: leading, maximum: 1) == [old] else { continue }
+                            let anchor = leading ? [source[width].key, source[width + 1].key] : [source[i - 2].key, source[i - 1].key]
+                            guard edgeAnchorMatches(source, anchor: anchor, leading: leading, maximum: width) == [old] else { continue }
                             heardMatches = edgeAnchorMatches(evidence, anchor: anchor, leading: leading, maximum: 3)
                         } else {
                             continue
@@ -1055,7 +1102,8 @@ enum RussianRecognition {
                            numericTerms.contains(where: { term in
                                guard let form = AbbreviationFamilies.parse(term, as: term) else { return false }
                                return isNumericAcronymPairCompatible(originalForm: oldText, heardForm: heardText,
-                                                                     term: term, form: form, families: families, allTerms: parsed.all)
+                                                                     term: term, form: form, families: families,
+                                                                     allTerms: parsed.all, requireFormEndingMatch: false)
                            }) {
                             return true
                         }
@@ -1075,30 +1123,39 @@ enum RussianRecognition {
         if !parsed.phoneticEligible.isEmpty {
             let hypTokens = tokens(in: hypothesis)
             if hypTokens.count >= 3 {
-                for index in 1..<(hypTokens.count - 1) where parsed.phoneticEligible.contains(hypTokens[index].text) {
-                    for preposition in [false, true] {
-                        let start = index - (preposition ? 1 : 0)
-                        guard start > 0 else { continue }
-                        if preposition && !["в", "к", "с", "у"].contains(hypTokens[start].key) { continue }
-                        for conjunction in [false, true] {
-                            let end = index + 1 + (conjunction ? 1 : 0)
-                            guard end < hypTokens.count else { continue }
-                            if conjunction && hypTokens[index + 1].key != "и" { continue }
-                            let left = hypTokens[start - 1].key, right = hypTokens[end].key
-                            let sourceMatches = anchorMatches(source, left: left, right: right, maximum: 3)
-                            guard sourceMatches.count == 1, let old = sourceMatches.first else { continue }
-                            let oldRange = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
-                            let hypRange = hypTokens[start].range.lowerBound..<hypTokens[end - 1].range.upperBound
-                            guard original[oldRange] != hypothesis[hypRange] else { continue }
-                            let allowedOld = old.allSatisfy({ isCyrillic(source[$0].key) })
-                                || ((1...2).contains(old.count) && old.allSatisfy({
-                                    let tok = source[$0]
-                                    return !tok.text.allSatisfy(\.isNumber)
-                                        && !families.isExplicit(tok.text)
-                                        && !families.hasKnownBase(tok.text)
-                                }))
-                            guard allowedOld else { continue }
-                            return true
+                for index in 1..<(hypTokens.count - 1) {
+                    for termWidth in 1...2 where index + termWidth < hypTokens.count {
+                        let termRange = hypTokens[index].range.lowerBound..<hypTokens[index + termWidth - 1].range.upperBound
+                        if termWidth == 2,
+                           hypothesis[hypTokens[index].range.upperBound..<hypTokens[index + 1].range.lowerBound] != "-" {
+                            continue
+                        }
+                        let termText = String(hypothesis[termRange])
+                        guard parsed.phoneticEligible.contains(termText) else { continue }
+                        for preposition in [false, true] {
+                            let start = index - (preposition ? 1 : 0)
+                            guard start > 0 else { continue }
+                            if preposition && !["в", "к", "с", "у"].contains(hypTokens[start].key) { continue }
+                            for conjunction in [false, true] {
+                                let end = index + termWidth + (conjunction ? 1 : 0)
+                                guard end < hypTokens.count else { continue }
+                                if conjunction && hypTokens[index + termWidth].key != "и" { continue }
+                                let left = hypTokens[start - 1].key, right = hypTokens[end].key
+                                let sourceMatches = anchorMatches(source, left: left, right: right, maximum: 3)
+                                guard sourceMatches.count == 1, let old = sourceMatches.first else { continue }
+                                let oldRange = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
+                                let hypRange = hypTokens[start].range.lowerBound..<hypTokens[end - 1].range.upperBound
+                                guard original[oldRange] != hypothesis[hypRange] else { continue }
+                                let allowedOld = old.allSatisfy({ isCyrillic(source[$0].key) })
+                                    || ((1...2).contains(old.count) && old.allSatisfy({
+                                        let tok = source[$0]
+                                        return !tok.text.allSatisfy(\.isNumber)
+                                            && !families.isExplicit(tok.text)
+                                            && !families.hasKnownBase(tok.text)
+                                    }))
+                                guard allowedOld else { continue }
+                                return true
+                            }
                         }
                     }
                 }
@@ -1257,7 +1314,16 @@ enum RussianRecognition {
         return letters
     }
 
-    private static func numericAcronymTail(_ spanText: String, term: String, form: AbbreviationFamilies.Form) -> (tail: String, isNearMissOrValid: Bool)? {
+    private static func hasNoNumericEnding(_ spanText: String, base: String) -> Bool {
+        AbbreviationFamilies.isNumericAcronymNearMiss(
+            spanText,
+            of: AbbreviationFamilies.Form(base: base, ending: ""),
+            allowEndingMismatch: false
+        )
+    }
+
+    private static func numericAcronymTail(_ spanText: String, term: String, form: AbbreviationFamilies.Form,
+                                           allowEndingMismatch: Bool = false) -> (tail: String, isNearMissOrValid: Bool)? {
         let toks = tokens(in: spanText)
         let digits = String(term.prefix(while: \.isNumber))
         guard !toks.isEmpty, !digits.isEmpty,
@@ -1265,9 +1331,10 @@ enum RussianRecognition {
         let firstLetters = acronymFirstLetters(for: term, digitsCount: digits.count)
         let firstToken = toks[0].text
         if firstToken.first?.isNumber == true {
-            if toks.count == 1 && firstToken.contains(where: \.isLetter) {
-                let valid = AbbreviationFamilies.parse(spanText, as: term) != nil
-                    || AbbreviationFamilies.isNumericAcronymNearMiss(spanText, of: form)
+            if (toks.count == 1 || !spanText.contains(where: \.isWhitespace)), toks.count <= 2,
+               firstToken.contains(where: \.isLetter) {
+                let valid = AbbreviationFamilies.parse(spanText, as: term).map { allowEndingMismatch || $0.ending == form.ending } == true
+                    || AbbreviationFamilies.isNumericAcronymNearMiss(spanText, of: form, allowEndingMismatch: allowEndingMismatch)
                 guard valid else { return nil }
                 return (String(spanText.dropFirst(digits.count)).lowercased(), true)
             }
@@ -1297,17 +1364,23 @@ enum RussianRecognition {
 
     private static func isNumericAcronymPairCompatible(originalForm: String, heardForm: String,
                                                        term: String, form: AbbreviationFamilies.Form,
-                                                       families: AbbreviationFamilies, allTerms: [String]) -> Bool {
-        guard originalForm.lowercased().replacingOccurrences(of: "ё", with: "е")
-                != heardForm.lowercased().replacingOccurrences(of: "ё", with: "е"),
-              !families.isExplicit(originalForm), !families.hasKnownBase(originalForm),
+                                                       families: AbbreviationFamilies, allTerms: [String],
+                                                       requireFormEndingMatch: Bool = true) -> Bool {
+        let sameForm = originalForm.lowercased().replacingOccurrences(of: "ё", with: "е")
+            == heardForm.lowercased().replacingOccurrences(of: "ё", with: "е")
+        guard !families.isExplicit(originalForm), !families.hasKnownBase(originalForm),
               !families.isExplicit(heardForm), !families.hasKnownBase(heardForm),
               !allTerms.contains(where: { other in
                   other != term && (RecognitionVocabulary.contains(other, in: originalForm)
                       || RecognitionVocabulary.contains(other, in: heardForm))
-              }),
-              let orig = numericAcronymTail(originalForm, term: term, form: form),
-              let heard = numericAcronymTail(heardForm, term: term, form: form) else { return false }
+              }) else { return false }
+        let allowOrigMismatch = !requireFormEndingMatch || (!sameForm && hasNoNumericEnding(originalForm, base: form.base))
+        let allowHeardMismatch = !requireFormEndingMatch || (!sameForm && hasNoNumericEnding(heardForm, base: form.base))
+        guard let orig = numericAcronymTail(originalForm, term: term, form: form, allowEndingMismatch: allowOrigMismatch),
+              let heard = numericAcronymTail(heardForm, term: term, form: form, allowEndingMismatch: allowHeardMismatch) else { return false }
+        if sameForm {
+            return orig.isNearMissOrValid && heard.isNearMissOrValid
+        }
         if orig.isNearMissOrValid || heard.isNearMissOrValid { return true }
         let origCommon = orig.tail.split(separator: " ").allSatisfy { TranscriptTerms.isCommonRussianWord(String($0)) }
         let heardCommon = heard.tail.split(separator: " ").allSatisfy { TranscriptTerms.isCommonRussianWord(String($0)) }
@@ -1472,10 +1545,12 @@ enum RussianRecognition {
                 for width in 1...2 where index + width <= retry.count {
                     let span = index..<(index + width)
                     let isEdge = index == 0 || index + width == retry.count
-                    if isEdge && width != 1 { continue }
                     let replacementRange = retry[index].range.lowerBound..<retry[span.upperBound - 1].range.upperBound
                     let replacement = String(candidate[replacementRange])
                     guard validForm(replacement) else { continue }
+                    if isEdge && width != 1 {
+                        guard width == 2, retry.count >= 4, replacement.contains("'") else { continue }
+                    }
                     let old: Range<Int>
                     let heard: Range<Int>
                     if !isEdge {
@@ -1488,10 +1563,10 @@ enum RussianRecognition {
                         old = s; heard = h
                     } else {
                         let leading = index == 0
-                        let anchor = leading ? [retry[1].key, retry[2].key] : [retry[index - 2].key, retry[index - 1].key]
+                        let anchor = leading ? [retry[span.upperBound].key, retry[span.upperBound + 1].key] : [retry[index - 2].key, retry[index - 1].key]
                         let sourceMatches = edgeMatches(source, anchor: anchor, leading: leading, maximum: 2)
                         let evidenceMatches = edgeMatches(evidence, anchor: anchor, leading: leading, maximum: 2)
-                        guard edgeMatches(retry, anchor: anchor, leading: leading, maximum: 1) == [span],
+                        guard edgeMatches(retry, anchor: anchor, leading: leading, maximum: width) == [span],
                               sourceMatches.count == 1, let s = sourceMatches.first,
                               evidenceMatches.count == 1, let h = evidenceMatches.first else { continue }
                         old = s; heard = h
@@ -1505,11 +1580,14 @@ enum RussianRecognition {
                         if !validForm(originalForm) {
                             let numericMatch: Bool
                             if let form = AbbreviationFamilies.parse(replacement, as: term),
-                               AbbreviationFamilies.isNumericAcronymNearMiss(originalForm, of: form) {
+                               AbbreviationFamilies.isNumericAcronymNearMiss(
+                                    originalForm, of: form, allowEndingMismatch: hasNoNumericEnding(originalForm, base: form.base)) {
                                 numericMatch = true
                             } else if let form = AbbreviationFamilies.parse(replacement, as: term),
                                       RecognitionVocabulary.numericForms(for: term) != nil,
-                                      let orig = numericAcronymTail(originalForm, term: term, form: form),
+                                      let orig = numericAcronymTail(
+                                        originalForm, term: term, form: form,
+                                        allowEndingMismatch: hasNoNumericEnding(originalForm, base: form.base)),
                                       !orig.tail.split(separator: " ").allSatisfy({ TranscriptTerms.isCommonRussianWord(String($0)) }) {
                                 numericMatch = true
                             } else if originalForm.first?.isNumber != true,
@@ -1774,46 +1852,52 @@ enum RussianRecognition {
         }
         var edits: [(Range<String.Index>, String)] = []
         for index in 1..<(retry.count - 1) {
-            let term = retry[index].text
-            guard eligible.filter({ $0 == term }).count == 1 else { continue }
-            for preposition in [false, true] {
-                let start = index - (preposition ? 1 : 0)
-                guard start > 0 else { continue }
-                if preposition && !["в", "к", "с", "у"].contains(retry[start].key) { continue }
-              for conjunction in [false, true] {
-                let end = index + 1 + (conjunction ? 1 : 0)
-                guard end < retry.count else { continue }
-                if conjunction {
-                    guard retry[index + 1].key == "и",
-                          candidate[retry[index].range.upperBound..<retry[index + 1].range.lowerBound].allSatisfy(\.isWhitespace) else { continue }
+            for termWidth in 1...2 where index + termWidth < retry.count {
+                if termWidth == 2,
+                   candidate[retry[index].range.upperBound..<retry[index + 1].range.lowerBound] != "-" {
+                    continue
                 }
-                let span = start..<end, left = retry[start - 1].key, right = retry[end].key
-                let sourceMatches = matches(source, left, right), evidenceMatches = matches(evidence, left, right)
-                guard matches(retry, left, right) == [span], sourceMatches.count == 1, let old = sourceMatches.first,
-                      evidenceMatches.count == 1, let heard = evidenceMatches.first else { continue }
-                let retryRange = retry[start].range.lowerBound..<retry[end - 1].range.upperBound
-                let heardRange = evidence[heard.lowerBound].range.lowerBound..<evidence[heard.upperBound - 1].range.upperBound
-                let oldRange = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
-                let oldText = String(original[oldRange])
-                let replacement = preposition ? retry[start].text + " " + term : term
-                let allowedOld = old.allSatisfy({ isCyrillic(source[$0].key) })
-                    || ((1...2).contains(old.count) && old.allSatisfy({
-                        let tok = source[$0]
-                        return !tok.text.allSatisfy(\.isNumber)
-                            && !families.isExplicit(tok.text)
-                            && !families.hasKnownBase(tok.text)
-                            && !TranscriptTerms.isKnownEntityForm(tok.key)
-                            && !TranscriptTerms.hasRussianSurnameEnding(tok.key)
-                    }))
-                guard oldText != replacement,
-                      candidate[retryRange] == hypothesis[heardRange], normalizer.promptHypothesis(oldText) == term,
-                      !preposition || oldText.lowercased().hasPrefix(retry[start].key),
-                      allowedOld,
-                      oldText.allSatisfy({ $0.isLetter || $0.isWhitespace || "-‐‑".contains($0) }),
-                      !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: oldText) }),
-                      safe(original, source, old), safe(candidate, retry, span), safe(hypothesis, evidence, heard) else { continue }
-                edits.append((oldRange, replacement))
-              }
+                let term = String(candidate[retry[index].range.lowerBound..<retry[index + termWidth - 1].range.upperBound])
+                guard eligible.filter({ $0 == term }).count == 1 else { continue }
+                for preposition in [false, true] {
+                    let start = index - (preposition ? 1 : 0)
+                    guard start > 0 else { continue }
+                    if preposition && !["в", "к", "с", "у"].contains(retry[start].key) { continue }
+                  for conjunction in [false, true] {
+                    let end = index + termWidth + (conjunction ? 1 : 0)
+                    guard end < retry.count else { continue }
+                    if conjunction {
+                        guard retry[index + termWidth].key == "и",
+                              candidate[retry[index + termWidth - 1].range.upperBound..<retry[index + termWidth].range.lowerBound].allSatisfy(\.isWhitespace) else { continue }
+                    }
+                    let span = start..<end, left = retry[start - 1].key, right = retry[end].key
+                    let sourceMatches = matches(source, left, right), evidenceMatches = matches(evidence, left, right)
+                    guard matches(retry, left, right) == [span], sourceMatches.count == 1, let old = sourceMatches.first,
+                          evidenceMatches.count == 1, let heard = evidenceMatches.first else { continue }
+                    let retryRange = retry[start].range.lowerBound..<retry[end - 1].range.upperBound
+                    let heardRange = evidence[heard.lowerBound].range.lowerBound..<evidence[heard.upperBound - 1].range.upperBound
+                    let oldRange = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
+                    let oldText = String(original[oldRange])
+                    let replacement = preposition ? retry[start].text + " " + term : term
+                    let allowedOld = old.allSatisfy({ isCyrillic(source[$0].key) })
+                        || ((1...2).contains(old.count) && old.allSatisfy({
+                            let tok = source[$0]
+                            return !tok.text.allSatisfy(\.isNumber)
+                                && !families.isExplicit(tok.text)
+                                && !families.hasKnownBase(tok.text)
+                                && !TranscriptTerms.isKnownEntityForm(tok.key)
+                                && !TranscriptTerms.hasRussianSurnameEnding(tok.key)
+                        }))
+                    guard oldText != replacement,
+                          candidate[retryRange] == hypothesis[heardRange], normalizer.promptHypothesis(oldText) == term,
+                          !preposition || oldText.lowercased().hasPrefix(retry[start].key),
+                          allowedOld,
+                          oldText.allSatisfy({ $0.isLetter || $0.isWhitespace || "-‐‑".contains($0) }),
+                          !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: oldText) }),
+                          safe(original, source, old), safe(candidate, retry, span), safe(hypothesis, evidence, heard) else { continue }
+                    edits.append((oldRange, replacement))
+                  }
+                }
             }
         }
         guard edits.count == 1, let edit = edits.first else { return nil }

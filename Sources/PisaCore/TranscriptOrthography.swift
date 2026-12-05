@@ -113,7 +113,12 @@ public enum TranscriptOrthography {
 
     public static func normalize(_ text: String, vocabulary: String = "") -> String {
         let spelling = normalizeSpelling(in: text, vocabulary: vocabulary)
-        let punctuation = normalizeDashes(in: spelling, vocabulary: vocabulary)
+        let geo = RussianGeoLexicon.normalizeCompoundCities(
+            in: spelling,
+            protecting: literalRanges(in: spelling).compactMap { Range($0, in: spelling) },
+            vocabulary: vocabulary
+        )
+        let punctuation = normalizeDashes(in: geo, vocabulary: vocabulary)
         return normalizeNumericSpacing(in: punctuation, vocabulary: vocabulary)
     }
 

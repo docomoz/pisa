@@ -163,8 +163,8 @@ struct RecognitionContext {
                 if entry.isNearMissEligible {
                     var seenBuckets: Set<Character> = []
                     for skel in entry.consonantSkeletons {
-                        if let first = skel.first, seenBuckets.insert(first).inserted {
-                            byFirst[first, default: []].append(entry)
+                        if let bucket = RecognitionContext.articulatoryBucketKey(skel), seenBuckets.insert(bucket).inserted {
+                            byFirst[bucket, default: []].append(entry)
                         }
                     }
                     let clamped = max(1, min(3, entry.wordCount))
@@ -841,7 +841,9 @@ struct RecognitionContext {
         let observed = (words + acousticWords).filter { token in
             // Agreeing ordinary words are poor candidates for a speculative
             // retry. A mixed-script or Latin acronym can still encode a case.
-            !shared.contains(token.key) || Self.isWrittenInitialism(token.text)
+            !shared.contains(token.key)
+                || Self.isWrittenInitialism(token.text)
+                || Self.isNumericAcronymCandidateToken(token.text)
         }
         let earlier = endingAtOrBefore(target.start).lazy.prefix(while: { $0.segment.end >= target.start - 300 })
         let later = startingAtOrAfter(target.end).lazy.prefix(while: { $0.segment.start <= target.end + 300 })
@@ -929,14 +931,14 @@ struct RecognitionContext {
                     let skeletons = Self.nearMissSkeletons(for: spanText)
                     guard !skeletons.isEmpty else { continue }
                     var candidateEntries: [PreparedLexicon.Entry] = []
-                    var seenFirst: Set<Character> = []
+                    var seenBuckets: Set<Character> = []
                     for skel in skeletons {
-                        if let first = skel.first, seenFirst.insert(first).inserted {
-                            if let bucket = baseLexicon.nearMissByFirstConsonant[first] {
-                                candidateEntries.append(contentsOf: bucket)
+                        if let bucket = Self.articulatoryBucketKey(skel), seenBuckets.insert(bucket).inserted {
+                            if let bucketEntries = baseLexicon.nearMissByFirstConsonant[bucket] {
+                                candidateEntries.append(contentsOf: bucketEntries)
                             }
                             for entry in extraEntries where entry.isNearMissEligible
-                                && entry.consonantSkeletons.contains(where: { $0.first == first }) {
+                                && entry.consonantSkeletons.contains(where: { Self.articulatoryBucketKey($0) == bucket }) {
                                 candidateEntries.append(entry)
                             }
                         }
@@ -995,6 +997,7 @@ struct RecognitionContext {
         let nearMissCounts = Dictionary(grouping: sharedNearMisses, by: \.value)
         sharedNearMisses = sharedNearMisses.filter { nearMissCounts[$0.value]?.count == 1 }
         let hasHyphen = source.contains { "-‐‑".contains($0) }
+        let families = AbbreviationFamilies(vocabulary)
         var selected: [(term: String, forms: [String], established: Bool, strength: Int)] = []
         var endingSites: [String: String] = [:]
         for entry in allEntries {
@@ -1031,8 +1034,17 @@ struct RecognitionContext {
             let phoneticBoundary = entry.isLatinInitialism && establishedMentions.contains(term)
                 && !Self.phoneticBoundarySites(in: source, corroboration: acoustic, term: term).isEmpty
             let compatible = near.filter { form, score in
-                score == 0 || established || (entry.hasNumericForms && words.contains { Self.isBareNumericStem($0.text, form: form, term: term) }
-                    && acousticWords.contains { Self.hearsNumericPrefix($0.text, form: form, term: term) })
+                score == 0
+                    || established
+                    || (entry.hasNumericForms && words.contains { Self.isBareNumericStem($0.text, form: form, term: term) }
+                        && acousticWords.contains { Self.hearsNumericPrefix($0.text, form: form, term: term) })
+                    || (entry.hasNumericForms && score <= 1 && AbbreviationFamilies.isBase(term) && words.contains { token in
+                        !Self.isTermForm(token.text, of: term)
+                            && !families.isExplicit(token.text)
+                            && !families.isExplicit(String(token.text.prefix(while: { $0 != "'" && $0 != "’" })))
+                            && AbbreviationFamilies.isNumericAcronymNearMiss(
+                                token.text, of: AbbreviationFamilies.Form(base: term, ending: ""), allowEndingMismatch: true)
+                    })
             }.prefix(2).map(\.0)
             guard missing || fused || hasNearMiss || !compatible.isEmpty || endingSite != nil || numericConflict || phoneticBoundary else { continue }
             var hints = compatible
@@ -1151,8 +1163,13 @@ struct RecognitionContext {
 
     private static func spokenInitialismSkeleton(_ term: String) -> String {
         guard isLatinInitialism(term), term.count >= 3 else { return "" }
-        let spoken = term.compactMap { initialismSounds[$0] }.joined()
+        let spoken = term.compactMap { initialismSounds[$0]?.first }.joined()
         return consonantSkeleton(spoken)
+    }
+
+    private static func articulatoryBucketKey(_ skeleton: String) -> Character? {
+        guard let first = skeleton.first else { return nil }
+        return RussianLexicon.articulatoryConsonantSkeleton(String(first)).first ?? first
     }
 
     private static func nearMissSkeletons(for text: String) -> [String] {
@@ -1210,11 +1227,21 @@ struct RecognitionContext {
 
     private static func nearMissSkeletonMatches(_ skel: String, termSkeleton: String, spanText: String, term: String,
                                                 allowWiderDistance: Bool = false, requireNonCommon: Bool = true) -> Bool {
-        guard skel.first == termSkeleton.first else { return false }
-        if requireNonCommon && hasProtectedCommonSpan(spanText) { return false }
         let termLetters = term.filter(\.isLetter).count
+        if termLetters >= 5 {
+            guard articulatoryBucketKey(skel) == articulatoryBucketKey(termSkeleton) else { return false }
+        } else {
+            guard skel.first == termSkeleton.first else { return false }
+        }
+        if requireNonCommon && hasProtectedCommonSpan(spanText) { return false }
         let spanLetters = spanText.filter(\.isLetter).count
         let minSkel = min(skel.count, termSkeleton.count)
+        if termLetters >= 5 && minSkel >= 3 && skel.count == termSkeleton.count
+            && articulatoryBucketKey(skel) == articulatoryBucketKey(termSkeleton)
+            && skel.dropFirst() == termSkeleton.dropFirst()
+            && spanText != spanText.uppercased() {
+            return true
+        }
         if termLetters < 6 || minSkel < 4 {
             guard spanText != spanText.uppercased() else { return false }
             return SpokenVocabulary.distance(skel, termSkeleton) == 0
@@ -1371,11 +1398,19 @@ struct RecognitionContext {
                     choices[index..<(index + 1)] = 1
                     continue
                 }
-                guard (!shared.contains(token.key) || isWrittenInitialism(token.text)), !isTermForm(token.text, of: term) else { continue }
+                guard (!shared.contains(token.key)
+                    || isWrittenInitialism(token.text)
+                    || isNumericAcronymCandidateToken(token.text)),
+                      !isTermForm(token.text, of: term) else { continue }
                 for form in forms {
                     guard let score = phoneticScore(token.text, form, term: term),
-                          score == 0 || retry.established.contains(term) || (isBareNumericStem(token.text, form: form, term: term)
-                            && acoustic.contains { hearsNumericPrefix($0.text, form: form, term: term) }) else { continue }
+                          score == 0
+                            || retry.established.contains(term)
+                            || (isBareNumericStem(token.text, form: form, term: term)
+                                && acoustic.contains { hearsNumericPrefix($0.text, form: form, term: term) })
+                            || (score <= 1 && AbbreviationFamilies.isBase(term) && term.first?.isNumber == true
+                                && AbbreviationFamilies.isNumericAcronymNearMiss(
+                                    token.text, of: AbbreviationFamilies.Form(base: term, ending: ""), allowEndingMismatch: true)) else { continue }
                     let span = index..<(index + 1)
                     choices[span] = min(choices[span] ?? Int.max, 2 + score)
                 }
@@ -1496,7 +1531,9 @@ struct RecognitionContext {
                     && !families.isExplicit(writtenPrefix)
                     && !families.isExplicit(previous)
                     && AbbreviationFamilies.parse(proposed, as: term).map({
-                        AbbreviationFamilies.isNumericAcronymNearMiss(previous, of: $0)
+                        let allowMismatch = AbbreviationFamilies.isNumericAcronymNearMiss(
+                            previous, of: AbbreviationFamilies.Form(base: term, ending: ""), allowEndingMismatch: false)
+                        return AbbreviationFamilies.isNumericAcronymNearMiss(previous, of: $0, allowEndingMismatch: allowMismatch)
                     }) == true
                 let isNearMissCandidate = isNumericNearMiss
                     || nearMissTerm != nil
@@ -2329,7 +2366,20 @@ struct RecognitionContext {
                   let score = phoneticScore(heard, canonical, term: term, allowOmittedNumeral: false) else { return nil }
             let complementary = isBareNumericStem(previous, form: canonical, term: term)
                 && hearsNumericPrefix(heard, form: canonical, term: term)
-            return score == 0 || established || complementary ? canonical : nil
+            let numericNearMissAgreed = score <= 1
+                && AbbreviationFamilies.isBase(term)
+                && term.first?.isNumber == true
+                && AbbreviationFamilies.parse(canonical, as: term).map({ targetForm in
+                    let allowPrevMismatch = previous != heard
+                        && AbbreviationFamilies.isNumericAcronymNearMiss(
+                            previous, of: AbbreviationFamilies.Form(base: term, ending: ""), allowEndingMismatch: false)
+                    let allowHeardMismatch = previous != heard
+                        && AbbreviationFamilies.isNumericAcronymNearMiss(
+                            heard, of: AbbreviationFamilies.Form(base: term, ending: ""), allowEndingMismatch: false)
+                    return AbbreviationFamilies.isNumericAcronymNearMiss(previous, of: targetForm, allowEndingMismatch: allowPrevMismatch)
+                        && AbbreviationFamilies.isNumericAcronymNearMiss(heard, of: targetForm, allowEndingMismatch: allowHeardMismatch)
+                }) == true
+            return score == 0 || established || complementary || numericNearMissAgreed ? canonical : nil
         }
 
         // A fused spelling can preserve the initialism and blur the preposition.
@@ -2597,19 +2647,28 @@ struct RecognitionContext {
         return RussianRecognition.words(left) == RussianRecognition.words(right)
     }
 
-    private static let initialismSounds: [Character: String] = [
-        "A": "эй", "B": "би", "C": "си", "D": "ди", "E": "и", "F": "эф", "G": "джи", "H": "эйч", "I": "ай",
-        "J": "джей", "K": "кей", "L": "эл", "M": "эм", "N": "эн", "O": "оу", "P": "пи", "Q": "кью", "R": "ар",
-        "S": "эс", "T": "ти", "U": "ю", "V": "ви", "W": "даблъю", "X": "икс", "Y": "вай", "Z": "зед",
+    private static let initialismSounds: [Character: [String]] = [
+        "0": ["ноль", "зиро"], "1": ["один", "ван"], "2": ["два", "ту"], "3": ["три"], "4": ["четыре", "фор"],
+        "5": ["пять", "файв"], "6": ["шесть", "сикс"], "7": ["семь", "севен"], "8": ["восемь", "эйт"], "9": ["девять", "найн"],
+        "A": ["эй"], "B": ["би"], "C": ["си"], "D": ["ди"], "E": ["и"], "F": ["эф"], "G": ["джи"], "H": ["эйч"], "I": ["ай"],
+        "J": ["джей"], "K": ["кей"], "L": ["эл"], "M": ["эм"], "N": ["эн"], "O": ["оу"], "P": ["пи"], "Q": ["кью"], "R": ["ар"],
+        "S": ["эс"], "T": ["ти"], "U": ["ю"], "V": ["ви"], "W": ["даблъю"], "X": ["икс"], "Y": ["вай"], "Z": ["зед"],
     ]
 
     private static func isLatinInitialism(_ term: String) -> Bool {
-        (2...6).contains(term.count) && term.allSatisfy { initialismSounds[$0] != nil }
+        (2...6).contains(term.count) && term.allSatisfy { ("A"..."Z").contains($0) && initialismSounds[$0] != nil }
     }
 
     private static func isWrittenInitialism(_ text: String) -> Bool {
         (2...6).contains(text.count) && text.allSatisfy(\.isLetter) && text == text.uppercased()
             && text.utf8.contains { (65...90).contains($0) }
+    }
+
+    private static func isNumericAcronymCandidateToken(_ text: String) -> Bool {
+        let base = text.prefix(while: { $0 != "'" && $0 != "’" })
+        let digits = base.prefix(while: \.isNumber)
+        let letters = base.dropFirst(digits.count)
+        return !digits.isEmpty && letters.count >= 2 && letters.allSatisfy { $0.isLetter && $0.isUppercase }
     }
 
     private static func hintForms(for term: String) -> [String] {
@@ -2624,7 +2683,34 @@ struct RecognitionContext {
         if term.count >= 5, term == term.capitalized, isRussianWord(term) {
             return RecognitionVocabulary.cyrillicInflections(of: term)
         }
+        let letters = term.filter(\.isLetter)
+        guard letters.count >= 4, term != term.uppercased(), !term.contains(where: \.isWhitespace) else { return [] }
+        let folded = term.lowercased().replacingOccurrences(of: "ё", with: "е")
+        let cyrillicParts = term.split(separator: "-", omittingEmptySubsequences: false)
+        if (1...2).contains(cyrillicParts.count),
+           cyrillicParts.allSatisfy({ !$0.isEmpty && isRussianWord(String($0)) }),
+           !TranscriptTerms.isCommonRussianWord(folded),
+           !TranscriptTerms.isKnownEntityForm(folded),
+           !AbbreviationFamilies.isRussianFunctionWord(folded) {
+            let inflections = RecognitionVocabulary.cyrillicInflections(of: term)
+            return inflections.isEmpty ? [term] : inflections
+        }
+        if term.unicodeScalars.allSatisfy({ (65...90).contains($0.value) || (97...122).contains($0.value) || $0.value == 45 }) {
+            return [term]
+        }
         return []
+    }
+
+    private static func transliterateLatinToCyrillic(_ text: String) -> String {
+        var value = text.lowercased()
+        for (from, to) in [("tion", "шн"), ("sh", "ш"), ("ch", "ч"), ("ph", "ф"), ("th", "т"), ("qu", "кв"),
+                           ("ou", "ау"), ("au", "ау"), ("ck", "к"), ("dge", "дж"), ("ge", "дж"), ("j", "дж"),
+                           ("ce", "се"), ("ci", "си"), ("cy", "си"), ("x", "кс")] {
+            value = value.replacingOccurrences(of: from, with: to)
+        }
+        if value.hasSuffix("e"), value.count >= 4 { value.removeLast() }
+        let map = Dictionary(uniqueKeysWithValues: zip(Array("abcdefghijklmnopqrstuvwyz"), Array("абкдефгхийклмнопкрстуввиз")))
+        return value.map { String(map[$0] ?? $0) }.joined()
     }
 
     private static func phoneticKeys(_ text: String, term: String) -> Set<String> {
@@ -2636,8 +2722,18 @@ struct RecognitionContext {
             let wordString = String(word)
             let latin = word.applyingTransform(.toLatin, reverse: false) ?? wordString
             var options = [wordString]
-            if word == word.uppercased(), (2...6).contains(latin.count), latin.allSatisfy({ initialismSounds[$0] != nil }) {
-                options.append(latin.compactMap { initialismSounds[$0] }.joined())
+            if word == word.uppercased(), (2...6).contains(latin.count), latin.allSatisfy({ initialismSounds[$0] != nil }),
+               !(wordString.first?.isNumber == true && wordString.prefix(while: { $0 != "'" && $0 != "’" }).drop(while: \.isNumber).filter(\.isLetter).count < 2) {
+                var combos = [""]
+                for ch in latin {
+                    guard let choices = initialismSounds[ch] else { continue }
+                    combos = combos.flatMap { prefix in choices.map { prefix + $0 } }
+                    if combos.count > 16 { combos = Array(combos.prefix(16)) }
+                }
+                options.append(contentsOf: combos)
+            } else if !isLatinInitialism(term),
+                      wordString.unicodeScalars.allSatisfy({ (65...90).contains($0.value) || (97...122).contains($0.value) }) {
+                options.append(transliterateLatinToCyrillic(wordString))
             }
             let expanded = SpokenVocabulary.expandSpokenCyrillicInitialisms(in: wordString, allowSingleToken: true)
             if expanded != wordString {
@@ -2655,6 +2751,24 @@ struct RecognitionContext {
     }
 
     private static func phoneticDistance(_ first: String, _ second: String, term: String, sameInitial: Bool = true) -> Int? {
+        if AbbreviationFamilies.isBase(term), term.first?.isNumber == true {
+            if let targetForm = AbbreviationFamilies.parse(second, as: term),
+               AbbreviationFamilies.isNumericAcronymNearMiss(first, of: targetForm, allowEndingMismatch: false) {
+                return 1
+            }
+            if let targetForm = AbbreviationFamilies.parse(first, as: term),
+               AbbreviationFamilies.isNumericAcronymNearMiss(second, of: targetForm, allowEndingMismatch: false) {
+                return 1
+            }
+            let firstTrimmed = first.trimmingCharacters(in: CharacterSet(charactersIn: "'’"))
+            let secondTrimmed = second.trimmingCharacters(in: CharacterSet(charactersIn: "'’"))
+            if firstTrimmed.first?.isNumber == true && secondTrimmed.first?.isNumber == true {
+                let firstDigits = firstTrimmed.prefix(while: \.isNumber)
+                let secondDigits = secondTrimmed.prefix(while: \.isNumber)
+                guard firstDigits == secondDigits else { return nil }
+                return firstTrimmed.lowercased() == secondTrimmed.lowercased() ? 0 : nil
+            }
+        }
         let left = phoneticKeys(first, term: term), right = phoneticKeys(second, term: term)
         return left.flatMap { a in right.compactMap { b in
             guard min(a.count, b.count) >= 4, !sameInitial || a.first == b.first else { return nil }
@@ -2727,6 +2841,14 @@ struct RecognitionContext {
             // the numeral was spoken, even if the full entity occurs nearby.
             if normalized == acronym + (ending ?? "") { return allowOmittedNumeral ? 2 : nil }
         }
+        if !numeral && !isLatinInitialism(term) && term.unicodeScalars.allSatisfy({ (65...90).contains($0.value) || (97...122).contains($0.value) || $0.value == 45 }) {
+            let foldedFirst = first.lowercased().replacingOccurrences(of: "ё", with: "е")
+            if TranscriptTerms.isCommonRussianWord(foldedFirst)
+                || AbbreviationFamilies.isRussianFunctionWord(foldedFirst)
+                || TranscriptTerms.isKnownEntityForm(foldedFirst) {
+                return nil
+            }
+        }
         let maximumDistance = numeral || isLatinInitialism(term) ? 3 : 2
         guard let distance = phoneticDistance(first, second, term: term), distance <= maximumDistance else { return nil }
         return distance
@@ -2749,10 +2871,13 @@ extension RecognitionContext {
             let spelling = words.map(\.key).joined().replacingOccurrences(of: "і", with: "и")
             var endings: Set<String> = [spelling]
             for letter in term {
-                guard let sound = RecognitionContext.initialismSounds[letter] else { return false }
-                var forms = [String(letter).lowercased(), sound]
-                // A clipped consonant may replace the letter name ("ти" → "т").
-                if sound.count == 2, sound.last == "и" { forms.append(String(sound.prefix(1))) }
+                guard let sounds = RecognitionContext.initialismSounds[letter] else { return false }
+                var forms: Set<String> = [String(letter).lowercased()]
+                for sound in sounds {
+                    forms.insert(sound)
+                    // A clipped consonant may replace the letter name ("ти" → "т").
+                    if sound.count == 2, sound.last == "и" { forms.insert(String(sound.prefix(1))) }
+                }
                 endings = Set(endings.flatMap { rest in
                     forms.compactMap { rest.hasPrefix($0) ? String(rest.dropFirst($0.count)) : nil }
                 })

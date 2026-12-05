@@ -977,4 +977,94 @@ final class RussianRecognitionTests: XCTestCase {
         )
     }
 
+    func testNumericAcronymNearMissWithEndingSharedCatch22AndInspectionHelpers() {
+        // Near-miss with attached Russian ending ("2GS'е") -> "2GIS'е", never dropping or swapping endings.
+        let endingSource = "Мы открыли 2GS'е вчера вечером."
+        let endingExpected = "Мы открыли 2GIS'е вчера вечером."
+        XCTAssertEqual(
+            revisedText(original: endingSource, candidate: endingExpected, corroboration: endingExpected,
+                        hypothesis: endingExpected, vocabulary: "2GIS", usesCyrillicHints: false),
+            endingExpected
+        )
+        // Shared Catch-22 when both Parakeet and GigaAM emit "2GS'е".
+        XCTAssertEqual(
+            revisedText(original: endingSource, candidate: endingExpected, corroboration: endingSource,
+                        hypothesis: endingSource, vocabulary: "2GIS", usesCyrillicHints: false,
+                        dictionaryCorroboration: endingSource),
+            endingExpected
+        )
+        for badReplacement in ["2GIS", "2GIS'ом"] {
+            let badCandidate = "Мы открыли \(badReplacement) вчера вечером."
+            XCTAssertNil(
+                revisedText(original: endingSource, candidate: badCandidate, corroboration: badCandidate,
+                            hypothesis: badCandidate, vocabulary: "2GIS", usesCyrillicHints: false),
+                "corroborated \(badReplacement)"
+            )
+            XCTAssertNil(
+                revisedText(original: endingSource, candidate: badCandidate, corroboration: endingSource,
+                            hypothesis: endingSource, vocabulary: "2GIS", usesCyrillicHints: false,
+                            dictionaryCorroboration: endingSource),
+                "catch-22 \(badReplacement)"
+            )
+        }
+
+        // Shared Catch-22 when both Parakeet and GigaAM emit "2GS" or "7АБД".
+        for (original, canonical, vocabulary) in [
+            ("Мы открыли 2GS вчера вечером.", "Мы открыли 2GIS вчера вечером.", "2GIS"),
+            ("Мы открыли 7АБД вчера вечером.", "Мы открыли 7АБВ вчера вечером.", "7АБВ")
+        ] {
+            XCTAssertEqual(
+                revisedText(original: original, candidate: canonical, corroboration: original,
+                            hypothesis: original, vocabulary: vocabulary, usesCyrillicHints: false),
+                canonical,
+                original
+            )
+        }
+
+        // Hyphenated and alphanumeric Cyrillic dictionary terms >= 4 chars are not blocked by canRevise.
+        XCTAssertTrue(RussianRecognition.canRevise(
+            original: "Мы вчера подключили Авиа-Плос для проекта.",
+            corroboration: "Мы вчера подключили Авиа-Плос для проекта.",
+            hypothesis: "Мы вчера подключили Авиа-Плюс для проекта.",
+            vocabulary: "Авиа-Плюс"
+        ))
+        XCTAssertTrue(RussianRecognition.canRevise(
+            original: "Мы вчера подключили 7АБД для проекта.",
+            corroboration: "Мы вчера подключили 7АБД для проекта.",
+            hypothesis: "Мы вчера подключили 7АБВ для проекта.",
+            vocabulary: "7АБВ"
+        ))
+
+        // Targeted inspection helpers.
+        XCTAssertTrue(RussianRecognition.hasUnresolvedNumericAcronymNearMiss(
+            in: "Мы открыли 2GS на новом телефоне.", vocabulary: "2GIS"))
+        XCTAssertTrue(RussianRecognition.hasUnresolvedNumericAcronymNearMiss(
+            in: "Мы открыли 2GS'е на новом телефоне.", vocabulary: "2GIS"))
+        XCTAssertTrue(RussianRecognition.hasUnresolvedNumericAcronymNearMiss(
+            in: "Мы открыли 7АБД вчера.", vocabulary: "7АБВ"))
+
+        for safe in [
+            ("Мы открыли 2GIS на новом телефоне.", "2GIS"),
+            ("Мы открыли 2GIS'е на новом телефоне.", "2GIS"),
+            ("Мы открыли «2GC» на новом телефоне.", "2GIS"),
+            ("Мы открыли 2GC на новом телефоне.", "2GIS, 2GC"),
+            ("Мы открыли 2G на новом телефоне.", "2GIS"),
+            ("Мы открыли 2Gе на новом телефоне.", "2ГИС"),
+            ("Мы открыли 5G на новом телефоне.", "2GIS"),
+            ("Мы открыли 3ГИС на новом телефоне.", "2ГИС")
+        ] {
+            XCTAssertFalse(
+                RussianRecognition.hasUnresolvedNumericAcronymNearMiss(in: safe.0, vocabulary: safe.1),
+                safe.0
+            )
+        }
+
+        XCTAssertTrue(RussianRecognition.hasSuspiciousGarbledRussianWord(
+            in: "Мы вчера приехали в Навасибирск утром.", vocabulary: ""))
+        XCTAssertFalse(RussianRecognition.hasSuspiciousGarbledRussianWord(
+            in: "Мы вчера приехали в Новосибирск утром.", vocabulary: ""))
+        XCTAssertFalse(RussianRecognition.hasSuspiciousGarbledRussianWord(
+            in: "Мы вчера видели Моптех на стенде.", vocabulary: "Моптех"))
+    }
+
 }

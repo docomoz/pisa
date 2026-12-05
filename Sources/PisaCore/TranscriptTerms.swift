@@ -76,9 +76,7 @@ public enum TranscriptTerms {
         "up", "us", "use", "want", "way", "we", "where", "while", "who", "whom", "why",
         "work", "yes", "yet"
     ])
-    private static let entityForms: Set<String> = {
-        Set(wordFormData(named: "PisaEntityForms").split(separator: 0x0A).map { String(decoding: $0, as: UTF8.self) })
-    }()
+    private static let entityFormsData = wordFormData(named: "PisaEntityForms")
     private static let commonForms = wordFormData(named: "PisaCommonForms")
     private static let russianParticles = ["-то", "-либо", "-нибудь", "-ка"]
 
@@ -150,7 +148,7 @@ public enum TranscriptTerms {
                 return family != nil || (
                     !isCommonRussianWord(entity)
                         && !isCommonHyphenatedPhrase(entity)
-                        && !entityForms.contains(entity)
+                        && !isKnownEntityForm(token)
                         && (token.contains(where: \.isNumber) || !hasRussianSurnameEnding(entity))
                 )
             }()
@@ -364,7 +362,7 @@ public enum TranscriptTerms {
                     let entity = entityKey(stem)
                     // An acronym can have the same lowercase spelling as a dictionary word.
                     if family == nil, isCommonRussianWord(entity) || isCommonHyphenatedPhrase(entity) { continue }
-                    var isEntity = entityForms.contains(entity) || speakers.contains(entity)
+                    var isEntity = isKnownEntityForm(stem) || speakers.contains(entity)
                     // Contextual tags can mistake acronyms and model names for entities.
                     if !isEntity, family == nil, !stem.contains(where: \.isNumber) {
                         isEntity = stem.first?.isUppercase == true && hasRussianSurnameEnding(entity)
@@ -751,7 +749,7 @@ public enum TranscriptTerms {
     }
 
     static func isKnownEntityForm(_ word: String) -> Bool {
-        entityForms.contains(entityKey(word))
+        containsSortedLine(entityKey(word), in: entityFormsData) || RussianGeoLexicon.isKnownGeoForm(word)
     }
 
     private static let russianVowels: Set<Character> = Set("аеёиоуыэюя")
@@ -785,12 +783,13 @@ public enum TranscriptTerms {
     static func isShortPersonalNameForm(_ word: String) -> Bool {
         guard word.count >= 2, isPureRussianWord(word) else { return false }
         let folded = entityKey(word)
-        if entityForms.contains(folded) { return true }
+        if containsSortedLine(folded, in: entityFormsData) { return true }
         guard (2...6).contains(folded.count),
               let last = folded.last, !russianVowels.contains(last) else { return false }
-        if entityForms.contains(folded + "а") || entityForms.contains(folded + "я") { return true }
+        if containsSortedLine(folded + "а", in: entityFormsData)
+            || containsSortedLine(folded + "я", in: entityFormsData) { return true }
         if last == "ь", folded.count >= 3,
-           entityForms.contains(String(folded.dropLast()) + "я") { return true }
+           containsSortedLine(String(folded.dropLast()) + "я", in: entityFormsData) { return true }
         return false
     }
 
@@ -890,7 +889,7 @@ public enum TranscriptTerms {
         if parts.count == 2 {
             for index in parts.indices {
                 let name = parts[index], role = parts[1 - index]
-                if name.first?.isUppercase == true, entityForms.contains(entityKey(String(name))),
+                if name.first?.isUppercase == true, containsSortedLine(entityKey(String(name)), in: entityFormsData),
                    role == role.lowercased(), personRole.firstMatch(in: String(role), range: NSRange(location: 0, length: role.utf16.count)) != nil {
                     return true
                 }
@@ -899,24 +898,29 @@ public enum TranscriptTerms {
         guard word.first?.isUppercase == true else { return false }
 
         // A known name written with a different vowel can mark a direct address.
-        if key.contains("э"), entityForms.contains(key.replacingOccurrences(of: "э", with: "е")),
+        if key.contains("э"), containsSortedLine(key.replacingOccurrences(of: "э", with: "е"), in: entityFormsData),
            text[..<range.lowerBound].last(where: { !$0.isWhitespace }) == ",",
            text[range.upperBound...].first(where: { !$0.isWhitespace }) == "," { return true }
 
         // Speech recognition can attach the pronoun to a name and then
         // transcribe it again nearby. Keep unsupported lookalikes eligible.
         guard let subject = ["она", "он"].first(where: key.hasSuffix),
-              entityForms.contains(String(key.dropLast(subject.count))) else { return false }
+              containsSortedLine(String(key.dropLast(subject.count)), in: entityFormsData) else { return false }
         let following = text[range.upperBound...].prefix(96)
         return repeatedPersonSubject.firstMatch(in: String(following),
             range: NSRange(location: 0, length: following.utf16.count)) != nil
     }
 
     private static func containsCommonForm(_ word: String) -> Bool {
+        containsSortedLine(word, in: commonForms)
+    }
+
+    private static func containsSortedLine(_ word: String, in data: Data) -> Bool {
+        guard !word.isEmpty, !data.isEmpty else { return false }
         let query = Array(word.utf8)
         // The resource is sorted UTF-8, one form per line. Search the bytes
         // directly to avoid creating millions of strings on first use.
-        return commonForms.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
             var lower = 0
             var upper = bytes.count
             while lower < upper {

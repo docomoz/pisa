@@ -452,12 +452,16 @@ final class TranscriptTermsTests: XCTestCase {
     }
 
     func testKnownNumericBrandIsNotOfferedWithCompetingCatalogSpelling() {
-        let segments = [segment("Проверили ту гис, 2ГИС'ом и 2GIS'е. Другая запись — 2GS.")]
+        let segments = [segment("Проверили ту гис, 2ГИС'ом, 2GIS'е и 2GS. Другая запись — 2GX.")]
         let vocabulary = "2GIS"
         let candidates = TranscriptTerms.candidates(in: segments, vocabulary: vocabulary)
-        XCTAssertEqual(candidates.map(\.text), ["2GS"])
-        XCTAssertEqual(TranscriptTerms.matches("2GIS", in: segments, vocabulary: vocabulary).map(\.text), ["ту гис", "2ГИС'ом", "2GIS'е"])
-        XCTAssertEqual(TranscriptTerms.matches("2GS", in: segments, vocabulary: vocabulary + ", 2GS").map(\.text), ["2GS"])
+        XCTAssertEqual(candidates.map(\.text), ["2GX"])
+        XCTAssertEqual(TranscriptTerms.matches("2GIS", in: segments, vocabulary: vocabulary).map(\.text),
+                       ["ту гис", "2ГИС'ом", "2GIS'е", "2GS"])
+        XCTAssertEqual(TranscriptTerms.matches("2GS", in: segments, vocabulary: vocabulary + ", 2GS").map(\.text),
+                       ["2GS"])
+        XCTAssertEqual(TranscriptTerms.matches("2GIS", in: segments, vocabulary: vocabulary + ", 2GS").map(\.text),
+                       ["ту гис", "2ГИС'ом", "2GIS'е"])
     }
 
     func testAddingTheLatinSpellingResolvesTheCachedCatalogFamily() {

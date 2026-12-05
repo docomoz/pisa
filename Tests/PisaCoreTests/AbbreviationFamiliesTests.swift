@@ -62,11 +62,12 @@ final class AbbreviationFamiliesTests: XCTestCase {
         for exact in ["2ГИС", "2GIS", "2GISA", "AI", "AIM", "LLM'ки"] {
             XCTAssertEqual(families.normalize(in: exact), exact)
         }
-        XCTAssertNil(families.known("2GIS'ом"))
+        XCTAssertEqual(families.known("2GIS'ом"), AbbreviationFamilies.Form(base: "2GIS", ending: "ом"))
         XCTAssertNil(families.form("LLM'ки"))
         XCTAssertEqual(SpokenVocabulary("2ГИС, 2GIS").apply(to: "2ГИС и 2GIS"), "2ГИС и 2GIS")
         let segment = TranscriptSegment(start: 0, end: 2, speaker: "А", text: "С 2GIS'ом и 2ГИС'ом")
-        XCTAssertTrue(TranscriptTerms.matches("2ГИС", in: [segment], vocabulary: "2ГИС, 2GIS").isEmpty)
+        XCTAssertEqual(TranscriptTerms.matches("2ГИС", in: [segment], vocabulary: "2ГИС, 2GIS").map(\.text), ["2ГИС'ом"])
+        XCTAssertEqual(TranscriptTerms.matches("2GIS", in: [segment], vocabulary: "2ГИС, 2GIS").map(\.text), ["2GIS'ом"])
     }
 
     func testNumericLatinSpellingAlsoAcceptsRussianWrittenNumber() {
@@ -93,7 +94,8 @@ final class AbbreviationFamiliesTests: XCTestCase {
                        "2ГИС'овские и 2ГИС'овую.")
         XCTAssertFalse(RecognitionVocabulary.contains("СОТ", in: "Работа с сотниками."))
         XCTAssertTrue(RecognitionVocabulary.contains("СОТ", in: "Работа с СОТ-шниками."))
-        XCTAssertNil(AbbreviationFamilies("2ГИС, 2GIS").known("2GIS'овские"))
+        XCTAssertEqual(AbbreviationFamilies("2ГИС, 2GIS").known("2GIS'овские"),
+                       AbbreviationFamilies.Form(base: "2GIS", ending: "овские"))
         XCTAssertNil(AbbreviationFamilies.inferred("CNB-шниками-добровольцами"))
     }
 
@@ -180,5 +182,27 @@ final class AbbreviationFamiliesTests: XCTestCase {
             XCTAssertFalse(AbbreviationFamilies.isNumericAcronymNearMiss(rejected, of: gen2GIS), rejected)
         }
         XCTAssertFalse(AbbreviationFamilies.isNumericAcronymNearMiss("2Gе", of: prep2GIS))
+        XCTAssertFalse(AbbreviationFamilies.isNumericAcronymNearMiss("2GS'е", of: base2GIS))
+        XCTAssertTrue(AbbreviationFamilies.isNumericAcronymNearMiss("2GS'е", of: base2GIS, allowEndingMismatch: true))
+        XCTAssertTrue(AbbreviationFamilies.isNumericAcronymNearMiss("2GS'е", of: gen2GIS, allowEndingMismatch: true))
+        XCTAssertTrue(AbbreviationFamilies.isNumericAcronymNearMiss("2GS'е", of: base2CYR, allowEndingMismatch: true))
+        XCTAssertFalse(AbbreviationFamilies.isNumericAcronymNearMiss("2Gе", of: base2GIS, allowEndingMismatch: true))
+        XCTAssertFalse(AbbreviationFamilies.isNumericAcronymNearMiss("5G", of: base2GIS, allowEndingMismatch: true))
+        XCTAssertFalse(AbbreviationFamilies.isNumericAcronymNearMiss(
+            "2GS'е", of: AbbreviationFamilies.Form(base: "2GIS", ending: "xyz"), allowEndingMismatch: true
+        ))
+    }
+
+    func testSameFamilyDualScriptNormalizesInflectionsWhileDistinctFamiliesStayUntouched() {
+        XCTAssertEqual(AbbreviationFamilies.aliases(for: "2GIS"), AbbreviationFamilies.aliases(for: "2ГИС"))
+        XCTAssertNotEqual(AbbreviationFamilies.aliases(for: "7АБВ"), AbbreviationFamilies.aliases(for: "7АБГ"))
+
+        for vocabulary in ["2GIS, 2ГИС", "2ГИС, 2GIS"] {
+            let families = AbbreviationFamilies(vocabulary)
+            XCTAssertEqual(families.normalize(in: "2гисом и 2GISом"), "2ГИС'ом и 2GIS'ом")
+            XCTAssertEqual(RecognitionVocabulary.apply(to: "два гиса и в двух ГИСе", vocabulary: vocabulary),
+                           "2ГИС'а и в 2ГИС'е")
+        }
+        XCTAssertEqual(SpokenVocabulary("7АБВ, 7АБГ").promptHypothesis("С СемиАБДом."), "С СемиАБДом.")
     }
 }
