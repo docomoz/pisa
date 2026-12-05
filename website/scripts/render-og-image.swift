@@ -208,12 +208,12 @@ let metaStyle = NSMutableParagraphStyle()
 metaStyle.minimumLineHeight = 22
 metaStyle.maximumLineHeight = 22
 let metaAttr = NSAttributedString(
-    string: "Оптимизировано даже для\u{00A0}8\u{00A0}ГБ RAM, работает быстро и\u{00A0}чётко",
+    string: "Распознаёт локальными моделями на\u{00A0}вашем Mac и\u{00A0}не\u{00A0}покидает контур компании\u{00A0}— понравится вашей\u{00A0}ИБ",
     attributes: [.font: metaFont, .foregroundColor: inkMuted, .paragraphStyle: metaStyle]
 )
 domainAttr.draw(at: CGPoint(x: leftX, y: footerY))
 metaAttr.draw(
-    with: CGRect(x: leftX, y: footerY + 27, width: 350, height: 60),
+    with: CGRect(x: leftX, y: footerY + 27, width: 460, height: 60),
     options: [.usesLineFragmentOrigin, .usesFontLeading]
 )
 
