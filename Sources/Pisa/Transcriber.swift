@@ -305,6 +305,21 @@ actor Transcriber {
         let h1: UInt64
         let h2: UInt64
 
+        var storageKey: String {
+            "\(count):\(String(h1, radix: 16)):\(String(h2, radix: 16))"
+        }
+
+        init?(storageKey: String) {
+            let parts = storageKey.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 3,
+                  let count = Int(parts[0]),
+                  let h1 = UInt64(parts[1], radix: 16),
+                  let h2 = UInt64(parts[2], radix: 16) else { return nil }
+            self.count = count
+            self.h1 = h1
+            self.h2 = h2
+        }
+
         init(_ samples: [Float]) {
             self.count = samples.count
             var a: UInt64 = 14695981039346656037
@@ -1865,6 +1880,13 @@ actor Transcriber {
                 // On constrained-memory Macs (8 GB), run Pass B1 (CPU GigaAM) completely
                 // before loading GPU Parakeet so both models never coexist in unified RAM.
                 if sequentialModels, let gigaModel = russian {
+                    if let checkpoint {
+                        for (storageKey, entry) in checkpoint.precomputedAcoustic {
+                            if let key = AudioFingerprint(storageKey: storageKey) {
+                                precomputedAcoustic.updateValue(entry.result, forKey: key)
+                            }
+                        }
+                    }
                     let gigaPriority = performance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)
                     let uncommittedCap: Double? = (checkpoint != nil && committedSegmentCount == 0 && checkpoint?.rangesCompleted.isEmpty == true)
                         ? BatchProgressScale.uncommittedFirstRangeCeiling : nil
@@ -1905,7 +1927,15 @@ actor Transcriber {
                                 performanceDiagnostics?["gigaSeconds", default: 0] += dt
                             }
                             for (rawClip, result) in zip(batchToRun, out) {
-                                precomputedAcoustic.updateValue(result, forKey: AudioFingerprint(rawClip))
+                                let key = AudioFingerprint(rawClip)
+                                precomputedAcoustic.updateValue(result, forKey: key)
+                                checkpoint?.recordPrecomputedAcoustic(result, forKey: key.storageKey)
+                            }
+                            if let checkpoint, let checkpointURL {
+                                checkpoint.progress = max(checkpoint.progress, reportedProgress.withLock { $0 })
+                                try await ProtectedFileRead.waitForAccess(read: {
+                                    try checkpoint.save(to: checkpointURL)
+                                }, onDenied: {})
                             }
                             try await pace(performance, after: batchStarted)
                         }
@@ -2025,7 +2055,15 @@ actor Transcriber {
                                     performanceDiagnostics?["gigaSeconds", default: 0] += dt
                                 }
                                 for (rawClip, result) in zip(batchClips, out) {
-                                    precomputedAcoustic.updateValue(result, forKey: AudioFingerprint(rawClip))
+                                    let key = AudioFingerprint(rawClip)
+                                    precomputedAcoustic.updateValue(result, forKey: key)
+                                    checkpoint?.recordPrecomputedAcoustic(result, forKey: key.storageKey)
+                                }
+                                if let checkpoint, let checkpointURL {
+                                    checkpoint.progress = max(checkpoint.progress, reportedProgress.withLock { $0 })
+                                    try await ProtectedFileRead.waitForAccess(read: {
+                                        try checkpoint.save(to: checkpointURL)
+                                    }, onDenied: {})
                                 }
                             }
                             try await pace(performance, after: batchStarted)
@@ -2092,6 +2130,9 @@ actor Transcriber {
                             let firstRange = checkpoint.rangesCompleted.isEmpty
                             checkpoint.rangesCompleted[lastRange.track] = lastRange.rangeIndex + 1
                             checkpoint.progress = max(checkpoint.progress, recognitionProgress)
+                            if !checkpoint.precomputedAcoustic.isEmpty {
+                                checkpoint.removePrecomputedAcoustic(forKeys: clips.map { AudioFingerprint($0).storageKey })
+                            }
                             committedSegmentCount = firstPass.segments.count
                             try await ProtectedFileRead.waitForAccess(read: {
                                 try checkpoint.save(to: checkpointURL, force: firstRange)
@@ -3068,6 +3109,7 @@ actor Transcriber {
         }
         if let checkpoint, let checkpointURL, !checkpoint.firstPassComplete {
             checkpoint.firstPassComplete = true
+            checkpoint.clearPrecomputedAcoustic()
             checkpoint.progress = progressScale.firstPassCompleteFraction
             try await ProtectedFileRead.waitForAccess(read: {
                 try checkpoint.save(to: checkpointURL)
@@ -3127,7 +3169,7 @@ actor Transcriber {
                         && original.text == segment.text && firstPass.lexicalBackchannels[segment.id] == nil
                         && !firstPass.uncertainShortLanguage.contains(segment.id)
                 }
-                revised.text = TranscriptOrthography.normalize(segment.text, vocabulary: context)
+                revised.text = TranscriptOrthography.normalize(segment.text, vocabulary: recognitionVocabulary)
                 return revised
             }
         var deferredSubtitles: [DeferredSubtitleFallback] = []
@@ -3195,10 +3237,10 @@ actor Transcriber {
                 try Task.checkCancellation()
                 guard reread.language?.lowercased() == "russian",
                       let revision = RecognitionBoundaryRepair.confirm(proposal, reread: reread.text, normalizeReplacement: { token in
-                          TranscriptOrthography.normalize(spokenVocabulary.apply(to: token), vocabulary: context)
+                          TranscriptOrthography.normalize(spokenVocabulary.apply(to: token), vocabulary: recognitionVocabulary)
                       }) else { continue }
-                localized[pair.left].text = TranscriptOrthography.normalize(revision.left, vocabulary: context)
-                localized[pair.right].text = TranscriptOrthography.normalize(revision.right, vocabulary: context)
+                localized[pair.left].text = TranscriptOrthography.normalize(revision.left, vocabulary: recognitionVocabulary)
+                localized[pair.right].text = TranscriptOrthography.normalize(revision.right, vocabulary: recognitionVocabulary)
                 if collectDiagnostics {
                     contextDiagnostics.append(["kind": "shared-boundary-repair", "start": String(right.start),
                         "sourceLeft": left.text, "source": right.text,
@@ -3241,7 +3283,7 @@ actor Transcriber {
                 guard hasEvidence || isLatinFiller,
                       let sortedText = sortedByID[id],
                       resolvedByID[id] == sortedText,
-                      segment.text == TranscriptOrthography.normalize(sortedText, vocabulary: context),
+                      segment.text == TranscriptOrthography.normalize(sortedText, vocabulary: recognitionVocabulary),
                       !hasEvidence || firstPassByID[id] == sortedText else { continue }
                 pendingLiveLanguage.segmentsByID[id] = segment
                 if let backchannel = firstPass.backchannels[id] { pendingLiveLanguage.backchannels[id] = backchannel }

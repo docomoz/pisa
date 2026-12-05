@@ -98,6 +98,14 @@ final class BatchTranscriptionCheckpoint: Codable {
         }
     }
 
+    struct PrecomputedAcousticEntry: Codable, Equatable {
+        var result: RecognitionAcousticResult?
+
+        static func == (lhs: PrecomputedAcousticEntry, rhs: PrecomputedAcousticEntry) -> Bool {
+            lhs.result?.text == rhs.result?.text && lhs.result?.words == rhs.result?.words
+        }
+    }
+
     let inputs: Inputs
     var recognition = FirstPass()
     var rangesCompleted: [String: Int] = [:]
@@ -107,14 +115,43 @@ final class BatchTranscriptionCheckpoint: Codable {
     var progress: Double = 0
     private(set) var revisionCount = 0
     private(set) var revisions: [UUID: String] = [:]
+    var precomputedAcoustic: [String: PrecomputedAcousticEntry] = [:]
     private var lastSaved: ContinuousClock.Instant?
 
     private enum CodingKeys: String, CodingKey {
         case inputs, recognition, rangesCompleted, completedTracks, processedMicrophone
-        case firstPassComplete, progress, revisionCount, revisions
+        case firstPassComplete, progress, revisionCount, revisions, precomputedAcoustic
     }
 
     init(inputs: Inputs) { self.inputs = inputs }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        inputs = try container.decode(Inputs.self, forKey: .inputs)
+        recognition = try container.decode(FirstPass.self, forKey: .recognition)
+        rangesCompleted = try container.decode([String: Int].self, forKey: .rangesCompleted)
+        completedTracks = try container.decode(Set<String>.self, forKey: .completedTracks)
+        processedMicrophone = try container.decodeIfPresent(String.self, forKey: .processedMicrophone)
+        firstPassComplete = try container.decode(Bool.self, forKey: .firstPassComplete)
+        progress = try container.decode(Double.self, forKey: .progress)
+        revisionCount = try container.decode(Int.self, forKey: .revisionCount)
+        revisions = try container.decode([UUID: String].self, forKey: .revisions)
+        precomputedAcoustic = try container.decodeIfPresent([String: PrecomputedAcousticEntry].self, forKey: .precomputedAcoustic) ?? [:]
+    }
+
+    func recordPrecomputedAcoustic(_ result: RecognitionAcousticResult?, forKey key: String) {
+        precomputedAcoustic[key] = PrecomputedAcousticEntry(result: result)
+    }
+
+    func removePrecomputedAcoustic<S: Sequence>(forKeys keys: S) where S.Element == String {
+        for key in keys {
+            precomputedAcoustic.removeValue(forKey: key)
+        }
+    }
+
+    func clearPrecomputedAcoustic() {
+        precomputedAcoustic.removeAll()
+    }
 
     func trimUncommittedSegments(after count: Int) {
         let safeCount = max(0, count)

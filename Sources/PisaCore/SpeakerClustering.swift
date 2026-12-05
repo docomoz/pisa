@@ -359,6 +359,8 @@ public enum SpeakerClustering {
             private(set) var anchors: [Anchor]
             var knownNames: Set<String>
             private(set) var independentAnchors: [Anchor]
+            private(set) var allIndependent: Bool
+            private(set) var supportCounts: [Int]?
 
             init(anchors: [Anchor], knownNames: Set<String>, normalize: ([Float]?) -> [Float]?) {
                 let dim = anchors.first?.vector.count ?? 0
@@ -371,10 +373,105 @@ public enum SpeakerClustering {
                 self.unitSum = normalize(sum)
                 self.anchors = anchors
                 self.knownNames = knownNames
-                self.independentAnchors = Self.computeIndependentAnchors(anchors)
+                let independent = Self.computeIndependentAnchors(anchors)
+                self.independentAnchors = independent
+                self.allIndependent = (independent.count == anchors.count)
+                if anchors.isEmpty {
+                    self.supportCounts = []
+                } else if anchors.count == 1 {
+                    self.supportCounts = [0]
+                } else {
+                    self.supportCounts = nil
+                }
             }
 
-            mutating func append(_ anchor: Anchor, knownName: String?, normalize: ([Float]?) -> [Float]?) {
+            mutating func ensureSupportCounts(clampedThreshold: Float) {
+                guard allIndependent, supportCounts == nil else { return }
+                let count = anchors.count
+                guard count > 1 else {
+                    supportCounts = count == 1 ? [0] : []
+                    return
+                }
+                let dim = anchors[0].vector.count
+                guard dim > 0, anchors.allSatisfy({ $0.vector.count == dim }) else { return }
+                let lowFloor = min(clampedThreshold, 0.35)
+                var counts = [Int](repeating: 0, count: count)
+                if count >= 8 && dim >= 8 {
+                    let tileSize = SpeakerClustering.internalValidityTileSize
+                    var gMat = [Float](repeating: 0, count: count * dim)
+                    for r in 0..<count {
+                        let base = r * dim
+                        let vec = anchors[r].vector
+                        for d in 0..<dim { gMat[base + d] = vec[d] }
+                    }
+                    var gTrans = [Float](repeating: 0, count: dim * count)
+                    vDSP_mtrans(gMat, 1, &gTrans, 1, vDSP_Length(dim), vDSP_Length(count))
+                    var tileSim = [Float](repeating: 0, count: min(tileSize, count) * count)
+                    for tileStart in stride(from: 0, to: count, by: tileSize) {
+                        let tileRows = min(tileSize, count - tileStart)
+                        gMat.withUnsafeBufferPointer { gMatBuf in
+                            let tilePtr = gMatBuf.baseAddress! + tileStart * dim
+                            vDSP_mmul(
+                                tilePtr, 1,
+                                gTrans, 1,
+                                &tileSim, 1,
+                                vDSP_Length(tileRows),
+                                vDSP_Length(count),
+                                vDSP_Length(dim)
+                            )
+                        }
+                        for localRow in 0..<tileRows {
+                            let i = tileStart + localRow
+                            let durI = anchors[i].duration >= 4.5
+                            let rowBase = localRow * count
+                            var rowCount = 0
+                            for j in 0..<count where j != i {
+                                let floor = (durI && anchors[j].duration >= 4.5) ? clampedThreshold : lowFloor
+                                if tileSim[rowBase + j] >= floor {
+                                    rowCount += 1
+                                }
+                            }
+                            counts[i] = rowCount
+                        }
+                    }
+                } else {
+                    for i in 0..<count {
+                        let durI = anchors[i].duration >= 4.5
+                        for j in (i + 1)..<count {
+                            let floor = (durI && anchors[j].duration >= 4.5) ? clampedThreshold : lowFloor
+                            if SpeakerClustering.unitSimilarity(anchors[i].vector, anchors[j].vector) >= floor {
+                                counts[i] += 1
+                                counts[j] += 1
+                            }
+                        }
+                    }
+                }
+                supportCounts = counts
+            }
+
+            mutating func append(_ anchor: Anchor, knownName: String?, clampedThreshold: Float, normalize: ([Float]?) -> [Float]?) {
+                let canUpdateSupport = allIndependent && supportCounts?.count == anchors.count
+                    && anchors.allSatisfy { existing in
+                        existing.vectorID != anchor.vectorID
+                            && (anchor.end <= existing.start || existing.end <= anchor.start)
+                    }
+                if canUpdateSupport, var counts = supportCounts {
+                    let lowFloor = min(clampedThreshold, 0.35)
+                    let newDurLong = anchor.duration >= 4.5
+                    var newCount = 0
+                    for i in anchors.indices {
+                        let existing = anchors[i]
+                        let floor = (newDurLong && existing.duration >= 4.5) ? clampedThreshold : lowFloor
+                        if SpeakerClustering.unitSimilarity(existing.vector, anchor.vector) >= floor {
+                            counts[i] += 1
+                            newCount += 1
+                        }
+                    }
+                    counts.append(newCount)
+                    supportCounts = counts
+                } else {
+                    supportCounts = nil
+                }
                 if sum.count == anchor.vector.count {
                     let w = anchor.weight
                     for i in sum.indices { sum[i] += anchor.vector[i] * w }
@@ -382,11 +479,17 @@ public enum SpeakerClustering {
                 }
                 anchors.append(anchor)
                 if let knownName { knownNames.insert(knownName) }
-                independentAnchors = Self.computeIndependentAnchors(anchors)
+                let independent = Self.computeIndependentAnchors(anchors)
+                independentAnchors = independent
+                allIndependent = (independent.count == anchors.count)
             }
 
-            mutating func append(contentsOf newAnchors: [Anchor], knownName: String?, normalize: ([Float]?) -> [Float]?) {
+            mutating func append(contentsOf newAnchors: [Anchor], knownName: String?, clampedThreshold: Float, normalize: ([Float]?) -> [Float]?) {
                 guard !newAnchors.isEmpty else { return }
+                if newAnchors.count == 1 {
+                    append(newAnchors[0], knownName: knownName, clampedThreshold: clampedThreshold, normalize: normalize)
+                    return
+                }
                 for anchor in newAnchors where sum.count == anchor.vector.count {
                     let w = anchor.weight
                     for i in sum.indices { sum[i] += anchor.vector[i] * w }
@@ -394,7 +497,10 @@ public enum SpeakerClustering {
                 unitSum = normalize(sum)
                 anchors.append(contentsOf: newAnchors)
                 if let knownName { knownNames.insert(knownName) }
-                independentAnchors = Self.computeIndependentAnchors(anchors)
+                let independent = Self.computeIndependentAnchors(anchors)
+                independentAnchors = independent
+                allIndependent = (independent.count == anchors.count)
+                supportCounts = nil
             }
 
             mutating func merge(_ other: Cluster, normalize: ([Float]?) -> [Float]?) {
@@ -404,7 +510,10 @@ public enum SpeakerClustering {
                 }
                 anchors += other.anchors
                 knownNames.formUnion(other.knownNames)
-                independentAnchors = Self.computeIndependentAnchors(anchors)
+                let independent = Self.computeIndependentAnchors(anchors)
+                independentAnchors = independent
+                allIndependent = (independent.count == anchors.count)
+                supportCounts = nil
             }
 
             static func computeIndependentAnchors(_ anchors: [Anchor]) -> [Anchor] {
@@ -547,7 +656,7 @@ public enum SpeakerClustering {
         func canAppendIncrementally(
             _ newAnchors: [Anchor],
             nodeKnown: String?,
-            to cluster: Cluster,
+            to cluster: inout Cluster,
             supportsAlreadyVerified: Bool
         ) -> Bool {
             guard !newAnchors.isEmpty else { return true }
@@ -564,32 +673,51 @@ public enum SpeakerClustering {
             if cluster.anchors.count + newAnchors.count <= 64 {
                 return isInternallyValid(cluster.anchors + newAnchors)
             }
+            guard newAnchors.count == 1 else {
+                return isInternallyValid(cluster.anchors + newAnchors)
+            }
+            let anchor = newAnchors[0]
+            if let anchorKnown = known[anchor.index], !cluster.knownNames.isEmpty, !cluster.knownNames.contains(anchorKnown) {
+                return false
+            }
             let dim = cluster.sum.count
-            guard dim > 0 else { return false }
+            guard dim > 0, anchor.vector.count == dim else { return false }
             var newSum = cluster.sum
-            for anchor in newAnchors {
-                guard anchor.vector.count == dim else { return false }
-                let w = anchor.weight
-                for d in 0..<dim { newSum[d] += anchor.vector[d] * w }
-            }
+            let w = anchor.weight
+            for d in 0..<dim { newSum[d] += anchor.vector[d] * w }
             guard let newUnitSum = normalized(newSum) else { return false }
-            for anchor in newAnchors {
-                guard unitSimilarity(anchor.vector, newUnitSum) >= clampedThreshold else { return false }
-            }
-            for existing in cluster.anchors {
+            guard unitSimilarity(anchor.vector, newUnitSum) >= clampedThreshold else { return false }
+
+            let lowFloor = min(clampedThreshold, 0.35)
+            let hardVeto = min(clampedThreshold, 0.35)
+            let newDurLong = anchor.duration >= 4.5
+            let n = cluster.anchors.count
+            let requiredSupport = Int(ceil(Double(n) * 0.6))
+
+            cluster.ensureSupportCounts(clampedThreshold: clampedThreshold)
+            var canUseIncrementalSupport = cluster.allIndependent && cluster.supportCounts?.count == n
+            var newAnchorSupport = 0
+            for i in 0..<n {
+                let existing = cluster.anchors[i]
                 guard unitSimilarity(existing.vector, newUnitSum) >= clampedThreshold else { return false }
-            }
-            if newAnchors.count > 1 {
-                let hardVeto = min(clampedThreshold, 0.35)
-                for i in 0..<newAnchors.count {
-                    for j in (i + 1)..<newAnchors.count {
-                        guard unitSimilarity(newAnchors[i].vector, newAnchors[j].vector) >= hardVeto else {
-                            return false
-                        }
+                let pairSim = unitSimilarity(existing.vector, anchor.vector)
+                guard pairSim >= hardVeto else { return false }
+                if canUseIncrementalSupport {
+                    if existing.vectorID == anchor.vectorID || !(anchor.end <= existing.start || existing.end <= anchor.start) {
+                        canUseIncrementalSupport = false
+                    } else {
+                        let floor = (newDurLong && existing.duration >= 4.5) ? clampedThreshold : lowFloor
+                        let supportsPair = pairSim >= floor
+                        if supportsPair { newAnchorSupport += 1 }
+                        let existingNewSupport = cluster.supportCounts![i] + (supportsPair ? 1 : 0)
+                        guard existingNewSupport >= requiredSupport else { return false }
                     }
                 }
             }
-            return true
+            if canUseIncrementalSupport {
+                return newAnchorSupport >= requiredSupport
+            }
+            return isInternallyValid(cluster.anchors + newAnchors)
         }
 
         func greedyFallback(_ groupAnchors: [Anchor]) -> [Cluster] {
@@ -606,12 +734,12 @@ public enum SpeakerClustering {
                     if let name = known[anchor.index], !greedyClusters[c].knownNames.isEmpty,
                        !greedyClusters[c].knownNames.contains(name) { continue }
                     guard greedyClusters[c].supports(anchor.vector, duration: anchor.duration, threshold: clampedThreshold) else { continue }
-                    guard canAppendIncrementally([anchor], nodeKnown: known[anchor.index], to: greedyClusters[c], supportsAlreadyVerified: true) else { continue }
+                    guard canAppendIncrementally([anchor], nodeKnown: known[anchor.index], to: &greedyClusters[c], supportsAlreadyVerified: true) else { continue }
                     best = c
                     bestScore = score
                 }
                 if let best {
-                    greedyClusters[best].append(anchor, knownName: known[anchor.index], normalize: normalized)
+                    greedyClusters[best].append(anchor, knownName: known[anchor.index], clampedThreshold: clampedThreshold, normalize: normalized)
                 } else {
                     let names = Set(known[anchor.index].map { [$0] } ?? [])
                     greedyClusters.append(Cluster(anchors: [anchor], knownNames: names, normalize: normalized))
@@ -1229,20 +1357,20 @@ public enum SpeakerClustering {
                     var attached = false
                     for idx in candidates.indices {
                         let cand = candidates[idx]
-                        let cluster = clusters[cand.index]
                         guard canAppendIncrementally(
                             nodeAnchors,
                             nodeKnown: nodeKnown,
-                            to: cluster,
+                            to: &clusters[cand.index],
                             supportsAlreadyVerified: false
                         ) else {
                             continue
                         }
+                        let clusterKnownNames = clusters[cand.index].knownNames
                         var blockedByMargin = false
                         for otherIdx in candidates.indices where otherIdx != idx {
                             let other = candidates[otherIdx]
                             if let nodeKnown,
-                               cluster.knownNames.contains(nodeKnown),
+                               clusterKnownNames.contains(nodeKnown),
                                clusters[other.index].knownNames.contains(nodeKnown) {
                                 continue
                             }
@@ -1260,7 +1388,7 @@ public enum SpeakerClustering {
                             }
                         }
                         if !blockedByMargin {
-                            clusters[cand.index].append(contentsOf: nodeAnchors, knownName: nodeKnown, normalize: normalized)
+                            clusters[cand.index].append(contentsOf: nodeAnchors, knownName: nodeKnown, clampedThreshold: clampedThreshold, normalize: normalized)
                             attached = true
                         }
                         break
@@ -1288,14 +1416,14 @@ public enum SpeakerClustering {
                             guard canAppendIncrementally(
                                 nodeAnchors,
                                 nodeKnown: nodeKnown,
-                                to: overflowClusters[c],
+                                to: &overflowClusters[c],
                                 supportsAlreadyVerified: false
                             ) else { continue }
                             best = c
                             bestScore = score
                         }
                         if let best {
-                            overflowClusters[best].append(contentsOf: nodeAnchors, knownName: nodeKnown, normalize: normalized)
+                            overflowClusters[best].append(contentsOf: nodeAnchors, knownName: nodeKnown, clampedThreshold: clampedThreshold, normalize: normalized)
                         } else if nodeAnchors.count <= 1 || isInternallyValid(nodeAnchors) {
                             let names = Set(nodeKnown.map { [$0] } ?? [])
                             overflowClusters.append(Cluster(anchors: nodeAnchors, knownNames: names, normalize: normalized))

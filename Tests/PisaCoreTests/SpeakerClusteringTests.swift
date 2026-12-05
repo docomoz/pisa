@@ -666,6 +666,83 @@ final class SpeakerClusteringTests: XCTestCase {
         XCTAssertNotEqual(speakerB, "Анна")
     }
 
+    func testLargeClusterRejectsDilutingMergeAboveSixtyFourAnchorsWithoutDroppingBoundaryAnchor() {
+        let dim = 18
+        let delta: Float = 0.01
+        let scale = (1.0 - delta * delta).squareRoot()
+
+        func makeVector(_ x: Float, _ y: Float, _ z: Float = 0, uniqueIndex: Int? = nil) -> [Float] {
+            var v = [Float](repeating: 0, count: dim)
+            if let uniqueIndex {
+                let angle = Double(uniqueIndex) * (2.0 * .pi / 100.0)
+                v[0] = x * scale
+                v[1] = y * scale
+                v[3] = delta * Float(cos(angle))
+                v[16] = delta * Float(sin(angle))
+            } else {
+                v[0] = x
+                v[1] = y
+                v[2] = z
+            }
+            return v
+        }
+
+        let cos3 = Float(cos(3.0 * .pi / 180.0))
+        let sin3 = Float(sin(3.0 * .pi / 180.0))
+        let cos22 = Float(cos(22.0 * .pi / 180.0))
+        let sin22 = Float(sin(22.0 * .pi / 180.0))
+
+        let boundaryVec = makeVector(0.552, 0.25, (1.0 - 0.552 * 0.552 - 0.25 * 0.25).squareRoot())
+
+        var turns: [TranscriptSegment] = []
+        var nextStart = 0.0
+        func appendTurn(duration: Double, embedding: [Float]) {
+            turns.append(turn(start: nextStart, duration: duration, embedding: embedding))
+            nextStart += duration + 2.0
+        }
+
+        // 1 boundary anchor + 39 core + 26 edge = 66 unique anchors (boundary has 39/65 = 60.0% support),
+        // then 4 tail-edge unique anchors push the 70-anchor group below 60% support for the boundary
+        // anchor while keeping it >= 0.55 to the merged centroid.
+        appendTurn(duration: 10.0, embedding: boundaryVec)
+        var uniqueIdx = 0
+        for _ in 0..<39 {
+            appendTurn(duration: 8.0, embedding: makeVector(cos3, sin3, uniqueIndex: uniqueIdx))
+            uniqueIdx += 1
+        }
+        for _ in 0..<26 {
+            appendTurn(duration: 6.0, embedding: makeVector(cos3, -sin3, uniqueIndex: uniqueIdx))
+            uniqueIdx += 1
+        }
+        for _ in 0..<4 {
+            appendTurn(duration: 5.5, embedding: makeVector(cos22, -sin22, uniqueIndex: uniqueIdx))
+            uniqueIdx += 1
+        }
+
+        // 12 weakly-connected short satellites force spectral k-means (k <= 12) into greedyFallback
+        // on the 70-anchor body without diluting its centroid.
+        for m in 0..<12 {
+            var sat = [Float](repeating: 0, count: dim)
+            sat[0] = 0.36
+            sat[4 + m] = (1.0 - 0.36 * 0.36).squareRoot()
+            appendTurn(duration: 3.0, embedding: sat)
+        }
+
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+
+        let boundarySpeaker = assigned[0].speaker
+        XCTAssertNotEqual(boundarySpeaker, TranscriptSegment.unidentifiedSpeaker)
+        XCTAssertEqual(Set(assigned[0..<66].map(\.speaker)), [boundarySpeaker])
+        XCTAssertEqual(Set(assigned[66..<70].map(\.speaker)).count, 1)
+        XCTAssertNotEqual(assigned[66].speaker, boundarySpeaker)
+        XCTAssertNotEqual(assigned[66].speaker, TranscriptSegment.unidentifiedSpeaker)
+
+        let bySpeaker = Dictionary(grouping: assigned.filter { $0.speaker != TranscriptSegment.unidentifiedSpeaker }, by: \.speaker)
+        for (_, group) in bySpeaker where group.count > 1 {
+            XCTAssertTrue(SpeakerClustering.isGroupInternallyValidForTesting(group))
+        }
+    }
+
     /// Generates unit-length embeddings with controlled intra-speaker cosine similarity
     /// (`centroidWeight^2`) and near-orthogonal inter-speaker baselines across up to 3 speakers.
     private func syntheticEmbedding(

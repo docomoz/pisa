@@ -266,4 +266,85 @@ final class BatchTranscriptionCheckpointTests: XCTestCase {
             XCTAssertEqual(combinedTokens, originalWindows.flatMap { $0 })
         }
     }
+
+    func testPrecomputedAcousticRoundTripsThroughCheckpointSaveAndLoad() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let inputs = try BatchTranscriptionCheckpoint.Inputs(files: [], model: url, vocabulary: "", variants: [:])
+        let original = BatchTranscriptionCheckpoint(inputs: inputs)
+        let acoustic = RecognitionAcousticResult(
+            text: "привет мир",
+            words: [
+                RecognitionTimedWord(text: "привет", start: 0.1, end: 0.5),
+                RecognitionTimedWord(text: "мир", start: 0.6, end: 1.0)
+            ]
+        )
+        original.recordPrecomputedAcoustic(acoustic, forKey: "16000:a1:b2")
+        original.recordPrecomputedAcoustic(nil, forKey: "32000:c3:d4")
+        try original.save(to: url)
+
+        let restored = try XCTUnwrap(BatchTranscriptionCheckpoint.load(from: url))
+        XCTAssertEqual(restored.precomputedAcoustic, original.precomputedAcoustic)
+        XCTAssertEqual(restored.precomputedAcoustic["16000:a1:b2"]?.result?.text, "привет мир")
+        XCTAssertEqual(restored.precomputedAcoustic["16000:a1:b2"]?.result?.words, acoustic.words)
+        let nilEntry = try XCTUnwrap(restored.precomputedAcoustic["32000:c3:d4"])
+        XCTAssertNil(nilEntry.result)
+    }
+
+    func testLegacyCheckpointWithoutPrecomputedAcousticDecodesFromPlistAndJSON() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let inputs = try BatchTranscriptionCheckpoint.Inputs(files: [], model: url, vocabulary: "", variants: [:])
+        let original = BatchTranscriptionCheckpoint(inputs: inputs)
+        original.recordPrecomputedAcoustic(RecognitionAcousticResult(text: "тест", words: []), forKey: "8000:1:2")
+        try original.save(to: url)
+
+        let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
+        var plistDict = try XCTUnwrap(plist as? [String: Any])
+        plistDict.removeValue(forKey: "precomputedAcoustic")
+        try PropertyListSerialization.data(fromPropertyList: plistDict, format: .binary, options: 0).write(to: url)
+
+        let restoredPlist = try XCTUnwrap(BatchTranscriptionCheckpoint.load(from: url))
+        XCTAssertEqual(restoredPlist.precomputedAcoustic, [:])
+
+        let jsonData = try JSONEncoder().encode(original)
+        var jsonDict = try XCTUnwrap(try JSONSerialization.jsonObject(with: jsonData) as? [String: Any])
+        jsonDict.removeValue(forKey: "precomputedAcoustic")
+        let legacyJSON = try JSONSerialization.data(withJSONObject: jsonDict)
+        let decodedJSON = try JSONDecoder().decode(BatchTranscriptionCheckpoint.self, from: legacyJSON)
+        XCTAssertEqual(decodedJSON.precomputedAcoustic, [:])
+    }
+
+    func testPrecomputedAcousticSkipsCachedKeysOnResumeAndClearsAfterFirstPass() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let inputs = try BatchTranscriptionCheckpoint.Inputs(files: [], model: url, vocabulary: "", variants: [:])
+
+        let passB1 = BatchTranscriptionCheckpoint(inputs: inputs)
+        passB1.recordPrecomputedAcoustic(RecognitionAcousticResult(text: "первый", words: []), forKey: "k1")
+        passB1.recordPrecomputedAcoustic(nil, forKey: "k2")
+        try passB1.save(to: url)
+
+        let resumed = try XCTUnwrap(BatchTranscriptionCheckpoint.load(from: url))
+        XCTAssertTrue(resumed.rangesCompleted.isEmpty)
+        XCTAssertFalse(resumed.firstPassComplete)
+        let pending = ["k1", "k2", "k3"].filter { resumed.precomputedAcoustic[$0] == nil }
+        XCTAssertEqual(pending, ["k3"])
+
+        resumed.recordPrecomputedAcoustic(RecognitionAcousticResult(text: "третий", words: []), forKey: "k3")
+        resumed.removePrecomputedAcoustic(forKeys: ["k1", "k2"])
+        resumed.rangesCompleted["remote.caf"] = 1
+        try resumed.save(to: url)
+
+        let midB2 = try XCTUnwrap(BatchTranscriptionCheckpoint.load(from: url))
+        XCTAssertEqual(Set(midB2.precomputedAcoustic.keys), ["k3"])
+
+        midB2.firstPassComplete = true
+        midB2.clearPrecomputedAcoustic()
+        try midB2.save(to: url)
+
+        let finished = try XCTUnwrap(BatchTranscriptionCheckpoint.load(from: url))
+        XCTAssertTrue(finished.firstPassComplete)
+        XCTAssertTrue(finished.precomputedAcoustic.isEmpty)
+    }
 }
