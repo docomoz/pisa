@@ -988,18 +988,10 @@ struct MeetingView: View {
     }
 
     private func resetSpeakerFilter(measurement: InterfaceLayoutElement) -> some View {
-        Button {
+        SpeakerResetButton {
             selectedSpeaker = nil
-        } label: {
-            screenText("Сбросить")
-                .textStyle(PisaDesign.Typography.footnoteMedium)
-                .padding(.horizontal, PisaDesign.Spacing.compact)
         }
-            .buttonStyle(AccentIconStyle())
-            .controlKeyboardFocus()
-            .screenHelp("Сбросить фильтр по собеседнику")
-            .fixedSize()
-            .measuredForInterfaceTest(measurement)
+        .measuredForInterfaceTest(measurement)
     }
 
     private var detailsButton: some View {
@@ -1211,8 +1203,7 @@ struct MeetingView: View {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                     ZStack(alignment: .leading) {
                         // Keep the header row height stable when the reset button appears.
-                        screenText("Сбросить")
-                            .textStyle(PisaDesign.Typography.footnoteMedium)
+                        SpeakerResetLabel()
                             .hidden()
                             .accessibilityHidden(true)
                         HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
@@ -1286,6 +1277,37 @@ struct MeetingView: View {
     }
 }
 
+private struct SpeakerResetLabel: View {
+    var hovered = false
+
+    var body: some View {
+        screenText("Сбросить")
+            .textStyle(PisaDesign.Typography.footnoteMedium)
+            .foregroundStyle(hovered ? Color.ink : Color.mutedInk)
+            .padding(.horizontal, PisaDesign.Spacing.inline)
+            .padding(.vertical, PisaDesign.Spacing.compact)
+            .fixedSize()
+    }
+}
+
+private struct SpeakerResetButton: View {
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+        Button(action: action) {
+            SpeakerResetLabel(hovered: hovered)
+                .background(hovered ? PisaDesign.Colors.secondaryHover : PisaDesign.Colors.secondary, in: shape)
+                .contentShape(shape)
+        }
+        .shapeAwarePlainButton(shape)
+        .onHover { hovered = $0 }
+        .screenHelp("Сбросить фильтр по собеседнику")
+        .fixedSize()
+    }
+}
+
 private struct SpeakerTalkTimeRow: View {
     let participant: SpeakerTalkTime
     let selected: Bool
@@ -1293,23 +1315,29 @@ private struct SpeakerTalkTimeRow: View {
     @State private var hovered = false
 
     var body: some View {
-        let accented = participant.speaker == "Я" || selected
-        let accent = accented ? Color.moss : Color.mutedInk
         let statistics = "\(participant.durationLabel) · \(participant.percentageLabel)"
         let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
         Button(action: action) {
             HStack(spacing: PisaDesign.Spacing.inline) {
-                screenText(participant.speaker)
-                    .textStyle(PisaDesign.Typography.detail)
-                    .foregroundStyle(accented ? Color.moss : Color.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .measuredForInterfaceTest(.participantName(participant.speaker))
+                ZStack(alignment: .leading) {
+                    screenText(participant.speaker)
+                        .textStyle(PisaDesign.Typography.detail)
+                        .opacity(selected ? 0 : 1)
+                        .accessibilityHidden(selected)
+                    screenText(participant.speaker)
+                        .textStyle(PisaDesign.Typography.detailStrong)
+                        .opacity(selected ? 1 : 0)
+                        .accessibilityHidden(!selected)
+                }
+                .foregroundStyle(Color.ink)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .measuredForInterfaceTest(.participantName(participant.speaker))
                 screenText(statistics)
                     .textStyle(PisaDesign.Typography.footnote)
                     .monospacedDigit()
-                    .foregroundStyle(accent)
+                    .foregroundStyle(selected ? Color.ink : Color.mutedInk)
                     .fixedSize()
                     .measuredForInterfaceTest(.participantStatistics(participant.speaker))
             }

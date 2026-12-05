@@ -2129,7 +2129,32 @@ private final class LayoutSuite {
             } else {
                 check(false, "segment edit button frame is measured in ready state")
             }
+            func countPixels(in rect: CGRect, of bitmap: NSBitmapImageRep, where predicate: (NSColor) -> Bool) -> Int {
+                let sample = rect.insetBy(dx: 1, dy: 1)
+                guard sample.width > 0, sample.height > 0 else { return 0 }
+                var count = 0
+                for y in stride(from: sample.minY, to: sample.maxY, by: 1) {
+                    for x in stride(from: sample.minX, to: sample.maxX, by: 1) {
+                        if let color = host.pixelColor(at: CGPoint(x: x, y: y), in: bitmap), predicate(color) {
+                            count += 1
+                        }
+                    }
+                }
+                return count
+            }
+            let isGreenDominant: (NSColor) -> Bool = { color in
+                color.greenComponent - max(color.redComponent, color.blueComponent) > 0.12
+            }
+
             try saveScreenshot("speakers-\(percent)", in: host)
+            if scale == 1.0 {
+                if let baselineBitmap = host.snapshotBitmap() {
+                    check(countPixels(in: ownRow, of: baselineBitmap, where: isGreenDominant) == 0,
+                          "unselected own participant row has no green accent pixels")
+                } else {
+                    check(false, "baseline speaker snapshot is available")
+                }
+            }
 
             if let segFrame = host.frames[.transcriptSegment(colleague.id)],
                let playFrame = host.frames[.transcriptPlaybackButton(colleague.id)],
@@ -2167,12 +2192,30 @@ private final class LayoutSuite {
                 equal(active[0].minX, heading.minX, "reset does not shift the participants heading horizontally")
                 equal(active[0].minY, heading.minY, "reset does not shift the participants heading vertically")
                 check(active[0].maxX <= active[1].minX, "participants heading and reset do not overlap")
+                equal(active[1].maxX, active[6].maxX, "participants reset aligns with the right edge of the actions above")
                 check(abs(active[0].midY - active[1].midY) <= 1, "participants heading and reset align vertically")
                 check(active[2].maxY < active[3].minY && active[3].maxX <= active[4].minX && active[4].maxY < active[5].minY,
                       "speaker filter label and reset sit cleanly between search and transcript")
                 check(abs(active[3].midY - active[4].midY) <= 1, "speaker filter label and reset align vertically")
                 equal(active[7].minX, active[6].minX, "selected participant row keeps left alignment with the actions above")
                 equal(active[7].maxX, active[6].maxX, "selected participant row keeps right alignment with the actions above")
+                if scale == 1.0 {
+                    if let filteredBitmap = host.snapshotBitmap() {
+                        check(countPixels(in: active[7], of: filteredBitmap, where: isGreenDominant) == 0,
+                              "selected participant row has no green accent pixels")
+                        check(countPixels(in: active[1], of: filteredBitmap, where: isGreenDominant) == 0,
+                              "participants reset pill has no green accent pixels")
+                        let pillBackgroundCount = countPixels(in: active[1], of: filteredBitmap) { color in
+                            let high = max(color.redComponent, color.greenComponent, color.blueComponent)
+                            let low = min(color.redComponent, color.greenComponent, color.blueComponent)
+                            return low > 0.85 && high < 0.985 && (high - low) < 0.04
+                        }
+                        check(pillBackgroundCount >= 20,
+                              "participants reset displays a neutral gray pill background")
+                    } else {
+                        check(false, "filtered speaker snapshot is available")
+                    }
+                }
             }
             try saveScreenshot("speakers-filtered-\(percent)", in: host)
 
