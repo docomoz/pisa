@@ -8,7 +8,26 @@ enum SettingsCheckbox: Hashable {
 
 @MainActor
 final class SettingsEscapeCoordinator {
-    var cancelInlineEdit: (() -> Bool)?
+    private var cancelHandlers: [SettingsSection: () -> Bool] = [:]
+    private var unsavedChangesChecks: [SettingsSection: () -> Bool] = [:]
+    var activeSection: SettingsSection = .general
+
+    var cancelInlineEdit: (() -> Bool)? {
+        get { cancelHandlers[activeSection] }
+        set { cancelHandlers[activeSection] = newValue }
+    }
+
+    func setCancelInlineEdit(for section: SettingsSection, handler: (() -> Bool)?) {
+        cancelHandlers[section] = handler
+    }
+
+    func setHasUnsavedChanges(for section: SettingsSection, check: (() -> Bool)?) {
+        unsavedChangesChecks[section] = check
+    }
+
+    func hasUnsavedChanges(in section: SettingsSection) -> Bool {
+        unsavedChangesChecks[section]?() ?? false
+    }
 }
 
 @MainActor
@@ -185,6 +204,8 @@ struct SettingsView: View {
     private let escapeCoordinator: SettingsEscapeCoordinator?
 
     @State private var tabOrder = WindowTabOrder()
+    @State private var fallbackEscapeCoordinator = SettingsEscapeCoordinator()
+    @State private var pendingSectionSwitch: SettingsSection?
     @State private var showRecordingDetails = false
     @State private var showMCPDetails = false
     @State private var showModelFolder = false
@@ -215,14 +236,32 @@ struct SettingsView: View {
         bindsToState ? state.settingsSection : localSection
     }
 
+    private var activeEscapeCoordinator: SettingsEscapeCoordinator {
+        escapeCoordinator ?? fallbackEscapeCoordinator
+    }
+
     private var sectionBinding: Binding<SettingsSection> {
         Binding(
-            get: { bindsToState ? state.settingsSection : localSection },
+            get: { section },
             set: { updated in
-                if bindsToState { state.settingsSection = updated }
-                else { localSection = updated }
+                requestSectionSwitch(to: updated)
             }
         )
+    }
+
+    private func requestSectionSwitch(to updated: SettingsSection) {
+        guard updated != section else { return }
+        if activeEscapeCoordinator.hasUnsavedChanges(in: section) {
+            pendingSectionSwitch = updated
+            return
+        }
+        applySectionSwitch(to: updated)
+    }
+
+    private func applySectionSwitch(to updated: SettingsSection) {
+        pendingSectionSwitch = nil
+        if bindsToState { state.settingsSection = updated }
+        else { localSection = updated }
     }
 
     private var dictionaryCount: Int {
@@ -256,17 +295,18 @@ struct SettingsView: View {
         .popupCanvas()
         .background(TitleBarZoom(titleBarOnly: true).allowsHitTesting(false))
         .background(SettingsInitialFocus().allowsHitTesting(false))
-        .background(ClickToUnfocus(onEscape: { escapeCoordinator?.cancelInlineEdit?() ?? false }))
+        .background(ClickToUnfocus(onEscape: { activeEscapeCoordinator.cancelInlineEdit?() ?? false }))
         .onAppear {
+            activeEscapeCoordinator.activeSection = section
             updates.checkAutomatically()
             refreshMicrophoneStatus()
             syncModelFolderDisclosure()
         }
         .onChange(of: section) { _, updated in
+            activeEscapeCoordinator.activeSection = updated
             if updated == .general { updates.checkAutomatically() }
             if updated == .recording { refreshMicrophoneStatus() }
             if updated == .storage { syncModelFolderDisclosure() }
-            if updated != .dictionary && updated != .voices { escapeCoordinator?.cancelInlineEdit = nil }
         }
         .onChange(of: state.modelSetup.phase) { _, phase in
             if phase == .failed { showModelFolder = true }
@@ -283,6 +323,23 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshMicrophoneStatus()
             dateReference = Date()
+        }
+        .alert(
+            "Есть несохранённые изменения",
+            isPresented: Binding(
+                get: { pendingSectionSwitch != nil },
+                set: { if !$0 { pendingSectionSwitch = nil } }
+            ),
+            presenting: pendingSectionSwitch
+        ) { target in
+            screenButton("Перейти без сохранения", role: .destructive) {
+                applySectionSwitch(to: target)
+            }
+            screenButton("Остаться", role: .cancel) {
+                pendingSectionSwitch = nil
+            }
+        } message: { _ in
+            screenText("Если перейти в другой раздел, несохранённые правки потеряются")
         }
     }
 
@@ -321,7 +378,7 @@ struct SettingsView: View {
     private var detailPane: some View {
         Group {
             if section == .voices {
-                SavedVoicesSettings(dateReference: dateReference, escapeCoordinator: escapeCoordinator)
+                SavedVoicesSettings(dateReference: dateReference, escapeCoordinator: activeEscapeCoordinator)
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .measuredForInterfaceTest(.settingsContent(section.rawValue))
                     .padding(.horizontal, PisaDesign.Spacing.section)
@@ -329,7 +386,7 @@ struct SettingsView: View {
                     .padding(.bottom, PisaDesign.Spacing.content)
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if section == .dictionary {
-                VocabularyDictionaryView(escapeCoordinator: escapeCoordinator)
+                VocabularyDictionaryView(escapeCoordinator: activeEscapeCoordinator)
                     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .measuredForInterfaceTest(.settingsContent(section.rawValue))
                     .padding(.horizontal, PisaDesign.Spacing.section)

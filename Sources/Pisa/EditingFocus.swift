@@ -55,6 +55,7 @@ final class WindowTabOrder {
     private weak var initialResponder: NSView?
     private var automaticOrder = true
     private var ordered: [NSView] = []
+    private var orderedEntries: [OrderedEntry] = []
     private var ranks: [ObjectIdentifier: Int] = [:]
     private var regions: [Region] = []
     private var textEditorMarkers: [TabOrderRegion.Marker] = []
@@ -103,6 +104,7 @@ final class WindowTabOrder {
             if automaticOrder { previous.recalculateKeyViewLoop() }
         }
         ordered.removeAll()
+        orderedEntries.removeAll()
         ranks.removeAll()
         regions.removeAll()
         textEditorMarkers.removeAll()
@@ -137,7 +139,12 @@ final class WindowTabOrder {
         let responder = window.firstResponder
         let backwards = event.modifierFlags.contains(.shift)
         if let editor = responder as? NSTextView {
-            guard editor.isEditable, !editor.isFieldEditor, !editor.hasMarkedText(),
+            guard !editor.hasMarkedText() else { return false }
+            if !editor.isEditable || (editor.isFieldEditor && (editor.delegate as? NSTextField)?.isEditable != true) {
+                let anchor = (editor.isFieldEditor ? (editor.delegate as? NSView) : nil) ?? editor
+                return moveFromDetachedView(anchor, backwards: backwards)
+            }
+            guard !editor.isFieldEditor,
                   textEditorMarkers.contains(where: { marksTextEditor($0, editor: editor) }) else { return false }
             return move(from: editor, backwards: backwards)
         }
@@ -148,7 +155,70 @@ final class WindowTabOrder {
             return window.makeFirstResponder(target)
         }
         guard let view = responder as? NSView else { return false }
-        return move(from: view, backwards: backwards)
+        return moveFromDetachedView(view, backwards: backwards)
+    }
+
+    private func focusOrderedTarget(_ target: NSView, in window: NSWindow, backwards: Bool) -> Bool {
+        target.reveal()
+        if let index = ordered.firstIndex(where: { $0 === target }), ordered.count > 1 {
+            if backwards {
+                let next = ordered[(index + 1) % ordered.count]
+                if next.previousValidKeyView === target {
+                    window.selectKeyView(preceding: next)
+                }
+            } else {
+                let prev = ordered[(index + ordered.count - 1) % ordered.count]
+                if prev.nextValidKeyView === target {
+                    window.selectKeyView(following: prev)
+                }
+            }
+            let responder = window.firstResponder
+            let control = (responder as? NSTextView)?.delegate as? NSTextField
+            if responder === target || control === target { return true }
+        }
+        return window.makeFirstResponder(target)
+    }
+
+    private func moveFromDetachedView(_ anchor: NSView, backwards: Bool) -> Bool {
+        guard let window else { return false }
+        if ordered.contains(where: { $0 === anchor }) {
+            return move(from: anchor, backwards: backwards)
+        }
+        guard let target = nearestTarget(from: anchor, backwards: backwards) else { return false }
+        let moved = focusOrderedTarget(target, in: window, backwards: backwards)
+        if moved {
+            // Detached SwiftUI text-interaction views can asynchronously clear
+            // firstResponder on the next run-loop tick after resigning focus.
+            DispatchQueue.main.async { [weak self, weak window, weak target] in
+                guard let self, let window, let target,
+                      window.firstResponder === window,
+                      self.ordered.contains(where: { $0 === target }) else { return }
+                _ = self.focusOrderedTarget(target, in: window, backwards: backwards)
+            }
+        }
+        return moved
+    }
+
+    private func nearestTarget(from anchor: NSView, backwards: Bool) -> NSView? {
+        guard !orderedEntries.isEmpty else { return nil }
+        guard let anchorRank = regionRank(for: anchor) else {
+            return backwards ? orderedEntries.last?.view : orderedEntries.first?.view
+        }
+        let rect = anchor.convert(anchor.bounds, to: nil)
+        let anchorRowY = rect.midY
+        let anchorLeadingX = rect.minX
+
+        func isAfter(_ entry: OrderedEntry) -> Bool {
+            if entry.rank != anchorRank { return entry.rank > anchorRank }
+            if abs(entry.rowY - anchorRowY) > 8 { return entry.rowY < anchorRowY }
+            return entry.leadingX > anchorLeadingX
+        }
+
+        if backwards {
+            return orderedEntries.last(where: { !isAfter($0) })?.view ?? orderedEntries.last?.view
+        } else {
+            return orderedEntries.first(where: { isAfter($0) })?.view ?? orderedEntries.first?.view
+        }
     }
 
     private func neighbor(of view: NSView, backwards: Bool) -> NSView? {
@@ -188,6 +258,13 @@ final class WindowTabOrder {
         if let scroll = editor.enclosingScrollView, marker.isDescendant(of: scroll) { return true }
         let rect = viewport.convert(viewport.bounds, to: nil)
         return marker.convert(marker.bounds, to: nil).contains(CGPoint(x: rect.midX, y: rect.midY))
+    }
+
+    private struct OrderedEntry {
+        let view: NSView
+        let rank: Int
+        let rowY: CGFloat
+        let leadingX: CGFloat
     }
 
     private struct Entry {
@@ -257,18 +334,20 @@ final class WindowTabOrder {
 
         // Build visual rows before sorting by X. A pairwise Y tolerance is
         // non-transitive when three items overlap adjacent row boundaries.
-        var next: [NSView] = []
+        var nextEntries: [OrderedEntry] = []
         for rank in Set(entries.map(\.rank)).sorted() {
             let column = entries.filter { $0.rank == rank }.sorted {
                 $0.rowY == $1.rowY ? $0.index < $1.index : $0.rowY > $1.rowY
             }
             var row: [Entry] = []
             func appendRow() {
-                next += row.sorted {
+                nextEntries += row.sorted {
                     if $0.leadingX != $1.leadingX { return $0.leadingX < $1.leadingX }
                     if $0.groupOrder != $1.groupOrder { return $0.groupOrder < $1.groupOrder }
                     return $0.index < $1.index
-                }.map(\.view)
+                }.map {
+                    OrderedEntry(view: $0.view, rank: $0.rank, rowY: $0.rowY, leadingX: $0.leadingX)
+                }
             }
             for entry in column {
                 if let top = row.first, top.rowY - entry.rowY > 8 {
@@ -280,9 +359,11 @@ final class WindowTabOrder {
             appendRow()
         }
 
+        let next = nextEntries.map(\.view)
         let retained = Set(next.map(ObjectIdentifier.init))
         for item in ordered where !retained.contains(ObjectIdentifier(item)) { item.nextKeyView = nil }
         ordered = next
+        orderedEntries = nextEntries
         ranks = Dictionary(uniqueKeysWithValues: entries.map { (ObjectIdentifier($0.view), $0.rank) })
         for (index, item) in ordered.enumerated() {
             let following = ordered[(index + 1) % ordered.count]

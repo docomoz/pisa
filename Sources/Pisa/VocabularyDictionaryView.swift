@@ -24,6 +24,7 @@ struct VocabularyDictionaryView: View {
     @State private var error: String?
     @State private var notice: String?
     @State private var noticeID = UUID()
+    @State private var noticeQuery: String?
     @State private var revealText: String?
     @State private var highlighted: Int?
     @State private var scrollTarget: Int?
@@ -173,6 +174,17 @@ struct VocabularyDictionaryView: View {
         removal != nil || notice != nil
     }
 
+    private var hasUnsavedListChanges: Bool {
+        guard listMode else { return false }
+        if let snapshot = listDraftSnapshot,
+           snapshot.vocabulary == state.preferences.vocabulary,
+           snapshot.draft == listDraft {
+            return listDraftAnalysis.hasChanges
+        }
+        let currentTerms = currentCatalog.sortedEntries.map(\.entry.text)
+        return VocabularyDictionary.analyzeListDraft(current: currentTerms, draft: listDraft).hasChanges
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             headerRow
@@ -187,6 +199,7 @@ struct VocabularyDictionaryView: View {
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(DictionaryFindShortcut(onFind: focusUnifiedField).allowsHitTesting(false))
+        .background(DictionaryUndoShortcut(isEnabled: removal != nil && !listMode, onUndo: undo).allowsHitTesting(false))
         .sheet(isPresented: $confirmingSpelling) {
             ConfirmationSheet(
                 title: "Добавить «\(pendingSingleTerm)»?",
@@ -202,7 +215,7 @@ struct VocabularyDictionaryView: View {
         .task(id: noticeID) {
             guard notice != nil, revealText == nil else { return }
             try? await Task.sleep(for: .seconds(4))
-            if !Task.isCancelled { notice = nil }
+            if !Task.isCancelled { clearNotice() }
         }
         .task(id: removalID) {
             guard removal != nil else { return }
@@ -217,8 +230,10 @@ struct VocabularyDictionaryView: View {
                 scheduleListDraftAnalysis()
             }
         }
-        .onChange(of: query) { _, _ in
+        .onChange(of: query) { _, updated in
             if removal != nil { removal = nil }
+            if editingEntry != nil { cancelInlineEdit() }
+            if noticeQuery != updated { clearNotice() }
         }
         .onChange(of: editingEntry?.id) { _, _ in registerEscapeHandler() }
         .onChange(of: listMode) { _, _ in registerEscapeHandler() }
@@ -230,7 +245,8 @@ struct VocabularyDictionaryView: View {
             }
         }
         .onDisappear {
-            escapeCoordinator?.cancelInlineEdit = nil
+            escapeCoordinator?.setCancelInlineEdit(for: .dictionary, handler: nil)
+            escapeCoordinator?.setHasUnsavedChanges(for: .dictionary, check: nil)
             listDraftAnalysisTask?.cancel()
             listDraftAnalysisTask = nil
         }
@@ -425,7 +441,6 @@ struct VocabularyDictionaryView: View {
                 Spacer(minLength: PisaDesign.Spacing.inline)
                 screenButton("Отменить", action: undo)
                     .actionButton(size: .small)
-                    .keyboardShortcut("z", modifiers: .command)
                     .fixedSize(horizontal: true, vertical: false)
                     .measuredForInterfaceTest(.dictionaryUndo)
             }
@@ -461,6 +476,7 @@ struct VocabularyDictionaryView: View {
                     .allowsHitTesting(false)
             }
             .shadow(color: Color.ink.opacity(0.08), radius: PisaDesign.Spacing.inline, y: PisaDesign.Spacing.hairline)
+            .measuredForInterfaceTest(.dictionaryNotice)
             .padding(.bottom, PisaDesign.Spacing.related)
         }
     }
@@ -572,6 +588,7 @@ struct VocabularyDictionaryView: View {
     private func enterListMode() {
         cancelInlineEdit()
         removal = nil
+        clearNotice()
         error = nil
         confirmingDiscardList = false
         let terms = currentCatalog.sortedEntries.map(\.entry.text)
@@ -668,7 +685,7 @@ struct VocabularyDictionaryView: View {
     }
 
     private func registerEscapeHandler() {
-        escapeCoordinator?.cancelInlineEdit = {
+        escapeCoordinator?.setCancelInlineEdit(for: .dictionary) {
             if editingEntry != nil {
                 cancelInlineEdit()
                 return true
@@ -690,6 +707,9 @@ struct VocabularyDictionaryView: View {
                 return true
             }
             return false
+        }
+        escapeCoordinator?.setHasUnsavedChanges(for: .dictionary) {
+            hasUnsavedListChanges
         }
     }
 
@@ -719,8 +739,7 @@ struct VocabularyDictionaryView: View {
             try state.saveVocabulary(updated)
             editingEntry = nil
             removal = nil
-            notice = nil
-            revealText = nil
+            clearNotice()
             reveal(validated, clearSearch: false)
             return nil
         } catch {
@@ -786,9 +805,16 @@ struct VocabularyDictionaryView: View {
         catch { self.error = "Не удалось сохранить словарь: " + error.localizedDescription }
     }
 
+    private func clearNotice() {
+        notice = nil
+        revealText = nil
+        noticeQuery = nil
+    }
+
     private func showNotice(_ text: String, reveal: String? = nil) {
         notice = text
         revealText = reveal
+        noticeQuery = query
         noticeID = UUID()
     }
 
@@ -856,13 +882,17 @@ struct VocabularyDictionaryView: View {
     }
 
     private func reveal(_ text: String, clearSearch: Bool = true) {
-        if clearSearch { query = "" }
+        if clearSearch {
+            query = ""
+            clearNotice()
+        } else {
+            revealText = nil
+        }
         let freshEntries = VocabularyDictionary.entries(in: state.preferences.vocabulary)
         guard let entry = freshEntries.last(where: { $0.text == text }) else { return }
         highlighted = entry.id
         scrollTarget = nil
         DispatchQueue.main.async { scrollTarget = entry.id }
-        revealText = nil
     }
 
     private func delete(_ entry: VocabularyDictionary.Entry) {
@@ -872,8 +902,7 @@ struct VocabularyDictionaryView: View {
             try state.saveVocabulary(change.vocabulary)
             removal = (change, entry.text)
             removalID = UUID()
-            notice = nil
-            revealText = nil
+            clearNotice()
         }
     }
 
@@ -1116,6 +1145,44 @@ private struct DictionaryFindShortcut: NSViewRepresentable {
                     return nil
                 }
                 return event
+            }
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+}
+
+private struct DictionaryUndoShortcut: NSViewRepresentable {
+    let isEnabled: Bool
+    let onUndo: () -> Void
+
+    func makeNSView(context: Context) -> MonitorView { MonitorView() }
+    func updateNSView(_ view: MonitorView, context: Context) {
+        view.isEnabled = isEnabled
+        view.onUndo = onUndo
+    }
+
+    final class MonitorView: NSView {
+        var isEnabled = false
+        var onUndo: (() -> Void)?
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let window = self.window, event.window === window,
+                      window.attachedSheet == nil, self.isEnabled else { return event }
+                if window.firstResponder is NSTextView { return event }
+                let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+                let key = event.charactersIgnoringModifiers?.lowercased()
+                guard modifiers == .command,
+                      key == "z" || (key == "я" && event.keyCode == 6) else { return event }
+                self.onUndo?()
+                return nil
             }
         }
 

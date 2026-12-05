@@ -130,7 +130,8 @@ struct SavedVoicesSettings: View {
         }
         .onDisappear {
             state.stopPlayback()
-            escapeCoordinator?.cancelInlineEdit = nil
+            escapeCoordinator?.setCancelInlineEdit(for: .voices, handler: nil)
+            escapeCoordinator?.setHasUnsavedChanges(for: .voices, check: nil)
         }
     }
 
@@ -420,6 +421,7 @@ struct SavedVoicesSettings: View {
             .padding(.bottom, PisaDesign.Spacing.content)
         }
         .scrollEdgeFade(.paper)
+        .id(profile.id)
         .measuredForInterfaceTest(.savedVoiceDetail)
     }
 
@@ -996,8 +998,16 @@ struct SavedVoicesSettings: View {
         actionError = nil
     }
 
+    private var hasUnsavedRenameChanges: Bool {
+        guard let renamingProfileID,
+              let profile = state.voiceProfiles.first(where: { $0.id == renamingProfileID }) else {
+            return false
+        }
+        return renameDraft.trimmingCharacters(in: .whitespacesAndNewlines) != profile.name
+    }
+
     private func registerEscapeHandler() {
-        escapeCoordinator?.cancelInlineEdit = {
+        escapeCoordinator?.setCancelInlineEdit(for: .voices) {
             if transferPopoverExampleID != nil { transferPopoverExampleID = nil; return true }
             if renamingProfileID != nil { cancelInlineRename(); return true }
             if !quickMergeQuery.isEmpty { quickMergeQuery = ""; return true }
@@ -1007,6 +1017,9 @@ struct SavedVoicesSettings: View {
             if selectingForMerge { exitBatchMerge(); return true }
             if !query.isEmpty { query = ""; return true }
             return false
+        }
+        escapeCoordinator?.setHasUnsavedChanges(for: .voices) {
+            hasUnsavedRenameChanges
         }
     }
 

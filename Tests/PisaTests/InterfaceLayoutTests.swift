@@ -1277,6 +1277,7 @@ enum InterfaceLayoutTests {
             }
             if runDictionarySearch {
                 try suite.checkSettingsDictionaryTabOrder(state: AppState(rootURL: root.appendingPathComponent("dictionary-focus")))
+                try suite.checkDictionaryShortcutsAndSearchCleanup(state: AppState(rootURL: root.appendingPathComponent("dictionary-shortcuts")))
                 try suite.checkDictionarySearchNavigation(state: AppState(rootURL: root.appendingPathComponent("dictionary-search")))
             }
             if runAll || runSettingsAll || tokens.contains("voices") {
@@ -1490,11 +1491,11 @@ enum InterfaceLayoutTests {
                     host.settle()
                     if condition() { return }
                 }
-                throw PisaError.message("Term Tab fixture did not settle at \(percent)% (line \(line), focus: \(String(describing: host.focusedElement)), undo: \(state.canUndoTermReplacement(meetingID: meeting.id)))")
+                throw PisaError.message("Term Tab fixture did not settle at \(percent)% (line \(line), focus: \(String(describing: host.focusedElement)), responder: \(host.currentFirstResponderDescription), undo: \(state.canUndoTermReplacement(meetingID: meeting.id)))")
             }
             func tab(_ expected: InterfaceLayoutElement, backwards: Bool = false, line: UInt = #line) async throws {
                 host.tab(backwards: backwards)
-                try await wait { host.focusedElement == expected || !host.windowIsFirstResponder }
+                try await wait(line: line) { host.focusedElement == expected || !host.windowIsFirstResponder }
                 try host.requireFocus(expected, line: line)
             }
             func focusFill(_ element: InterfaceLayoutElement, from neutral: NSBitmapImageRep?,
@@ -1600,6 +1601,25 @@ enum InterfaceLayoutTests {
             try await tab(.termUndo)
             try await tab(.termDone)
             try await tab(.termSearch)
+            if meeting.audioFiles.isEmpty {
+                let corrected = state.meetings.first { $0.id == meeting.id }?.segments ?? []
+                guard let firstReadOnly = TranscriptTerms.matches("Лунограф", in: corrected).first,
+                      let rawCardFrame = host.frames[.termOccurrence(firstReadOnly.id)],
+                      let anchorFrame = host.frames[.termReplacement] else {
+                    throw PisaError.message("Term Tab fixture has no read-only occurrence card at \(percent)%")
+                }
+                let fieldCenter = host.center(of: field)
+                let cardFrame = rawCardFrame.offsetBy(dx: fieldCenter.x - anchorFrame.midX,
+                                                      dy: fieldCenter.y - anchorFrame.midY)
+                guard host.focusSelectableText(in: cardFrame) else {
+                    throw PisaError.message("Could not focus read-only selectable text in TermReview at \(percent)% (responder: \(host.currentFirstResponderDescription), frame: \(cardFrame))")
+                }
+                try await tab(.termUndo)
+                guard host.focusSelectableText(in: cardFrame) else {
+                    throw PisaError.message("Could not refocus read-only selectable text in TermReview at \(percent)% (responder: \(host.currentFirstResponderDescription), frame: \(cardFrame))")
+                }
+                try await tab(.termAdd, backwards: true)
+            }
             print("TERM_TAB_ORDER_OK scale=\(percent)")
         }
     }
@@ -5802,6 +5822,89 @@ private final class LayoutSuite {
         }
     }
 
+    func checkDictionaryShortcutsAndSearchCleanup(state: AppState) throws {
+        let previousBannerDuration = VocabularyDictionaryView.removalBannerDuration
+        VocabularyDictionaryView.removalBannerDuration = .seconds(60)
+        defer { VocabularyDictionaryView.removalBannerDuration = previousBannerDuration }
+
+        scenario = "dictionary Cyrillic undo shortcut and search cleanup"
+        let vocabulary = "Альфа\nБета"
+        state.preferences.vocabulary = vocabulary
+        let entries = VocabularyDictionary.entries(in: vocabulary)
+        guard entries.count == 2 else { throw PisaError.message("Dictionary cleanup fixture needs two entries") }
+        let alpha = entries[0]
+
+        let host = LayoutHost(SettingsView(initialSection: .dictionary).environmentObject(state),
+                              size: SettingsWindowController.defaultSize, scale: 1)
+        defer { host.close() }
+        guard let search = host.field(in: .zero, placeholder: "Найти или добавить слово") else {
+            throw PisaError.message("Dictionary cleanup fixture search field is missing")
+        }
+
+        // (a) ⌘Я undoes deletion when no text view is focused, and is ignored while editing text.
+        check(host.focus(search), "dictionary search focuses before keyboard deletion")
+        host.pressKey("\u{f701}", keyCode: 125)
+        host.pressKey("\u{7f}", keyCode: 51)
+        guard host.wait(for: { host.frames[.dictionaryUndo] != nil && !state.preferences.vocabulary.contains(alpha.text) }) else {
+            throw PisaError.message("Keyboard deletion did not show undo banner")
+        }
+
+        check(host.focus(search), "search field can be focused for ⌘Я negative control")
+        host.pressKey("я", keyCode: 6, modifiers: .command, throughApplication: true)
+        check(!state.preferences.vocabulary.contains(alpha.text) && host.frames[.dictionaryUndo] != nil,
+              "⌘Я does not hijack undo while a text field is focused")
+
+        host.blur()
+        host.pressKey("я", keyCode: 6, modifiers: .command, throughApplication: true)
+        guard host.wait(for: { state.preferences.vocabulary.contains(alpha.text) && host.frames[.dictionaryUndo] == nil }) else {
+            throw PisaError.message("⌘Я did not trigger dictionary undo")
+        }
+
+        // (b) Changing query cancels stale hidden inline editing so Escape clears the search field.
+        guard let restoredAlpha = VocabularyDictionary.entries(in: state.preferences.vocabulary).first(where: { $0.text == "Альфа" }) else {
+            throw PisaError.message("Restored Альфа entry was missing after ⌘Я undo")
+        }
+        try host.clickElement(.dictionaryTerm(restoredAlpha.id))
+        guard host.wait(for: { host.frames[.dictionaryEdit] != nil }) else {
+            throw PisaError.message("Inline edit row did not open before search cleanup check")
+        }
+        check(host.type("Бета", into: search), "search accepts query while inline edit was open")
+        guard host.wait(for: { host.frames[.dictionaryRow(restoredAlpha.id)] == nil && host.frames[.dictionaryEdit] == nil }) else {
+            throw PisaError.message("Filtering out the edited entry did not close inline editing")
+        }
+        host.pressKey("\u{1b}", keyCode: 53, throughApplication: true)
+        guard host.wait(for: { (search.currentEditor()?.string ?? search.stringValue).isEmpty }) else {
+            throw PisaError.message("Escape after stale inline edit did not immediately clear search query")
+        }
+        check(host.frames[.dictionaryEdit] == nil, "clearing search does not reopen stale inline edit")
+
+        // (c) Changing query or entering Text mode clears a floating notice banner immediately.
+        check(host.type("Гамма", into: search), "search accepts a new term to trigger floating notice")
+        host.pressReturn()
+        guard host.wait(for: { state.preferences.vocabulary.contains("Гамма") && host.frames[.dictionaryNotice] != nil }) else {
+            throw PisaError.message("Adding Гамма did not display the floating notice banner")
+        }
+        check(host.type("Альфа", into: search), "typing a new query into search")
+        guard host.wait(for: { host.frames[.dictionaryNotice] == nil }) else {
+            throw PisaError.message("Typing a new query did not clear the floating notice banner")
+        }
+
+        check(host.type("Дельта", into: search), "search accepts another new term before entering Text mode")
+        host.pressReturn()
+        guard host.wait(for: { state.preferences.vocabulary.contains("Дельта") && host.frames[.dictionaryNotice] != nil }) else {
+            throw PisaError.message("Adding Дельта did not display the floating notice banner")
+        }
+        try host.clickElement(.dictionaryListToggle)
+        guard host.wait(for: { host.frames[.dictionaryListEditor] != nil }) else {
+            throw PisaError.message("Did not enter Text mode")
+        }
+        try host.clickElement(.dictionaryListCancel)
+        guard host.wait(for: { host.frames[.dictionarySearch] != nil }) else {
+            throw PisaError.message("Did not return from Text mode")
+        }
+        check(host.frames[.dictionaryNotice] == nil, "entering Text mode cleared the floating notice banner")
+    }
+
     func checkDictionarySearchNavigation(state: AppState) throws {
         let names = (1...30).map { "Термин \($0)" }
         let vocabulary = (["Другая запись"] + names).joined(separator: "\n")
@@ -7093,10 +7196,13 @@ private final class LayoutHost {
 
     func tab(backwards: Bool = false) {
         // LayoutHost has no application key window. Deliver editing commands
-        // to its field editor directly and exercise the local monitor at the
-        // same points where a real window needs explicit navigation.
-        let fieldEditor = (window.firstResponder as? NSTextView)?.isFieldEditor == true
-        let usesMonitor = !fieldEditor && !isSuggestionListFocused
+        // to editable field editors directly and exercise the local monitor at
+        // the same points where a real window needs explicit navigation.
+        let textView = window.firstResponder as? NSTextView
+        let editableFieldEditor = textView?.isFieldEditor == true
+            && textView?.isEditable == true
+            && (textView?.delegate as? NSTextField)?.isEditable == true
+        let usesMonitor = !editableFieldEditor && !isSuggestionListFocused
         pressKey(backwards ? "\u{19}" : "\t", keyCode: 48, modifiers: backwards ? .shift : [],
                  throughApplication: usesMonitor)
     }
@@ -7452,6 +7558,71 @@ private final class LayoutHost {
         targetWindow.sendEvent(down)
         targetWindow.sendEvent(up)
         settle()
+    }
+
+    var currentFirstResponderDescription: String {
+        String(describing: window.firstResponder)
+    }
+
+    func focusSelectableText(in frame: CGRect) -> Bool {
+        let xLeft = min(frame.maxX - 8, frame.minX + 24)
+        let xMid = frame.midX
+        let yBottom = max(frame.minY + 18, frame.maxY - 14)
+        let yTop = min(frame.maxY - 8, frame.minY + 24)
+        let candidates = [
+            CGPoint(x: xLeft, y: yBottom),
+            CGPoint(x: xMid, y: yBottom),
+            CGPoint(x: xLeft, y: frame.midY),
+            CGPoint(x: xMid, y: frame.midY),
+            CGPoint(x: xLeft, y: yTop),
+            CGPoint(x: xLeft, y: min(frame.maxY - 8, frame.minY + 18)),
+        ]
+        for point in candidates {
+            click(point, throughApplication: true)
+            if isReadOnlyTextResponder(window.firstResponder, in: frame) {
+                return true
+            }
+            doubleClick(point, throughApplication: true)
+            if isReadOnlyTextResponder(window.firstResponder, in: frame) {
+                return true
+            }
+        }
+        if let textView = findView({ node in
+            guard let text = node as? NSTextView, !text.isEditable, text.isSelectable else { return false }
+            return frame.intersects(layoutRect(for: text))
+        }, in: view) as? NSTextView, window.makeFirstResponder(textView) {
+            settle()
+            return isReadOnlyTextResponder(window.firstResponder, in: frame)
+        }
+        if let field = findView({ node in
+            guard let textField = node as? NSTextField, !textField.isEditable, textField.isSelectable else { return false }
+            return frame.intersects(layoutRect(for: textField))
+        }, in: view) as? NSTextField {
+            field.selectText(nil)
+            settle()
+            return isReadOnlyTextResponder(window.firstResponder, in: frame)
+        }
+        return false
+    }
+
+    private func isReadOnlyTextResponder(_ responder: NSResponder?, in frame: CGRect) -> Bool {
+        if let textView = responder as? NSTextView {
+            if !textView.isEditable { return true }
+            if textView.isFieldEditor, (textView.delegate as? NSTextField)?.isEditable != true { return true }
+            return false
+        }
+        if let field = responder as? NSTextField, !field.isEditable {
+            return true
+        }
+        if let responderView = responder as? NSView,
+           responderView !== view,
+           !(responderView is NSControl),
+           !(responderView is NSScrollView),
+           !(responder is ListKeyboardFocus.Target),
+           frame.intersects(layoutRect(for: responderView)) {
+            return true
+        }
+        return false
     }
 
     private func findNSButton(titled title: String, in root: NSView) -> NSButton? {
