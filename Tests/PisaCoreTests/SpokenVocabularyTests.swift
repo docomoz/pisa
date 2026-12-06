@@ -818,4 +818,125 @@ final class SpokenVocabularyTests: XCTestCase {
         }
         XCTAssertEqual(SpokenVocabulary("7АБВ, 7АБГ").promptHypothesis("С СемиАБДом."), "С СемиАБДом.")
     }
+
+    func testYandexCaseFormsAndHyphensDoNotExpandToYandexGoOrLeakIntoAssessmentAndHints() {
+        let vocabularies = [
+            "Яндекс, Яндекс Еда, Яндекс Go",
+            "Яндекс Go",
+            "Яндекс Go, Яндекс Еда, Яндекс",
+            ((1...30).map { "Термин\($0)" } + ["Яндекс", "Яндекс Еда", "Яндекс Go"]).joined(separator: ", "),
+            ((1...30).map { "Термин\($0)" } + ["Яндекс Go"]).joined(separator: ", ")
+        ]
+        let negativePhrases = [
+            "у Яндекса",
+            "по-Яндексу",
+            "по\u{2010}Яндексу",
+            "по\u{2011}Яндексу",
+            "из Яндекса",
+            "внутри Яндекса",
+            "внутри Яндекс",
+            "с Яндексом"
+        ]
+
+        for raw in vocabularies {
+            let vocab = SpokenVocabulary(raw)
+            let isLarge = raw.components(separatedBy: ", ").count > 24
+            for phrase in negativePhrases {
+                let sentence = "Мы вчера уточнили \(phrase) детали встречи."
+                XCTAssertEqual(vocab.apply(to: sentence), sentence, "\(raw) :: \(phrase)")
+                let assessment = vocab.promptAssessment(canonical: sentence)
+                XCTAssertEqual(assessment.text, sentence, "\(raw) :: \(phrase)")
+                XCTAssertTrue(assessment.cyrillicSites.isEmpty, "\(raw) :: \(phrase)")
+                if isLarge {
+                    let hints = vocab.verificationVocabulary(in: [sentence])
+                    let hintTerms = Set(hints.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+                    XCTAssertFalse(hintTerms.contains("Яндекс Go"), "\(raw) :: \(phrase) :: \(hints)")
+                    XCTAssertFalse(hintTerms.contains("Яндекс Еда"), "\(raw) :: \(phrase) :: \(hints)")
+                }
+            }
+
+            XCTAssertEqual(vocab.apply(to: "Заказали у Яндекс гоу доставку."), "Заказали у Яндекс Go доставку.", raw)
+            XCTAssertEqual(vocab.apply(to: "Пришло из яндекс го уведомление."), "Пришло из Яндекс Go уведомление.", raw)
+            XCTAssertEqual(vocab.apply(to: "Открыли яндексгоу на телефоне."), "Открыли Яндекс Go на телефоне.", raw)
+            if isLarge {
+                let hints = vocab.verificationVocabulary(in: ["Заказали у Яндекс гоу доставку."])
+                let hintTerms = Set(hints.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+                XCTAssertTrue(hintTerms.contains("Яндекс Go"), "\(raw) :: \(hints)")
+            }
+        }
+    }
+
+    func testVerificationVocabularyBlocksPrefixAndRankingBypassesInLargeGlossaries() {
+        let extra = (1...30).map { "Термин\($0)" } + [
+            "Тест А", "Сбер ID", "cloud.ru", "Яндекс", "Яндекс Еда", "Яндекс Go"
+        ]
+        let large = SpokenVocabulary(extra.joined(separator: ", "))
+
+        func hintSet(for text: String) -> Set<String> {
+            Set(large.verificationVocabulary(in: [text]).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+        }
+
+        XCTAssertFalse(hintSet(for: "Проверяем результаты теста сегодня.").contains("Тест А"))
+        XCTAssertFalse(hintSet(for: "Обсудили условия со Сбером вчера.").contains("Сбер ID"))
+        XCTAssertFalse(hintSet(for: "Перенесли сервис с Клаудом вечером.").contains("cloud.ru"))
+        let yandexHints = hintSet(for: "Уточнили у Яндекса сроки ответа.")
+        XCTAssertFalse(yandexHints.contains("Яндекс Go"))
+        XCTAssertFalse(yandexHints.contains("Яндекс Еда"))
+
+        let small = SpokenVocabulary("Тест А, Сбер ID, cloud.ru")
+        let smallHints = Set(small.verificationVocabulary(in: ["Проверяем результаты теста со Сбером."])
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+        XCTAssertTrue(smallHints.contains("Тест А"))
+        XCTAssertTrue(smallHints.contains("Сбер ID"))
+        XCTAssertTrue(smallHints.contains("cloud.ru"))
+    }
+
+    func testDirectKeyMatchVowelStemKeysAndComponentBoundariesPreserveRussianAndDistinctTerms() {
+        let valueVocab = SpokenVocabulary("value")
+        for russian in ["Я валю дерево.", "Она вела встречу.", "У вала стоял дом."] {
+            XCTAssertEqual(valueVocab.apply(to: russian), russian, russian)
+        }
+
+        let aiVocab = SpokenVocabulary("SwiftUI, Mistral AI, OpenAI")
+        for untouched in [
+            "Сделали экран на Свифте.",
+            "Изучили основу Свифта.",
+            "Проверили ответ Мистрали.",
+            "Запустили тест в Мистрале.",
+            "Проверили лимиты опена.",
+            "Нашли настройку в опене."
+        ] {
+            XCTAssertEqual(aiVocab.apply(to: untouched), untouched, untouched)
+        }
+        XCTAssertEqual(aiVocab.apply(to: "Сделали экран на Свифт ю ай."), "Сделали экран на SwiftUI.")
+        XCTAssertEqual(aiVocab.apply(to: "Подключили Мистраль эй ай."), "Подключили Mistral AI.")
+
+        let sberIdVocab = SpokenVocabulary("Сбер ID")
+        for untouched in ["Работали со Сберами.", "Договорились со Сбером.", "Видели проекты Сберов."] {
+            XCTAssertEqual(sberIdVocab.apply(to: untouched), untouched, untouched)
+        }
+        XCTAssertEqual(sberIdVocab.apply(to: "Вошли через Сбер айди."), "Вошли через Сбер ID.")
+
+        let gitlabVocab = SpokenVocabulary("GitLab")
+        XCTAssertEqual(gitlabVocab.apply(to: "Лежит в Гитхабе."), "Лежит в GitHub.")
+        XCTAssertEqual(gitlabVocab.apply(to: "Интеграция с Гитхабом."), "Интеграция с GitHub.")
+        let githubVocab = SpokenVocabulary("GitHub")
+        XCTAssertEqual(githubVocab.apply(to: "Работаем с Гитлабом."), "Работаем с GitLab.")
+
+        // Positive controls across vowelStemKeys, CMU, hyphens, and articulatory matching.
+        XCTAssertEqual(SpokenVocabulary("Klarna").apply(to: "Оплатили в кларне."), "Оплатили в Klarna.")
+        XCTAssertEqual(SpokenVocabulary("Delphi").apply(to: "Писали код в Дельфе."), "Писали код в Delphi.")
+        XCTAssertEqual(SpokenVocabulary("Okta").apply(to: "Авторизовались в окте."), "Авторизовались в Okta.")
+        XCTAssertEqual(SpokenVocabulary("Jira").apply(to: "Завели задачу в джире."), "Завели задачу в Jira.")
+        XCTAssertEqual(SpokenVocabulary("Team", pronunciations: "team T IY1 M").apply(to: "Собрали тим для релиза."),
+                       "Собрали Team для релиза.")
+        XCTAssertEqual(SpokenVocabulary("").apply(to: "Запустили би ту си-продукт."), "Запустили B2C-продукт.")
+        XCTAssertEqual(SpokenVocabulary("ETA").apply(to: "Уточнили и-ти-эй."), "Уточнили ETA.")
+        XCTAssertEqual(SpokenVocabulary("Wildberries").apply(to: "Заказали на Валвельс."), "Заказали на Wildberries.")
+        XCTAssertEqual(SpokenVocabulary("YClients").apply(to: "Подключили White Lions."), "Подключили YClients.")
+        XCTAssertEqual(SpokenVocabulary("SberAds").apply(to: "Запустили Сберец и Сбер эдс."), "Запустили SberAds и SberAds.")
+        XCTAssertEqual(SpokenVocabulary("AI Journey").apply(to: "Поехали на эй ай джорни."), "Поехали на AI Journey.")
+        XCTAssertEqual(SpokenVocabulary("Битрикс24").apply(to: "Завели в Битрикс 24 и Битрикс двадцать четыре."),
+                       "Завели в Битрикс24 и Битрикс24.")
+    }
 }

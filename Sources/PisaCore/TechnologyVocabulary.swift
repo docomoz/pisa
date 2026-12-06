@@ -250,8 +250,12 @@ struct TechnologyVocabulary {
                     let gaps = (index..<lastIndex).map { position in
                         text[tokens[position].0.upperBound..<tokens[position + 1].0.lowerBound]
                     }
+                    let blockedByPersonalSpoken = hasPersonalSpokenSpelling(base)
+                        && !(Self.spokenKey(base) == Self.spokenKey(pattern.term)
+                             && personalKeys.contains(Self.key(pattern.term))
+                             && !personalKeys.contains(Self.key(base)))
                     guard gaps.allSatisfy(Self.isSpokenGap),
-                          !hasPersonalSpokenSpelling(base) else { continue }
+                          !blockedByPersonalSpoken else { continue }
                     // Guard against matching declined ordinary Russian homonyms
                     // when no explicit company/technical cue is required.
                     if !ending.isEmpty, !pattern.requiresCompanyCue, !pattern.requiresContext {
@@ -379,6 +383,95 @@ struct TechnologyVocabulary {
     static func canonicalNumericSpelling(_ term: String) -> String? {
         guard term.first?.isNumber == true, AbbreviationFamilies.isBase(term) else { return nil }
         return index[key(term)]?.first { !$0.spoken && $0.spelling == term }.map(\.term)
+    }
+
+    private static let independentCatalogForms: [String: Set<String>] = {
+        var map: [String: Set<String>] = [:]
+        func foldForm(_ raw: String) -> String {
+            raw.lowercased()
+                .replacingOccurrences(of: "ё", with: "е")
+                .replacingOccurrences(of: "’", with: "'")
+        }
+        func add(_ rawForm: String, canonicalKey: String) {
+            let trimmed = rawForm.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace) else { return }
+            map[foldForm(trimmed), default: []].insert(canonicalKey)
+            for inflection in RecognitionVocabulary.cyrillicInflectedForms(for: trimmed) {
+                map[inflection, default: []].insert(canonicalKey)
+            }
+        }
+        for line in TechnologyVocabularyCatalog.entries.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
+            let fields = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            guard let term = fields.first, !term.isEmpty else { continue }
+            let canonicalKey = foldForm(term)
+            add(term, canonicalKey: canonicalKey)
+            let aliases = fields.count > 2 ? fields[2].split(separator: ";").map(String.init) : []
+            for alias in aliases {
+                if alias.hasPrefix("=") {
+                    add(String(alias.dropFirst()), canonicalKey: canonicalKey)
+                } else {
+                    var rest = Substring(alias)
+                    while let first = rest.first, first == "~" || first == "!" {
+                        rest.removeFirst()
+                    }
+                    add(String(rest), canonicalKey: canonicalKey)
+                }
+            }
+        }
+        return map
+    }()
+
+    /// True if `folded` matches any single-word catalog term, spoken/written
+    /// alias (preserving `C#`/`C++`), or its Cyrillic case inflection whose
+    /// canonical term differs from `canonicalTerm`. Keeps `c!`/`?!` homonyms
+    /// (e.g. `раст`) as stop-signals against weak automatic replacement without
+    /// treating them as confirmations of that brand.
+    static func matchesIndependentCatalogForm(_ folded: String, excluding canonicalTerm: String) -> Bool {
+        let normalized = folded.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+            .replacingOccurrences(of: "’", with: "'")
+        guard !normalized.isEmpty, let matchedCanonicals = independentCatalogForms[normalized] else { return false }
+        var excludedKeys: Set<String> = [
+            canonicalTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+                .replacingOccurrences(of: "ё", with: "е")
+                .replacingOccurrences(of: "’", with: "'")
+        ]
+        if let numericCanonical = canonicalNumericSpelling(canonicalTerm) {
+            excludedKeys.insert(
+                numericCanonical.lowercased()
+                    .replacingOccurrences(of: "ё", with: "е")
+                    .replacingOccurrences(of: "’", with: "'")
+            )
+        }
+        return matchedCanonicals.contains { !excludedKeys.contains($0) }
+    }
+
+    private static let allCuratedSpokenAliasesByKey: [String: [String]] = {
+        var map: [String: [String]] = [:]
+        for line in TechnologyVocabularyCatalog.entries.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
+            let fields = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+            guard let term = fields.first, !term.isEmpty else { continue }
+            let rawAliases = fields.count > 2 ? fields[2].split(separator: ";").map(String.init) : []
+            let spoken = rawAliases.compactMap { raw -> String? in
+                guard !raw.hasPrefix("=") else { return nil }
+                var rest = Substring(raw)
+                while let first = rest.first, first == "~" || first == "!" {
+                    rest.removeFirst()
+                }
+                let cleaned = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+                return cleaned.isEmpty ? nil : cleaned
+            }
+            if !spoken.isEmpty {
+                map[term.lowercased().replacingOccurrences(of: "ё", with: "е")] = spoken
+            }
+        }
+        return map
+    }()
+
+    static func curatedSpokenAliases(for term: String) -> [String] {
+        allCuratedSpokenAliasesByKey[term.lowercased().replacingOccurrences(of: "ё", with: "е")] ?? []
     }
 
     private static func resolvedNumericTerm(for pattern: Pattern, spellings: [String]) -> String? {
@@ -643,5 +736,469 @@ struct TechnologyVocabulary {
 
     private static func spelledLikeAlias(_ spelling: String, _ aliases: [[String]]) -> Bool {
         aliases.contains { $0.joined().lowercased() == spokenKey(spelling) }
+    }
+}
+
+/// Structural decomposition of a glossary term into meaningful distinguishing
+/// components (words across separators, attached uppercase initialisms, and
+/// embedded numeric suffixes) without splitting camelCase single-word brands.
+struct TermComponents {
+    enum Kind {
+        case word
+        case initialism
+        case numeric
+    }
+
+    struct Component {
+        let raw: String
+        let folded: String
+        let kind: Kind
+        let hasEmbeddedNumeric: Bool
+    }
+
+    let term: String
+    let components: [Component]
+    let hasExplicitWordSeparator: Bool
+
+    var isMultiComponent: Bool { components.count >= 2 }
+
+    private static let knownLeadingInitialisms: Set<String> = [
+        "AI", "UI", "UX", "ML", "LLM", "DB", "OS", "API", "SQL", "SDK", "CLI",
+        "CSS", "JS", "TS", "PR", "HR", "QA", "BI", "VR", "AR", "IT", "CI", "CD"
+    ]
+    private static let explicitSeparators = "-‐‑./"
+    private static let singleDigitWords: [String: Set<String>] = [
+        "0": ["0", "ноль", "нуль", "зеро", "зиро", "зироу", "zero"],
+        "1": ["1", "один", "одна", "одно", "раз", "ван", "уан", "one"],
+        "2": ["2", "два", "две", "двух", "дву", "ту", "two"],
+        "3": ["3", "три", "трех", "фри", "three"],
+        "4": ["4", "четыре", "четырех", "фор", "фо", "four"],
+        "5": ["5", "пять", "файв", "five"],
+        "6": ["6", "шесть", "сикс", "six"],
+        "7": ["7", "семь", "севен", "сэвен", "seven"],
+        "8": ["8", "восемь", "эйт", "eight"],
+        "9": ["9", "девять", "найн", "nine"]
+    ]
+    private static let teensWords: [String: Set<String>] = [
+        "10": ["10", "десять", "тен", "тэн", "ten"],
+        "11": ["11", "одиннадцать", "eleven"],
+        "12": ["12", "двенадцать", "twelve"],
+        "13": ["13", "тринадцать", "thirteen"],
+        "14": ["14", "четырнадцать", "fourteen"],
+        "15": ["15", "пятнадцать", "fifteen"],
+        "16": ["16", "шестнадцать", "sixteen"],
+        "17": ["17", "семнадцать", "seventeen"],
+        "18": ["18", "восемнадцать", "eighteen"],
+        "19": ["19", "девятнадцать", "nineteen"]
+    ]
+    private static let tensWords: [String: Set<String>] = [
+        "20": ["20", "двадцать", "твенти", "twenty"],
+        "30": ["30", "тридцать", "thirty"],
+        "40": ["40", "сорок", "forty"],
+        "50": ["50", "пятьдесят", "fifty"],
+        "60": ["60", "шестьдесят", "sixty"],
+        "70": ["70", "семьдесят", "seventy"],
+        "80": ["80", "восемьдесят", "eighty"],
+        "90": ["90", "девяносто", "ninety"]
+    ]
+
+    init(term: String) {
+        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.term = trimmed
+        let rawParts = trimmed.split(whereSeparator: { $0.isWhitespace || Self.explicitSeparators.contains($0) })
+            .map(String.init)
+        self.hasExplicitWordSeparator = rawParts.count >= 2
+        self.components = rawParts.flatMap(Self.decomposePart)
+    }
+
+    private static func fold(_ text: String) -> String {
+        text.lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+            .replacingOccurrences(of: "’", with: "'")
+    }
+
+    private static func decomposePart(_ part: String) -> [Component] {
+        guard !part.isEmpty else { return [] }
+        if part.allSatisfy(\.isNumber) {
+            return [Component(raw: part, folded: fold(part), kind: .numeric, hasEmbeddedNumeric: true)]
+        }
+        if part.count == 1 {
+            let isUpper = part == part.uppercased() && part != part.lowercased()
+            return [Component(raw: part, folded: fold(part), kind: isUpper ? .initialism : .word, hasEmbeddedNumeric: false)]
+        }
+        if AbbreviationFamilies.isBase(part) || (part.count <= 4 && part.contains(where: \.isNumber)) {
+            let isAllUpper = part == part.uppercased() && part != part.lowercased()
+            let isInit = isAllUpper && (1...6).contains(part.count)
+            return [Component(raw: part, folded: fold(part), kind: isInit ? .initialism : .word, hasEmbeddedNumeric: part.contains(where: \.isNumber))]
+        }
+        if part == part.uppercased() && part != part.lowercased() {
+            return [Component(raw: part, folded: fold(part), kind: .word, hasEmbeddedNumeric: part.contains(where: \.isNumber))]
+        }
+        if let digitIdx = part.firstIndex(where: \.isNumber) {
+            let prefix = String(part[..<digitIdx])
+            let suffix = String(part[digitIdx...])
+            if prefix.filter(\.isLetter).count >= 3 {
+                if suffix.allSatisfy(\.isNumber) {
+                    return decomposePart(prefix) + [Component(raw: suffix, folded: fold(suffix), kind: .numeric, hasEmbeddedNumeric: true)]
+                }
+                if suffix.count <= 4 && suffix == suffix.uppercased() && suffix != suffix.lowercased() {
+                    return decomposePart(prefix) + [Component(raw: suffix, folded: fold(suffix), kind: .initialism, hasEmbeddedNumeric: true)]
+                }
+            }
+        }
+        let chars = Array(part)
+        var upperTailCount = 0
+        for ch in chars.reversed() {
+            if ch.isLetter && ch.isUppercase {
+                upperTailCount += 1
+            } else {
+                break
+            }
+        }
+        if upperTailCount >= 2 {
+            let splitIndex = chars.count - upperTailCount
+            if splitIndex > 0, chars[splitIndex - 1].isLetter && chars[splitIndex - 1].isLowercase {
+                let prefix = String(chars[..<splitIndex])
+                if prefix.filter(\.isLetter).count >= 3 {
+                    let tail = String(chars[splitIndex...])
+                    return decomposePart(prefix) + [Component(raw: tail, folded: fold(tail), kind: .initialism, hasEmbeddedNumeric: false)]
+                }
+            }
+        }
+        var upperHeadCount = 0
+        for ch in chars {
+            if ch.isLetter && ch.isUppercase {
+                upperHeadCount += 1
+            } else {
+                break
+            }
+        }
+        if upperHeadCount >= 3 {
+            let head = String(chars[..<(upperHeadCount - 1)])
+            let tail = String(chars[(upperHeadCount - 1)...])
+            if knownLeadingInitialisms.contains(head), tail.count >= 2, tail.dropFirst().first?.isLowercase == true {
+                return [Component(raw: head, folded: fold(head), kind: .initialism, hasEmbeddedNumeric: false)] + decomposePart(tail)
+            }
+        }
+        return [Component(raw: part, folded: fold(part), kind: .word, hasEmbeddedNumeric: part.contains(where: \.isNumber))]
+    }
+
+    static func spanConfirmsAddedComponents(sourceSpan: String, term: String, spokenAliases: [String] = []) -> Bool {
+        let decomposed = TermComponents(term: term)
+        guard decomposed.isMultiComponent else { return true }
+        let tokens = tokenizeSpan(sourceSpan)
+        guard !tokens.isEmpty else { return false }
+        let extraByComponent = extraTokensByComponent(components: decomposed.components, term: term, spokenAliases: spokenAliases)
+
+        if tokens.count >= 2 {
+            let first = tokens[0]
+            let last = tokens[tokens.count - 1]
+            if AbbreviationFamilies.isRussianFunctionWord(first) {
+                guard componentMatchesBoundaryFunctionWord(decomposed.components[0], token: first) else {
+                    return false
+                }
+            }
+            if AbbreviationFamilies.isRussianFunctionWord(last) {
+                guard componentMatchesBoundaryFunctionWord(decomposed.components[decomposed.components.count - 1], token: last) else {
+                    return false
+                }
+            }
+            return matchMultiTokens(tokens, tokenIndex: 0, components: decomposed.components, compIndex: 0, extraByComponent: extraByComponent)
+        }
+
+        let single = tokens[0]
+        let singleForms = Set([single] + RecognitionVocabulary.cyrillicBaseStems(for: single))
+        for (idx, comp) in decomposed.components.enumerated() {
+            if isBaseOrInflectionMatch(comp, forms: singleForms, extraTokens: extraByComponent[idx]) {
+                return false
+            }
+        }
+        return matchFusedSingleToken(single, components: decomposed.components, compIndex: 0, extraByComponent: extraByComponent)
+    }
+
+    private static func tokenizeSpan(_ sourceSpan: String) -> [String] {
+        sourceSpan.split(whereSeparator: { $0.isWhitespace || explicitSeparators.contains($0) || $0 == "&" })
+            .compactMap { rawPiece -> String? in
+                let piece = String(rawPiece)
+                let cleaned: String
+                if let sep = piece.lastIndex(where: { $0 == "'" || $0 == "’" }) {
+                    let head = String(piece[..<sep])
+                    let tail = String(piece[piece.index(after: sep)...])
+                    if !head.isEmpty, AbbreviationFamilies.ending(tail, numeric: head.first?.isNumber == true) != nil {
+                        cleaned = head
+                    } else {
+                        cleaned = piece
+                    }
+                } else {
+                    cleaned = piece
+                }
+                let folded = fold(cleaned)
+                return folded.isEmpty ? nil : folded
+            }
+    }
+
+    private static func extraTokensByComponent(components: [Component], term: String, spokenAliases: [String]) -> [Set<String>] {
+        var result = Array(repeating: Set<String>(), count: components.count)
+        let aliases = spokenAliases.isEmpty ? TechnologyVocabulary.curatedSpokenAliases(for: term) : spokenAliases
+        for alias in aliases {
+            let words = alias.split(whereSeparator: { $0.isWhitespace || explicitSeparators.contains($0) })
+                .map { fold(String($0)) }
+                .filter { !$0.isEmpty }
+            if words.count == components.count {
+                for idx in components.indices {
+                    result[idx].insert(words[idx])
+                }
+            } else if words.count > components.count, let firstWord = words.first,
+                      let firstComp = components.first, firstComp.kind == .word {
+                result[0].insert(firstWord)
+            }
+        }
+        return result
+    }
+
+    private static func componentMatchesBoundaryFunctionWord(_ comp: Component, token: String) -> Bool {
+        if comp.folded == token { return true }
+        guard comp.kind == .initialism, let firstChar = comp.folded.first else { return false }
+        if String(firstChar) == token { return true }
+        if let eng = SpokenVocabulary.letterNames[firstChar], eng == token { return true }
+        if let rus = SpokenVocabulary.russianInitialismLetterMap[firstChar], rus.contains(token) { return true }
+        return false
+    }
+
+    private static func numericMatchesTokens(_ digits: String, tokens: ArraySlice<String>) -> Bool {
+        guard !tokens.isEmpty else { return false }
+        let joined = tokens.joined()
+        if joined == digits { return true }
+        if digits.count == 1, let words = singleDigitWords[digits] {
+            return tokens.count == 1 && words.contains(tokens[tokens.startIndex])
+        }
+        if digits.count == 2, let teens = teensWords[digits] {
+            return tokens.count == 1 && teens.contains(tokens[tokens.startIndex])
+        }
+        if digits.count == 2, let firstDigit = digits.first, let secondDigit = digits.last {
+            let tensKey = String(firstDigit) + "0"
+            let onesKey = String(secondDigit)
+            if onesKey == "0", let tens = tensWords[tensKey] {
+                return tokens.count == 1 && tens.contains(tokens[tokens.startIndex])
+            }
+            if let tens = tensWords[tensKey], let ones = singleDigitWords[onesKey] {
+                if tokens.count == 2 && tens.contains(tokens[tokens.startIndex]) && ones.contains(tokens[tokens.startIndex + 1]) {
+                    return true
+                }
+                if tokens.count == 1 && tens.contains(where: { t in ones.contains(where: { o in tokens[tokens.startIndex] == t + o }) }) {
+                    return true
+                }
+            }
+            if let firstWords = singleDigitWords[String(firstDigit)], let ones = singleDigitWords[onesKey] {
+                if tokens.count == 2 && firstWords.contains(tokens[tokens.startIndex]) && ones.contains(tokens[tokens.startIndex + 1]) {
+                    return true
+                }
+                if tokens.count == 1 && firstWords.contains(where: { f in ones.contains(where: { o in tokens[tokens.startIndex] == f + o }) }) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func initialismForms(for comp: Component, extraTokens: Set<String>) -> Set<String> {
+        var forms: Set<String> = [comp.folded, SpokenVocabulary.transliterate(comp.folded)]
+        forms.formUnion(extraTokens)
+        if comp.hasEmbeddedNumeric {
+            var embeddedForms = [""]
+            for ch in comp.folded {
+                var options: [String] = [String(ch)]
+                if let digitWords = singleDigitWords[String(ch)] {
+                    options.append(contentsOf: digitWords)
+                } else {
+                    if let eng = SpokenVocabulary.letterNames[ch] { options.append(eng) }
+                    if let rus = SpokenVocabulary.russianInitialismLetterMap[ch] { options.append(contentsOf: rus) }
+                }
+                var next: [String] = []
+                for prefix in embeddedForms {
+                    for opt in options {
+                        next.append(prefix + opt)
+                        if next.count >= 48 { break }
+                    }
+                    if next.count >= 48 { break }
+                }
+                embeddedForms = next
+            }
+            forms.formUnion(embeddedForms)
+            return forms
+        }
+        var engCombos = [""]
+        var rusCombos = [""]
+        var spellCombos = [""]
+        for ch in comp.folded {
+            if let eng = SpokenVocabulary.letterNames[ch] {
+                engCombos = engCombos.map { $0 + eng }
+                if ch == "q" {
+                    engCombos.append(contentsOf: engCombos.map { $0.replacingOccurrences(of: "кью", with: "ку") })
+                }
+            } else {
+                engCombos = engCombos.map { $0 + String(ch) }
+            }
+            if let rusOpts = SpokenVocabulary.russianInitialismLetterMap[ch] {
+                rusCombos = rusCombos.flatMap { p in rusOpts.map { p + $0 } }
+                if rusCombos.count > 16 { rusCombos = Array(rusCombos.prefix(16)) }
+            } else {
+                rusCombos = rusCombos.map { $0 + String(ch) }
+            }
+            if let spellOpts = SpokenVocabulary.cyrillicSpellLetterMap[ch] {
+                spellCombos = spellCombos.flatMap { p in spellOpts.map { p + $0 } }
+                if spellCombos.count > 16 { spellCombos = Array(spellCombos.prefix(16)) }
+            } else {
+                spellCombos = spellCombos.map { $0 + String(ch) }
+            }
+        }
+        forms.formUnion(engCombos)
+        forms.formUnion(rusCombos)
+        if comp.folded.count >= 2 {
+            forms.formUnion(spellCombos)
+        }
+        if comp.folded == "sql" {
+            forms.formUnion(["сиквел", "эскьюэл", "эскуэл", "кьюэл", "куэл", "скл"])
+        }
+        return forms
+    }
+
+    private static func wordVariants(for comp: Component, extraTokens: Set<String>) -> Set<String> {
+        var variants: Set<String> = [comp.folded]
+        variants.formUnion(extraTokens)
+        variants.formUnion(SpokenVocabulary.phoneticVariants(for: comp.raw).map(fold))
+        variants.formUnion(RecognitionVocabulary.cyrillicInflectedForms(for: comp.raw))
+        if comp.folded == "postgre" {
+            variants.formUnion(["постгрес", "postgres", "постгре"])
+        }
+        return variants
+    }
+
+    private static func isBaseOrInflectionMatch(_ comp: Component, forms: Set<String>, extraTokens: Set<String>) -> Bool {
+        switch comp.kind {
+        case .numeric:
+            return forms.contains { numericMatchesTokens(comp.folded, tokens: [$0][0..<1]) }
+        case .initialism:
+            let expected = initialismForms(for: comp, extraTokens: extraTokens)
+            return !forms.isDisjoint(with: expected)
+        case .word:
+            let variants = wordVariants(for: comp, extraTokens: extraTokens)
+            if !forms.isDisjoint(with: variants) { return true }
+            let compKeys = Set(variants.map(SpokenVocabulary.phoneticKey).filter { $0.count >= 2 })
+            let formKeys = Set(forms.map(SpokenVocabulary.phoneticKey).filter { $0.count >= 2 })
+            return !compKeys.isDisjoint(with: formKeys)
+        }
+    }
+
+    private static func componentMatchesSlice(_ comp: Component, slice: ArraySlice<String>, extraTokens: Set<String>) -> Bool {
+        guard !slice.isEmpty else { return false }
+        switch comp.kind {
+        case .numeric:
+            return numericMatchesTokens(comp.folded, tokens: slice)
+        case .initialism:
+            let expected = initialismForms(for: comp, extraTokens: extraTokens)
+            let joined = slice.joined()
+            if expected.contains(joined) { return true }
+            if comp.hasEmbeddedNumeric {
+                let digits = String(comp.folded.filter(\.isNumber))
+                guard !digits.isEmpty,
+                      slice.indices.contains(where: { idx in
+                          numericMatchesTokens(digits, tokens: slice[idx...idx])
+                      }) || expected.contains(joined) else { return false }
+                return expected.contains(joined)
+            }
+            if slice.count == 1 {
+                let stems = RecognitionVocabulary.cyrillicBaseStems(for: joined)
+                if stems.contains(where: expected.contains) { return true }
+            }
+            let joinedKey = SpokenVocabulary.phoneticKey(joined)
+            if comp.folded.count >= 2, joinedKey.count >= 2 {
+                let expectedKeys = Set(expected.map(SpokenVocabulary.phoneticKey).filter { $0.count >= 2 })
+                if expectedKeys.contains(joinedKey) { return true }
+            }
+            return false
+        case .word:
+            guard slice.count == 1 || (slice.count == 2 && !slice.contains(where: { AbbreviationFamilies.isRussianFunctionWord($0) })) else { return false }
+            let tok = slice.count == 1 ? slice[slice.startIndex] : slice.joined()
+            let variants = wordVariants(for: comp, extraTokens: extraTokens)
+            let tokForms = slice.count == 1
+                ? Set([tok] + RecognitionVocabulary.cyrillicBaseStems(for: tok))
+                : Set([tok])
+            if !tokForms.isDisjoint(with: variants) { return true }
+            if tokForms.contains(where: { tf in
+                variants.contains { cv in min(tf.count, cv.count) >= 4 && (tf.hasPrefix(cv) || cv.hasPrefix(tf)) }
+            }) { return true }
+            let compKeys = Set(variants.map(SpokenVocabulary.phoneticKey).filter { !$0.isEmpty })
+            let tokKeys = Set(tokForms.map(SpokenVocabulary.phoneticKey).filter { !$0.isEmpty })
+            if !tokKeys.isDisjoint(with: compKeys) { return true }
+            for tk in tokKeys where tk.count >= 4 {
+                for ck in compKeys where ck.count >= 4 && tk.first == ck.first && abs(tk.count - ck.count) <= 1 {
+                    if SpokenVocabulary.distance(tk, ck) <= 1 { return true }
+                }
+            }
+            return false
+        }
+    }
+
+    private static func matchMultiTokens(
+        _ tokens: [String],
+        tokenIndex: Int,
+        components: [Component],
+        compIndex: Int,
+        extraByComponent: [Set<String>]
+    ) -> Bool {
+        if compIndex == components.count {
+            return tokenIndex == tokens.count
+        }
+        guard tokenIndex < tokens.count else { return false }
+        let comp = components[compIndex]
+        let maxWidth: Int
+        switch comp.kind {
+        case .word: maxWidth = min(2, tokens.count - tokenIndex)
+        case .numeric: maxWidth = min(2, tokens.count - tokenIndex)
+        case .initialism: maxWidth = min(4, tokens.count - tokenIndex)
+        }
+        guard maxWidth >= 1 else { return false }
+        for width in 1...maxWidth {
+            let end = tokenIndex + width
+            if componentMatchesSlice(comp, slice: tokens[tokenIndex..<end], extraTokens: extraByComponent[compIndex]) {
+                if matchMultiTokens(tokens, tokenIndex: end, components: components, compIndex: compIndex + 1, extraByComponent: extraByComponent) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private static func matchFusedSingleToken(
+        _ remainder: String,
+        components: [Component],
+        compIndex: Int,
+        extraByComponent: [Set<String>]
+    ) -> Bool {
+        if compIndex == components.count {
+            return remainder.isEmpty
+        }
+        guard !remainder.isEmpty else { return false }
+        let comp = components[compIndex]
+        if compIndex == components.count - 1 {
+            if comp.kind == .initialism && comp.folded.count == 1 && remainder.count == 1 {
+                return false
+            }
+            return componentMatchesSlice(comp, slice: [remainder][0..<1], extraTokens: extraByComponent[compIndex])
+        }
+        let chars = Array(remainder)
+        let minPrefix = comp.folded.count == 1 ? 1 : 2
+        guard chars.count > minPrefix else { return false }
+        for split in minPrefix..<chars.count {
+            let prefix = String(chars[..<split])
+            let suffix = String(chars[split...])
+            if componentMatchesSlice(comp, slice: [prefix][0..<1], extraTokens: extraByComponent[compIndex]) {
+                if matchFusedSingleToken(suffix, components: components, compIndex: compIndex + 1, extraByComponent: extraByComponent) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 }

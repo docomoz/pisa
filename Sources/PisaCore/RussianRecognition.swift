@@ -1277,6 +1277,9 @@ enum RussianRecognition {
     }
 
     static func isPhoneticTermMisrecognition(_ oldText: String, of term: String) -> Bool {
+        guard RecognitionContext.isSpanCompatibleWithGlossaryTerm(oldText, term: term) else {
+            return false
+        }
         let expanded = SpokenVocabulary.expandSpokenCyrillicInitialisms(in: oldText, allowSingleToken: true)
         let isASCII = term.unicodeScalars.allSatisfy {
             (65...90).contains($0.value) || (97...122).contains($0.value) || $0.value == 32 || $0.value == 45
@@ -1419,8 +1422,8 @@ enum RussianRecognition {
                 return false
             }
         }
-        return RecognitionContext.isVocabularyPhoneticMatch(originalForm, term: term, requireNonCommon: false)
-            && RecognitionContext.isVocabularyPhoneticMatch(heardForm, term: term, requireNonCommon: false)
+        return RecognitionContext.isVocabularyPhoneticMatch(originalForm, term: term, requireNonCommon: false, explicitTerms: allTerms)
+            && RecognitionContext.isVocabularyPhoneticMatch(heardForm, term: term, requireNonCommon: false, explicitTerms: allTerms)
     }
 
     static func generalDictionaryRepair(original: String, candidate: String, hypothesis: String, vocabulary: String) -> String? {
@@ -1436,6 +1439,7 @@ enum RussianRecognition {
         guard source.filter({ isCyrillic($0.key) }).count * 2 > source.count else { return nil }
         let normalizer = cachedNormalizer(for: vocabulary)
         let families = AbbreviationFamilies(vocabulary)
+        let explicitFormIndex = RecognitionContext.explicitFormIndex(for: allTerms)
         let protected: Set<String> = ["не", "ни", "нет", "нельзя", "никогда", "никто", "ничего", "нигде", "никак", "без", "или", "либо", "да", "ага", "угу"]
         let originalLiterals = TranscriptOrthography.literalRanges(in: original)
         let candidateLiterals = TranscriptOrthography.literalRanges(in: candidate)
@@ -1777,8 +1781,24 @@ enum RussianRecognition {
                                 || TranscriptTerms.hasRussianSurnameEnding(tok.key)
                         })
                         && (isPhoneticTermMisrecognition(oldText, of: targetTerm)
-                            || (!numeric && RecognitionContext.isVocabularyPhoneticMatch(oldText, term: targetTerm, requireNonCommon: false))
+                            || (!numeric && RecognitionContext.isVocabularyPhoneticMatch(oldText, term: targetTerm, requireNonCommon: false, explicitTerms: allTerms))
                             || (numeric && exactAgreement && RecognitionContext.isNumericPhoneticLatinMatch(oldText, term: targetTerm)))
+                    if preposition == nil {
+                        if old.count == 1, !matchesTerm(targetTerm, oldText) {
+                            guard RecognitionContext.isSpanCompatibleWithGlossaryTerm(
+                                oldText,
+                                term: targetTerm,
+                                explicitInflectedTerms: explicitFormIndex.inflectedTerms,
+                                explicitCanonicalByForm: explicitFormIndex.canonicalByForm
+                            ) else { continue }
+                        } else if old.count >= 2 {
+                            let repTokens = words(replacement)
+                            if (AbbreviationFamilies.isRussianFunctionWord(source[old.lowerBound].key) && repTokens.first != source[old.lowerBound].key)
+                                || (AbbreviationFamilies.isRussianFunctionWord(source[old.upperBound - 1].key) && repTokens.last != source[old.upperBound - 1].key) {
+                                continue
+                            }
+                        }
+                    }
                     guard !numeric || !old.allSatisfy({ TranscriptTerms.isCommonRussianWord(source[$0].key) }),
                           preposition.map({ prefix in
                               guard old.count == 1 else { return false }
@@ -1834,6 +1854,7 @@ enum RussianRecognition {
         guard !eligible.isEmpty else { return nil }
         let normalizer = cachedNormalizer(for: vocabulary)
         let families = AbbreviationFamilies(vocabulary)
+        let explicitFormIndex = RecognitionContext.explicitFormIndex(for: terms)
         let source = tokens(in: original), retry = tokens(in: candidate), evidence = tokens(in: hypothesis)
         guard retry.count >= 3, source.filter({ isCyrillic($0.key) }).count * 2 > source.count else { return nil }
         func matches(_ tokens: [Token], _ left: String, _ right: String) -> [Range<Int>] {
@@ -1891,6 +1912,12 @@ enum RussianRecognition {
                     guard oldText != replacement,
                           candidate[retryRange] == hypothesis[heardRange], normalizer.promptHypothesis(oldText) == term,
                           !preposition || oldText.lowercased().hasPrefix(retry[start].key),
+                          preposition || RecognitionContext.isSpanCompatibleWithGlossaryTerm(
+                              oldText,
+                              term: term,
+                              explicitInflectedTerms: explicitFormIndex.inflectedTerms,
+                              explicitCanonicalByForm: explicitFormIndex.canonicalByForm
+                          ),
                           allowedOld,
                           oldText.allSatisfy({ $0.isLetter || $0.isWhitespace || "-‐‑".contains($0) }),
                           !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: oldText) }),

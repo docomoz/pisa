@@ -1067,4 +1067,51 @@ final class RussianRecognitionTests: XCTestCase {
             in: "Мы вчера видели Моптех на стенде.", vocabulary: "Моптех"))
     }
 
+    func testGeneralAndPhoneticDictionaryRepairProtectOtherCatalogTermsAndComponentBoundaries() {
+        XCTAssertFalse(RecognitionContext.isVocabularyPhoneticMatch("Гитхабом", term: "GitLab"))
+        XCTAssertFalse(RecognitionContext.isVocabularyPhoneticMatch("Гитхаба", term: "GitLab"))
+        XCTAssertFalse(RecognitionContext.isVocabularyPhoneticMatch("Гитлабом", term: "GitHub"))
+        XCTAssertFalse(RecognitionContext.isVocabularyPhoneticMatch("Свифте", term: "SwiftUI"))
+        XCTAssertFalse(RecognitionContext.isVocabularyPhoneticMatch("Свифта", term: "SwiftUI"))
+        XCTAssertFalse(RecognitionContext.isVocabularyPhoneticMatch("Яндекса", term: "Яндекс Go"))
+        XCTAssertFalse(RecognitionContext.isVocabularyPhoneticMatch("Сбером", term: "Сбер ID"))
+
+        let cases: [(original: String, candidate: String, vocabulary: String)] = [
+            ("Мы работаем с Гитхабом каждый день на проекте.",
+             "Мы работаем с GitLab каждый день на проекте.",
+             "GitLab"),
+            ("Мы пишем интерфейс на Свифте каждый день на проекте.",
+             "Мы пишем интерфейс на SwiftUI каждый день на проекте.",
+             "SwiftUI"),
+            ("Мы работаем с Гитлабом каждый день на проекте.",
+             "Мы работаем с GitHub каждый день на проекте.",
+             "GitHub")
+        ]
+
+        for item in cases {
+            XCTAssertNil(
+                RussianRecognition.generalDictionaryRepair(
+                    original: item.original,
+                    candidate: item.candidate,
+                    hypothesis: item.candidate,
+                    vocabulary: item.vocabulary
+                ),
+                item.original
+            )
+            for useHints in [false, true] {
+                XCTAssertNil(
+                    RussianRecognition.revisedText(
+                        original: item.original,
+                        candidate: item.candidate,
+                        corroboration: item.original,
+                        hypothesis: item.candidate,
+                        vocabulary: item.vocabulary,
+                        usesCyrillicHints: useHints
+                    ),
+                    "\(item.original) hints=\(useHints)"
+                )
+            }
+        }
+    }
+
 }

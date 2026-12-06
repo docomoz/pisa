@@ -414,6 +414,65 @@ enum RecognitionVocabulary {
         return endings.map { stem + $0 }
     }
 
+    /// All folded lowercase (`ё->е`) Cyrillic case forms for `base` using the
+    /// full `-а`/`-я`/`-ь`/consonant paradigms without a 6-letter minimum.
+    static func cyrillicInflectedForms(for base: String) -> Set<String> {
+        let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let inflections = cyrillicInflections(of: trimmed)
+        guard !inflections.isEmpty else { return [] }
+        return Set(inflections.map(fold))
+    }
+
+    /// Candidate folded base stems obtained by stripping `-а`/`-я`/`-ь`/consonant
+    /// case endings from an observed Cyrillic `form`.
+    static func cyrillicBaseStems(for form: String) -> [String] {
+        let folded = fold(form.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard folded.count >= 3, folded.unicodeScalars.allSatisfy({
+            (0x430...0x44f).contains($0.value) || $0.value == 45 || $0.value == 46
+        }) else { return [] }
+        if folded.contains(".") {
+            let parts = folded.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.count >= 2, parts.allSatisfy({ $0.count >= 3 && !$0.contains("-") }) else { return [] }
+        }
+        var seen: Set<String> = []
+        var stems: [String] = []
+        func append(_ stem: String) {
+            if seen.insert(stem).inserted { stems.append(stem) }
+        }
+        let consonantEndings = ["ами", "ам", "ах", "ов", "ом", "а", "у", "е", "ы", "и", ""]
+        let aEndings = ["ами", "ам", "ах", "ою", "ой", "ею", "ей", "а", "ы", "и", "е", "у"]
+        let yaEndings = ["ями", "ям", "ях", "ею", "ей", "я", "и", "е", "ю"]
+        let softEndings = ["ями", "ям", "ях", "ем", "ей", "ь", "я", "ю", "е", "и"]
+        let stemConsonants = "бвгджзклмнпрстфхцчшщ"
+        for ending in consonantEndings where folded.hasSuffix(ending) {
+            let stem = String(folded.dropLast(ending.count))
+            if stem.count >= 3, let last = stem.last, stemConsonants.contains(last) {
+                append(stem)
+            }
+        }
+        for ending in aEndings where folded.hasSuffix(ending) {
+            let stem = String(folded.dropLast(ending.count))
+            if stem.count >= 2 {
+                append(stem + "а")
+            }
+        }
+        for ending in yaEndings where folded.hasSuffix(ending) {
+            let stem = String(folded.dropLast(ending.count))
+            if stem.count >= 2 {
+                append(stem + "я")
+            }
+        }
+        for ending in softEndings where folded.hasSuffix(ending) {
+            let stem = String(folded.dropLast(ending.count))
+            if stem.count >= 2 {
+                append(stem + "ь")
+            }
+        }
+        append(folded)
+        return stems
+    }
+
     static func cyrillicForm(_ term: String) -> (stem: String, endings: [String])? {
         guard term.count >= 3, term != term.uppercased(), term.unicodeScalars.allSatisfy({
             (0x410...0x44f).contains($0.value) || $0.value == 0x401 || $0.value == 0x451 || $0.value == 45 || $0.value == 46

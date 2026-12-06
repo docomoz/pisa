@@ -4359,7 +4359,7 @@ actor Transcriber {
                 guard let raw else { return nil }
                 let canonical = (raw == acoustic?.text ? acousticNormalized : nil) ?? spokenVocabulary.apply(to: raw)
                 if canonical != raw, let revised = RecognitionContext.revisedText(original: source, candidate: candidate,
-                    corroboration: canonical, retry: retry, vocabulary: vocabulary) {
+                    corroboration: canonical, retry: retry, vocabulary: vocabulary, rawCorroboration: raw) {
                     return revised
                 }
                 if let revised = RecognitionContext.revisedAnchoredDictionaryText(original: source, candidate: candidate,
@@ -4367,7 +4367,7 @@ actor Transcriber {
                     return revised
                 }
                 return canonical == raw ? nil : RecognitionContext.revisedAnchoredDictionaryText(original: source, candidate: candidate,
-                    corroboration: canonical, retry: retry, vocabulary: vocabulary)
+                    corroboration: canonical, retry: retry, vocabulary: vocabulary, rawCorroboration: raw)
             }
             func focused(_ samples: [Float], evidence: RecognitionAcousticResult?, retry: RecognitionContext.Retry,
                          kind: String, windows: [RecognitionAudioFocus.Window]) async throws
@@ -4444,13 +4444,15 @@ actor Transcriber {
                     if let heard {
                         let canonical = (heard.text == acoustic?.text ? acousticNormalized : nil) ?? spokenVocabulary.apply(to: heard.text)
                         if retry.hasEstablishedAcousticTerm(in: canonical) {
-                            let unprompted = try await decode("", samples: clip, retry: retry)
+                            let rawUnprompted = try await decode("", samples: clip, retry: retry, applyVocabulary: false)
+                            let unprompted = spokenVocabulary.apply(to: rawUnprompted)
                             if collectDiagnostics {
                                 contextDiagnostics.append(["start": String(segment.start), "kind": kind + "-independent",
                                     "source": segment.text, "candidate": canonical, "independent": unprompted])
                             }
                             if let revised = RecognitionContext.revisedText(original: segment.text, candidate: canonical,
-                                corroboration: unprompted, retry: retry, vocabulary: vocabulary) {
+                                corroboration: unprompted, retry: retry, vocabulary: vocabulary,
+                                rawCorroboration: unprompted == rawUnprompted ? nil : rawUnprompted) {
                                 approved.append(revised)
                                 cropApproved = true
                             }

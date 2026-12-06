@@ -1916,4 +1916,303 @@ final class RecognitionContextTests: XCTestCase {
             vocabulary: "Grafana", spokenVocabulary: SpokenVocabulary("Grafana")))
     }
 
+    func testYandexCaseFormsAndTwoWordPrepositionsNeverExpandToYandexGoOrDropPrepositions() throws {
+        let vocabularies = ["Яндекс, Яндекс Еда, Яндекс Go", "Яндекс Go"]
+        let phrases = [
+            "у Яндекса",
+            "по-Яндексу",
+            "по\u{2010}Яндексу",
+            "по\u{2011}Яндексу",
+            "из Яндекса",
+            "внутри Яндекса",
+            "внутри Яндекс",
+            "с Яндексом"
+        ]
+
+        for vocabulary in vocabularies {
+            let spoken = SpokenVocabulary(vocabulary)
+            let neighbor = segment(0, 6, "Ранее на встрече уже упоминали Яндекс Go и Яндекс Еда.")
+            for phrase in phrases {
+                let text = "Мы вчера уточнили \(phrase) детали нового проекта."
+                let target = segment(12, 18, text)
+                let context = RecognitionContext(segments: [neighbor, target])
+                let plan = context.plan(for: target, independent: text, vocabulary: vocabulary, spokenVocabulary: spoken)
+                if let plan {
+                    XCTAssertFalse(plan.plannedTerms.contains("Яндекс Go"), "\(vocabulary) :: \(phrase)")
+                    XCTAssertFalse(plan.plannedTerms.contains("Яндекс Еда"), "\(vocabulary) :: \(phrase)")
+                    XCTAssertTrue(plan.targetSpans(in: text, corroboration: text).isEmpty, "\(vocabulary) :: \(phrase)")
+                }
+
+                // Also test revisedText directly with an active Retry carrying Яндекс Go (from a valid trigger in the same turn).
+                let anchorText = "Мы вчера уточнили \(phrase) детали, а коллега заказал Яндекс гоу домой."
+                let anchorSeg = segment(20, 28, anchorText)
+                let anchorRetry = try XCTUnwrap(
+                    RecognitionContext(segments: [neighbor, anchorSeg]).plan(
+                        for: anchorSeg, independent: anchorText, vocabulary: vocabulary, spokenVocabulary: spoken
+                    ),
+                    "\(vocabulary) :: \(phrase)"
+                )
+                let badCandidate = anchorText
+                    .replacingOccurrences(of: phrase, with: "Яндекс Go")
+                    .replacingOccurrences(of: "Яндекс гоу", with: "Яндекс Go")
+                let revised = RecognitionContext.revisedText(
+                    original: anchorText,
+                    candidate: badCandidate,
+                    corroboration: badCandidate,
+                    retry: anchorRetry,
+                    vocabulary: vocabulary,
+                    candidateIsAcoustic: true,
+                    rawCorroboration: anchorText
+                )
+                XCTAssertEqual(revised, anchorText.replacingOccurrences(of: "Яндекс гоу", with: "Яндекс Go"), "\(vocabulary) :: \(phrase)")
+            }
+        }
+
+        // Two-word preposition bypass: "у Яндекса" must not become "Яндекс Go" or lose "у".
+        let bypassVocab = "Яндекс, Яндекс Еда, Яндекс Go"
+        let bypassSpoken = SpokenVocabulary(bypassVocab)
+        let bypassSource = "Сначала уточнили у Яндекса сроки ответа, потом уточнили у редактора сроки ответа ежедневно."
+        let bypassSeg = segment(30, 38, bypassSource)
+        let bypassNeighbor = segment(10, 16, "Коллеги вчера тестировали Яндекс Go на встрече.")
+        let bypassPlan = RecognitionContext(segments: [bypassNeighbor, bypassSeg]).plan(
+            for: bypassSeg, independent: bypassSource, vocabulary: bypassVocab, spokenVocabulary: bypassSpoken
+        )
+        XCTAssertFalse(bypassPlan?.plannedTerms.contains("Яндекс Go") ?? false)
+        XCTAssertTrue(bypassPlan?.targetSpans(in: bypassSource, corroboration: bypassSource).isEmpty ?? true)
+
+        let bypassAnchor = "Сначала уточнили у Яндекса сроки ответа, а потом вызвали Яндекс гоу."
+        let bypassAnchorSeg = segment(40, 48, bypassAnchor)
+        let bypassRetry = try XCTUnwrap(RecognitionContext(segments: [bypassNeighbor, bypassAnchorSeg]).plan(
+            for: bypassAnchorSeg, independent: bypassAnchor, vocabulary: bypassVocab, spokenVocabulary: bypassSpoken
+        ))
+        let droppedPrepositionCandidate = bypassAnchor
+            .replacingOccurrences(of: "у Яндекса", with: "Яндекс Go")
+            .replacingOccurrences(of: "Яндекс гоу", with: "Яндекс Go")
+        XCTAssertEqual(
+            RecognitionContext.revisedText(
+                original: bypassAnchor,
+                candidate: droppedPrepositionCandidate,
+                corroboration: droppedPrepositionCandidate,
+                retry: bypassRetry,
+                vocabulary: bypassVocab,
+                candidateIsAcoustic: true,
+                rawCorroboration: bypassAnchor
+            ),
+            bypassAnchor.replacingOccurrences(of: "Яндекс гоу", with: "Яндекс Go")
+        )
+
+        // Positive control with BOTH "Яндекс" and "Яндекс Go" in personal vocabulary (preservesTerms + revisedText).
+        let dualVocab = "Яндекс, Яндекс Go"
+        let dualSpoken = SpokenVocabulary(dualVocab)
+        let dualSource = "Мы вчера заказали такси через Яндекс гоу после встречи."
+        let dualExpected = "Мы вчера заказали такси через Яндекс Go после встречи."
+        let dualSeg = segment(60, 66, dualSource)
+        let dualRetry = try XCTUnwrap(RecognitionContext(segments: [dualSeg]).plan(
+            for: dualSeg, independent: dualSource, vocabulary: dualVocab, spokenVocabulary: dualSpoken
+        ))
+        XCTAssertTrue(dualRetry.plannedTerms.contains("Яндекс Go"))
+        XCTAssertEqual(
+            RecognitionContext.revisedText(
+                original: dualSource,
+                candidate: dualExpected,
+                corroboration: dualSource,
+                retry: dualRetry,
+                vocabulary: dualVocab,
+                candidateIsAcoustic: true
+            ),
+            dualExpected
+        )
+    }
+
+    func testPairedRawVsNormalizedCorroborationForCompoundTerms() throws {
+        let vocab = "Android Auto, Яндекс, Яндекс Go"
+        let spoken = SpokenVocabulary(vocab)
+
+        // 1. Raw independent reading genuinely hears "Android Auto" -> restores "Auto".
+        let androidOriginal = "Мы вчера настроили Android на новой магнитоле."
+        let androidExpected = "Мы вчера настроили Android Auto на новой магнитоле."
+        let androidNeighbor = segment(0, 6, "Коллега тестировал Android Auto вчера.")
+        let androidTarget = segment(10, 16, androidOriginal)
+        let androidRetry = try XCTUnwrap(RecognitionContext(segments: [androidNeighbor, androidTarget]).plan(
+            for: androidTarget,
+            independent: androidExpected,
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        ))
+        XCTAssertEqual(
+            RecognitionContext.revisedText(
+                original: androidOriginal,
+                candidate: androidExpected,
+                corroboration: androidExpected,
+                retry: androidRetry,
+                vocabulary: vocab,
+                candidateIsAcoustic: true,
+                rawCorroboration: androidExpected
+            ),
+            androidExpected
+        )
+
+        // 2. Raw independent reading hears only "Android" (or "у Яндекса"), while normalized corroboration
+        // expands to "Android Auto" (or "Яндекс Go") -> rejected when rawCorroboration lacks the added component.
+        XCTAssertNil(
+            RecognitionContext.revisedText(
+                original: androidOriginal,
+                candidate: androidExpected,
+                corroboration: androidExpected,
+                retry: androidRetry,
+                vocabulary: vocab,
+                candidateIsAcoustic: true,
+                rawCorroboration: androidOriginal
+            )
+        )
+
+        let yandexOriginal = "Мы вчера уточнили у Яндекса сроки ответа, потом заказали Яндекс гоу."
+        let yandexBadCandidate = "Мы вчера уточнили Яндекс Go сроки ответа, потом заказали Яндекс Go."
+        let yandexGoodCandidate = "Мы вчера уточнили у Яндекса сроки ответа, потом заказали Яндекс Go."
+        let yandexNeighbor = segment(20, 26, "На встрече упоминали Яндекс Go ранее.")
+        let yandexTarget = segment(30, 36, yandexOriginal)
+        let yandexRetry = try XCTUnwrap(RecognitionContext(segments: [yandexNeighbor, yandexTarget]).plan(
+            for: yandexTarget,
+            independent: yandexOriginal,
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        ))
+        XCTAssertEqual(
+            RecognitionContext.revisedText(
+                original: yandexOriginal,
+                candidate: yandexBadCandidate,
+                corroboration: yandexBadCandidate,
+                retry: yandexRetry,
+                vocabulary: vocab,
+                candidateIsAcoustic: true,
+                rawCorroboration: yandexOriginal
+            ),
+            yandexGoodCandidate
+        )
+    }
+
+    func testComponentAndInflectionNegativeControlsBlockSpuriousExpansionsWithPositiveControls() throws {
+        struct NegativeCase {
+            let sourceWord: String
+            let term: String
+            let neighborText: String
+        }
+
+        let cases: [NegativeCase] = [
+            NegativeCase(sourceWord: "Сбером", term: "Сбер ID", neighborText: "Вошли через Сбер ID вчера."),
+            NegativeCase(sourceWord: "Сберами", term: "Сбер ID", neighborText: "Вошли через Сбер ID вчера."),
+            NegativeCase(sourceWord: "Сберов", term: "Сбер ID", neighborText: "Вошли через Сбер ID вчера."),
+            NegativeCase(sourceWord: "Клаудом", term: "cloud.ru", neighborText: "Развернули на cloud.ru вчера."),
+            NegativeCase(sourceWord: "Android", term: "Android Auto", neighborText: "Настроили Android Auto вчера."),
+            NegativeCase(sourceWord: "Swift", term: "SwiftUI", neighborText: "Собрали экран на SwiftUI вчера."),
+            NegativeCase(sourceWord: "Свифте", term: "SwiftUI", neighborText: "Собрали экран на SwiftUI вчера."),
+            NegativeCase(sourceWord: "Postgres", term: "PostgreSQL", neighborText: "Подняли базу PostgreSQL вчера."),
+            NegativeCase(sourceWord: "Постгреса", term: "PostgreSQL", neighborText: "Подняли базу PostgreSQL вчера."),
+            NegativeCase(sourceWord: "Майкрософтом", term: "Microsoft Azure", neighborText: "Деплоили в Microsoft Azure вчера."),
+            NegativeCase(sourceWord: "Майкрософтом", term: "Microsoft Teams", neighborText: "Созванивались в Microsoft Teams вчера."),
+            NegativeCase(sourceWord: "Тейлвиндом", term: "Tailwind CSS", neighborText: "Верстали на Tailwind CSS вчера."),
+            NegativeCase(sourceWord: "Битрикс", term: "Битрикс24", neighborText: "Завели сделку в Битрикс24 вчера."),
+            NegativeCase(sourceWord: "Битрикса", term: "Битрикс24", neighborText: "Завели сделку в Битрикс24 вчера."),
+            NegativeCase(sourceWord: "testing", term: "E2E testing", neighborText: "Запустили E2E testing вчера."),
+            NegativeCase(sourceWord: "тестинга", term: "E2E testing", neighborText: "Запустили E2E testing вчера."),
+            NegativeCase(sourceWord: "Рэдисом", term: "РЕД ОС", neighborText: "Поставили на РЕД ОС вчера."),
+            NegativeCase(sourceWord: "Растом", term: "RuStore", neighborText: "Выложили сборку в RuStore вчера."),
+            NegativeCase(sourceWord: "Яндексов", term: "Яндекс Вики", neighborText: "Записали заметку в Яндекс Вики вчера."),
+            NegativeCase(sourceWord: "Гитхабом", term: "GitLab", neighborText: "Залили релиз в GitLab вчера."),
+            NegativeCase(sourceWord: "Fastly", term: "FastAPI", neighborText: "Написали сервис на FastAPI вчера.")
+        ]
+
+        for item in cases {
+            let spoken = SpokenVocabulary(item.term)
+            let neighbor = segment(10, 16, item.neighborText)
+            let source = "Мы вчера долго работали с \(item.sourceWord) на стенде."
+            let target = segment(25, 31, source)
+            let context = RecognitionContext(segments: [neighbor, target])
+            let extra = context.contextualVocabulary(for: target, independent: source, baseVocabulary: item.term, spokenVocabulary: spoken)
+            let plan = context.plan(
+                for: target,
+                independent: source,
+                vocabulary: extra.vocabulary,
+                spokenVocabulary: spoken,
+                extraTerms: extra.extraTerms
+            )
+            XCTAssertFalse(plan?.plannedTerms.contains(item.term) ?? false, "\(item.sourceWord) -> \(item.term)")
+            if let plan, item.term != "PostgreSQL" {
+                XCTAssertTrue(plan.targetSpans(in: source, corroboration: source).isEmpty, "\(item.sourceWord) -> \(item.term)")
+            }
+
+            // Also verify revisedText directly when the term IS present in Retry (via a second valid trigger).
+            let pairedVocab = "\(item.term), Wildberries"
+            let pairedSpoken = SpokenVocabulary(pairedVocab)
+            let pairedSource = "Мы вчера работали с \(item.sourceWord) и заказали на Валвельс."
+            let pairedSeg = segment(40, 48, pairedSource)
+            let pairedContext = RecognitionContext(segments: [neighbor, pairedSeg])
+            let pairedPlan = try XCTUnwrap(
+                pairedContext.plan(
+                    for: pairedSeg,
+                    independent: pairedSource,
+                    vocabulary: pairedVocab,
+                    spokenVocabulary: pairedSpoken,
+                    extraTerms: [item.term]
+                ),
+                "\(item.sourceWord) -> \(item.term)"
+            )
+            let badCandidate = pairedSource
+                .replacingOccurrences(of: item.sourceWord, with: item.term)
+                .replacingOccurrences(of: "Валвельс", with: "Wildberries")
+            let revised = RecognitionContext.revisedText(
+                original: pairedSource,
+                candidate: badCandidate,
+                corroboration: badCandidate,
+                retry: pairedPlan,
+                vocabulary: pairedVocab,
+                candidateIsAcoustic: true,
+                rawCorroboration: pairedSource
+            )
+            XCTAssertEqual(
+                revised,
+                pairedSource.replacingOccurrences(of: "Валвельс", with: "Wildberries"),
+                "\(item.sourceWord) -> \(item.term)"
+            )
+        }
+
+        // Positive controls for multi-component terms when all components ARE spoken.
+        XCTAssertEqual(
+            SpokenVocabulary("Битрикс24").apply(to: "Мы вчера подключили Битрикс 24 для нового проекта."),
+            "Мы вчера подключили Битрикс24 для нового проекта."
+        )
+        for (spokenPhrase, canonical) in [
+            ("Сбер айди", "Сбер ID"),
+            ("Битрикс двадцать четыре", "Битрикс24")
+        ] {
+            let source = "Мы вчера подключили \(spokenPhrase) для нового проекта."
+            let expected = "Мы вчера подключили \(canonical) для нового проекта."
+            let seg = segment(70, 76, source)
+            let spoken = SpokenVocabulary(canonical)
+            let retry = try XCTUnwrap(
+                RecognitionContext(segments: [seg]).plan(
+                    for: seg,
+                    independent: source,
+                    vocabulary: canonical,
+                    spokenVocabulary: spoken
+                ),
+                spokenPhrase
+            )
+            XCTAssertTrue(retry.plannedTerms.contains(canonical), spokenPhrase)
+            XCTAssertEqual(
+                RecognitionContext.revisedText(
+                    original: source,
+                    candidate: expected,
+                    corroboration: spoken.apply(to: source),
+                    retry: retry,
+                    vocabulary: canonical,
+                    candidateIsAcoustic: true,
+                    rawCorroboration: source
+                ),
+                expected,
+                spokenPhrase
+            )
+        }
+    }
+
 }
