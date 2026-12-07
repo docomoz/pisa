@@ -40,6 +40,15 @@ enum EmptyStateTimeSlot: Equatable, Sendable {
 }
 
 enum EmptyStateSceneCatalog {
+    static func randomOther(
+        excluding current: EmptyStateScene,
+        choose: ([EmptyStateScene]) -> EmptyStateScene? = { $0.randomElement() }
+    ) -> EmptyStateScene {
+        let alternatives = EmptyStateScene.allCases.filter { $0 != current }
+        if let next = choose(alternatives), alternatives.contains(next) { return next }
+        return alternatives[0]
+    }
+
     static func candidates(for screen: EmptyStateScreenKind, hour: Int) -> [EmptyStateScene] {
         switch screen {
         case .paused:

@@ -51,6 +51,7 @@ private struct MainGlobalShortcuts: NSViewRepresentable {
 
 struct MainView: View {
     @EnvironmentObject var state: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.websiteScreenshotDateReference) private var websiteScreenshotDateReference
     @State private var recordingDateReference = Date()
     @State private var isDropTargeted = false
@@ -110,9 +111,10 @@ struct MainView: View {
                 topbar
                 if state.demo { screenText("ДЕМОНСТРАЦИЯ · вымышленные реплики, не настоящая запись").textStyle(PisaDesign.Typography.microMedium).foregroundStyle(Color.moss).padding(PisaDesign.Spacing.related).frame(maxWidth: .infinity).background(Color.moss.opacity(0.08)) }
                 if let meeting = state.selected {
-                    MeetingView(meeting: meeting, dateReference: effectiveDateReference, emptyScene: scene).id(meeting.id)
+                    MeetingView(meeting: meeting, dateReference: effectiveDateReference,
+                                emptyScene: scene, changeEmptyScene: changeEmptyScene).id(meeting.id)
                 } else if context?.screen == .emptyFolder {
-                    IllustratedEmptyState(scene: scene) {
+                    IllustratedEmptyState(scene: scene, changeScene: changeEmptyScene) {
                         SectionHeading("В папке пока нет записей")
                             .measuredForInterfaceTest(.emptySceneHeading)
                     }
@@ -186,6 +188,14 @@ struct MainView: View {
             FolderEditor(folder: nil) { name, symbol in
                 state.moveToNewFolder(meeting, name: name, symbol: symbol)
             }
+        }
+    }
+
+    private func changeEmptyScene() {
+        guard let selection = emptySceneSelection, selection.context == emptySceneContext else { return }
+        let next = EmptyStateSceneCatalog.randomOther(excluding: selection.scene)
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+            emptySceneSelection = EmptySceneSelection(context: selection.context, scene: next)
         }
     }
     @State private var copyFeedbackVisible = false
@@ -443,6 +453,7 @@ struct MeetingView: View {
     let meeting: Meeting
     let dateReference: Date
     var emptyScene: EmptyStateScene? = nil
+    var changeEmptyScene: () -> Void = {}
     @State private var editing: TranscriptSegment?
     @State private var reviewingTerms = false
     @State private var termCandidates = TermReview.CandidateList()
@@ -692,7 +703,9 @@ struct MeetingView: View {
                             }
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .measuredForInterfaceTest(.meetingContent)
                 .onChange(of: showsColumn) { _, visible in
                     if visible { showsMeetingDetails = false }
@@ -758,6 +771,7 @@ struct MeetingView: View {
                          request: $audioPlaybackRequest, activeSegmentID: $activePlaybackSegmentID,
                          isPlaying: $isPlayingSavedAudio, followsTranscript: $followsPlayback,
                          resumeFollowing: resumeFollowingPlayback)
+            .measuredForInterfaceTest(.savedAudioPlayer)
     }
 
     private func resumeFollowingPlayback() {
@@ -813,14 +827,13 @@ struct MeetingView: View {
             ZStack {
                 if meeting.segments.isEmpty {
                     if isRecording || isSaving || isTranscribing || isQueued {
-                        IllustratedEmptyState(scene: emptyScene) {
+                        IllustratedEmptyState(scene: emptyScene, changeScene: changeEmptyScene) {
                             SectionHeading(isRecording && (isTranscribing || isLivePaused) ? "Здесь появится черновик" : "Здесь появится расшифровка")
                                 .measuredForInterfaceTest(.emptySceneHeading)
                             if canStartLiveTranscription && !showsTranscriptStatus {
                                 liveTranscriptionButton.controlSize(.large)
                             }
                         }
-                        .measuredForInterfaceTest(.meetingEmptyArea)
                         .transition(.opacity)
                     } else {
                         VStack(spacing: PisaDesign.Spacing.section) {
@@ -1371,31 +1384,74 @@ struct MeetingView: View {
 
 private struct IllustratedEmptyState<Content: View>: View {
     let scene: EmptyStateScene?
+    let changeScene: () -> Void
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(spacing: PisaDesign.Spacing.none) {
-            Spacer().frame(maxWidth: .infinity).overlay {
-                if let scene {
-                    GeometryReader { geometry in
-                        let height = max(0, geometry.size.height - PisaDesign.Spacing.content)
-                        let width = min(EmptyStateIllustrationView.maxWidth, geometry.size.width,
-                                        height * EmptyStateIllustrationView.aspectRatio)
+        GeometryReader { geometry in
+            let ink = scene.map { EmptyStateIllustrationView.opticalBounds(for: $0) }
+            EmptySceneLayout(size: geometry.size, ink: ink) {
+                ZStack {
+                    if let scene {
                         EmptyStateIllustrationView(scene: scene)
-                            .id(scene)
-                            .frame(width: width, height: width / EmptyStateIllustrationView.aspectRatio)
                             .measuredForInterfaceTest(.emptyScene(scene))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                            .padding(.bottom, PisaDesign.Spacing.content)
+                            .id(scene)
+                            .transition(.opacity)
                     }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+                .overlay {
+                    if let ink {
+                        GeometryReader { art in
+                            Color.clear
+                                .frame(width: art.size.width, height: art.size.height * ink.height)
+                                .contentShape(Rectangle())
+                                .onTapGesture(perform: changeScene)
+                                .screenHelp("Сменить иллюстрацию")
+                                .position(x: art.size.width / 2, y: art.size.height * ink.midY)
+                        }
+                    }
+                }
+                .accessibilityHidden(true)
+                VStack(spacing: PisaDesign.Spacing.section) { content }
+                    .multilineTextAlignment(.center)
             }
-            VStack(spacing: PisaDesign.Spacing.section) { content }
-            Spacer().frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+        .measuredForInterfaceTest(.emptySceneArea)
+    }
+}
+
+private struct EmptySceneLayout: Layout {
+    let size: CGSize
+    let ink: CGRect?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { size }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let textProposal = ProposedViewSize(width: bounds.width, height: nil)
+        guard let ink else {
+            subviews[0].place(at: bounds.origin, proposal: .zero)
+            subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: textProposal)
+            return
+        }
+
+        let gap = PisaDesign.Spacing.content
+        let textHeight = subviews[1].sizeThatFits(textProposal).height
+        let aspect = EmptyStateIllustrationView.aspectRatio
+        let availableHeight = max(0, bounds.height - textHeight - gap)
+        let imageWidth = min(EmptyStateIllustrationView.maxWidth, bounds.width, availableHeight * aspect / ink.height)
+        let imageHeight = imageWidth / aspect
+        let artworkHeight = imageHeight * ink.height
+        let top = bounds.midY - (artworkHeight + gap + textHeight) / 2
+
+        subviews[0].place(
+            at: CGPoint(x: bounds.midX - imageWidth * ink.midX, y: top - imageHeight * ink.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: imageWidth, height: imageHeight)
+        )
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: top + artworkHeight + gap), anchor: .top, proposal: textProposal)
     }
 }
 

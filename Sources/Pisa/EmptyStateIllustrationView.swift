@@ -7,7 +7,17 @@ struct EmptyStateIllustrationView: View {
     static let maxWidth: CGFloat = 368
     static let aspectRatio: CGFloat = 16.0 / 9.0
     private static let defaultOpacity: Double = 0.85
-    private static let images = NSCache<NSString, NSImage>()
+    private static let artwork = NSCache<NSString, Artwork>()
+
+    private final class Artwork {
+        let image: NSImage
+        let opticalBounds: CGRect
+
+        init(image: NSImage, opticalBounds: CGRect) {
+            self.image = image
+            self.opticalBounds = opticalBounds
+        }
+    }
 
     let scene: EmptyStateScene
 
@@ -28,7 +38,7 @@ struct EmptyStateIllustrationView: View {
 
     var body: some View {
         let spec = EmptySceneAnimationSpec.spec(for: scene)
-        let image = Self.loadTemplateImage(named: scene.resourceName)
+        let image = Self.loadArtwork(for: scene)?.image
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { context in
             let elapsed = (testTime ?? self.elapsed(at: context.date)) * Self.calmSpeedScale
             GeometryReader { geo in
@@ -86,14 +96,53 @@ struct EmptyStateIllustrationView: View {
         elapsedBeforePause + (resumedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0)
     }
 
-    private static func loadTemplateImage(named name: String) -> NSImage? {
-        let key = name as NSString
-        if let image = images.object(forKey: key) { return image }
-        guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "EmptyScenes"),
+    static func opticalBounds(for scene: EmptyStateScene) -> CGRect {
+        loadArtwork(for: scene)?.opticalBounds ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+    }
+
+    private static func loadArtwork(for scene: EmptyStateScene) -> Artwork? {
+        let key = scene.resourceName as NSString
+        if let cached = artwork.object(forKey: key) { return cached }
+        guard let url = Bundle.main.url(forResource: scene.resourceName, withExtension: "png", subdirectory: "EmptyScenes"),
               let image = NSImage(contentsOf: url) else { return nil }
+        let ink = templateInkBounds(of: image)
+        let top = min(ink.minY, EmptySceneAnimationSpec.spec(for: scene).upperOpticalEdge ?? ink.minY)
+        let bounds = CGRect(x: ink.minX, y: top, width: ink.width, height: ink.maxY - top)
         image.isTemplate = true
-        images.setObject(image, forKey: key)
-        return image
+        let loaded = Artwork(image: image, opticalBounds: bounds)
+        artwork.setObject(loaded, forKey: key)
+        return loaded
+    }
+
+    private static func templateInkBounds(of image: NSImage) -> CGRect {
+        let fullImage = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let width = Int(maxWidth)
+        let height = Int(maxWidth / aspectRatio)
+        guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return fullImage }
+        bitmap.interpolationQuality = .high
+        bitmap.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        // Ignore faint compression specks and rows containing only isolated edge pixels.
+        var ink = CGRect.null
+        for y in 0..<height {
+            var first = width
+            var last = 0
+            var count = 0
+            for x in 0..<width where pixels[(y * width + x) * 4 + 3] > 26 {
+                first = min(first, x)
+                last = x
+                count += 1
+            }
+            if count >= 3 {
+                ink = ink.union(CGRect(x: first, y: y, width: last - first + 1, height: 1))
+            }
+        }
+        guard !ink.isNull else { return fullImage }
+        return ink.applying(CGAffineTransform(scaleX: 1 / CGFloat(width), y: 1 / CGFloat(height)))
     }
 }
 
@@ -194,6 +243,16 @@ private struct EmptySceneAnimationSpec {
     let draftLines: DraftLinesSpec?
     let stars: [StarSpec]
     let lampCone: LampConeSpec?
+
+    // The highest moving details can extend into the transparent part of the template.
+    // Keep a stable optical edge so drifting clouds and falling rain do not move the layout.
+    var upperOpticalEdge: CGFloat? {
+        let cloud = clouds.map { $0.y - $0.scale * 0.051 }.min()
+        let stars = stars.map { $0.v - $0.size / 304 }.min()
+        let smoke = smokeOrigin.map { $0.v - 0.295 }
+        let rain = rain.map { $0.y0 + 0.017 }
+        return [cloud, stars, smoke, rain].compactMap { $0 }.min().map { CGFloat($0) }
+    }
 
     var hasActiveZones: Bool {
         zones.contains { $0.rx > 0.0001 && $0.ry > 0.0001 }

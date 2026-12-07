@@ -2,6 +2,23 @@ import XCTest
 @testable import PisaCore
 
 final class EmptyStateSceneCatalogTests: XCTestCase {
+    func testRandomOtherUsesEverySceneExceptTheCurrentOne() {
+        for current in EmptyStateScene.allCases {
+            let alternatives = EmptyStateScene.allCases.filter { $0 != current }
+            let next = EmptyStateSceneCatalog.randomOther(excluding: current) { candidates in
+                XCTAssertEqual(candidates, alternatives)
+                return candidates.last
+            }
+            XCTAssertEqual(next, alternatives.last)
+            XCTAssertNotEqual(next, current)
+        }
+    }
+
+    func testRandomOtherStillChangesSceneWhenChooserReturnsInvalidSelection() {
+        XCTAssertNotEqual(EmptyStateSceneCatalog.randomOther(excluding: .cafeRain) { _ in .cafeRain }, .cafeRain)
+        XCTAssertNotEqual(EmptyStateSceneCatalog.randomOther(excluding: .cafeRain) { _ in nil }, .cafeRain)
+    }
+
     func testTimeSlotsCoverAllHours() {
         XCTAssertEqual(EmptyStateTimeSlot.local(hour: 7), .morning)
         XCTAssertEqual(EmptyStateTimeSlot.local(hour: 11), .morning)

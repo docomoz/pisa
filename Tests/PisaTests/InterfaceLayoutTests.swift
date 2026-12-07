@@ -2309,6 +2309,7 @@ private final class LayoutSuite {
                 recording.status = .processing
                 var processing = Meeting(title: "Планирование", source: "Тестовое аудио")
                 processing.status = .processing
+                try prepareEmptySceneAudio(meeting: &processing, state: state)
                 state.update(recording)
                 state.update(processing)
                 state.beginRecordingSession(recording, automatic: false)
@@ -2316,25 +2317,50 @@ private final class LayoutSuite {
 
                 let host = LayoutHost(MainView().environmentObject(state)
                     .environment(\.websiteScreenshotDateReference, morning)
-                    .environment(\.emptySceneTimeForTest, 4), size: size, scale: scale, appearance: appearance)
+                    .environment(\.emptySceneTimeForTest, 4), size: size, scale: scale, appearance: appearance,
+                    acceptsInactiveClicks: true)
                 defer { host.close() }
                 let morningScenes = EmptyStateSceneCatalog.candidates(for: .recordingDraft, hour: 8)
 
-                let first = checkEmptyScene(in: host, candidates: morningScenes, meeting: true, appearance: appearance)
+                scenario = "empty scenes \(suffix) recording"
+                let first = checkEmptyScene(in: host, candidates: morningScenes, appearance: appearance)
+                check(host.frames[.waveform] == nil, "the live recording does not have a saved player")
+                if let measured = frames([.recordingHeaderSeparator, .emptySceneArea], in: host) {
+                    equal(measured[1].minY, measured[0].maxY, "the empty area starts directly below the recording separator")
+                }
                 try saveScreenshot("empty-recording-\(suffix)", in: host)
+                let clickedRecording = try clickEmptyScene(in: host, current: first, appearance: appearance,
+                    capture: size.width == 1200 ? "clicked-recording-\(suffix)" : nil,
+                    verifyFade: size.width == 1200 ? true : nil)
 
+                scenario = "empty scenes \(suffix) processing with player"
                 state.processingID = processing.id
+                state.progress = 0.42
+                state.phase = "Распознаю речь"
+                state.recording = false
                 state.select(processing.id)
-                let next = checkEmptyScene(in: host, candidates: morningScenes.filter { $0 != first },
-                                           meeting: true, appearance: appearance)
-                check(first != nil && next != nil && first != next, "selecting another meeting rotates the artwork")
+                if let measured = frames([.transcriptionProgressRow, .waveform, .savedAudioTimecodes, .savedAudioPlayer, .emptySceneArea], in: host) {
+                    let (progress, wave, controls, player, area) = (measured[0], measured[1], measured[2], measured[3], measured[4])
+                    check(progress.maxY <= wave.minY && wave.maxY <= controls.minY && controls.maxY <= player.maxY,
+                          "the progress, waveform, player controls and empty area appear in order")
+                    equal(area.minY, player.maxY, "the empty area starts directly below the player")
+                }
+                let previous = clickedRecording ?? first
+                let next = checkEmptyScene(in: host, candidates: morningScenes.filter { $0 != previous }, appearance: appearance)
+                check(previous != nil && next != nil && previous != next, "selecting another meeting rotates the artwork")
                 try saveScreenshot("empty-processing-\(suffix)", in: host)
+                _ = try clickEmptyScene(in: host, current: next, appearance: appearance)
+                checkEmptySceneTabOrder(in: host)
 
+                scenario = "empty scenes \(suffix) paused"
+                state.recording = true
                 state.select(recording.id)
                 state.livePaused = true
-                checkEmptyScene(in: host, candidates: [.cafeRain], meeting: true, appearance: appearance)
-                let pausedArt = host.frames[.emptyScene(.cafeRain)]
+                let paused = checkEmptyScene(in: host, candidates: [.cafeRain], appearance: appearance)
                 try saveScreenshot("empty-paused-\(suffix)", in: host)
+                let lastPaused = try clickEmptyScene(in: host, current: paused, appearance: appearance,
+                    capture: size.width == 1200 ? "clicked-paused-\(suffix)" : nil) ?? .cafeRain
+                let pausedArt = host.frames[.emptyScene(lastPaused)]
 
                 let segment = TranscriptSegment(start: 0, end: 1, speaker: "Анна", text: "Первый фрагмент расшифровки.")
                 recording.segments = [segment]
@@ -2343,22 +2369,105 @@ private final class LayoutSuite {
                       "the first segment takes the place of the empty state")
                 // Layout preferences disappear before a removed view has finished fading out.
                 RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-                check(host.frames[.emptyScene(.cafeRain)] == nil, "the artwork is gone when the transcript appears")
+                check(host.frames[.emptyScene(lastPaused)] == nil, "the artwork is gone when the transcript appears")
                 if let pausedArt, let bitmap = host.snapshotBitmap() {
                     check(emptySceneBaseInk(in: pausedArt, host: host, bitmap: bitmap, appearance: appearance) == 0,
                           "the artwork's base ink is gone at the end of the fade")
                 }
                 try saveScreenshot("first-segment-\(suffix)", in: host)
 
+                scenario = "empty scenes \(suffix) folder"
                 state.openFolder(folder)
-                checkEmptyScene(in: host, candidates: [.cabinPines, .lakeBoatCat], meeting: false, appearance: appearance)
+                let folderScene = checkEmptyScene(in: host, candidates: [.cabinPines, .lakeBoatCat], appearance: appearance)
                 try saveScreenshot("empty-folder-\(suffix)", in: host)
+                _ = try clickEmptyScene(in: host, current: folderScene, appearance: appearance,
+                    capture: size.width == 1200 ? "clicked-folder-\(suffix)" : nil)
+
+                if size.width == 1200 && appearance == .light {
+                    let reduced = LayoutHost(MainView().environmentObject(state)
+                        .environment(\._accessibilityReduceMotion, true)
+                        .environment(\.emptySceneTimeForTest, 4), size: size, scale: scale, appearance: appearance,
+                        acceptsInactiveClicks: true)
+                    defer { reduced.close() }
+                    let initial = checkEmptyScene(in: reduced, candidates: [.cabinPines, .lakeBoatCat], appearance: appearance)
+                    _ = try clickEmptyScene(in: reduced, current: initial, appearance: appearance,
+                                             capture: "clicked-reduce-motion", verifyFade: false)
+                }
 
                 state.openFolder()
                 state.select(nil)
                 check(host.wait { host.frames[.welcomeTitle] != nil && host.frames[.emptySceneHeading] == nil },
                       "the welcome screen does not use a folder scene")
             }
+        }
+    }
+
+    private func checkEmptySceneTabOrder(in host: LayoutHost) {
+        guard let titleFrame = host.frames[.meetingTitle], let title = host.field(in: titleFrame),
+              host.focus(title) else {
+            check(false, "the meeting title accepts focus before testing Tab")
+            return
+        }
+        do {
+            try host.requireFocus(.meetingTitle, line: #line)
+            try host.tabToEmptySceneNeighbor(.librarySearch, backwards: false)
+            try host.tabToEmptySceneNeighbor(.meetingTitle, backwards: true)
+        } catch {
+            check(false, "the scene stays out of the meeting and search Tab sequence: \(error)")
+        }
+    }
+
+    private func clickEmptyScene(in host: LayoutHost, current: EmptyStateScene?, appearance: AppAppearance,
+                                 capture: String? = nil, verifyFade: Bool? = nil) throws -> EmptyStateScene? {
+        guard let current, let art = host.frames[.emptyScene(current)],
+              let heading = host.frames[.emptySceneHeading], let area = host.frames[.emptySceneArea] else {
+            check(false, "the current scene can be hit-tested")
+            return nil
+        }
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        host.click(heading.center)
+        check(host.frames[.emptyScene(current)] != nil, "clicking the heading does not rotate the artwork")
+        let before = verifyFade == nil ? nil : host.snapshotBitmap()
+        host.click(art.center)
+        if verifyFade == true {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        }
+        let during = verifyFade == nil ? nil : host.snapshotBitmap()
+        check(NSWorkspace.shared.frontmostApplication?.processIdentifier == frontmost,
+              "offscreen mouse events leave the frontmost application unchanged")
+        let choices = EmptyStateScene.allCases.filter { $0 != current }
+        check(host.wait { choices.contains { host.frames[.emptyScene($0)] != nil } },
+              "clicking the artwork selects another scene")
+        check(host.frames[.emptySceneArea] == area, "a scene change does not resize the empty area")
+        if verifyFade == true, let capture { try saveScreenshot("fade-\(capture)", in: host) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.26))
+        let next = checkEmptyScene(in: host, candidates: choices, appearance: appearance, checkLowerBand: false)
+        check(next != nil && next != current, "the new artwork remains selected after the fade")
+        if let verifyFade {
+            if let before, let during, let after = host.snapshotBitmap() {
+                let changesFromStart = scenePixelsChanged(in: art, host: host, before, during)
+                let changesToEnd = scenePixelsChanged(in: art, host: host, during, after)
+                print("EMPTY_SCENE_FADE \(scenario) enabled=\(verifyFade) start=\(changesFromStart) end=\(changesToEnd)")
+                check(changesFromStart > 10, "the click changes the rendered artwork")
+                check(verifyFade ? changesToEnd > 10 : changesToEnd == 0,
+                      "the artwork \(verifyFade ? "fades through an intermediate frame" : "changes immediately with Reduce Motion")")
+            } else {
+                check(false, "all three frames can be captured to verify the artwork transition")
+            }
+        }
+        if let capture { try saveScreenshot(capture, in: host) }
+        return next
+    }
+
+    private func scenePixelsChanged(in art: CGRect, host: LayoutHost, _ before: NSBitmapImageRep,
+                                    _ after: NSBitmapImageRep) -> Int {
+        stride(from: art.minX, to: art.maxX, by: 3).reduce(0) { count, x in
+            count + stride(from: art.minY, to: art.maxY, by: 3).filter { y in
+                let point = CGPoint(x: x, y: y)
+                guard let a = host.pixelColor(at: point, in: before),
+                      let b = host.pixelColor(at: point, in: after) else { return false }
+                return abs(a.redComponent - b.redComponent) > 0.02
+            }.count
         }
     }
 
@@ -2401,36 +2510,97 @@ private final class LayoutSuite {
         return folder
     }
 
+    private func prepareEmptySceneAudio(meeting: inout Meeting, state: AppState) throws {
+        let filename = "empty-scenes-fixture-mic.caf"
+        let rate = 16_000.0
+        let sampleCount = 32_000
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sampleCount)),
+              let samples = buffer.floatChannelData?[0] else {
+            throw PisaError.message("Could not create the empty-scene audio fixture")
+        }
+        buffer.frameLength = AVAudioFrameCount(sampleCount)
+        func envelope(_ ratio: Double) -> Double {
+            0.12 + 0.56 * abs(sin(ratio * 7 * .pi)) * abs(sin(ratio * 31 * .pi))
+        }
+        var peaks = Array(repeating: Float.zero, count: CachedWaveform.binCount)
+        for i in 0..<sampleCount {
+            let t = Double(i)
+            let sample = Float(envelope(t / Double(sampleCount)) * sin(t / rate * 440 * .pi))
+            samples[i] = sample
+            let bin = i * peaks.count / sampleCount
+            peaks[bin] = max(peaks[bin], abs(sample))
+        }
+        let writer = try AVAudioFile(forWriting: state.library.audioURL(filename), settings: format.settings)
+        try writer.write(from: buffer)
+        writer.close()
+        meeting.duration = Double(sampleCount) / rate
+        meeting.audioFiles = [filename]
+
+        let sources = MeetingAudioExport.playbackSources(for: meeting, in: state.library)
+        guard let fingerprints = AudioFileWaveform.cachedFingerprints(for: sources) else {
+            throw PisaError.message("Could not fingerprint the empty-scene audio fixture")
+        }
+        let waveform = CachedWaveform(duration: meeting.duration, sources: fingerprints, peaks: peaks)
+        try state.library.saveCachedWaveform(waveform, for: meeting.id)
+        state.storeCachedWaveform(waveform, for: meeting.id)
+    }
+
     @discardableResult
-    private func checkEmptyScene(in host: LayoutHost, candidates: [EmptyStateScene],
-                                 meeting: Bool, appearance: AppAppearance) -> EmptyStateScene? {
+    private func checkEmptyScene(in host: LayoutHost, candidates: [EmptyStateScene], appearance: AppAppearance,
+                                 checkLowerBand: Bool = true) -> EmptyStateScene? {
         let shownScene = host.wait { candidates.contains { host.frames[.emptyScene($0)] != nil } }
         check(shownScene, "one of the expected scenes is shown: \(candidates)")
         guard shownScene, let scene = candidates.first(where: { host.frames[.emptyScene($0)] != nil }) else { return nil }
         let marker = InterfaceLayoutElement.emptyScene(scene)
-        guard let measured = frames([marker, .emptySceneHeading], in: host) else { return nil }
-        let (art, heading) = (measured[0], measured[1])
-        equal(art.midX, heading.midX, "the scene and heading share a center line")
+        guard let measured = frames([marker, .emptySceneHeading, .emptySceneArea], in: host) else { return nil }
+        let (art, heading, area) = (measured[0], measured[1], measured[2])
         equal(art.width / art.height, 16.0 / 9.0, "the scene preserves its aspect ratio")
-        equal(heading.minY - art.maxY, PisaDesign.Spacing.content, "one content gap separates artwork and heading")
         check(art.width <= 368.5, "the artwork fits within its approved width (actual \(art.width) pt)")
-        check(host.bounds.contains(art), "the full artwork fits within the window")
         check(!host.hasKeyView(for: marker, entirelyWithin: true), "decorative artwork does not accept keyboard focus")
-        if meeting, let area = host.frames[.meetingEmptyArea] {
-            check(area.contains(art), "the artwork clears the meeting header")
-            equal(heading.midY, area.midY, "the artwork does not move the empty-state heading")
-            let availableHeight = heading.minY - area.minY - PisaDesign.Spacing.content
-            equal(art.width, min(368, area.width, availableHeight * 16.0 / 9.0),
-                  "the artwork scales to the space above the centered heading")
-        }
 
         if let bitmap = host.snapshotBitmap() {
-            let inkSamples = emptySceneBaseInk(in: art, host: host, bitmap: bitmap, appearance: appearance)
-            check(inkSamples > 10, "the scene renders base template ink in \(appearance.rawValue) (samples \(inkSamples))")
+            if checkLowerBand {
+                let inkSamples = emptySceneBaseInk(in: art, host: host, bitmap: bitmap, appearance: appearance)
+                check(inkSamples > 10, "the scene renders base template ink in \(appearance.rawValue) (samples \(inkSamples))")
+            }
+            if let ink = renderedSceneInk(in: art, above: heading.minY, host: host, bitmap: bitmap, appearance: appearance),
+               let titleInk = renderedSceneInk(in: heading, above: heading.maxY, host: host, bitmap: bitmap, appearance: appearance) {
+                let top = ink.minY - area.minY
+                let bottom = area.maxY - titleInk.maxY
+                let gap = titleInk.minY - ink.maxY
+                print("EMPTY_SCENE_BALANCE \(scenario) \(scene) top=\(top) bottom=\(bottom) horizontal=\(ink.midX - area.midX) art=\(art) heading=\(heading) area=\(area)")
+                equal(area.maxY, host.bounds.maxY, "the empty area extends to the bottom of the window")
+                check(abs(top - bottom) <= 12, "the visible scene and heading balance vertically (top \(top), bottom \(bottom))")
+                check(abs(ink.midX - area.midX) <= 10 && abs(heading.midX - area.midX) <= 1,
+                      "the visible scene and heading center horizontally")
+                check(top >= 0 && bottom >= 0 && gap >= 10, "there is a visible gap between the artwork and heading")
+            } else {
+                check(false, "the visible bounds of the template can be measured")
+            }
         } else {
             check(false, "the rendered scene can be sampled")
         }
         return scene
+    }
+
+    private func renderedSceneInk(in art: CGRect, above heading: CGFloat, host: LayoutHost, bitmap: NSBitmapImageRep,
+                                  appearance: AppAppearance) -> CGRect? {
+        let bounds = art.intersection(host.bounds)
+        guard !bounds.isEmpty,
+              let paper = host.pixelColor(at: CGPoint(x: bounds.minX + 2, y: bounds.minY + 2), in: bitmap) else { return nil }
+        var ink = CGRect.null
+        for y in stride(from: ceil(bounds.minY), to: min(bounds.maxY, heading), by: 1) {
+            let row = stride(from: ceil(bounds.minX), to: bounds.maxX, by: 1).filter { x in
+                guard let pixel = host.pixelColor(at: CGPoint(x: x, y: y), in: bitmap) else { return false }
+                let contrast = appearance == .dark ? pixel.redComponent - paper.redComponent : paper.redComponent - pixel.redComponent
+                return contrast > 0.045
+            }
+            if row.count >= 3, let first = row.first, let last = row.last {
+                ink = ink.union(CGRect(x: first, y: y, width: last - first + 1, height: 1))
+            }
+        }
+        return ink.isNull ? nil : ink
     }
 
     private func emptySceneBaseInk(in art: CGRect, host: LayoutHost, bitmap: NSBitmapImageRep,
@@ -7173,6 +7343,19 @@ private final class OffscreenLayoutWindow: NSWindow {
     }
 }
 
+private final class OffscreenLayoutHostingView: NSHostingView<AnyView> {
+    var acceptsInactiveClicks = false
+
+    // Let AppKit deliver clicks to SwiftUI while this fixture stays inactive and offscreen.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        acceptsInactiveClicks || super.acceptsFirstMouse(for: event)
+    }
+
+    override func shouldDelayWindowOrdering(for event: NSEvent) -> Bool {
+        acceptsInactiveClicks || super.shouldDelayWindowOrdering(for: event)
+    }
+}
+
 @MainActor
 private final class LayoutHost {
     private let window: OffscreenLayoutWindow
@@ -7194,10 +7377,13 @@ private final class LayoutHost {
         scale: CGFloat?,
         appearance: AppAppearance? = .light,
         styleMask: NSWindow.StyleMask = [.titled],
-        transparentTitlebar: Bool = false
+        transparentTitlebar: Bool = false,
+        acceptsInactiveClicks: Bool = false
     ) {
         let bounds = CGRect(x: -32_000, y: -32_000, width: size.width, height: size.height)
-        view = NSHostingView(rootView: AnyView(EmptyView()))
+        let hostingView = OffscreenLayoutHostingView(rootView: AnyView(EmptyView()))
+        hostingView.acceptsInactiveClicks = acceptsInactiveClicks
+        view = hostingView
         window = OffscreenLayoutWindow(contentRect: bounds, styleMask: styleMask, backing: .buffered, defer: false)
         window.appearance = appearance?.windowAppearance
         if transparentTitlebar {
@@ -7432,6 +7618,31 @@ private final class LayoutHost {
             }
             try requireFocus(element, line: line)
         }
+    }
+
+    func tabToEmptySceneNeighbor(_ target: InterfaceLayoutElement, backwards: Bool) throws {
+        let sceneFrames: [CGRect] = frames.compactMap { element, frame in
+            if case .emptyScene = element { return frame }
+            return nil
+        }
+        for _ in 0..<32 {
+            if let responder = window.firstResponder as? NSView, !(responder is NSTextView) {
+                // SwiftUI focus proxies need the inactive fixture's window traversal.
+                if backwards { window.selectKeyView(preceding: responder) }
+                else { window.selectKeyView(following: responder) }
+                settle()
+            } else {
+                tab(backwards: backwards)
+            }
+            if let focusedViewFrame, sceneFrames.contains(where: { $0.contains(focusedViewFrame) }) {
+                throw PisaError.message("The artwork received keyboard focus")
+            }
+            if focusedElement == target {
+                try requireFocus(target, line: #line)
+                return
+            }
+        }
+        try requireFocus(target, line: #line)
     }
 
     func assertTabToSearchClear(_ search: InterfaceLayoutElement, backwards: Bool = false) throws {
