@@ -51,6 +51,13 @@ final class BatchTranscriptionCheckpoint: Codable {
             var evidence: Range<Double>
         }
 
+        struct DeferredInput: Codable, Equatable {
+            let primaryText: String
+            let acoustic: RecognitionAcousticResult?
+            let speechStart: Double
+            let duration: Double
+        }
+
         var segments: [TranscriptSegment] = []
         var backchannels: [UUID: String] = [:]
         var lexicalBackchannels: [UUID: String] = [:]
@@ -59,10 +66,16 @@ final class BatchTranscriptionCheckpoint: Codable {
         var bounds: [UUID: Range<Double>] = [:]
         var recoveredAudio: [UUID: RecoveredAudio] = [:]
         var pendingFirstPassVerification: Set<UUID> = []
+        var removedSegmentIDs: Set<UUID> = []
+        var scriptReadings: [UUID: RecognitionContext.ContextualScriptRepair.IsolatedReading] = [:]
+        var verifiedPromptTerms: [UUID: Set<String>] = [:]
+        var expandedRanges: [UUID: Range<Int>] = [:]
+        var deferredInputs: [UUID: DeferredInput] = [:]
 
         private enum CodingKeys: String, CodingKey {
             case segments, backchannels, lexicalBackchannels, uncertainShortLanguage, hypotheses, bounds, recoveredAudio
             case pendingFirstPassVerification
+            case removedSegmentIDs, scriptReadings, verifiedPromptTerms, expandedRanges, deferredInputs
         }
 
         init() {}
@@ -77,6 +90,35 @@ final class BatchTranscriptionCheckpoint: Codable {
             bounds = try container.decode([UUID: Range<Double>].self, forKey: .bounds)
             recoveredAudio = try container.decode([UUID: RecoveredAudio].self, forKey: .recoveredAudio)
             pendingFirstPassVerification = try container.decodeIfPresent(Set<UUID>.self, forKey: .pendingFirstPassVerification) ?? []
+            removedSegmentIDs = try container.decodeIfPresent(Set<UUID>.self, forKey: .removedSegmentIDs) ?? []
+            scriptReadings = try container.decodeIfPresent(
+                [UUID: RecognitionContext.ContextualScriptRepair.IsolatedReading].self, forKey: .scriptReadings) ?? [:]
+            verifiedPromptTerms = try container.decodeIfPresent([UUID: Set<String>].self, forKey: .verifiedPromptTerms) ?? [:]
+            expandedRanges = try container.decodeIfPresent([UUID: Range<Int>].self, forKey: .expandedRanges) ?? [:]
+            deferredInputs = try container.decodeIfPresent([UUID: DeferredInput].self, forKey: .deferredInputs) ?? [:]
+        }
+
+        func completeDeferredVerification(at index: Int, text: String?, independentLanguage: Bool? = nil,
+                                          scriptReading: RecognitionContext.ContextualScriptRepair.IsolatedReading? = nil,
+                                          verifiedPromptTerms terms: Set<String> = []) {
+            let id = segments[index].id
+            if let text {
+                segments[index].text = text
+                segments[index].independentRecognitionLanguage = independentLanguage
+                if let scriptReading { scriptReadings[id] = scriptReading }
+                if !terms.isEmpty { verifiedPromptTerms[id, default: []].formUnion(terms) }
+            } else {
+                // Keep the segment available to the jobs that follow until the whole pass is done.
+                removedSegmentIDs.insert(id)
+            }
+            pendingFirstPassVerification.remove(id)
+            deferredInputs[id] = nil
+        }
+
+        func finishDeferredVerification() {
+            removeSegments(withIDs: removedSegmentIDs)
+            expandedRanges.removeAll()
+            deferredInputs.removeAll()
         }
 
         func removeMetadata(for id: UUID) {
@@ -87,6 +129,11 @@ final class BatchTranscriptionCheckpoint: Codable {
             bounds[id] = nil
             recoveredAudio[id] = nil
             pendingFirstPassVerification.remove(id)
+            removedSegmentIDs.remove(id)
+            scriptReadings[id] = nil
+            verifiedPromptTerms[id] = nil
+            expandedRanges[id] = nil
+            deferredInputs[id] = nil
         }
 
         func removeSegments(withIDs ids: Set<UUID>) {

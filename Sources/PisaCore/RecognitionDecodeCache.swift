@@ -70,22 +70,40 @@ final class RecognitionDecodeCache<Input, Output> {
         }
     }
 
-    private func archive(_ clip: Clip) {
-        guard retainEvictedResults, !clip.results.isEmpty else { return }
-        archivedOrder.removeAll { $0 == clip.digest }
-        archivedOrder.append(clip.digest)
+    private func archive(_ results: [Result], digest: Data) {
+        guard retainEvictedResults, !results.isEmpty else { return }
+        archivedOrder.removeAll { $0 == digest }
+        archivedOrder.append(digest)
         while archivedOrder.count > archivedClipLimit {
             let oldest = archivedOrder.removeFirst()
             archivedResults.removeValue(forKey: oldest)
         }
-        archivedResults[clip.digest] = clip.results
+        archivedResults[digest] = results
+    }
+
+    func releaseInputs() {
+        clips.removeAll()
+        retainedSamples = 0
+    }
+
+    private func record(_ result: Result, in results: inout [Result]) {
+        if results.count >= resultLimit { results.removeFirst() }
+        results.append(result)
     }
 
     func value(samples: [Float], context: String, language: String?, maxTokens: Int,
                prepare: () -> Input, generate: (Input) throws -> Output,
                completedTokens: (Output) -> Int?) rethrows -> Output {
-        // An oversize recording must not evict every reusable short reply.
-        guard samples.count <= sampleBudget else { return try generate(prepare()) }
+        try valueWithHit(samples: samples, context: context, language: language, maxTokens: maxTokens,
+                         prepare: prepare, generate: generate, completedTokens: completedTokens).output
+    }
+
+    func valueWithHit(samples: [Float], context: String, language: String?, maxTokens: Int,
+                      prepare: () -> Input, generate: (Input) throws -> Output,
+                      completedTokens: (Output) -> Int?) rethrows -> (output: Output, cacheHit: Bool) {
+        // An oversize recording can retain text without evicting any reusable short input.
+        let oversize = samples.count > sampleBudget
+        if oversize && !retainEvictedResults { return (try generate(prepare()), false) }
 
         // Exact bytes distinguish signed zero and NaN payloads, as well as
         // canonically equivalent Unicode strings with different tokenizer input.
@@ -93,16 +111,17 @@ final class RecognitionDecodeCache<Input, Output> {
         let digest = retainEvictedResults ? Data(SHA256.hash(data: pcm)) : Data()
         let promptBytes = Data(context.utf8)
         let languageBytes = language.map { Data($0.utf8) }
-        let clip: Clip
-        if let index = clips.firstIndex(where: { $0.pcm == pcm }) {
-            clip = clips.remove(at: index)
-            clips.append(clip)
-            if let index = Self.matchIndex(in: clip.results, promptBytes: promptBytes,
+        let clip: Clip?
+        if !oversize, let index = clips.firstIndex(where: { $0.pcm == pcm }) {
+            let active = clips.remove(at: index)
+            clip = active
+            clips.append(active)
+            if let index = Self.matchIndex(in: active.results, promptBytes: promptBytes,
                                            languageBytes: languageBytes, maxTokens: maxTokens) {
-                let result = clip.results.remove(at: index)
-                clip.results.append(result)
+                let result = active.results.remove(at: index)
+                active.results.append(result)
                 hitCount += 1
-                return result.output
+                return (result.output, true)
             }
         } else {
             if retainEvictedResults, var archived = archivedResults[digest],
@@ -112,31 +131,47 @@ final class RecognitionDecodeCache<Input, Output> {
                 archived.append(result)
                 archivedResults[digest] = archived
                 hitCount += 1
-                return result.output
+                return (result.output, true)
             }
-            let cost = max(sampleRate, samples.count)
-            while clips.count >= clipLimit || retainedSamples + cost > sampleBudget {
-                let evicted = clips.removeFirst()
-                retainedSamples -= evicted.sampleCost
-                archive(evicted)
-            }
-            let restored: [Result]
-            if retainEvictedResults, let archived = archivedResults.removeValue(forKey: digest) {
-                archivedOrder.removeAll { $0 == digest }
-                restored = archived
+            if oversize {
+                clip = nil
             } else {
-                restored = []
+                let cost = max(sampleRate, samples.count)
+                while clips.count >= clipLimit || retainedSamples + cost > sampleBudget {
+                    let evicted = clips.removeFirst()
+                    retainedSamples -= evicted.sampleCost
+                    archive(evicted.results, digest: evicted.digest)
+                }
+                let restored: [Result]
+                if retainEvictedResults, let archived = archivedResults.removeValue(forKey: digest) {
+                    archivedOrder.removeAll { $0 == digest }
+                    restored = archived
+                } else {
+                    restored = []
+                }
+                let newClip = Clip(digest: digest, pcm: pcm, sampleCost: cost, input: prepare(), results: restored)
+                clip = newClip
+                clips.append(newClip)
+                retainedSamples += cost
             }
-            clip = Clip(digest: digest, pcm: pcm, sampleCost: cost, input: prepare(), results: restored)
-            clips.append(clip)
-            retainedSamples += cost
         }
 
-        let output = try generate(clip.input)
+        let output: Output
+        if let clip {
+            output = try generate(clip.input)
+        } else {
+            output = try generate(prepare())
+        }
         let count = completedTokens(output).flatMap { $0 >= 0 && $0 < maxTokens ? $0 : nil }
-        if clip.results.count >= resultLimit { clip.results.removeFirst() }
-        clip.results.append(Result(context: promptBytes, language: languageBytes, maxTokens: maxTokens,
-                                   completedTokens: count, output: output))
-        return output
+        let result = Result(context: promptBytes, language: languageBytes, maxTokens: maxTokens,
+                            completedTokens: count, output: output)
+        if let clip {
+            record(result, in: &clip.results)
+        } else {
+            var archived = archivedResults[digest] ?? []
+            record(result, in: &archived)
+            archive(archived, digest: digest)
+        }
+        return (output, false)
     }
 }

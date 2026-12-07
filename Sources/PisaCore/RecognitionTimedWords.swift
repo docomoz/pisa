@@ -1,6 +1,6 @@
 import Foundation
 
-struct RecognitionAcousticResult: Codable {
+struct RecognitionAcousticResult: Codable, Equatable {
     let text: String
     let words: [RecognitionTimedWord]
 

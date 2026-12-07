@@ -1221,7 +1221,8 @@ struct MeetingView: View {
             if isRecording && !state.liveStatus.isEmpty { return state.liveStatus }
             if state.liveStatus == "Собираю расшифровку" { return state.liveStatus }
             let isLive = !state.liveStatus.isEmpty
-            return TranscriptionStatus.title(fraction: isLive ? liveAudioProgress : processingProgress, roundsDown: isLive)
+            return TranscriptionStatus.title(fraction: isLive ? liveAudioProgress : processingProgress,
+                                             roundsDown: isLive, phase: isLive ? "" : state.phase)
         }
         return "Расшифровка не завершена"
     }

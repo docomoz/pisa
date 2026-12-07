@@ -185,17 +185,39 @@ enum RecognitionConsensus {
 
     /// Retain speech that both unprompted decoders heard on the same long turn.
     /// Keep disagreements visible without losing corroborated speech after them.
-    static func corroboratedRussianTurn(original: String, candidate: String, corroboration: String) -> String? {
-        guard [original, candidate, corroboration].allSatisfy(MeetingSpeechText.accepts) else { return nil }
+    private static func containsWords(_ original: [String], in reading: [String]) -> Bool {
+        reading.indices.contains { reading[$0...].starts(with: original) }
+    }
+
+    private static func russianTurnEvidence(original: String, corroboration: String)
+        -> (originalWords: [String], initialisms: Set<String>, acousticTokens: [Token])? {
+        guard MeetingSpeechText.accepts(original), MeetingSpeechText.accepts(corroboration) else { return nil }
         let originalTokens = tokens(original)
         let originalWords = originalTokens.map(\.key)
+        let acousticTokens = tokens(corroboration).filter { !alignmentHesitations.contains($0.key) }
+        guard acousticTokens.count >= max(8, originalWords.count * 2) else { return nil }
+        // The sparse Latin-turn caller supplies a Latin source. A match on
+        // non-Russian tokens survives every candidate-dependent alignment.
+        if originalWords.allSatisfy({ !isRussian($0) }),
+           containsWords(originalWords, in: acousticTokens.map(\.key)) { return nil }
         let initialisms = Set(originalTokens.compactMap { token -> String? in
             let spelling = original[token.range]
             return (2...6).contains(spelling.count) && spelling.utf8.allSatisfy { (65...90).contains($0) }
                 ? token.key : nil
         })
+        return (originalWords, initialisms, acousticTokens)
+    }
+
+    static func canCorroborateRussianTurn(original: String, corroboration: String) -> Bool {
+        !BackchannelLanguage.containsLiteralMarks(original) && !BackchannelLanguage.containsLiteralMarks(corroboration)
+            && russianTurnEvidence(original: original, corroboration: corroboration) != nil
+    }
+
+    static func corroboratedRussianTurn(original: String, candidate: String, corroboration: String) -> String? {
+        guard MeetingSpeechText.accepts(candidate),
+              let (originalWords, initialisms, acousticTokens) = russianTurnEvidence(original: original,
+                  corroboration: corroboration) else { return nil }
         let candidateTokens = tokens(candidate).filter { !alignmentHesitations.contains($0.key) }
-        let acousticTokens = tokens(corroboration).filter { !alignmentHesitations.contains($0.key) }
         let written = Set(candidateTokens.map(\.key).filter(isLongLatinWord))
         func keys(for tokens: [Token], in text: String) -> [String] {
             alignmentKeys(in: text, tokens: tokens, written: written).map { key in
@@ -208,7 +230,7 @@ enum RecognitionConsensus {
         guard min(checked.count, heard.count) >= max(8, originalWords.count * 2),
               [checked, heard].allSatisfy({ words in
                   words.filter(isRussian).count * 4 >= words.count * 3
-                      && !words.indices.contains(where: { words[$0...].starts(with: originalWords) })
+                      && !containsWords(originalWords, in: words)
               }),
               checked.prefix(3).elementsEqual(heard.prefix(3)), checked.suffix(3).elementsEqual(heard.suffix(3)) else { return nil }
 
@@ -845,17 +867,37 @@ enum RecognitionConsensus {
                                  includeInterior: true).isEmpty
     }
 
+    private static func revisionEvidence(original: String, corroboration: String, expandedAudio: Bool)
+        -> (source: [Token], first: [String], rawEvidence: [Token], rawHeard: [String])? {
+        guard MeetingSpeechText.accepts(original), MeetingSpeechText.accepts(corroboration) else { return nil }
+        let source = tokens(original), rawEvidence = tokens(corroboration)
+        let first = source.map(\.key), rawHeard = rawEvidence.map(\.key)
+        guard [first, rawHeard].allSatisfy({ $0.filter(isRussian).count * 2 > $0.count }) else { return nil }
+        guard !expandedAudio || first.count == rawHeard.count else { return nil }
+        return (source, first, rawEvidence, rawHeard)
+    }
+
+    static func canReviseExpandedShortTurn(original: String, corroboration: String, vocabulary: String) -> Bool {
+        guard let (source, first, evidence, heard) = revisionEvidence(original: original, corroboration: corroboration,
+            expandedAudio: true) else { return false }
+        if first != heard { return true }
+        // Equal readings can still establish a curated technology spelling.
+        return !crossScriptSites(original: original, corroboration: corroboration, source: source, evidence: evidence,
+            first: first, heard: heard, protected: protectedWords(in: first, vocabulary: vocabulary), vocabulary: vocabulary,
+            includeInterior: false, curatedOriginal: technologyReadings(in: original)).isEmpty
+    }
+
     static func revisedText(original: String, candidate: String, corroboration: String,
                             vocabulary: String, allowShortTurn: Bool = false, expandedAudio: Bool = false,
                             dictionaryCorroboration: String? = nil) -> String? {
-        guard [original, candidate, corroboration].allSatisfy(MeetingSpeechText.accepts) else { return nil }
-        let source = tokens(original), retry = tokens(candidate), rawEvidence = tokens(corroboration)
-        let first = source.map(\.key), checked = retry.map(\.key), rawHeard = rawEvidence.map(\.key)
-        guard [first, rawHeard].allSatisfy({ $0.filter(isRussian).count * 2 > $0.count }) else { return nil }
+        guard MeetingSpeechText.accepts(candidate),
+              let (source, first, rawEvidence, rawHeard) = revisionEvidence(original: original,
+                  corroboration: corroboration, expandedAudio: expandedAudio) else { return nil }
+        let retry = tokens(candidate), checked = retry.map(\.key)
         let checkedRussian = checked.filter(isRussian).count
         let checkedIsMostlyRussian = checkedRussian * 2 > checked.count
         guard checkedIsMostlyRussian || (checkedRussian >= 3 && checkedRussian * 2 == checked.count) else { return nil }
-        guard !expandedAudio || (first.count == checked.count && first.count == rawHeard.count) else { return nil }
+        guard !expandedAudio || first.count == checked.count else { return nil }
 
         let protected = protectedWords(in: first, vocabulary: vocabulary)
         if !checkedIsMostlyRussian || first == rawHeard {

@@ -15,7 +15,7 @@ final class ParakeetRecognitionSession {
     let memoryPolicy: SystemMemoryPolicy
     private let scopedVerifierDirectory: URL
     private let verifierScopeGranted: Bool
-    var verificationCache: RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>
+    let verificationCache: RecognitionDecodeCache<Qwen3ASRReusableAudio, STTOutput>
     private var loadedVerifier: Qwen3ASRModel?
     private(set) var verifierLoadCount = 0
     private(set) var verifierLoadSeconds: Double = 0
@@ -93,12 +93,9 @@ final class ParakeetRecognitionSession {
     }
 
     func releaseVerifier() {
-        let hadVerifier = loadedVerifier != nil
+        verificationCache.releaseInputs()
         loadedVerifier = nil
-        verificationCache = Self.makeVerificationCache(keepPrimaryResident: keepPrimaryResident, memoryPolicy: memoryPolicy)
-        if hadVerifier {
-            Memory.clearCache()
-        }
+        Memory.clearCache()
     }
 
     func verifier() async throws -> Qwen3ASRModel {

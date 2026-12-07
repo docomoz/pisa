@@ -115,6 +115,17 @@ final class TranscriptionProgressTests: XCTestCase {
         XCTAssertEqual(TranscriptionStatus.title(fraction: 0.049, roundsDown: true), initial)
         XCTAssertEqual(TranscriptionStatus.title(fraction: 0.049, roundsDown: false), active)
     }
+
+    func testStatusStaysActiveDuringVerificationAndReturnsToProgressThresholdsAfterward() {
+        let active = "Расшифровываю аудио"
+        for phase in ["Проверяю фрагмент 10 из 100 · 12:34", "Проверяю фрагменты · 12:34",
+                      "Подготавливаю проверку", "Загружаю модель проверки", "Уточняю по контексту"] {
+            XCTAssertEqual(TranscriptionStatus.title(fraction: 0.83, phase: phase), active, phase)
+        }
+        XCTAssertEqual(TranscriptionStatus.title(fraction: 0.97, phase: "Завершаю проверку"),
+                       "Завершаю расшифровку")
+        XCTAssertEqual(TranscriptionStatus.title(fraction: 0.83), "Завершаю расшифровку")
+    }
 }
 
 final class InterruptedTranscriptionProgressTests: XCTestCase {

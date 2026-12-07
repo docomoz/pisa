@@ -2137,13 +2137,17 @@ struct RecognitionContext {
         return mergeIndependentRevisions(original: original, revisions: revisions)
     }
 
-    /// The caller nominates a rare Cyrillic spelling using the bounded domain
-    /// lexicon. A fresh single-term prompt may repair only that exact interval,
-    /// with unchanged unique anchors and a compatible independent observation.
-    static func revisedTechnicalTerm(original: String, candidate: String, corroboration: String,
-                                      term: String, sourceRange: Range<String.Index>, vocabulary: String) -> String? {
-        guard MeetingSpeechText.accepts(candidate), MeetingSpeechText.accepts(corroboration) else { return nil }
-        let source = tokens(original), proposed = tokens(candidate), evidence = tokens(corroboration)
+    static func canReviseTechnicalTerm(original: String, corroboration: String, term: String,
+                                       sourceRange: Range<String.Index>, vocabulary: String) -> Bool {
+        technicalTermEvidence(original: original, corroboration: corroboration, term: term,
+            sourceRange: sourceRange, vocabulary: vocabulary) != nil
+    }
+
+    private static func technicalTermEvidence(original: String, corroboration: String, term: String,
+                                              sourceRange: Range<String.Index>, vocabulary: String)
+        -> (left: [String], right: [String])? {
+        guard MeetingSpeechText.accepts(corroboration) else { return nil }
+        let source = tokens(original), evidence = tokens(corroboration)
         let indices = source.indices.filter { sourceRange.overlaps(source[$0].range) }
         guard let first = indices.first, let last = indices.last, indices.count <= 3,
               range(in: source, first..<(last + 1)) == sourceRange,
@@ -2151,13 +2155,9 @@ struct RecognitionContext {
               safe(first..<(last + 1), in: source, text: original),
               let (left, right) = anchors(around: first..<(last + 1), in: source),
               matches(in: source, left: left, right: right) == [first..<(last + 1)] else { return nil }
-        let found = matches(in: proposed, left: left, right: right)
         let observed = matches(in: evidence, left: left, right: right)
-        guard found.count == 1, let replacementSpan = found.first,
-              observed.count == 1, let heard = observed.first, heard.count == 1,
-              safe(replacementSpan, in: proposed, text: candidate), safe(heard, in: evidence, text: corroboration) else { return nil }
-        let replacement = String(candidate[range(in: proposed, replacementSpan)])
-        guard replacement == term else { return nil }
+        guard observed.count == 1, let heard = observed.first, heard.count == 1,
+              safe(heard, in: evidence, text: corroboration) else { return nil }
         let spelling = evidence[heard.lowerBound].text
         guard !terms(in: vocabulary).contains(where: { $0 != term && isTermForm(spelling, of: $0) }) else { return nil }
         let letters: [Character] = Array(spelling)
@@ -2179,7 +2179,23 @@ struct RecognitionContext {
             }
         }
         let digitSound: Bool = compatibleLetters && differences == 1
-        guard same || digitSound else { return nil }
+        return same || digitSound ? (left, right) : nil
+    }
+
+    /// The caller nominates a rare Cyrillic spelling using the bounded domain
+    /// lexicon. A fresh single-term prompt may repair only that exact interval,
+    /// with unchanged unique anchors and a compatible independent observation.
+    static func revisedTechnicalTerm(original: String, candidate: String, corroboration: String,
+                                      term: String, sourceRange: Range<String.Index>, vocabulary: String) -> String? {
+        guard MeetingSpeechText.accepts(candidate),
+              let (left, right) = technicalTermEvidence(original: original, corroboration: corroboration, term: term,
+                  sourceRange: sourceRange, vocabulary: vocabulary) else { return nil }
+        let proposed = tokens(candidate)
+        let found = matches(in: proposed, left: left, right: right)
+        guard found.count == 1, let replacementSpan = found.first,
+              safe(replacementSpan, in: proposed, text: candidate) else { return nil }
+        let replacement = String(candidate[range(in: proposed, replacementSpan)])
+        guard replacement == term else { return nil }
         var result = original
         result.replaceSubrange(sourceRange, with: replacement)
         return result
@@ -3307,7 +3323,7 @@ extension RecognitionContext {
             return (0...(text.count - phrase.count)).filter { text[$0..<($0 + phrase.count)].elementsEqual(phrase) }.count == 1
         }
 
-        struct IsolatedReading {
+        struct IsolatedReading: Codable, Equatable {
             let acoustic: RecognitionAcousticResult
             let verifier: String
             let language: String?

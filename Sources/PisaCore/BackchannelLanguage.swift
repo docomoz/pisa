@@ -396,9 +396,30 @@ enum BackchannelLanguage {
         return damaged
     }
 
-    static func restoredMixedWord(_ original: String, index: Int, reread: String, corroboration: String,
-                                 isolatedCorroboration: String? = nil) -> String? {
-        let source = RussianRecognition.words(original), checked = RussianRecognition.words(reread)
+    private struct MixedWordEvidence {
+        let word: String
+        let position: Int
+        let wordCount: Int
+        let range: Range<String.Index>
+        let removesOnset: Bool
+
+        func confirms(_ words: [String]) -> Bool {
+            words.filter { $0 == word }.count == 1
+                && ((words.count == wordCount && words[position] == word)
+                    || (position == 0 && words.first == word)
+                    || (position == wordCount - 1 && words.last == word))
+        }
+    }
+
+    static func canRestoreMixedWord(primary: String, index: Int, heard: String,
+                                    fullCorroboration: String? = nil) -> Bool {
+        mixedWordEvidence(primary, index: index, corroboration: fullCorroboration ?? heard,
+            isolatedCorroboration: fullCorroboration == nil ? nil : heard) != nil
+    }
+
+    private static func mixedWordEvidence(_ original: String, index: Int, corroboration: String,
+                                          isolatedCorroboration: String?) -> MixedWordEvidence? {
+        let source = RussianRecognition.words(original)
         var heard = RussianRecognition.words(corroboration)
         let hasOnset = index > 0 && leadingVocalization(source) != nil
         if hasOnset, let onset = leadingVocalization(heard) { heard.removeFirst(onset.count) }
@@ -406,22 +427,24 @@ enum BackchannelLanguage {
         guard primary.count == heard.count, heard.indices.contains(position),
               primary.indices.allSatisfy({ $0 == position || primary[$0] == heard[$0] }) else { return nil }
         let word = heard[position], damaged = primary[position]
-        if let isolatedCorroboration {
-            let isolated = RussianRecognition.words(isolatedCorroboration)
-            guard isolated.filter({ $0 == word }).count == 1,
-                  (isolated.count == primary.count && isolated[position] == word)
-                    || (position == 0 && isolated.first == word) || (position == primary.count - 1 && isolated.last == word) else { return nil }
-        }
         let start = damaged.prefix(while: { !$0.isASCII }), end = String(damaged.reversed().prefix(while: { !$0.isASCII }).reversed())
         guard TranscriptTerms.isCommonRussianWord(word),
-              (start.count >= 2 && word.hasPrefix(start)) || (end.count >= 2 && word.hasSuffix(end)),
-              checked.filter({ $0 == word }).count == 1,
-              (checked.count == primary.count && checked[position] == word)
-                || (position == 0 && checked.first == word) || (position == primary.count - 1 && checked.last == word) else { return nil }
+              (start.count >= 2 && word.hasPrefix(start)) || (end.count >= 2 && word.hasSuffix(end)) else { return nil }
         let matches = fillerWords.matches(in: original, range: NSRange(original.startIndex..., in: original))
         guard matches.indices.contains(index), let range = Range(matches[index].range, in: original) else { return nil }
-        if hasOnset, primary.count == 1 { return word + String(original[range.upperBound...]) }
-        return original.replacingCharacters(in: range, with: word)
+        let evidence = MixedWordEvidence(word: word, position: position, wordCount: primary.count,
+            range: range, removesOnset: hasOnset && primary.count == 1)
+        if let isolatedCorroboration, !evidence.confirms(RussianRecognition.words(isolatedCorroboration)) { return nil }
+        return evidence
+    }
+
+    static func restoredMixedWord(_ original: String, index: Int, reread: String, corroboration: String,
+                                 isolatedCorroboration: String? = nil) -> String? {
+        guard let evidence = mixedWordEvidence(original, index: index, corroboration: corroboration,
+                  isolatedCorroboration: isolatedCorroboration),
+              evidence.confirms(RussianRecognition.words(reread)) else { return nil }
+        if evidence.removesOnset { return evidence.word + String(original[evidence.range.upperBound...]) }
+        return original.replacingCharacters(in: evidence.range, with: evidence.word)
     }
 
     static func confirmsOriginalMixedWordContext(original: String, rendered: String, index: Int, corroboration: String) -> Bool {
@@ -520,10 +543,21 @@ enum BackchannelLanguage {
         return russian.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static func isStandardCyrillicWord(_ word: String) -> Bool {
+        word.unicodeScalars.allSatisfy { (0x0430...0x044F).contains($0.value) }
+    }
+
+    private static func isCommonRussianOrFiller(_ word: String) -> Bool {
+        TranscriptTerms.isCommonRussianWord(word) || russianFillers.contains(word)
+    }
+
+    private static func areStandardCyrillicWords(_ words: [String]) -> Bool {
+        !words.isEmpty && words.allSatisfy(isStandardCyrillicWord)
+    }
+
     static func agreedRussianText(_ russian: String, corroboration: String?) -> String? {
         let words = RussianRecognition.words(russian)
-        guard let corroboration, !words.isEmpty,
-              words.joined().unicodeScalars.allSatisfy({ (0x0430...0x044F).contains($0.value) }),
+        guard let corroboration, areStandardCyrillicWords(words),
               words == RussianRecognition.words(corroboration) else { return nil }
         return russian.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -590,10 +624,22 @@ enum BackchannelLanguage {
             && source.contains { $0.count >= 3 && checked.contains($0) }
     }
 
+    private static func areScriptRereadWords(_ words: [String]) -> Bool {
+        areStandardCyrillicWords(words) && words.contains(where: isCommonRussianOrFiller)
+    }
+
+    static func canCorroborateScriptReread(heard: String) -> Bool {
+        // Swift word equality permits the decomposed form of a Cyrillic letter.
+        // Check the spelling that a valid Qwen candidate could use.
+        let words = RussianRecognition.words(heard).map(\.precomposedStringWithCanonicalMapping)
+        return areScriptRereadWords(words)
+    }
+
     static func corroboratedScriptReread(_ russian: String, corroboration: String?) -> String? {
         let words = RussianRecognition.words(russian)
-        guard words.contains(where: { TranscriptTerms.isCommonRussianWord($0) || russianFillers.contains($0) }) else { return nil }
-        return agreedRussianText(russian, corroboration: corroboration)
+        guard let corroboration, areScriptRereadWords(words),
+              words == RussianRecognition.words(corroboration) else { return nil }
+        return russian.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// For a compact mixed-script source, the multilingual read is unprompted.
@@ -738,18 +784,29 @@ enum BackchannelLanguage {
     /// The Russian-only reread has no text prompt and cannot supply words on
     /// its own. When its ending conflicts with the other acoustic model, keep
     /// only a corroborated opening and mark the missing audio explicitly.
+    private static func russianRereadEvidence(_ text: String) -> [String]? {
+        let heard = RussianRecognition.words(text).map(\.precomposedStringWithCanonicalMapping)
+        guard heard.contains(where: isStandardCyrillicWord),
+              heard.count != 1 || isCommonRussianOrFiller(heard[0]) || ["да", "нет"].contains(heard[0]) else { return nil }
+        return heard
+    }
+
+    static func canProvideRussianRereadAlternative(heard: String) -> Bool {
+        russianRereadEvidence(heard) != nil
+    }
+
     static func russianRereadAlternative(original: String, russian: String, corroboration: String, vocabulary: String) -> String? {
         let recognized = RussianRecognition.words(russian)
         // A Russian-forced spelling of an English term can agree with a
         // monolingual recognizer on transliteration alone.
-        guard recognized.contains(where: { TranscriptTerms.isCommonRussianWord($0) || russianFillers.contains($0) }) else { return nil }
+        guard recognized.contains(where: isCommonRussianOrFiller),
+              let heard = russianRereadEvidence(corroboration) else { return nil }
         if let full = lexicalAlternative(original: original, russian: russian, corroboration: corroboration, vocabulary: vocabulary) {
             return full
         }
         guard isLexicalSource(original, vocabulary: vocabulary), RussianRecognition.words(original).count >= 2 else { return nil }
-        let heard = RussianRecognition.words(corroboration)
         let agreed = zip(recognized, heard).prefix(while: { $0 == $1 }).map(\.0)
-        guard agreed.allSatisfy({ word in word.unicodeScalars.allSatisfy { (0x430...0x44f).contains($0.value) } }),
+        guard agreed.allSatisfy(isStandardCyrillicWord),
               (agreed.count == 1 && ["да", "нет"].contains(agreed[0]))
                 || (agreed.count >= 2 && agreed.contains { $0.count >= 4 && TranscriptTerms.isCommonRussianWord($0) }) else { return nil }
         let trimmed = russian.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -933,6 +990,21 @@ enum BackchannelLanguage {
         return (1...3).contains(independent.count)
     }
 
+    private static func isFillerAlternativeWord(_ word: String) -> Bool {
+        word.unicodeScalars.allSatisfy { (0x0400...0x052F).contains($0.value) }
+    }
+
+    private static func fillerAlternativeEvidence(_ heard: String?) -> [String]? {
+        guard let heard else { return nil }
+        let substantive = RussianRecognition.words(heard).filter { !alternativeParticles.contains($0) }
+        return (1...3).contains(substantive.count)
+            && substantive.allSatisfy({ isFillerAlternativeWord($0.precomposedStringWithCanonicalMapping) }) ? substantive : nil
+    }
+
+    static func canVerifyFillerAlternative(original: String, heard: String) -> Bool {
+        isVocalization(original) || fillerAlternativeEvidence(heard) != nil
+    }
+
     /// A forced language decode may translate real English. For lexical replies,
     /// require the independent acoustic recognizer to hear the same Russian words.
     /// A vocal acknowledgment may include a brief affirmative in either decode.
@@ -950,12 +1022,11 @@ enum BackchannelLanguage {
             if !hasAffirmative { return nil }
         }
         let words = RussianRecognition.words(russian)
-        guard (1...3).contains(words.count), words.joined().unicodeScalars.allSatisfy({ (0x0400...0x052F).contains($0.value) }),
-              let corroboration,
+        guard (1...3).contains(words.count), words.allSatisfy(isFillerAlternativeWord),
+              let independent = fillerAlternativeEvidence(corroboration),
               RussianRecognition.preservesVocabulary(candidate: russian, original: original, vocabulary: vocabulary) else { return nil }
         let substantive = words.filter { !alternativeParticles.contains($0) }
-        let independent = RussianRecognition.words(corroboration).filter { !alternativeParticles.contains($0) }
-        return !substantive.isEmpty && substantive == independent ? russian : nil
+        return substantive == independent ? russian : nil
     }
 
     /// Contextual rereads and restored checkpoints retain segment IDs. Their
@@ -1164,7 +1235,7 @@ enum BackchannelLanguage {
         isAmbiguous(RussianRecognition.words(text))
     }
 
-    private static func containsLiteralMarks(_ text: String) -> Bool {
+    static func containsLiteralMarks(_ text: String) -> Bool {
         literalMarks.firstMatch(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)) != nil
     }
 

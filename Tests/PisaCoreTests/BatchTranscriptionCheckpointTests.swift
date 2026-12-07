@@ -46,7 +46,7 @@ final class BatchTranscriptionCheckpointTests: XCTestCase {
         XCTAssertNil(try BatchTranscriptionCheckpoint.load(from: url))
     }
 
-    func testLegacyCheckpointWithoutLexicalBackchannelsCanBeResumed() throws {
+    func testLegacyCheckpointWithoutVerificationMetadataCanBeResumed() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         let inputs = try BatchTranscriptionCheckpoint.Inputs(files: [], model: url, vocabulary: "", variants: [:])
@@ -61,6 +61,9 @@ final class BatchTranscriptionCheckpointTests: XCTestCase {
         var recognition = try XCTUnwrap(checkpoint["recognition"] as? [String: Any])
         recognition.removeValue(forKey: "lexicalBackchannels")
         recognition.removeValue(forKey: "uncertainShortLanguage")
+        for key in ["removedSegmentIDs", "scriptReadings", "verifiedPromptTerms", "expandedRanges", "deferredInputs"] {
+            recognition.removeValue(forKey: key)
+        }
         checkpoint["recognition"] = recognition
         try PropertyListSerialization.data(fromPropertyList: checkpoint, format: .binary, options: 0).write(to: url)
 
@@ -69,6 +72,95 @@ final class BatchTranscriptionCheckpointTests: XCTestCase {
         XCTAssertEqual(restored.recognition.backchannels, [segment.id: "угу"])
         XCTAssertEqual(restored.recognition.lexicalBackchannels, [:])
         XCTAssertEqual(restored.recognition.uncertainShortLanguage, [])
+        XCTAssertTrue(restored.recognition.removedSegmentIDs.isEmpty)
+        XCTAssertTrue(restored.recognition.scriptReadings.isEmpty)
+        XCTAssertTrue(restored.recognition.verifiedPromptTerms.isEmpty)
+        XCTAssertTrue(restored.recognition.expandedRanges.isEmpty)
+        XCTAssertTrue(restored.recognition.deferredInputs.isEmpty)
+    }
+
+    func testDeferredVerificationResumesWithIdenticalSegmentsAndMetadata() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let inputs = try BatchTranscriptionCheckpoint.Inputs(files: [], model: url, vocabulary: "", variants: [:])
+        let revised = TranscriptSegment(start: 0, end: 1, speaker: "Я", text: "Черновой текст")
+        let discarded = TranscriptSegment(start: 1, end: 2, speaker: "Я", text: "Ложное срабатывание")
+        let pending = TranscriptSegment(start: 2, end: 3, speaker: "Я", text: "Короткий ответ")
+        let reading = RecognitionContext.ContextualScriptRepair.IsolatedReading(
+            acoustic: .init(text: "термин", words: [.init(text: "термин", start: 0, end: 0.5)]),
+            verifier: "Термин", language: "Russian")
+        let expanded = 30_000..<50_000
+        let deferred = BatchTranscriptionCheckpoint.FirstPass.DeferredInput(
+            primaryText: "Короткий ответ", acoustic: nil, speechStart: 0.125, duration: 1.0.nextUp)
+
+        func makeCheckpoint() -> BatchTranscriptionCheckpoint {
+            let checkpoint = BatchTranscriptionCheckpoint(inputs: inputs)
+            let firstPass = checkpoint.recognition
+            firstPass.segments = [revised, discarded, pending]
+            firstPass.pendingFirstPassVerification = [revised.id, discarded.id, pending.id]
+            firstPass.bounds = [revised.id: 0..<1, discarded.id: 1..<2, pending.id: 2..<3]
+            firstPass.scriptReadings[discarded.id] = reading
+            firstPass.verifiedPromptTerms[discarded.id] = ["удалённый"]
+            firstPass.expandedRanges = [discarded.id: 16_000..<32_000, pending.id: expanded]
+            firstPass.deferredInputs = [pending.id: deferred]
+            return checkpoint
+        }
+
+        func verifyFirstTwo(_ firstPass: BatchTranscriptionCheckpoint.FirstPass) {
+            firstPass.completeDeferredVerification(at: 0, text: "Проверенный термин", independentLanguage: true,
+                scriptReading: reading, verifiedPromptTerms: ["термин"])
+            firstPass.completeDeferredVerification(at: 1, text: nil)
+        }
+
+        func verifyRemaining(_ firstPass: BatchTranscriptionCheckpoint.FirstPass) {
+            let remaining = firstPass.segments.indices.filter {
+                firstPass.pendingFirstPassVerification.contains(firstPass.segments[$0].id)
+            }
+            XCTAssertEqual(remaining, [2])
+            for index in remaining {
+                let id = firstPass.segments[index].id
+                XCTAssertEqual(firstPass.expandedRanges[id], expanded)
+                XCTAssertEqual(firstPass.deferredInputs[id], deferred)
+                firstPass.completeDeferredVerification(at: index, text: "Уточнённый короткий ответ")
+            }
+        }
+
+        let uninterrupted = makeCheckpoint().recognition
+        verifyFirstTwo(uninterrupted)
+        verifyRemaining(uninterrupted)
+        uninterrupted.finishDeferredVerification()
+
+        let interrupted = makeCheckpoint()
+        let committedCount = interrupted.recognition.segments.count
+        verifyFirstTwo(interrupted.recognition)
+        interrupted.progress = 0.81
+        interrupted.trimUncommittedSegments(after: committedCount)
+        try interrupted.save(to: url)
+        let restored = try XCTUnwrap(BatchTranscriptionCheckpoint.load(from: url))
+        XCTAssertEqual(restored.progress, 0.81)
+        XCTAssertEqual(restored.recognition.segments.map(\.id), [revised.id, discarded.id, pending.id])
+        XCTAssertEqual(restored.recognition.removedSegmentIDs, [discarded.id])
+        XCTAssertEqual(restored.recognition.scriptReadings[revised.id], reading)
+        XCTAssertEqual(restored.recognition.verifiedPromptTerms[revised.id], ["термин"])
+        verifyRemaining(restored.recognition)
+
+        // A crash after the last job but before cleanup must not resurrect the rejected segment.
+        try restored.save(to: url)
+        let finishedQueue = try XCTUnwrap(BatchTranscriptionCheckpoint.load(from: url)).recognition
+        XCTAssertTrue(finishedQueue.pendingFirstPassVerification.isEmpty)
+        XCTAssertEqual(finishedQueue.removedSegmentIDs, [discarded.id])
+        finishedQueue.finishDeferredVerification()
+
+        XCTAssertEqual(finishedQueue.segments.map(\.id), [revised.id, pending.id])
+        XCTAssertEqual(finishedQueue.segments, uninterrupted.segments)
+        XCTAssertEqual(finishedQueue.bounds, uninterrupted.bounds)
+        XCTAssertEqual(finishedQueue.scriptReadings, [revised.id: reading])
+        XCTAssertEqual(finishedQueue.scriptReadings, uninterrupted.scriptReadings)
+        XCTAssertEqual(finishedQueue.verifiedPromptTerms, [revised.id: ["термин"]])
+        XCTAssertEqual(finishedQueue.verifiedPromptTerms, uninterrupted.verifiedPromptTerms)
+        XCTAssertTrue(finishedQueue.expandedRanges.isEmpty)
+        XCTAssertTrue(finishedQueue.removedSegmentIDs.isEmpty)
+        XCTAssertTrue(finishedQueue.deferredInputs.isEmpty)
     }
 
     func testTrimmingUncommittedSegmentsRemovesTheirLexicalBackchannels() throws {
@@ -81,6 +173,13 @@ final class BatchTranscriptionCheckpointTests: XCTestCase {
         checkpoint.recognition.lexicalBackchannels = [kept.id: "угу", dropped.id: "да"]
         checkpoint.recognition.uncertainShortLanguage = [kept.id, dropped.id]
         checkpoint.recognition.pendingFirstPassVerification = [kept.id, dropped.id]
+        checkpoint.recognition.removedSegmentIDs = [dropped.id]
+        checkpoint.recognition.scriptReadings[dropped.id] = .init(
+            acoustic: .init(text: "Да", words: []), verifier: "Да", language: nil)
+        checkpoint.recognition.verifiedPromptTerms[dropped.id] = ["да"]
+        checkpoint.recognition.expandedRanges[dropped.id] = 15_000..<33_000
+        checkpoint.recognition.deferredInputs[dropped.id] = .init(
+            primaryText: "Да", acoustic: .init(text: "да", words: []), speechStart: 0.1, duration: 1)
 
         checkpoint.trimUncommittedSegments(after: 1)
 
@@ -88,6 +187,11 @@ final class BatchTranscriptionCheckpointTests: XCTestCase {
         XCTAssertEqual(checkpoint.recognition.lexicalBackchannels, [kept.id: "угу"])
         XCTAssertEqual(checkpoint.recognition.uncertainShortLanguage, [kept.id])
         XCTAssertEqual(checkpoint.recognition.pendingFirstPassVerification, [kept.id])
+        XCTAssertTrue(checkpoint.recognition.removedSegmentIDs.isEmpty)
+        XCTAssertTrue(checkpoint.recognition.scriptReadings.isEmpty)
+        XCTAssertTrue(checkpoint.recognition.verifiedPromptTerms.isEmpty)
+        XCTAssertTrue(checkpoint.recognition.expandedRanges.isEmpty)
+        XCTAssertTrue(checkpoint.recognition.deferredInputs.isEmpty)
     }
 
     func testPendingFirstPassVerificationAndDeferredRevisionUpdatePersistAcrossRestart() throws {

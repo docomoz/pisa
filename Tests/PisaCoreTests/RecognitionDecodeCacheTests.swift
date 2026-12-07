@@ -2,6 +2,87 @@ import XCTest
 @testable import PisaCore
 
 final class RecognitionDecodeCacheTests: XCTestCase {
+    func testOversizeClipArchivesTextWithoutEvictingReusableShortInput() {
+        let cache = RecognitionDecodeCache<Int, String>(clipLimit: 1, sampleBudget: 16_000,
+                                                        retainEvictedResults: true)
+        let short: [Float] = [1, 2, 3]
+        let oversize = Array(repeating: Float(0.25), count: 16_001)
+        var preparations = 0
+        var generations = 0
+
+        func decode(_ samples: [Float], context: String = "") -> (output: String, cacheHit: Bool) {
+            cache.valueWithHit(samples: samples, context: context, language: "Russian", maxTokens: 64,
+                               prepare: { preparations += 1; return preparations },
+                               generate: { input in generations += 1; return "input-\(input),gen-\(generations)" },
+                               completedTokens: { _ in 8 })
+        }
+
+        XCTAssertFalse(decode(short).cacheHit)
+        let first = decode(oversize)
+        XCTAssertFalse(first.cacheHit)
+        let archived = decode(oversize)
+        XCTAssertTrue(archived.cacheHit)
+        XCTAssertEqual(archived.output, first.output)
+        XCTAssertFalse(decode(oversize, context: "different prompt").cacheHit)
+
+        let active = decode(short)
+        XCTAssertEqual(active.output, "input-1,gen-1")
+        XCTAssertTrue(active.cacheHit)
+        let freshPrompt = decode(short, context: "different prompt")
+        XCTAssertEqual(freshPrompt.output, "input-1,gen-4")
+        XCTAssertFalse(freshPrompt.cacheHit)
+        XCTAssertEqual(preparations, 3)
+        XCTAssertEqual(generations, 4)
+        XCTAssertEqual(cache.hitCount, 2)
+    }
+
+    func testReleaseInputsDeallocatesReusableInputsAndPreservesArchivedHits() {
+        final class Input {}
+
+        let cache = RecognitionDecodeCache<Input, String>(clipLimit: 1, sampleBudget: 16_000,
+                                                          retainEvictedResults: true)
+        let evicted: [Float] = [1, 2, 3]
+        let active: [Float] = [2, 3, 4]
+        let oversize = Array(repeating: Float(0.25), count: 16_001)
+        weak var lastInput: Input?
+        var preparations = 0
+        var generations = 0
+
+        func decode(_ samples: [Float], context: String = "") -> (output: String, cacheHit: Bool) {
+            cache.valueWithHit(samples: samples, context: context, language: nil, maxTokens: 64,
+                               prepare: {
+                                   preparations += 1
+                                   let input = Input()
+                                   lastInput = input
+                                   return input
+                               },
+                               generate: { _ in generations += 1; return "gen-\(generations)" },
+                               completedTokens: { _ in 8 })
+        }
+
+        XCTAssertFalse(decode(oversize).cacheHit)
+        XCTAssertNil(lastInput, "An oversize clip should keep only the output")
+        XCTAssertFalse(decode(evicted).cacheHit)
+        XCTAssertFalse(decode(active).cacheHit)
+        XCTAssertNotNil(lastInput)
+        cache.releaseInputs()
+        XCTAssertNil(lastInput)
+
+        let archivedOversize = decode(oversize)
+        let archivedEviction = decode(evicted)
+        XCTAssertTrue(archivedOversize.cacheHit)
+        XCTAssertTrue(archivedEviction.cacheHit)
+        XCTAssertEqual(archivedOversize.output, "gen-1")
+        XCTAssertEqual(archivedEviction.output, "gen-2")
+        XCTAssertEqual(preparations, 3)
+        XCTAssertEqual(generations, 3)
+        XCTAssertEqual(cache.hitCount, 2)
+
+        XCTAssertFalse(decode(active).cacheHit)
+        XCTAssertEqual(preparations, 4)
+        XCTAssertEqual(generations, 4)
+    }
+
     func testRestoredClipDoesNotDuplicateArchivedOrderOrEvictFreshClipEarly() {
         let cache = RecognitionDecodeCache<Int, String>(
             clipLimit: 1,

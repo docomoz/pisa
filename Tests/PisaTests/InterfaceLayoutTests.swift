@@ -1157,6 +1157,7 @@ enum InterfaceLayoutTests {
         "about",
         "welcome",
         "main-window",
+        "transcription-progress",
         "empty-scenes",
         "transcript-playback",
         "sidebar-trash",
@@ -1343,6 +1344,9 @@ enum InterfaceLayoutTests {
                     suite.checkRecordingLevels(state.recordingMonitor, scale: scale)
                 }
                 try suite.checkScreens(state: state, mainWindowOnly: !runAll)
+            }
+            if runAll || tokens.contains("transcription-progress") {
+                try suite.checkVerificationProgress(state: AppState(rootURL: root.appendingPathComponent("verification-progress")))
             }
             if runAll || tokens.contains("empty-scenes") {
                 try suite.checkEmptyScenes(root: root.appendingPathComponent("empty-scenes"))
@@ -4722,6 +4726,44 @@ private final class LayoutSuite {
         equal(progress.minY - caption.maxY, 4, "progress caption sits directly above its bar")
         equal(progress.minX, caption.minX, "progress caption and bar align")
         return (heading, action, progress)
+    }
+
+    func checkVerificationProgress(state: AppState) throws {
+        var meeting = Meeting(title: "Проверка расшифровки", source: "Тестовое аудио")
+        meeting.status = .processing
+        meeting.duration = 7_200
+        state.modelSetup.phase = .ready
+        state.update(meeting)
+        state.processingID = meeting.id
+        state.select(meeting.id)
+
+        for (size, scale) in [(CGSize(width: 980, height: 660), 1.2), (CGSize(width: 1200, height: 800), 1.0)] {
+            let suffix = "\(Int(size.width))-\(Int(scale * 100))"
+            scenario = "batch verification progress \(suffix)"
+            state.progress = 0.50
+            state.phase = "Распознаю речь"
+            let host = LayoutHost(MainView().environmentObject(state), size: size, scale: scale)
+            defer { host.close() }
+            guard let baseline = checkTranscriptionProgress(in: host) else { continue }
+
+            state.progress = 0.83
+            state.phase = "Проверяю фрагмент 614 из 1234 · 1:12:34"
+            host.settle()
+            guard let verifying = checkTranscriptionProgress(in: host) else { continue }
+            equal(verifying.heading.width, baseline.heading.width, "verification keeps the active transcription heading")
+            check(verifying.heading.maxX < verifying.action.minX, "the active heading and stop action fit on the same row")
+            if let caption = host.frames[.transcriptionProgressCaption] {
+                check(host.bounds.contains(caption), "the numbered verification caption fits in the window")
+            }
+            try saveScreenshot("verification-progress-\(suffix)", in: host)
+
+            state.phase = "Завершаю проверку"
+            host.settle()
+            guard let finishing = checkTranscriptionProgress(in: host) else { continue }
+            check(abs(finishing.heading.width - baseline.heading.width) > 0.5,
+                  "at the same percentage the finishing phase shows a different heading")
+            try saveScreenshot("verification-finishing-\(suffix)", in: host)
+        }
     }
 
     private func checkTranscript(in host: LayoutHost, wide: Bool) {
