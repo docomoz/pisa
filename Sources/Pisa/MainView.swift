@@ -55,21 +55,15 @@ struct MainView: View {
     @Environment(\.websiteScreenshotDateReference) private var websiteScreenshotDateReference
     @State private var recordingDateReference = Date()
     @State private var isDropTargeted = false
-    @State private var emptySceneSelection: EmptySceneSelection?
 #if PISA_TESTS
     @Environment(\.showsAudioImportDropForTest) private var showsAudioImportDropForTest
 #endif
     var installUpdate: () -> Void = {}
     var canInstallUpdate = false
 
-    private struct EmptySceneContext: Equatable {
-        let id: UUID
+    private struct EmptySceneContext {
+        let key: EmptyStateSceneAssignments.Key
         let screen: EmptyStateScreenKind
-    }
-
-    private struct EmptySceneSelection {
-        let context: EmptySceneContext
-        let scene: EmptyStateScene
     }
 
     private var emptySceneContext: EmptySceneContext? {
@@ -79,14 +73,14 @@ struct MainView: View {
                 meeting: meeting, recordingID: state.recordingMeetingID, savingID: state.savingMeetingID,
                 processingID: state.processingID, isQueued: state.isQueued(meeting.id), isLivePaused: state.livePaused
             )
-            if presentation.isLivePaused { return EmptySceneContext(id: meeting.id, screen: .paused) }
-            if presentation.isRecording { return EmptySceneContext(id: meeting.id, screen: .recordingDraft) }
+            if presentation.isLivePaused { return EmptySceneContext(key: .meeting(meeting.id), screen: .paused) }
+            if presentation.isRecording { return EmptySceneContext(key: .meeting(meeting.id), screen: .recordingDraft) }
             if presentation.isSaving || presentation.isTranscribing || presentation.isQueued {
-                return EmptySceneContext(id: meeting.id, screen: .transcriptionPending)
+                return EmptySceneContext(key: .meeting(meeting.id), screen: .transcriptionPending)
             }
         } else if let folderID = state.folderFilter, !state.showingTrash,
                   state.search.isEmpty, state.visibleMeetings.isEmpty {
-            return EmptySceneContext(id: folderID, screen: .emptyFolder)
+            return EmptySceneContext(key: .folder(folderID), screen: .emptyFolder)
         }
         return nil
     }
@@ -103,7 +97,8 @@ struct MainView: View {
 
     var body: some View {
         let context = emptySceneContext
-        let scene = emptySceneSelection?.context == context ? emptySceneSelection?.scene : nil
+        let scene = context.flatMap { state.emptyScene(for: $0.key) }
+        let changeScene = { changeEmptyScene(for: context?.key) }
         HStack(spacing: PisaDesign.Spacing.none) {
             sidebar.frame(width: 270)
             Rectangle().fill(PisaDesign.Colors.separator).frame(width: 1)
@@ -112,9 +107,9 @@ struct MainView: View {
                 if state.demo { screenText("ДЕМОНСТРАЦИЯ · вымышленные реплики, не настоящая запись").textStyle(PisaDesign.Typography.microMedium).foregroundStyle(Color.moss).padding(PisaDesign.Spacing.related).frame(maxWidth: .infinity).background(Color.moss.opacity(0.08)) }
                 if let meeting = state.selected {
                     MeetingView(meeting: meeting, dateReference: effectiveDateReference,
-                                emptyScene: scene, changeEmptyScene: changeEmptyScene).id(meeting.id)
+                                emptyScene: scene, changeEmptyScene: changeScene).id(meeting.id)
                 } else if context?.screen == .emptyFolder {
-                    IllustratedEmptyState(scene: scene, changeScene: changeEmptyScene) {
+                    IllustratedEmptyState(scene: scene, changeScene: changeScene) {
                         SectionHeading("В папке пока нет записей")
                             .measuredForInterfaceTest(.emptySceneHeading)
                     }
@@ -152,11 +147,10 @@ struct MainView: View {
         .foregroundStyle(Color.ink)
         .tint(Color.brandAccent)
         .focusEffectDisabled()
-        .onChange(of: context, initial: true) { _, context in
+        .onChange(of: context?.key, initial: true) {
             guard let context else { return }
             let hour = Calendar.current.component(.hour, from: websiteScreenshotDateReference ?? .now)
-            let scene = EmptyStateSceneCatalog.scene(for: context.screen, hour: hour, excluding: emptySceneSelection?.scene)
-            emptySceneSelection = EmptySceneSelection(context: context, scene: scene)
+            state.selectEmptyScene(for: context.key, screen: context.screen, hour: hour)
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in recordingDateReference = Date() }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in recordingDateReference = Date() }
@@ -191,11 +185,10 @@ struct MainView: View {
         }
     }
 
-    private func changeEmptyScene() {
-        guard let selection = emptySceneSelection, selection.context == emptySceneContext else { return }
-        let next = EmptyStateSceneCatalog.randomOther(excluding: selection.scene)
+    private func changeEmptyScene(for key: EmptyStateSceneAssignments.Key?) {
+        guard let key, emptySceneContext?.key == key else { return }
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-            emptySceneSelection = EmptySceneSelection(context: selection.context, scene: next)
+            state.changeEmptyScene(for: key)
         }
     }
     @State private var copyFeedbackVisible = false

@@ -20,6 +20,9 @@ final class AppState: ObservableObject {
     @Published var voiceMeeting: Meeting?
     @Published var reprocessTarget: Meeting?
     @Published var permanentDeleteTarget: Meeting?
+    @Published private var emptySceneAssignments: EmptyStateSceneAssignments
+    private let emptySceneDefaults: UserDefaults?
+    private static let emptySceneDefaultsKey = "emptyStateSceneAssignments"
     private var termReplacementUndo: [UUID: (before: [UUID: String], after: [UUID: String])] = [:]
     private let searchIndex = LibrarySearchIndex()
     private var searchGeneration = 0
@@ -349,6 +352,26 @@ final class AppState: ObservableObject {
         }
         if !notices.isEmpty { notice(notices.joined(separator: "\n\n")) }
     }
+    func emptyScene(for key: EmptyStateSceneAssignments.Key) -> EmptyStateScene? {
+        emptySceneAssignments.scene(for: key)
+    }
+
+    func selectEmptyScene(for key: EmptyStateSceneAssignments.Key, screen: EmptyStateScreenKind, hour: Int) {
+        guard emptySceneAssignments.mostRecentKey != key else { return }
+        emptySceneAssignments.select(key, for: screen, hour: hour)
+        saveEmptySceneAssignments()
+    }
+
+    func changeEmptyScene(for key: EmptyStateSceneAssignments.Key) {
+        guard emptySceneAssignments.scene(for: key) != nil else { return }
+        emptySceneAssignments.changeScene(for: key)
+        saveEmptySceneAssignments()
+    }
+
+    private func saveEmptySceneAssignments() {
+        emptySceneDefaults?.set(emptySceneAssignments.snapshot, forKey: Self.emptySceneDefaultsKey)
+    }
+
     func select(_ id: UUID?) {
         let opensMeeting = id != nil && id != selection
         if id != selection { transcriptSearchRequest = nil }
@@ -689,7 +712,11 @@ final class AppState: ObservableObject {
 #else
     var mcpPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
 #endif
-    init(rootURL: URL? = nil, launchAtLogin: LaunchAtLogin? = nil, memoryPolicy: SystemMemoryPolicy = .current) {
+    init(rootURL: URL? = nil, launchAtLogin: LaunchAtLogin? = nil, memoryPolicy: SystemMemoryPolicy = .current,
+         emptySceneDefaults: UserDefaults? = nil) {
+        let sceneDefaults = emptySceneDefaults ?? (rootURL == nil ? .standard : nil)
+        self.emptySceneDefaults = sceneDefaults
+        emptySceneAssignments = EmptyStateSceneAssignments(snapshot: sceneDefaults?.array(forKey: Self.emptySceneDefaultsKey) ?? [])
         self.memoryPolicy = memoryPolicy
         self.transcriptionPerformance = TranscriptionPerformance(mode: .quiet, memoryPolicy: memoryPolicy)
         self.launchAtLogin = launchAtLogin ?? LaunchAtLogin()

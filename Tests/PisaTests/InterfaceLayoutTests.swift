@@ -2302,7 +2302,13 @@ private final class LayoutSuite {
             for (size, scale) in [(CGSize(width: 980, height: 660), 1.2), (CGSize(width: 1200, height: 800), 1.0)] {
                 let suffix = "\(appearance.rawValue)-\(Int(size.width))"
                 scenario = "empty scenes \(suffix)"
-                let state = AppState(rootURL: root.appendingPathComponent(suffix))
+                let scenarioRoot = root.appendingPathComponent(suffix)
+                let defaultsName = "PisaTests.EmptyScenes.\(UUID())"
+                guard let defaults = UserDefaults(suiteName: defaultsName) else {
+                    throw PisaError.message("Could not create isolated empty-scene defaults")
+                }
+                defer { defaults.removePersistentDomain(forName: defaultsName) }
+                let state = AppState(rootURL: scenarioRoot, emptySceneDefaults: defaults)
                 state.modelSetup.phase = .ready
                 let folder = try requireEmptySceneFolder(state: state)
                 var recording = Meeting(title: "Созвон с командой", source: "Тестовое аудио")
@@ -2329,15 +2335,29 @@ private final class LayoutSuite {
                     equal(measured[1].minY, measured[0].maxY, "the empty area starts directly below the recording separator")
                 }
                 try saveScreenshot("empty-recording-\(suffix)", in: host)
-                let clickedRecording = try clickEmptyScene(in: host, current: first, appearance: appearance,
+
+                scenario = "empty scenes \(suffix) paused"
+                state.livePaused = true
+                if let first { checkEmptyScene(in: host, candidates: [first], appearance: appearance) }
+                try saveScreenshot("empty-paused-\(suffix)", in: host)
+                state.livePaused = false
+                let resumed = checkEmptyScene(in: host, candidates: first.map { [$0] } ?? morningScenes,
+                                              appearance: appearance)
+                let clickedRecording = try clickEmptyScene(in: host, current: resumed, appearance: appearance,
                     capture: size.width == 1200 ? "clicked-recording-\(suffix)" : nil,
                     verifyFade: size.width == 1200 ? true : nil)
 
-                scenario = "empty scenes \(suffix) processing with player"
+                scenario = "empty scenes \(suffix) same meeting saving"
                 state.processingID = processing.id
+                state.recording = false
+                if let clickedRecording {
+                    checkEmptyScene(in: host, candidates: [clickedRecording], appearance: appearance, checkLowerBand: false)
+                }
+                try saveScreenshot("empty-saving-\(suffix)", in: host)
+
+                scenario = "empty scenes \(suffix) processing with player"
                 state.progress = 0.42
                 state.phase = "Распознаю речь"
-                state.recording = false
                 state.select(processing.id)
                 if let measured = frames([.transcriptionProgressRow, .waveform, .savedAudioTimecodes, .savedAudioPlayer, .emptySceneArea], in: host) {
                     let (progress, wave, controls, player, area) = (measured[0], measured[1], measured[2], measured[3], measured[4])
@@ -2347,20 +2367,40 @@ private final class LayoutSuite {
                 }
                 let previous = clickedRecording ?? first
                 let next = checkEmptyScene(in: host, candidates: morningScenes.filter { $0 != previous }, appearance: appearance)
-                check(previous != nil && next != nil && previous != next, "selecting another meeting rotates the artwork")
+                check(previous != nil && next != nil && previous != next, "another meeting's first display avoids the previous artwork")
                 try saveScreenshot("empty-processing-\(suffix)", in: host)
-                _ = try clickEmptyScene(in: host, current: next, appearance: appearance)
+                let clickedProcessing = try clickEmptyScene(in: host, current: next, appearance: appearance)
                 checkEmptySceneTabOrder(in: host)
 
-                scenario = "empty scenes \(suffix) paused"
+                scenario = "empty scenes \(suffix) return to saving meeting"
+                state.select(recording.id)
+                if let clickedRecording {
+                    checkEmptyScene(in: host, candidates: [clickedRecording], appearance: appearance, checkLowerBand: false)
+                }
+                scenario = "empty scenes \(suffix) return to processing meeting"
+                state.select(processing.id)
+                if let clickedProcessing {
+                    checkEmptyScene(in: host, candidates: [clickedProcessing], appearance: appearance, checkLowerBand: false)
+                }
+
+                scenario = "empty scenes \(suffix) return to paused meeting"
                 state.recording = true
                 state.select(recording.id)
                 state.livePaused = true
-                let paused = checkEmptyScene(in: host, candidates: [.cafeRain], appearance: appearance)
-                try saveScreenshot("empty-paused-\(suffix)", in: host)
-                let lastPaused = try clickEmptyScene(in: host, current: paused, appearance: appearance,
-                    capture: size.width == 1200 ? "clicked-paused-\(suffix)" : nil) ?? .cafeRain
-                let pausedArt = host.frames[.emptyScene(lastPaused)]
+                if let clickedRecording {
+                    checkEmptyScene(in: host, candidates: [clickedRecording], appearance: appearance, checkLowerBand: false)
+                }
+
+                scenario = "empty scenes \(suffix) same meeting transcribing"
+                state.beginRecordingSession(processing, automatic: false)
+                state.recording = false
+                state.processingID = recording.id
+                state.select(recording.id)
+                if let clickedRecording {
+                    checkEmptyScene(in: host, candidates: [clickedRecording], appearance: appearance, checkLowerBand: false)
+                }
+                try saveScreenshot("empty-transcribing-\(suffix)", in: host)
+                let previousArt = clickedRecording.flatMap { host.frames[.emptyScene($0)] }
 
                 let segment = TranscriptSegment(start: 0, end: 1, speaker: "Анна", text: "Первый фрагмент расшифровки.")
                 recording.segments = [segment]
@@ -2369,9 +2409,11 @@ private final class LayoutSuite {
                       "the first segment takes the place of the empty state")
                 // Layout preferences disappear before a removed view has finished fading out.
                 RunLoop.main.run(until: Date().addingTimeInterval(0.4))
-                check(host.frames[.emptyScene(lastPaused)] == nil, "the artwork is gone when the transcript appears")
-                if let pausedArt, let bitmap = host.snapshotBitmap() {
-                    check(emptySceneBaseInk(in: pausedArt, host: host, bitmap: bitmap, appearance: appearance) == 0,
+                if let clickedRecording {
+                    check(host.frames[.emptyScene(clickedRecording)] == nil, "the artwork is gone when the transcript appears")
+                }
+                if let previousArt, let bitmap = host.snapshotBitmap() {
+                    check(emptySceneBaseInk(in: previousArt, host: host, bitmap: bitmap, appearance: appearance) == 0,
                           "the artwork's base ink is gone at the end of the fade")
                 }
                 try saveScreenshot("first-segment-\(suffix)", in: host)
@@ -2380,24 +2422,52 @@ private final class LayoutSuite {
                 state.openFolder(folder)
                 let folderScene = checkEmptyScene(in: host, candidates: [.cabinPines, .lakeBoatCat], appearance: appearance)
                 try saveScreenshot("empty-folder-\(suffix)", in: host)
-                _ = try clickEmptyScene(in: host, current: folderScene, appearance: appearance,
+                let clickedFolder = try clickEmptyScene(in: host, current: folderScene, appearance: appearance,
                     capture: size.width == 1200 ? "clicked-folder-\(suffix)" : nil)
-
-                if size.width == 1200 && appearance == .light {
-                    let reduced = LayoutHost(MainView().environmentObject(state)
-                        .environment(\._accessibilityReduceMotion, true)
-                        .environment(\.emptySceneTimeForTest, 4), size: size, scale: scale, appearance: appearance,
-                        acceptsInactiveClicks: true)
-                    defer { reduced.close() }
-                    let initial = checkEmptyScene(in: reduced, candidates: [.cabinPines, .lakeBoatCat], appearance: appearance)
-                    _ = try clickEmptyScene(in: reduced, current: initial, appearance: appearance,
-                                             capture: "clicked-reduce-motion", verifyFade: false)
-                }
 
                 state.openFolder()
                 state.select(nil)
                 check(host.wait { host.frames[.welcomeTitle] != nil && host.frames[.emptySceneHeading] == nil },
                       "the welcome screen does not use a folder scene")
+                state.openFolder(folder)
+                if let clickedFolder {
+                    checkEmptyScene(in: host, candidates: [clickedFolder], appearance: appearance, checkLowerBand: false)
+                }
+
+                if size.width == 1200 && appearance == .light, let clickedFolder {
+                    scenario = "empty scenes \(suffix) restored from defaults"
+                    guard let restoredDefaults = UserDefaults(suiteName: defaultsName) else {
+                        throw PisaError.message("Could not reopen isolated empty-scene defaults")
+                    }
+                    let restored = AppState(rootURL: scenarioRoot, emptySceneDefaults: restoredDefaults)
+                    check(restored.emptyScene(for: .folder(folder)) == clickedFolder,
+                          "the clicked folder scene is loaded from defaults before display")
+                    if let clickedProcessing {
+                        check(restored.emptyScene(for: .meeting(processing.id)) == clickedProcessing,
+                              "the clicked meeting scene is loaded from defaults before display")
+                    }
+                    restored.modelSetup.phase = .ready
+                    restored.openFolder(folder)
+                    let reduced = LayoutHost(MainView().environmentObject(restored)
+                        .environment(\._accessibilityReduceMotion, true)
+                        .environment(\.websiteScreenshotDateReference, morning)
+                        .environment(\.emptySceneTimeForTest, 4), size: size, scale: scale, appearance: appearance,
+                        acceptsInactiveClicks: true)
+                    defer { reduced.close() }
+                    if let clickedProcessing {
+                        restored.openFolder()
+                        restored.update(processing)
+                        restored.processingID = processing.id
+                        restored.select(processing.id)
+                        checkEmptyScene(in: reduced, candidates: [clickedProcessing], appearance: appearance, checkLowerBand: false)
+                        try saveScreenshot("restored-meeting-\(suffix)", in: reduced)
+                    }
+                    restored.openFolder(folder)
+                    let initial = checkEmptyScene(in: reduced, candidates: [clickedFolder], appearance: appearance, checkLowerBand: false)
+                    try saveScreenshot("restored-folder-\(suffix)", in: reduced)
+                    _ = try clickEmptyScene(in: reduced, current: initial, appearance: appearance,
+                                             capture: "clicked-reduce-motion", verifyFade: false)
+                }
             }
         }
     }

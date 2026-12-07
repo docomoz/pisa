@@ -81,3 +81,89 @@ enum EmptyStateSceneCatalog {
         return choose(activePool) ?? activePool[0]
     }
 }
+
+struct EmptyStateSceneAssignments {
+    enum Key: Hashable {
+        case meeting(UUID)
+        case folder(UUID)
+
+        fileprivate var snapshotKey: String {
+            switch self {
+            case .meeting(let id): return "meeting:\(id)"
+            case .folder(let id): return "folder:\(id)"
+            }
+        }
+
+        fileprivate init?(snapshotKey: String) {
+            let parts = snapshotKey.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, let id = UUID(uuidString: String(parts[1])) else { return nil }
+            switch parts[0] {
+            case "meeting": self = .meeting(id)
+            case "folder": self = .folder(id)
+            default: return nil
+            }
+        }
+    }
+
+    private let capacity: Int
+    private var scenes: [Key: EmptyStateScene] = [:]
+    private var recentKeys: [Key] = []
+
+    init(snapshot: [Any] = [], capacity: Int = 2048) {
+        self.capacity = max(1, capacity)
+        // Keep the newest valid record for each key, even if some records are malformed.
+        for value in snapshot.reversed() {
+            guard let record = value as? [String], record.count == 2,
+                  let key = Key(snapshotKey: record[0]), scenes[key] == nil,
+                  let scene = EmptyStateScene(rawValue: record[1]) else { continue }
+            scenes[key] = scene
+            recentKeys.append(key)
+            if recentKeys.count == self.capacity { break }
+        }
+        recentKeys.reverse()
+    }
+
+    var mostRecentKey: Key? { recentKeys.last }
+
+    var snapshot: [[String]] {
+        recentKeys.compactMap { key in
+            scenes[key].map { [key.snapshotKey, $0.rawValue] }
+        }
+    }
+
+    func scene(for key: Key) -> EmptyStateScene? {
+        scenes[key]
+    }
+
+    @discardableResult
+    mutating func select(
+        _ key: Key, for screen: EmptyStateScreenKind, hour: Int,
+        choose: ([EmptyStateScene]) -> EmptyStateScene? = { $0.randomElement() }
+    ) -> EmptyStateScene {
+        let last = mostRecentKey.flatMap { scenes[$0] }
+        let scene = scenes[key] ?? EmptyStateSceneCatalog.scene(for: screen, hour: hour, excluding: last, choose: choose)
+        remember(scene, for: key)
+        return scene
+    }
+
+    @discardableResult
+    mutating func changeScene(
+        for key: Key,
+        choose: ([EmptyStateScene]) -> EmptyStateScene? = { $0.randomElement() }
+    ) -> EmptyStateScene? {
+        guard let current = scenes[key] else { return nil }
+        let next = EmptyStateSceneCatalog.randomOther(excluding: current, choose: choose)
+        remember(next, for: key)
+        return next
+    }
+
+    private mutating func remember(_ scene: EmptyStateScene, for key: Key) {
+        scenes[key] = scene
+        guard mostRecentKey != key else { return }
+        recentKeys.removeAll { $0 == key }
+        recentKeys.append(key)
+        if recentKeys.count > capacity {
+            scenes.removeValue(forKey: recentKeys.removeFirst())
+        }
+    }
+}
