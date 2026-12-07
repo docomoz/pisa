@@ -826,9 +826,9 @@ enum RussianRecognition {
     static func hasUnresolvedNumericAcronymNearMiss(in text: String, vocabulary: String) -> Bool {
         guard !vocabulary.isEmpty, !text.isEmpty else { return false }
         let parsed = parsedTerms(for: vocabulary)
-        let numericTerms = parsed.singleOrHyphenated.filter { RecognitionVocabulary.numericForms(for: $0) != nil }
+        let numericTerms = parsed.numericSingleOrHyphenated
         guard !numericTerms.isEmpty else { return false }
-        let families = AbbreviationFamilies(vocabulary)
+        let families = parsed.families
         let literals = TranscriptOrthography.literalRanges(in: text)
         let attached = "_/@\\"
         let matches = compoundTokenPattern.matches(in: text, range: NSRange(text.startIndex..., in: text))
@@ -844,9 +844,8 @@ enum RussianRecognition {
                   !families.isExplicit(baseToken),
                   !families.hasKnownBase(token),
                   !parsed.all.contains(where: { RecognitionVocabulary.contains($0, in: token) }) else { continue }
-            for term in numericTerms {
-                guard let form = AbbreviationFamilies.parse(term, as: term) else { continue }
-                if AbbreviationFamilies.isNumericAcronymNearMiss(token, of: form, allowEndingMismatch: true) {
+            for entry in numericTerms {
+                if AbbreviationFamilies.isNumericAcronymNearMiss(token, of: entry.form, allowEndingMismatch: true) {
                     return true
                 }
             }
@@ -874,8 +873,18 @@ enum RussianRecognition {
     }
 
     private final class ParsedTerms {
+        struct NonNumeric {
+            let term: String
+            let skeletons: [String]
+        }
+
         let all: [String]
+        let allMatchers: [RecognitionVocabulary.ContainsTerm]
         let singleOrHyphenated: [String]
+        let numericSingleOrHyphenated: [(reading: NumericAcronymReading, form: AbbreviationFamilies.Form)]
+        let nonNumericSingleOrHyphenated: [NonNumeric]
+        let families: AbbreviationFamilies
+        let explicitFormIndex: RecognitionContext.ExplicitFormIndex
         let surnameFolded: [(term: String, folded: String)]
         let phoneticEligible: Set<String>
 
@@ -883,11 +892,27 @@ enum RussianRecognition {
             let allTerms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             all = allTerms
+            allMatchers = allTerms.map(RecognitionVocabulary.ContainsTerm.init)
             singleOrHyphenated = allTerms.filter { term in
                 if RussianRecognition.words(term).count == 1 { return true }
                 let parts = term.split(separator: "-", omittingEmptySubsequences: false)
                 return parts.count == 2 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isLetter) }
             }
+            families = AbbreviationFamilies(vocabulary)
+            explicitFormIndex = RecognitionContext.explicitFormIndex(for: allTerms)
+            var numeric: [(NumericAcronymReading, AbbreviationFamilies.Form)] = []
+            var nonNumeric: [NonNumeric] = []
+            for term in singleOrHyphenated {
+                if let reading = NumericAcronymReading(term) {
+                    if let form = AbbreviationFamilies.parse(term, as: term) {
+                        numeric.append((reading, form))
+                    }
+                } else {
+                    nonNumeric.append(NonNumeric(term: term, skeletons: RecognitionContext.vocabularyTermSkeletons(for: term)))
+                }
+            }
+            numericSingleOrHyphenated = numeric
+            nonNumericSingleOrHyphenated = nonNumeric
             surnameFolded = singleOrHyphenated.compactMap { term in
                 let folded = term.lowercased().replacingOccurrences(of: "ё", with: "е")
                 guard term.first?.isUppercase == true, term.dropFirst().allSatisfy(\.isLowercase),
@@ -932,6 +957,58 @@ enum RussianRecognition {
         let built = ParsedTerms(vocabulary)
         parsedTermsCache.setObject(built, forKey: key)
         return built
+    }
+
+    private struct GlossarySpan {
+        let text: String
+        let lower: String
+        let folded: String
+
+        init(_ text: String) {
+            self.text = text
+            lower = text.lowercased().replacingOccurrences(of: "ё", with: "е")
+            folded = lower.replacingOccurrences(of: "’", with: "'")
+        }
+    }
+
+    enum GlossarySpanMatches: Equatable {
+        case none
+        case one(String)
+        case multiple
+
+        func allows(_ term: String) -> Bool {
+            switch self {
+            case .none: return true
+            case .one(let match): return match == term
+            case .multiple: return false
+            }
+        }
+    }
+
+    static func glossarySpanMatches(originalForm: String, heardForm: String, allTerms: [String]) -> GlossarySpanMatches {
+        glossarySpanMatches(GlossarySpan(originalForm), GlossarySpan(heardForm),
+                            matchers: allTerms.map(RecognitionVocabulary.ContainsTerm.init))
+    }
+
+    private static func glossarySpanMatches(_ old: GlossarySpan, _ heard: GlossarySpan,
+                                            matchers: [RecognitionVocabulary.ContainsTerm]) -> GlossarySpanMatches {
+        let identical = old.text.utf8.elementsEqual(heard.text.utf8)
+        var firstMatch: String?
+        for matcher in matchers {
+            // String equality is also used by the competing-term check. An
+            // identical duplicate cannot be a competitor to the first match.
+            if matcher.term == firstMatch { continue }
+            if matcher.matches(in: old.text, foldedText: old.folded)
+                || (!identical && matcher.matches(in: heard.text, foldedText: heard.folded)) {
+                if firstMatch != nil { return .multiple }
+                firstMatch = matcher.term
+            }
+        }
+        return firstMatch.map(GlossarySpanMatches.one) ?? .none
+    }
+
+    private static func isFreeGlossarySpan(_ span: GlossarySpan, families: AbbreviationFamilies) -> Bool {
+        !families.isExplicit(span.text) && !families.hasKnownBase(span.text)
     }
 
     /// Necessary evidence for all 6 broad-retry acceptance paths in `revisedText`,
@@ -992,7 +1069,7 @@ enum RussianRecognition {
             return [start..<toks.count]
         }
 
-        let families = AbbreviationFamilies(vocabulary)
+        let families = parsed.families
         // Check generalDictionaryRepair necessary condition on `canonical`.
         if !parsed.singleOrHyphenated.isEmpty {
             let canonicalFolded = canonical.lowercased().replacingOccurrences(of: "ё", with: "е")
@@ -1065,18 +1142,17 @@ enum RussianRecognition {
             // literally contains the term, yet both align between unique anchors
             // on spans phonetically compatible with a glossary term.
             if evidence.count >= 3 {
-                let numericTerms = parsed.singleOrHyphenated.filter { RecognitionVocabulary.numericForms(for: $0) != nil }
-                let nonNumericTerms = parsed.singleOrHyphenated.filter { RecognitionVocabulary.numericForms(for: $0) == nil }
+                let numericTerms = parsed.numericSingleOrHyphenated
+                let nonNumericTerms = parsed.nonNumericSingleOrHyphenated
+                let needsRecheck = source.map {
+                    !isCyrillic($0.key) || (!TranscriptTerms.isCommonRussianWord($0.key)
+                        && !AbbreviationFamilies.isRussianFunctionWord($0.key))
+                }
                 for i in 0..<source.count {
                     for width in 1...min(3, source.count - i) {
                         let old = i..<(i + width)
                         let oldRange = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
                         let oldText = String(original[oldRange])
-                        let hasLatinOrDigit = old.contains { !isCyrillic(source[$0].key) }
-                        let hasRareToken = old.contains {
-                            !TranscriptTerms.isCommonRussianWord(source[$0].key)
-                                && !AbbreviationFamilies.isRussianFunctionWord(source[$0].key)
-                        }
                         let heardMatches: [Range<Int>]
                         if i > 0 && i + width < source.count {
                             let left = source[i - 1].key, right = source[i + width].key
@@ -1094,23 +1170,34 @@ enum RussianRecognition {
                         }
                         guard heardMatches.count == 1, let heard = heardMatches.first else { continue }
                         let heardRange = evidence[heard.lowerBound].range.lowerBound..<evidence[heard.upperBound - 1].range.upperBound
-                        let heardText = String(canonical[heardRange])
-                        let differs = oldText.lowercased().replacingOccurrences(of: "ё", with: "е")
-                            != heardText.lowercased().replacingOccurrences(of: "ё", with: "е")
-                        guard differs || hasLatinOrDigit || hasRareToken else { continue }
-                        if width <= 2, heard.count <= 2,
-                           numericTerms.contains(where: { term in
-                               guard let form = AbbreviationFamilies.parse(term, as: term) else { return false }
-                               return isNumericAcronymPairCompatible(originalForm: oldText, heardForm: heardText,
-                                                                     term: term, form: form, families: families,
-                                                                     allTerms: parsed.all, requireFormEndingMatch: false)
-                           }) {
-                            return true
+                        let oldForm = GlossarySpan(oldText), heardForm = GlossarySpan(String(canonical[heardRange]))
+                        let sameForm = oldForm.lower == heardForm.lower
+                        guard !sameForm || old.contains(where: { needsRecheck[$0] }),
+                              isFreeGlossarySpan(oldForm, families: families),
+                              isFreeGlossarySpan(heardForm, families: families) else { continue }
+                        let matches = glossarySpanMatches(oldForm, heardForm, matchers: parsed.allMatchers)
+                        guard matches != .multiple else { continue }
+                        if width <= 2, heard.count <= 2, !numericTerms.isEmpty {
+                            let oldTokens = tokens(in: oldForm.text), heardTokens = tokens(in: heardForm.text)
+                            if numericTerms.contains(where: { entry in
+                                matches.allows(entry.reading.term)
+                                    && isNumericAcronymPairCompatible(oldForm, heardForm, oldTokens: oldTokens, heardTokens: heardTokens,
+                                        reading: entry.reading, form: entry.form, requireFormEndingMatch: false)
+                            }) {
+                                return true
+                            }
                         }
-                        if nonNumericTerms.contains(where: { term in
-                            isNonNumericCatch22Compatible(originalForm: oldText, oldSpan: old, source: source,
-                                                          heardForm: heardText, heardSpan: heard, evidence: evidence,
-                                                          term: term, families: families, allTerms: parsed.all)
+                        guard !nonNumericTerms.isEmpty,
+                              canConsiderNonNumericCatch22(old: old, source: source, heard: heard, evidence: evidence,
+                                                           sameForm: sameForm) else { continue }
+                        let oldSkeletons = RecognitionContext.nearMissSkeletons(for: oldForm.text)
+                        let heardSkeletons = RecognitionContext.nearMissSkeletons(for: heardForm.text)
+                        guard !oldSkeletons.isEmpty, !heardSkeletons.isEmpty else { continue }
+                        if nonNumericTerms.contains(where: { entry in
+                            matches.allows(entry.term)
+                                && isNonNumericCatch22Compatible(oldForm, heardForm, term: entry.term,
+                                    formIndex: parsed.explicitFormIndex, termSkeletons: entry.skeletons,
+                                    oldSkeletons: oldSkeletons, heardSkeletons: heardSkeletons)
                         }) {
                             return true
                         }
@@ -1317,6 +1404,22 @@ enum RussianRecognition {
         return letters
     }
 
+    private struct NumericAcronymReading {
+        let term: String
+        let digits: String
+        let allowedNumerals: [String]
+        let firstLetters: Set<Character>
+
+        init?(_ term: String) {
+            guard let numerals = RecognitionVocabulary.numericForms(for: term) else { return nil }
+            self.term = term
+            digits = String(term.prefix(while: \.isNumber))
+            allowedNumerals = (numerals.map { $0.replacingOccurrences(of: "ё", with: "е") } + (digits == "2" ? ["ту"] : []))
+                .sorted { $0.count > $1.count }
+            firstLetters = acronymFirstLetters(for: term, digitsCount: digits.count)
+        }
+    }
+
     private static func hasNoNumericEnding(_ spanText: String, base: String) -> Bool {
         AbbreviationFamilies.isNumericAcronymNearMiss(
             spanText,
@@ -1325,39 +1428,36 @@ enum RussianRecognition {
         )
     }
 
-    private static func numericAcronymTail(_ spanText: String, term: String, form: AbbreviationFamilies.Form,
+    private static func numericAcronymTail(_ spanText: String, tokens toks: [Token], reading: NumericAcronymReading,
+                                           form: AbbreviationFamilies.Form,
                                            allowEndingMismatch: Bool = false) -> (tail: String, isNearMissOrValid: Bool)? {
-        let toks = tokens(in: spanText)
-        let digits = String(term.prefix(while: \.isNumber))
-        guard !toks.isEmpty, !digits.isEmpty,
-              let numerals = RecognitionVocabulary.numericForms(for: term) else { return nil }
-        let firstLetters = acronymFirstLetters(for: term, digitsCount: digits.count)
-        let firstToken = toks[0].text
+        guard let first = toks.first else { return nil }
+        let firstToken = first.text
         if firstToken.first?.isNumber == true {
             if (toks.count == 1 || !spanText.contains(where: \.isWhitespace)), toks.count <= 2,
                firstToken.contains(where: \.isLetter) {
-                let valid = AbbreviationFamilies.parse(spanText, as: term).map { allowEndingMismatch || $0.ending == form.ending } == true
+                // Written aliases and the near-miss rule preserve the digit prefix.
+                guard spanText.hasPrefix(reading.digits) else { return nil }
+                let valid = AbbreviationFamilies.parse(spanText, as: reading.term).map { allowEndingMismatch || $0.ending == form.ending } == true
                     || AbbreviationFamilies.isNumericAcronymNearMiss(spanText, of: form, allowEndingMismatch: allowEndingMismatch)
                 guard valid else { return nil }
-                return (String(spanText.dropFirst(digits.count)).lowercased(), true)
+                return (String(spanText.dropFirst(reading.digits.count)).lowercased(), true)
             }
-            guard firstToken == digits, toks.count >= 2 else { return nil }
+            guard firstToken == reading.digits, toks.count >= 2 else { return nil }
             let tail = toks[1...].map(\.key).joined(separator: " ")
-            guard let lead = tail.first, firstLetters.contains(lead) else { return nil }
+            guard let lead = tail.first, reading.firstLetters.contains(lead) else { return nil }
             return (tail, false)
         }
-        let allowedNumerals = (numerals.map { $0.replacingOccurrences(of: "ё", with: "е") } + (digits == "2" ? ["ту"] : []))
-            .sorted { $0.count > $1.count }
-        let firstKey = toks[0].key
-        if toks.count >= 2, allowedNumerals.contains(firstKey) {
+        let firstKey = first.key
+        if toks.count >= 2, reading.allowedNumerals.contains(firstKey) {
             let tail = toks[1...].map(\.key).joined(separator: " ")
-            guard let lead = tail.first, firstLetters.contains(lead) else { return nil }
+            guard let lead = tail.first, reading.firstLetters.contains(lead) else { return nil }
             return (tail, false)
         }
         if toks.count == 1 {
-            for numeral in allowedNumerals where firstKey.hasPrefix(numeral) && firstKey.count > numeral.count {
+            for numeral in reading.allowedNumerals where firstKey.hasPrefix(numeral) && firstKey.count > numeral.count {
                 let tail = String(firstKey.dropFirst(numeral.count))
-                if let lead = tail.first, firstLetters.contains(lead) {
+                if let lead = tail.first, reading.firstLetters.contains(lead) {
                     return (tail, false)
                 }
             }
@@ -1365,22 +1465,17 @@ enum RussianRecognition {
         return nil
     }
 
-    private static func isNumericAcronymPairCompatible(originalForm: String, heardForm: String,
-                                                       term: String, form: AbbreviationFamilies.Form,
-                                                       families: AbbreviationFamilies, allTerms: [String],
+    private static func isNumericAcronymPairCompatible(_ original: GlossarySpan, _ heard: GlossarySpan,
+                                                       oldTokens: [Token], heardTokens: [Token],
+                                                       reading: NumericAcronymReading, form: AbbreviationFamilies.Form,
                                                        requireFormEndingMatch: Bool = true) -> Bool {
-        let sameForm = originalForm.lowercased().replacingOccurrences(of: "ё", with: "е")
-            == heardForm.lowercased().replacingOccurrences(of: "ё", with: "е")
-        guard !families.isExplicit(originalForm), !families.hasKnownBase(originalForm),
-              !families.isExplicit(heardForm), !families.hasKnownBase(heardForm),
-              !allTerms.contains(where: { other in
-                  other != term && (RecognitionVocabulary.contains(other, in: originalForm)
-                      || RecognitionVocabulary.contains(other, in: heardForm))
-              }) else { return false }
-        let allowOrigMismatch = !requireFormEndingMatch || (!sameForm && hasNoNumericEnding(originalForm, base: form.base))
-        let allowHeardMismatch = !requireFormEndingMatch || (!sameForm && hasNoNumericEnding(heardForm, base: form.base))
-        guard let orig = numericAcronymTail(originalForm, term: term, form: form, allowEndingMismatch: allowOrigMismatch),
-              let heard = numericAcronymTail(heardForm, term: term, form: form, allowEndingMismatch: allowHeardMismatch) else { return false }
+        let sameForm = original.lower == heard.lower
+        let allowOrigMismatch = !requireFormEndingMatch || (!sameForm && hasNoNumericEnding(original.text, base: form.base))
+        let allowHeardMismatch = !requireFormEndingMatch || (!sameForm && hasNoNumericEnding(heard.text, base: form.base))
+        guard let orig = numericAcronymTail(original.text, tokens: oldTokens, reading: reading, form: form,
+                                           allowEndingMismatch: allowOrigMismatch),
+              let heard = numericAcronymTail(heard.text, tokens: heardTokens, reading: reading, form: form,
+                                            allowEndingMismatch: allowHeardMismatch) else { return false }
         if sameForm {
             return orig.isNearMissOrValid && heard.isNearMissOrValid
         }
@@ -1399,60 +1494,53 @@ enum RussianRecognition {
         }
     }
 
-    private static func isNonNumericCatch22Compatible(originalForm: String, oldSpan: Range<Int>, source: [Token],
-                                                      heardForm: String, heardSpan: Range<Int>, evidence: [Token],
-                                                      term: String, families: AbbreviationFamilies, allTerms: [String]) -> Bool {
-        guard RecognitionVocabulary.numericForms(for: term) == nil else { return false }
-        guard !families.isExplicit(originalForm), !families.hasKnownBase(originalForm),
-              !families.isExplicit(heardForm), !families.hasKnownBase(heardForm),
-              !allTerms.contains(where: { other in
-                  other != term && (RecognitionVocabulary.contains(other, in: originalForm)
-                      || RecognitionVocabulary.contains(other, in: heardForm))
-              }),
-              !oldSpan.contains(where: {
+    private static func canConsiderNonNumericCatch22(old: Range<Int>, source: [Token], heard: Range<Int>,
+                                                     evidence: [Token], sameForm: Bool) -> Bool {
+        guard !old.contains(where: {
                   TranscriptTerms.isKnownEntityForm(source[$0].key) || TranscriptTerms.hasRussianSurnameEnding(source[$0].key)
               }),
-              !heardSpan.contains(where: {
+              !heard.contains(where: {
                   TranscriptTerms.isKnownEntityForm(evidence[$0].key) || TranscriptTerms.hasRussianSurnameEnding(evidence[$0].key)
               }) else { return false }
-        let oldLower = originalForm.lowercased().replacingOccurrences(of: "ё", with: "е")
-        let heardLower = heardForm.lowercased().replacingOccurrences(of: "ё", with: "е")
-        if oldLower == heardLower {
-            guard !isAllCommonOrEntitySpan(oldSpan, in: source), !isAllCommonOrEntitySpan(heardSpan, in: evidence) else {
-                return false
-            }
-        }
-        return RecognitionContext.isVocabularyPhoneticMatch(originalForm, term: term, requireNonCommon: false, explicitTerms: allTerms)
-            && RecognitionContext.isVocabularyPhoneticMatch(heardForm, term: term, requireNonCommon: false, explicitTerms: allTerms)
+        return !sameForm || (!isAllCommonOrEntitySpan(old, in: source) && !isAllCommonOrEntitySpan(heard, in: evidence))
+    }
+
+    private static func isNonNumericCatch22Compatible(_ original: GlossarySpan, _ heard: GlossarySpan, term: String,
+                                                      formIndex: RecognitionContext.ExplicitFormIndex, termSkeletons: [String],
+                                                      oldSkeletons: [String], heardSkeletons: [String]) -> Bool {
+        RecognitionContext.isVocabularyPhoneticMatch(original.text, term: term, formIndex: formIndex,
+                                                       termSkeletons: termSkeletons, candidateSkeletons: oldSkeletons)
+            && RecognitionContext.isVocabularyPhoneticMatch(heard.text, term: term, formIndex: formIndex,
+                                                            termSkeletons: termSkeletons, candidateSkeletons: heardSkeletons)
     }
 
     static func generalDictionaryRepair(original: String, candidate: String, hypothesis: String, vocabulary: String) -> String? {
-        let allTerms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        let terms = allTerms.filter { term in
-            if words(term).count == 1 { return true }
-            let parts = term.split(separator: "-", omittingEmptySubsequences: false)
-            return parts.count == 2 && parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isLetter) }
-        }
+        let parsed = parsedTerms(for: vocabulary)
+        let allTerms = parsed.all
+        let terms = parsed.singleOrHyphenated
         guard !terms.isEmpty else { return nil }
         let source = tokens(in: original), retry = tokens(in: candidate), evidence = tokens(in: hypothesis)
         guard source.filter({ isCyrillic($0.key) }).count * 2 > source.count else { return nil }
         let normalizer = cachedNormalizer(for: vocabulary)
-        let families = AbbreviationFamilies(vocabulary)
-        let explicitFormIndex = RecognitionContext.explicitFormIndex(for: allTerms)
+        let families = parsed.families
+        let explicitFormIndex = parsed.explicitFormIndex
         let protected: Set<String> = ["не", "ни", "нет", "нельзя", "никогда", "никто", "ничего", "нигде", "никак", "без", "или", "либо", "да", "ага", "угу"]
         let originalLiterals = TranscriptOrthography.literalRanges(in: original)
         let candidateLiterals = TranscriptOrthography.literalRanges(in: candidate)
         let evidenceLiterals = TranscriptOrthography.literalRanges(in: hypothesis)
-        func matchesTerm(_ term: String, _ spelling: String) -> Bool {
-            if words(term).count == 2 { return spelling == term }
-            if RecognitionVocabulary.contains(term, in: spelling) { return true }
+        func matchesTerm(_ term: String, _ spelling: GlossarySpan) -> Bool {
+            if words(term).count == 2 { return spelling.text == term }
+            if RecognitionVocabulary.contains(term, in: spelling.text, foldedText: spelling.folded) { return true }
             // Regular case forms of a title-case surname ending in -ов/-ев/-ин.
             let folded = term.lowercased().replacingOccurrences(of: "ё", with: "е")
-            let value = spelling.lowercased().replacingOccurrences(of: "ё", with: "е")
+            let value = spelling.lower
             guard term.first?.isUppercase == true, term.dropFirst().allSatisfy(\.isLowercase),
                   ["ов", "ев", "ин", "ын"].contains(where: folded.hasSuffix), value.hasPrefix(folded) else { return false }
             return ["ым", "ыми", "ых"].contains(String(value.dropFirst(folded.count)))
+        }
+        func containsTerm(in spelling: String) -> Bool {
+            let span = GlossarySpan(spelling)
+            return terms.contains { matchesTerm($0, span) }
         }
         func editDistance(_ left: String, _ right: String) -> Int {
             let a = Array(left), b = Array(right)
@@ -1580,6 +1668,7 @@ enum RussianRecognition {
                     let originalForm = String(original[oldRange])
                     let heardForm = String(hypothesis[heardRange])
                     guard originalForm != replacement else { continue }
+                    let oldForm = GlossarySpan(originalForm)
                     if heardForm == replacement {
                         if !validForm(originalForm) {
                             let numericMatch: Bool
@@ -1588,9 +1677,9 @@ enum RussianRecognition {
                                     originalForm, of: form, allowEndingMismatch: hasNoNumericEnding(originalForm, base: form.base)) {
                                 numericMatch = true
                             } else if let form = AbbreviationFamilies.parse(replacement, as: term),
-                                      RecognitionVocabulary.numericForms(for: term) != nil,
+                                      let reading = NumericAcronymReading(term),
                                       let orig = numericAcronymTail(
-                                        originalForm, term: term, form: form,
+                                        originalForm, tokens: tokens(in: originalForm), reading: reading, form: form,
                                         allowEndingMismatch: hasNoNumericEnding(originalForm, base: form.base)),
                                       !orig.tail.split(separator: " ").allSatisfy({ TranscriptTerms.isCommonRussianWord(String($0)) }) {
                                 numericMatch = true
@@ -1617,19 +1706,21 @@ enum RussianRecognition {
                                   isStandalone(heardRange, in: hypothesis) else { continue }
                         }
                     } else {
-                        guard RecognitionVocabulary.numericForms(for: term) != nil,
+                        let acousticForm = GlossarySpan(heardForm)
+                        guard let reading = NumericAcronymReading(term),
                               let form = AbbreviationFamilies.parse(replacement, as: term),
                               !old.contains(where: inProtectedPhrase),
-                              isNumericAcronymPairCompatible(originalForm: originalForm, heardForm: heardForm,
-                                                             term: term, form: form, families: families, allTerms: allTerms),
+                              isFreeGlossarySpan(oldForm, families: families),
+                              isFreeGlossarySpan(acousticForm, families: families),
+                              glossarySpanMatches(oldForm, acousticForm, matchers: parsed.allMatchers).allows(term),
+                              isNumericAcronymPairCompatible(oldForm, acousticForm,
+                                  oldTokens: tokens(in: originalForm), heardTokens: tokens(in: heardForm),
+                                  reading: reading, form: form),
                               isStandalone(oldRange, in: original),
                               isStandalone(replacementRange, in: candidate),
                               isStandalone(heardRange, in: hypothesis) else { continue }
                     }
-                    guard !allTerms.contains(where: { other in
-                              other != term && (RecognitionVocabulary.contains(other, in: originalForm)
-                                  || RecognitionVocabulary.contains(other, in: replacement))
-                          }),
+                    guard glossarySpanMatches(oldForm, GlossarySpan(replacement), matchers: parsed.allMatchers).allows(term),
                           safeContext(original, source, old, originalLiterals),
                           safeContext(candidate, retry, span, candidateLiterals),
                           safeContext(hypothesis, evidence, heard, evidenceLiterals),
@@ -1648,10 +1739,10 @@ enum RussianRecognition {
                     let end = termStart + count
                     guard end < retry.count else { continue }
                     if withPreposition && !["по", "с", "к", "в", "у"].contains(retry[start].key) { continue }
-                    let canonical = retry[termStart].text
-                    guard (termStart..<end).allSatisfy({ retry[$0].text == canonical }),
-                          terms.filter({ RecognitionVocabulary.contains($0, in: canonical) }).count == 1,
-                          normalizer.apply(to: canonical) == canonical else { continue }
+                    let canonical = GlossarySpan(retry[termStart].text)
+                    guard (termStart..<end).allSatisfy({ retry[$0].text == canonical.text }),
+                          terms.filter({ RecognitionVocabulary.contains($0, in: canonical.text, foldedText: canonical.folded) }).count == 1,
+                          normalizer.apply(to: canonical.text) == canonical.text else { continue }
                     let phrase = start..<end
                     let left = retry[start - 1].key, right = retry[end].key
                     let sourceMatches = matches(source, left: left, right: right, maximum: 3)
@@ -1670,11 +1761,12 @@ enum RussianRecognition {
                           }),
                           old.allSatisfy({ i in
                               let token = source[i]
+                              let spelling = GlossarySpan(token.text)
                               return token.key == source[old.lowerBound].key && isCyrillic(token.key)
                                   && !protected.contains(token.key)
                                   && !(token.text.first?.isUppercase == true && token.text.dropFirst().allSatisfy(\.isLowercase))
                                   && !inProtectedPhrase(i)
-                                  && !terms.contains(where: { RecognitionVocabulary.contains($0, in: token.text) })
+                                  && !terms.contains(where: { RecognitionVocabulary.contains($0, in: spelling.text, foldedText: spelling.folded) })
                           }),
                           safeContext(original, source, old, originalLiterals),
                           safeContext(candidate, retry, phrase, candidateLiterals),
@@ -1706,7 +1798,8 @@ enum RussianRecognition {
                 let replacementRange = retry[index].range.lowerBound..<retry[span.upperBound - 1].range.upperBound
                 let replacement = String(candidate[replacementRange])
                 let termText = (preposition != nil || genderModifier != nil) ? retry[index + 1].text : replacement
-                let matchingTerms = terms.filter { matchesTerm($0, termText) }
+                let termSpelling = GlossarySpan(termText)
+                let matchingTerms = terms.filter { matchesTerm($0, termSpelling) }
                 guard matchingTerms.count == 1, normalizer.apply(to: replacement) == replacement else { continue }
                 let targetTerm = matchingTerms[0]
                 let numeric = RecognitionVocabulary.numericForms(for: targetTerm) != nil
@@ -1739,11 +1832,20 @@ enum RussianRecognition {
                 let oldRange = source[old.lowerBound].range.lowerBound..<source[old.upperBound - 1].range.upperBound
                 let oldText = String(original[oldRange])
                 guard oldText != replacement else { continue }
+                let oldForm = GlossarySpan(oldText)
+                lazy var termSkeletons = RecognitionContext.vocabularyTermSkeletons(for: targetTerm)
+                lazy var oldSkeletons = RecognitionContext.nearMissSkeletons(for: oldText)
                 if !exactAgreement {
+                    let heardForm = GlossarySpan(heardText)
                     guard !numeric, preposition == nil, genderModifier == nil,
-                          isNonNumericCatch22Compatible(originalForm: oldText, oldSpan: old, source: source,
-                                                        heardForm: heardText, heardSpan: heard, evidence: evidence,
-                                                        term: targetTerm, families: families, allTerms: allTerms),
+                          isFreeGlossarySpan(oldForm, families: families),
+                          isFreeGlossarySpan(heardForm, families: families),
+                          glossarySpanMatches(oldForm, heardForm, matchers: parsed.allMatchers).allows(targetTerm),
+                          canConsiderNonNumericCatch22(old: old, source: source, heard: heard, evidence: evidence,
+                                                       sameForm: oldForm.lower == heardForm.lower),
+                          isNonNumericCatch22Compatible(oldForm, heardForm, term: targetTerm, formIndex: explicitFormIndex,
+                              termSkeletons: termSkeletons, oldSkeletons: oldSkeletons,
+                              heardSkeletons: RecognitionContext.nearMissSkeletons(for: heardText)),
                           isStandalone(oldRange, in: original),
                           isStandalone(replacementRange, in: candidate),
                           isStandalone(heardRange, in: hypothesis) else { continue }
@@ -1766,7 +1868,7 @@ enum RussianRecognition {
                                   && !TranscriptTerms.isKnownEntityForm(token.key)
                                   && !TranscriptTerms.hasRussianSurnameEnding(token.key)
                                   && !inProtectedPhrase(i)
-                                  && !terms.contains(where: { matchesTerm($0, token.text) })
+                                  && !containsTerm(in: token.text)
                           }),
                           isPhoneticTermMisrecognition(String(original[oldTermRange]), of: targetTerm) else { continue }
                 } else {
@@ -1781,10 +1883,11 @@ enum RussianRecognition {
                                 || TranscriptTerms.hasRussianSurnameEnding(tok.key)
                         })
                         && (isPhoneticTermMisrecognition(oldText, of: targetTerm)
-                            || (!numeric && RecognitionContext.isVocabularyPhoneticMatch(oldText, term: targetTerm, requireNonCommon: false, explicitTerms: allTerms))
+                            || (!numeric && RecognitionContext.isVocabularyPhoneticMatch(oldText, term: targetTerm,
+                                formIndex: explicitFormIndex, termSkeletons: termSkeletons, candidateSkeletons: oldSkeletons))
                             || (numeric && exactAgreement && RecognitionContext.isNumericPhoneticLatinMatch(oldText, term: targetTerm)))
                     if preposition == nil {
-                        if old.count == 1, !matchesTerm(targetTerm, oldText) {
+                        if old.count == 1, !matchesTerm(targetTerm, oldForm) {
                             guard RecognitionContext.isSpanCompatibleWithGlossaryTerm(
                                 oldText,
                                 term: targetTerm,
@@ -1822,7 +1925,7 @@ enum RussianRecognition {
                               return (isCyrillic(token.key) || allowLatinSpan) && !protected.contains(token.key)
                                   && (!isName || nearbyName || phoneticNonEntity || allowLatinSpan)
                                   && !inProtectedPhrase(i)
-                                  && !terms.contains(where: { matchesTerm($0, token.text) })
+                                  && !containsTerm(in: token.text)
                           }) else { continue }
                 }
                 guard safeContext(original, source, old, originalLiterals),

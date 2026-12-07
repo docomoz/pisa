@@ -351,30 +351,44 @@ enum RecognitionVocabulary {
         return result
     }
 
-    /// Exact dictionary spelling and regular endings, never a phonetic guess.
-    static func contains(_ term: String, in text: String, foldedText: String? = nil) -> Bool {
-        guard !text.isEmpty, !term.isEmpty, let rule = containsRule(for: term) else { return false }
-        if !rule.exactCaseAnySubstrings.isEmpty {
-            guard rule.exactCaseAnySubstrings.contains(where: text.contains) else { return false }
-        } else if !rule.foldedAnySubstrings.isEmpty {
-            let folded = foldedText ?? fold(text)
-            guard rule.foldedAnySubstrings.contains(where: folded.contains) else { return false }
-        } else if !rule.foldedAllSubstrings.isEmpty {
-            let folded = foldedText ?? fold(text)
-            guard rule.foldedAllSubstrings.allSatisfy(folded.contains) else { return false }
+    struct ContainsTerm {
+        let term: String
+        private let rule: ContainsRule?
+
+        init(_ term: String) {
+            self.term = term
+            rule = term.isEmpty ? nil : containsRule(for: term)
         }
-        let range = NSRange(text.startIndex..., in: text)
-        if !rule.acronym { return rule.expression.firstMatch(in: text, range: range) != nil }
-        return rule.expression.matches(in: text, range: range).contains { match in
-            guard let indices = Range(match.range, in: text) else { return false }
-            var token = String(text[indices])
-            if numericForms(for: term) != nil {
-                let digits = token.prefix(while: \.isNumber)
-                let rest = token.dropFirst(digits.count).drop(while: { $0 == "\t" || $0.unicodeScalars.allSatisfy { CharacterSet.whitespaces.contains($0) } })
-                token = String(digits) + String(rest)
+
+        /// Exact dictionary spelling and regular endings, never a phonetic guess.
+        func matches(in text: String, foldedText: String? = nil) -> Bool {
+            guard !text.isEmpty, let rule else { return false }
+            if !rule.exactCaseAnySubstrings.isEmpty {
+                guard rule.exactCaseAnySubstrings.contains(where: text.contains) else { return false }
+            } else if !rule.foldedAnySubstrings.isEmpty {
+                let folded = foldedText ?? fold(text)
+                guard rule.foldedAnySubstrings.contains(where: folded.contains) else { return false }
+            } else if !rule.foldedAllSubstrings.isEmpty {
+                let folded = foldedText ?? fold(text)
+                guard rule.foldedAllSubstrings.allSatisfy(folded.contains) else { return false }
             }
-            return AbbreviationFamilies.parse(token, as: term) != nil
+            let range = NSRange(text.startIndex..., in: text)
+            if !rule.acronym { return rule.expression.firstMatch(in: text, range: range) != nil }
+            return rule.expression.matches(in: text, range: range).contains { match in
+                guard let indices = Range(match.range, in: text) else { return false }
+                var token = String(text[indices])
+                if numericForms(for: term) != nil {
+                    let digits = token.prefix(while: \.isNumber)
+                    let rest = token.dropFirst(digits.count).drop(while: { $0 == "\t" || $0.unicodeScalars.allSatisfy { CharacterSet.whitespaces.contains($0) } })
+                    token = String(digits) + String(rest)
+                }
+                return AbbreviationFamilies.parse(token, as: term) != nil
+            }
         }
+    }
+
+    static func contains(_ term: String, in text: String, foldedText: String? = nil) -> Bool {
+        !text.isEmpty && ContainsTerm(term).matches(in: text, foldedText: foldedText)
     }
 
     static func establishPrecheckKeys(for term: String) -> (anyOf: [String], allOf: [String])? {

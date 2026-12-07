@@ -1222,7 +1222,7 @@ struct RecognitionContext {
         return RussianLexicon.articulatoryConsonantSkeleton(String(first)).first ?? first
     }
 
-    private static func nearMissSkeletons(for text: String) -> [String] {
+    static func nearMissSkeletons(for text: String) -> [String] {
         var candidates = [text]
         let lower = text.lowercased().replacingOccurrences(of: "ё", with: "е")
         for ending in nearMissCaseEndings where lower.hasSuffix(ending) && lower.count >= ending.count + 3 {
@@ -1275,7 +1275,9 @@ struct RecognitionContext {
         return !hasNonCommon || allCommonOrEntity
     }
 
-    static func explicitFormIndex(for terms: [String]) -> (inflectedTerms: Set<String>, canonicalByForm: [String: Set<String>]) {
+    typealias ExplicitFormIndex = (inflectedTerms: Set<String>, canonicalByForm: [String: Set<String>])
+
+    static func explicitFormIndex(for terms: [String]) -> ExplicitFormIndex {
         var inflected: Set<String> = []
         var byForm: [String: Set<String>] = [:]
         for rawTerm in terms {
@@ -1411,6 +1413,12 @@ struct RecognitionContext {
             explicitInflectedTerms: explicitInflectedTerms,
             explicitCanonicalByForm: explicitCanonicalByForm
         ) else { return false }
+        return phoneticSkeletonMatches(skel, termSkeleton: termSkeleton, spanText: spanText, term: term,
+                                      allowWiderDistance: allowWiderDistance, requireNonCommon: requireNonCommon)
+    }
+
+    private static func phoneticSkeletonMatches(_ skel: String, termSkeleton: String, spanText: String, term: String,
+                                                 allowWiderDistance: Bool, requireNonCommon: Bool) -> Bool {
         let termLetters = term.filter(\.isLetter).count
         if termLetters >= 5 {
             guard articulatoryBucketKey(skel) == articulatoryBucketKey(termSkeleton) else { return false }
@@ -1418,23 +1426,25 @@ struct RecognitionContext {
             guard skel.first == termSkeleton.first else { return false }
         }
         if requireNonCommon && hasProtectedCommonSpan(spanText) { return false }
-        let spanLetters = spanText.filter(\.isLetter).count
-        let minSkel = min(skel.count, termSkeleton.count)
-        if termLetters >= 5 && minSkel >= 3 && skel.count == termSkeleton.count
-            && articulatoryBucketKey(skel) == articulatoryBucketKey(termSkeleton)
+        let candidateCount = skel.count, termCount = termSkeleton.count
+        let minSkel = min(candidateCount, termCount)
+        if termLetters >= 5 && minSkel >= 3 && candidateCount == termCount
             && skel.dropFirst() == termSkeleton.dropFirst()
             && spanText != spanText.uppercased() {
             return true
         }
         if termLetters < 6 || minSkel < 4 {
             guard spanText != spanText.uppercased() else { return false }
-            return SpokenVocabulary.distance(skel, termSkeleton) == 0
+            return skel.elementsEqual(termSkeleton)
         }
         let maxDist = allowWiderDistance ? 2 : (minSkel >= 6 ? 2 : 1)
-        if SpokenVocabulary.distance(skel, termSkeleton) <= maxDist { return true }
-        if minSkel >= 5, spanLetters >= 7, skel.last == termSkeleton.last {
-            let foldedDist = SpokenVocabulary.distance(articulatorySkeleton(skel), articulatorySkeleton(termSkeleton))
-            return foldedDist <= (allowWiderDistance ? 2 : 1)
+        if abs(candidateCount - termCount) <= maxDist,
+           SpokenVocabulary.distance(skel, termSkeleton) <= maxDist { return true }
+        if minSkel >= 5, skel.last == termSkeleton.last, spanText.filter(\.isLetter).count >= 7 {
+            let foldedCandidate = articulatorySkeleton(skel), foldedTerm = articulatorySkeleton(termSkeleton)
+            let maxFoldedDist = allowWiderDistance ? 2 : 1
+            return abs(foldedCandidate.count - foldedTerm.count) <= maxFoldedDist
+                && SpokenVocabulary.distance(foldedCandidate, foldedTerm) <= maxFoldedDist
         }
         return false
     }
@@ -1493,33 +1503,35 @@ struct RecognitionContext {
 
     static func isVocabularyPhoneticMatch(_ text: String, term: String, requireNonCommon: Bool = false,
                                           explicitTerms: [String] = []) -> Bool {
-        let formIndex = explicitTerms.isEmpty
-            ? (inflectedTerms: Set<String>(), canonicalByForm: [String: Set<String>]())
-            : explicitFormIndex(for: explicitTerms)
-        guard isSpanCompatibleWithGlossaryTerm(
-            text,
-            term: term,
-            explicitInflectedTerms: formIndex.inflectedTerms,
-            explicitCanonicalByForm: formIndex.canonicalByForm
-        ) else { return false }
-        let latinInit = isLatinInitialism(term)
-        let termSkeletons = latinInit ? [spokenInitialismSkeleton(term)].filter { !$0.isEmpty } : termNearMissSkeletons(for: term)
-        guard !termSkeletons.isEmpty else { return false }
-        let candidateSkeletons = nearMissSkeletons(for: text)
-        return termSkeletons.contains { termSkeleton in
+        isVocabularyPhoneticMatch(text, term: term, requireNonCommon: requireNonCommon,
+                                  formIndex: explicitFormIndex(for: explicitTerms),
+                                  termSkeletons: vocabularyTermSkeletons(for: term),
+                                  candidateSkeletons: nearMissSkeletons(for: text))
+    }
+
+    static func vocabularyTermSkeletons(for term: String) -> [String] {
+        isLatinInitialism(term) ? [spokenInitialismSkeleton(term)].filter { !$0.isEmpty } : termNearMissSkeletons(for: term)
+    }
+
+    static func isVocabularyPhoneticMatch(_ text: String, term: String, requireNonCommon: Bool = false,
+                                          formIndex: ExplicitFormIndex, termSkeletons: [String],
+                                          candidateSkeletons: [String]) -> Bool {
+        // The span guard is independent of the skeleton pair. Only evaluate it
+        // once and only when a pair can pass the same phonetic checks.
+        guard termSkeletons.contains(where: { termSkeleton in
             candidateSkeletons.contains { skel in
-                nearMissSkeletonMatches(
+                phoneticSkeletonMatches(
                     skel,
                     termSkeleton: termSkeleton,
                     spanText: text,
                     term: term,
                     allowWiderDistance: true,
-                    requireNonCommon: requireNonCommon,
-                    explicitInflectedTerms: formIndex.inflectedTerms,
-                    explicitCanonicalByForm: formIndex.canonicalByForm
+                    requireNonCommon: requireNonCommon
                 )
             }
-        }
+        }) else { return false }
+        return isSpanCompatibleWithGlossaryTerm(text, term: term, explicitInflectedTerms: formIndex.inflectedTerms,
+                                                explicitCanonicalByForm: formIndex.canonicalByForm)
     }
 
     private static func sharedGlossaryNearMissSpan(in original: String, source: [Token], corroboration: String,
