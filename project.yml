@@ -56,6 +56,9 @@ targets:
         buildPhase: resources
       - path: Resources/BrandMark.json
         buildPhase: resources
+      - path: Resources/EmptyScenes
+        type: folder
+        buildPhase: resources
       - path: Resources/PisaPlain.icns
         buildPhase: resources
     dependencies:
@@ -120,6 +123,9 @@ targets:
       - path: scripts/title-model.json
         buildPhase: resources
       - path: Resources/BrandMark.json
+        buildPhase: resources
+      - path: Resources/EmptyScenes
+        type: folder
         buildPhase: resources
       - path: Resources/PisaPlain.icns
         buildPhase: resources

@@ -5,6 +5,7 @@ enum InterfaceLayoutElement: Hashable {
     case welcomeContent, welcomeTitle, welcomeDescription, welcomeAction
     case audioImportOverlay, audioImportOverlayIcon, audioImportOverlayHeading
     case mainToolbar, mainToolbarLeading, brandMood, mainToolbarActions, meetingMetadata, meetingTitle, meetingContent, meetingStatus, recordingHeaderSeparator, audioToggle, waveform
+    case meetingEmptyArea, emptyScene(EmptyStateScene), emptySceneHeading
     case updateFooterLink, updateFooterIcon
     case transcriptionStatusHeading, transcriptionStatusAction, transcriptionStoppingAction
     case transcriptionProgressCaption, transcriptionProgressRow
@@ -70,6 +71,7 @@ struct InterfaceFrames: PreferenceKey {
 extension EnvironmentValues {
     @Entry var measuresInterfaceLayout = false
     @Entry var showsAudioImportDropForTest = false
+    @Entry var emptySceneTimeForTest: TimeInterval? = nil
     @Entry var recordingDropDestinationForTest: RecordingDropDestination? = nil
     // Only the website renderer supplies these; ordinary meetings keep their normal order and dates.
     @Entry var websiteScreenshotParticipantOrder: [String]? = nil

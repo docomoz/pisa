@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Darwin
+import Metal
 import os
 import ServiceManagement
 import SwiftUI
@@ -1156,6 +1157,7 @@ enum InterfaceLayoutTests {
         "about",
         "welcome",
         "main-window",
+        "empty-scenes",
         "transcript-playback",
         "sidebar-trash",
         "drag-and-drop",
@@ -1341,6 +1343,9 @@ enum InterfaceLayoutTests {
                     suite.checkRecordingLevels(state.recordingMonitor, scale: scale)
                 }
                 try suite.checkScreens(state: state, mainWindowOnly: !runAll)
+            }
+            if runAll || tokens.contains("empty-scenes") {
+                try suite.checkEmptyScenes(root: root.appendingPathComponent("empty-scenes"))
             }
             if runSidebarTrash {
                 try suite.checkSidebarTrashEmptying(root: root)
@@ -2276,6 +2281,171 @@ private final class LayoutSuite {
             try saveScreenshot("active-recording-folder-\(width)-\(Int(scale * 100))", in: host)
             state.openFolder(folder)
             check(state.filtered.map(\.id) == [meeting.id], "the active recording appears in the destination folder")
+        }
+    }
+
+    func checkEmptyScenes(root: URL) throws {
+        scenario = "empty-scene resources"
+        let bundle = Bundle.main
+        let library = try MTLCreateSystemDefaultDevice()?.makeDefaultLibrary(bundle: bundle)
+        check(library?.functionNames.contains("pisaGentleSway") == true, "the native Metal library exposes the distortion function")
+        for scene in EmptyStateScene.allCases {
+            let url = bundle.url(forResource: scene.resourceName, withExtension: "png", subdirectory: "EmptyScenes")
+            let image = url.flatMap { try? Data(contentsOf: $0) }.flatMap { NSBitmapImageRep(data: $0) }
+            check(image?.pixelsWide == 960 && image?.pixelsHigh == 540 && image?.hasAlpha == true,
+                  "the bundle contains a 960×540 alpha image for \(scene)")
+        }
+        try checkEmptyScenePhases()
+
+        let morning = Calendar.current.date(bySettingHour: 8, minute: 0, second: 0, of: .now) ?? .now
+        for appearance in [AppAppearance.light, .dark] {
+            for (size, scale) in [(CGSize(width: 980, height: 660), 1.2), (CGSize(width: 1200, height: 800), 1.0)] {
+                let suffix = "\(appearance.rawValue)-\(Int(size.width))"
+                scenario = "empty scenes \(suffix)"
+                let state = AppState(rootURL: root.appendingPathComponent(suffix))
+                state.modelSetup.phase = .ready
+                let folder = try requireEmptySceneFolder(state: state)
+                var recording = Meeting(title: "Созвон с командой", source: "Тестовое аудио")
+                recording.status = .processing
+                var processing = Meeting(title: "Планирование", source: "Тестовое аудио")
+                processing.status = .processing
+                state.update(recording)
+                state.update(processing)
+                state.beginRecordingSession(recording, automatic: false)
+                state.processingID = recording.id
+
+                let host = LayoutHost(MainView().environmentObject(state)
+                    .environment(\.websiteScreenshotDateReference, morning)
+                    .environment(\.emptySceneTimeForTest, 4), size: size, scale: scale, appearance: appearance)
+                defer { host.close() }
+                let morningScenes = EmptyStateSceneCatalog.candidates(for: .recordingDraft, hour: 8)
+
+                let first = checkEmptyScene(in: host, candidates: morningScenes, meeting: true, appearance: appearance)
+                try saveScreenshot("empty-recording-\(suffix)", in: host)
+
+                state.processingID = processing.id
+                state.select(processing.id)
+                let next = checkEmptyScene(in: host, candidates: morningScenes.filter { $0 != first },
+                                           meeting: true, appearance: appearance)
+                check(first != nil && next != nil && first != next, "selecting another meeting rotates the artwork")
+                try saveScreenshot("empty-processing-\(suffix)", in: host)
+
+                state.select(recording.id)
+                state.livePaused = true
+                checkEmptyScene(in: host, candidates: [.cafeRain], meeting: true, appearance: appearance)
+                let pausedArt = host.frames[.emptyScene(.cafeRain)]
+                try saveScreenshot("empty-paused-\(suffix)", in: host)
+
+                let segment = TranscriptSegment(start: 0, end: 1, speaker: "Анна", text: "Первый фрагмент расшифровки.")
+                recording.segments = [segment]
+                state.update(recording)
+                check(host.wait { host.frames[.transcriptSegment(segment.id)] != nil && host.frames[.emptySceneHeading] == nil },
+                      "the first segment takes the place of the empty state")
+                // Layout preferences disappear before a removed view has finished fading out.
+                RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+                check(host.frames[.emptyScene(.cafeRain)] == nil, "the artwork is gone when the transcript appears")
+                if let pausedArt, let bitmap = host.snapshotBitmap() {
+                    check(emptySceneBaseInk(in: pausedArt, host: host, bitmap: bitmap, appearance: appearance) == 0,
+                          "the artwork's base ink is gone at the end of the fade")
+                }
+                try saveScreenshot("first-segment-\(suffix)", in: host)
+
+                state.openFolder(folder)
+                checkEmptyScene(in: host, candidates: [.cabinPines, .lakeBoatCat], meeting: false, appearance: appearance)
+                try saveScreenshot("empty-folder-\(suffix)", in: host)
+
+                state.openFolder()
+                state.select(nil)
+                check(host.wait { host.frames[.welcomeTitle] != nil && host.frames[.emptySceneHeading] == nil },
+                      "the welcome screen does not use a folder scene")
+            }
+        }
+    }
+
+    private func checkEmptyScenePhases() throws {
+        scenario = "empty-scene animation phases"
+        let size = CGSize(width: 368, height: 207)
+        let seed = EmptyStateIllustrationView(scene: .cafeRain)
+        let early = LayoutHost(seed.environment(\.emptySceneTimeForTest, 0), size: size, scale: 1)
+        defer { early.close() }
+        let late = LayoutHost(seed.environment(\.emptySceneTimeForTest, 4), size: size, scale: 1)
+        defer { late.close() }
+        guard let first = early.snapshotBitmap(), let second = late.snapshotBitmap() else {
+            check(false, "animation phase bitmaps are available")
+            return
+        }
+
+        func changes(in rect: CGRect, threshold: CGFloat) -> Int {
+            stride(from: rect.minX, to: rect.maxX, by: 2).reduce(0) { count, x in
+                count + stride(from: rect.minY, to: rect.maxY, by: 2).filter { y in
+                    let point = CGPoint(x: x, y: y)
+                    guard let a = early.pixelColor(at: point, in: first),
+                          let b = late.pixelColor(at: point, in: second) else { return false }
+                    return abs(a.redComponent - b.redComponent) > threshold
+                }.count
+            }
+        }
+
+        check(changes(in: CGRect(x: 125, y: 30, width: 140, height: 112), threshold: 0.02) > 10,
+              "the rain and steam change between offscreen animation phases")
+        check(changes(in: CGRect(x: 151, y: 146, width: 98, height: 22), threshold: 0.02) == 0,
+              "the table stays fixed between animation phases")
+        try saveScreenshot("empty-scene-phase-0", in: early)
+        try saveScreenshot("empty-scene-phase-2", in: late)
+    }
+
+    private func requireEmptySceneFolder(state: AppState) throws -> UUID {
+        guard let folder = state.saveFolder("Идеи и заметки") else {
+            throw PisaError.message("Could not create the empty folder fixture")
+        }
+        return folder
+    }
+
+    @discardableResult
+    private func checkEmptyScene(in host: LayoutHost, candidates: [EmptyStateScene],
+                                 meeting: Bool, appearance: AppAppearance) -> EmptyStateScene? {
+        let shownScene = host.wait { candidates.contains { host.frames[.emptyScene($0)] != nil } }
+        check(shownScene, "one of the expected scenes is shown: \(candidates)")
+        guard shownScene, let scene = candidates.first(where: { host.frames[.emptyScene($0)] != nil }) else { return nil }
+        let marker = InterfaceLayoutElement.emptyScene(scene)
+        guard let measured = frames([marker, .emptySceneHeading], in: host) else { return nil }
+        let (art, heading) = (measured[0], measured[1])
+        equal(art.midX, heading.midX, "the scene and heading share a center line")
+        equal(art.width / art.height, 16.0 / 9.0, "the scene preserves its aspect ratio")
+        equal(heading.minY - art.maxY, PisaDesign.Spacing.content, "one content gap separates artwork and heading")
+        check(art.width <= 368.5, "the artwork fits within its approved width (actual \(art.width) pt)")
+        check(host.bounds.contains(art), "the full artwork fits within the window")
+        check(!host.hasKeyView(for: marker, entirelyWithin: true), "decorative artwork does not accept keyboard focus")
+        if meeting, let area = host.frames[.meetingEmptyArea] {
+            check(area.contains(art), "the artwork clears the meeting header")
+            equal(heading.midY, area.midY, "the artwork does not move the empty-state heading")
+            let availableHeight = heading.minY - area.minY - PisaDesign.Spacing.content
+            equal(art.width, min(368, area.width, availableHeight * 16.0 / 9.0),
+                  "the artwork scales to the space above the centered heading")
+        }
+
+        if let bitmap = host.snapshotBitmap() {
+            let inkSamples = emptySceneBaseInk(in: art, host: host, bitmap: bitmap, appearance: appearance)
+            check(inkSamples > 10, "the scene renders base template ink in \(appearance.rawValue) (samples \(inkSamples))")
+        } else {
+            check(false, "the rendered scene can be sampled")
+        }
+        return scene
+    }
+
+    private func emptySceneBaseInk(in art: CGRect, host: LayoutHost, bitmap: NSBitmapImageRep,
+                                   appearance: AppAppearance) -> Int {
+        let margin = art.width * 0.1
+        let corner = CGPoint(x: art.minX + 2, y: art.maxY - 2)
+        guard let paper = host.pixelColor(at: corner, in: bitmap) else { return 0 }
+
+        // The morning, paused and folder fixtures have only base art in this lower band.
+        return stride(from: art.minX + margin, to: art.maxX - margin, by: 2).reduce(0) { count, x in
+            count + stride(from: art.minY + art.height * 0.69, to: art.minY + art.height * 0.86, by: 2).filter { y in
+                guard let pixel = host.pixelColor(at: CGPoint(x: x, y: y), in: bitmap) else { return false }
+                let contrast = appearance == .dark ? pixel.redComponent - paper.redComponent : paper.redComponent - pixel.redComponent
+                return contrast > 0.045
+            }.count
         }
     }
 
@@ -7298,9 +7468,13 @@ private final class LayoutHost {
         return nil
     }
 
-    func hasKeyView(for element: InterfaceLayoutElement) -> Bool {
+    func hasKeyView(for element: InterfaceLayoutElement, entirelyWithin: Bool = false) -> Bool {
         guard let frame = frames[element] else { return false }
-        return findView({ $0.canBecomeKeyView && frame.contains(layoutRect(for: $0).center) }, in: view) != nil
+        return findView({ control in
+            guard control.canBecomeKeyView else { return false }
+            let controlFrame = layoutRect(for: control)
+            return entirelyWithin ? !controlFrame.isEmpty && frame.contains(controlFrame) : frame.contains(controlFrame.center)
+        }, in: view) != nil
     }
 
     func focusKeyView(for element: InterfaceLayoutElement) -> Bool {

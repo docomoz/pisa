@@ -64,6 +64,7 @@ if (( list_scenarios )); then
     "about" \
     "welcome" \
     "main-window" \
+    "empty-scenes" \
     "transcript-playback" \
     "sidebar-trash" \
     "drag-and-drop" \

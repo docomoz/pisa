@@ -54,11 +54,42 @@ struct MainView: View {
     @Environment(\.websiteScreenshotDateReference) private var websiteScreenshotDateReference
     @State private var recordingDateReference = Date()
     @State private var isDropTargeted = false
+    @State private var emptySceneSelection: EmptySceneSelection?
 #if PISA_TESTS
     @Environment(\.showsAudioImportDropForTest) private var showsAudioImportDropForTest
 #endif
     var installUpdate: () -> Void = {}
     var canInstallUpdate = false
+
+    private struct EmptySceneContext: Equatable {
+        let id: UUID
+        let screen: EmptyStateScreenKind
+    }
+
+    private struct EmptySceneSelection {
+        let context: EmptySceneContext
+        let scene: EmptyStateScene
+    }
+
+    private var emptySceneContext: EmptySceneContext? {
+        if let meeting = state.selected {
+            guard meeting.segments.isEmpty else { return nil }
+            let presentation = MeetingPresentation(
+                meeting: meeting, recordingID: state.recordingMeetingID, savingID: state.savingMeetingID,
+                processingID: state.processingID, isQueued: state.isQueued(meeting.id), isLivePaused: state.livePaused
+            )
+            if presentation.isLivePaused { return EmptySceneContext(id: meeting.id, screen: .paused) }
+            if presentation.isRecording { return EmptySceneContext(id: meeting.id, screen: .recordingDraft) }
+            if presentation.isSaving || presentation.isTranscribing || presentation.isQueued {
+                return EmptySceneContext(id: meeting.id, screen: .transcriptionPending)
+            }
+        } else if let folderID = state.folderFilter, !state.showingTrash,
+                  state.search.isEmpty, state.visibleMeetings.isEmpty {
+            return EmptySceneContext(id: folderID, screen: .emptyFolder)
+        }
+        return nil
+    }
+
     private var effectiveDateReference: Date { websiteScreenshotDateReference ?? recordingDateReference }
     private var showsInstallUpdate: Bool { canInstallUpdate && !state.showingSettings }
     private var showsAudioImportDrop: Bool {
@@ -70,6 +101,8 @@ struct MainView: View {
     }
 
     var body: some View {
+        let context = emptySceneContext
+        let scene = emptySceneSelection?.context == context ? emptySceneSelection?.scene : nil
         HStack(spacing: PisaDesign.Spacing.none) {
             sidebar.frame(width: 270)
             Rectangle().fill(PisaDesign.Colors.separator).frame(width: 1)
@@ -77,8 +110,16 @@ struct MainView: View {
                 topbar
                 if state.demo { screenText("ДЕМОНСТРАЦИЯ · вымышленные реплики, не настоящая запись").textStyle(PisaDesign.Typography.microMedium).foregroundStyle(Color.moss).padding(PisaDesign.Spacing.related).frame(maxWidth: .infinity).background(Color.moss.opacity(0.08)) }
                 if let meeting = state.selected {
-                    MeetingView(meeting: meeting, dateReference: effectiveDateReference).id(meeting.id)
-                } else { welcome }
+                    MeetingView(meeting: meeting, dateReference: effectiveDateReference, emptyScene: scene).id(meeting.id)
+                } else if context?.screen == .emptyFolder {
+                    IllustratedEmptyState(scene: scene) {
+                        SectionHeading("В папке пока нет записей")
+                            .measuredForInterfaceTest(.emptySceneHeading)
+                    }
+                    .padding(.horizontal, PisaDesign.Spacing.page)
+                } else {
+                    welcome
+                }
                 if showsInstallUpdate { footer }
             }.background(Color.paper)
         }
@@ -109,6 +150,12 @@ struct MainView: View {
         .foregroundStyle(Color.ink)
         .tint(Color.brandAccent)
         .focusEffectDisabled()
+        .onChange(of: context, initial: true) { _, context in
+            guard let context else { return }
+            let hour = Calendar.current.component(.hour, from: websiteScreenshotDateReference ?? .now)
+            let scene = EmptyStateSceneCatalog.scene(for: context.screen, hour: hour, excluding: emptySceneSelection?.scene)
+            emptySceneSelection = EmptySceneSelection(context: context, scene: scene)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in recordingDateReference = Date() }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in recordingDateReference = Date() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in recordingDateReference = Date() }
@@ -395,6 +442,7 @@ struct MeetingView: View {
     @Environment(\.websiteScreenshotParticipantOrder) private var websiteScreenshotParticipantOrder
     let meeting: Meeting
     let dateReference: Date
+    var emptyScene: EmptyStateScene? = nil
     @State private var editing: TranscriptSegment?
     @State private var reviewingTerms = false
     @State private var termCandidates = TermReview.CandidateList()
@@ -762,99 +810,109 @@ struct MeetingView: View {
                     .accessibilityHidden(true)
                     .measuredForInterfaceTest(.recordingHeaderSeparator)
             }
-            if meeting.segments.isEmpty {
-                VStack(spacing: PisaDesign.Spacing.section) {
-                    Spacer()
+            ZStack {
+                if meeting.segments.isEmpty {
                     if isRecording || isSaving || isTranscribing || isQueued {
-                        SectionHeading(isRecording && (isTranscribing || isLivePaused) ? "Здесь появится черновик" : "Здесь появится расшифровка")
-                        if canStartLiveTranscription && !showsTranscriptStatus {
-                            liveTranscriptionButton.controlSize(.large)
+                        IllustratedEmptyState(scene: emptyScene) {
+                            SectionHeading(isRecording && (isTranscribing || isLivePaused) ? "Здесь появится черновик" : "Здесь появится расшифровка")
+                                .measuredForInterfaceTest(.emptySceneHeading)
+                            if canStartLiveTranscription && !showsTranscriptStatus {
+                                liveTranscriptionButton.controlSize(.large)
+                            }
                         }
+                        .measuredForInterfaceTest(.meetingEmptyArea)
+                        .transition(.opacity)
                     } else {
-                        if audioSources.isEmpty {
-                            Image(systemName: meeting.status == .failed ? "exclamationmark.waveform" : "waveform")
-                                .font(PisaDesign.Typography.Icon.emptyState).foregroundStyle(Color.moss)
+                        VStack(spacing: PisaDesign.Spacing.section) {
+                            Spacer()
+                            if audioSources.isEmpty {
+                                Image(systemName: meeting.status == .failed ? "exclamationmark.waveform" : "waveform")
+                                    .font(PisaDesign.Typography.Icon.emptyState).foregroundStyle(Color.moss)
+                            }
+                            SectionHeading(meeting.status == .failed ? (hasAudio ? "Обработка не завершена" : "Запись не началась") : "Аудио сохранено", style: .dialog)
+                            if let error = meeting.error {
+                                SupportingText(
+                                    error == "The user declined TCCs for application, window, display capture" ? CapturePermission.systemAudio.localizedDescription : error,
+                                    style: PisaDesign.Typography.secondary
+                                )
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 420)
+                            }
+                            if let interruptedProgress {
+                                interruptedProgressBar(interruptedProgress).frame(maxWidth: 320)
+                            }
+                            if hasAudio {
+                                let title = savedAudioTranscriptionTitle
+                                screenButton(title) { state.enqueue(meeting.id) }
+                                    .actionButton(.primary).controlSize(.large)
+                                    .disabled(state.modelSetup.busy)
+                                    .measuredForInterfaceTest(.savedAudioTranscriptionAction(title))
+                            }
+                            Spacer()
                         }
-                        SectionHeading(meeting.status == .failed ? (hasAudio ? "Обработка не завершена" : "Запись не началась") : "Аудио сохранено", style: .dialog)
-                        if let error = meeting.error {
-                            SupportingText(
-                                error == "The user declined TCCs for application, window, display capture" ? CapturePermission.systemAudio.localizedDescription : error,
-                                style: PisaDesign.Typography.secondary
-                            )
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: 420)
-                        }
-                        if let interruptedProgress {
-                            interruptedProgressBar(interruptedProgress).frame(maxWidth: 320)
-                        }
-                        if hasAudio {
-                            let title = savedAudioTranscriptionTitle
-                            screenButton(title) { state.enqueue(meeting.id) }
-                                .actionButton(.primary).controlSize(.large)
-                                .disabled(state.modelSetup.busy)
-                                .measuredForInterfaceTest(.savedAudioTranscriptionAction(title))
-                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    Spacer()
-                }.frame(maxWidth: .infinity)
-            } else {
-                ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-                        ForEach(segments) { segment in
-                            transcriptSegmentRow(segment, canPlay: canPlaySegments, isActiveMatch: activeMatch == segment.id, query: query)
-                                .id(segment.id)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
+                                ForEach(segments) { segment in
+                                    transcriptSegmentRow(segment, canPlay: canPlaySegments, isActiveMatch: activeMatch == segment.id, query: query)
+                                        .id(segment.id)
+                                }
+                            }
+                            .padding(.top, PisaDesign.Spacing.content)
+                            .padding(.bottom, PisaDesign.Spacing.section)
+                            .padding(.trailing, PisaDesign.Spacing.related)
+                            .padding(.leading, PisaDesign.Spacing.inline)
+                            .opacity(isTranscribing && state.isReprocessing ? 0.6 : 1)
                         }
-                    }
-                    .padding(.top, PisaDesign.Spacing.content)
-                    .padding(.bottom, PisaDesign.Spacing.section)
-                    .padding(.trailing, PisaDesign.Spacing.related)
-                    .padding(.leading, PisaDesign.Spacing.inline)
-                    .opacity(isTranscribing && state.isReprocessing ? 0.6 : 1)
-                }
-                .onScrollPhaseChange { _, phase in
-                    if phase == .interacting, !audioSources.isEmpty { followsPlayback = false }
-                }
-                .task(id: followTarget) {
-                    await Task.yield()
-                    guard !Task.isCancelled, let target = followTarget,
-                          segments.contains(where: { $0.id == target.segmentID }) else { return }
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                        proxy.scrollTo(target.segmentID, anchor: .center)
-                    }
-                }
-                .scrollEdgeFade(.paper, topElement: .transcriptTopFade, bottomElement: .transcriptBottomFade)
-                .measuredForInterfaceTest(.transcriptScroll)
-                .overlay {
-                    if segments.isEmpty {
-                        VStack(spacing: PisaDesign.Spacing.inline) {
-                            SectionHeading("Реплики не найдены")
-                                .measuredForInterfaceTest(.transcriptNoMatches)
-                            if isFilteringSpeakers {
-                                resetSpeakerFilter(measurement: .emptyTranscriptSpeakerReset)
+                        .onScrollPhaseChange { _, phase in
+                            if phase == .interacting, !audioSources.isEmpty { followsPlayback = false }
+                        }
+                        .task(id: followTarget) {
+                            await Task.yield()
+                            guard !Task.isCancelled, let target = followTarget,
+                                  segments.contains(where: { $0.id == target.segmentID }) else { return }
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                                proxy.scrollTo(target.segmentID, anchor: .center)
+                            }
+                        }
+                        .scrollEdgeFade(.paper, topElement: .transcriptTopFade, bottomElement: .transcriptBottomFade)
+                        .measuredForInterfaceTest(.transcriptScroll)
+                        .overlay {
+                            if segments.isEmpty {
+                                VStack(spacing: PisaDesign.Spacing.inline) {
+                                    SectionHeading("Реплики не найдены")
+                                        .measuredForInterfaceTest(.transcriptNoMatches)
+                                    if isFilteringSpeakers {
+                                        resetSpeakerFilter(measurement: .emptyTranscriptSpeakerReset)
+                                    }
+                                }
+                            }
+                        }
+                        // Give the highlight room inside the scroll view while keeping rows aligned.
+                        .padding(.leading, -PisaDesign.Spacing.inline)
+                        .onAppear { revealSource(using: proxy) }
+                        .onChange(of: state.sourceReveal) { _, _ in revealSource(using: proxy) }
+                        .task(id: transcriptScrollTrigger) {
+                            await Task.yield()
+                            guard !Task.isCancelled, !transcriptQuery.isEmpty, let target = activeTranscriptMatch else { return }
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { proxy.scrollTo(target, anchor: .center) }
+                        }
+                        .onChange(of: state.focusTranscriptSearchTrigger) { _, _ in
+                            guard NSApp.keyWindow?.attachedSheet == nil,
+                                  showsTranscriptTools, !meeting.segments.isEmpty else { return }
+                            transcriptSearchFocused = true
+                            DispatchQueue.main.async {
+                                (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil)
                             }
                         }
                     }
-                }
-                // Give the highlight room inside the scroll view while keeping rows aligned.
-                .padding(.leading, -PisaDesign.Spacing.inline)
-                .onAppear { revealSource(using: proxy) }
-                .onChange(of: state.sourceReveal) { _, _ in revealSource(using: proxy) }
-                .task(id: transcriptScrollTrigger) {
-                    await Task.yield()
-                    guard !Task.isCancelled, !transcriptQuery.isEmpty, let target = activeTranscriptMatch else { return }
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { proxy.scrollTo(target, anchor: .center) }
-                }
-                .onChange(of: state.focusTranscriptSearchTrigger) { _, _ in
-                    guard NSApp.keyWindow?.attachedSheet == nil,
-                          showsTranscriptTools, !meeting.segments.isEmpty else { return }
-                    transcriptSearchFocused = true
-                    DispatchQueue.main.async {
-                        (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil)
-                    }
-                }
+                    .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: meeting.segments.isEmpty)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: state.transcriptSearchRequest, initial: true) { _, request in
@@ -1308,6 +1366,36 @@ struct MeetingView: View {
                     .accessibilityHidden(true)
             }
         }
+    }
+}
+
+private struct IllustratedEmptyState<Content: View>: View {
+    let scene: EmptyStateScene?
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: PisaDesign.Spacing.none) {
+            Spacer().frame(maxWidth: .infinity).overlay {
+                if let scene {
+                    GeometryReader { geometry in
+                        let height = max(0, geometry.size.height - PisaDesign.Spacing.content)
+                        let width = min(EmptyStateIllustrationView.maxWidth, geometry.size.width,
+                                        height * EmptyStateIllustrationView.aspectRatio)
+                        EmptyStateIllustrationView(scene: scene)
+                            .id(scene)
+                            .frame(width: width, height: width / EmptyStateIllustrationView.aspectRatio)
+                            .measuredForInterfaceTest(.emptyScene(scene))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(.bottom, PisaDesign.Spacing.content)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            VStack(spacing: PisaDesign.Spacing.section) { content }
+            Spacer().frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
