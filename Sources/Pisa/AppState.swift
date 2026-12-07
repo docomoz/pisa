@@ -1154,9 +1154,7 @@ final class AppState: ObservableObject {
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         guard AudioImportFilter.isSupported(url) else { return nil }
 
-        var meeting = Meeting(title: "", source: "Аудиофайл")
-        meeting.title = meeting.defaultTitle
-        meeting.automaticTitle = meeting.title
+        var meeting = Meeting.importedAudio(from: url)
         let readableAudio = try? AVAudioFile(forReading: url)
         let fileExtension = readableAudio == nil ? "m4a" : url.pathExtension
         let baseName = "\(meeting.id.uuidString)-import"

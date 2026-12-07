@@ -17,6 +17,10 @@ enum AudioImportFilter {
         return isSupported(fileExtension: url.pathExtension, contentType: values?.contentType)
     }
 
+    static func isSupportedFileExtension(_ fileExtension: String) -> Bool {
+        isSupported(fileExtension: fileExtension, contentType: nil)
+    }
+
     static func isSupported(fileExtension: String, contentType: UTType?) -> Bool {
         let fileExtension = fileExtension.lowercased()
         if extensions.contains(fileExtension) { return true }

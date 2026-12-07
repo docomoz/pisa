@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import PisaCore
 
@@ -184,6 +185,112 @@ final class MeetingTitleTests: XCTestCase {
         }
         do { _ = try await task.value; XCTFail("Expected cancellation") }
         catch { XCTAssertTrue(error is CancellationError) }
+    }
+
+    func testImportedTitleCleaning() throws {
+        XCTAssertEqual(Meeting.importedTitle(from: URL(fileURLWithPath: "/tmp/Планерка_Q4.m4a")), "Планерка Q4")
+        XCTAssertEqual(
+            Meeting.importedTitle(from: URL(fileURLWithPath: "/tmp/  2026.12.07__Созвон_с_клиентом_ .mp3")),
+            "2026.12.07 Созвон с клиентом"
+        )
+        XCTAssertEqual(
+            Meeting.importedTitle(from: URL(fileURLWithPath: "/tmp/  2026.12.07__Созвон_\n\tс_клиентом_ .mp3")),
+            "2026.12.07 Созвон с клиентом"
+        )
+        XCTAssertEqual(Meeting.importedTitle(from: URL(fileURLWithPath: "/tmp/Интервью_с_Иваном")), "Интервью с Иваном")
+        XCTAssertEqual(Meeting.importedTitle(from: URL(fileURLWithPath: "/tmp/Созвон_2026.12.07")), "Созвон 2026.12.07")
+        XCTAssertNil(Meeting.importedTitle(from: URL(fileURLWithPath: "/")))
+
+        let nfdTitle = try XCTUnwrap(
+            Meeting.importedTitle(from: URL(fileURLWithPath: "/tmp/\u{0415}\u{0308}лка_\u{0418}\u{0306}ошкар.m4a"))
+        )
+        XCTAssertEqual(nfdTitle, "Ёлка Йошкар")
+        XCTAssertEqual(Array(nfdTitle.unicodeScalars), Array("Ёлка Йошкар".unicodeScalars))
+
+        let lowercaseNFD = try XCTUnwrap(
+            Meeting.importedTitle(from: URL(fileURLWithPath: "/tmp/\u{0435}\u{0308}лка_\u{0438}\u{0306}ошкар.m4a"))
+        )
+        XCTAssertEqual(lowercaseNFD, "ёлка йошкар")
+        XCTAssertEqual(Array(lowercaseNFD.unicodeScalars), Array("ёлка йошкар".unicodeScalars))
+
+        for junk in ["___ .m4a", "   .wav", ".m4a", ".MP3", "....mp3"] {
+            XCTAssertNil(Meeting.importedTitle(from: URL(fileURLWithPath: "/tmp/\(junk)")), junk)
+        }
+    }
+
+    func testImportedAudioWithValidFilenamePreservesTitleThroughTranscriptionAndReload() throws {
+        let fixedDate = Date(timeIntervalSince1970: 1_765_000_000)
+        var meeting = Meeting.importedAudio(from: URL(fileURLWithPath: "/tmp/Планерка_Q4.m4a"), date: fixedDate)
+        XCTAssertEqual(meeting.source, "Аудиофайл")
+        XCTAssertEqual(meeting.date, fixedDate)
+        XCTAssertEqual(meeting.title, "Планерка Q4")
+        XCTAssertEqual(meeting.titleOrigin, .custom)
+        XCTAssertNil(meeting.automaticTitle)
+        XCTAssertFalse(meeting.hasAutomaticTitle)
+        XCTAssertEqual(meeting.headingTitle, "Планерка Q4")
+        XCTAssertFalse(meeting.refreshAutomaticTitle())
+
+        meeting.status = .ready
+        meeting.segments = [.init(start: 0, end: 20, speaker: "Анна", text: "Обсудили запуск нового поиска и договорились выпустить его в декабре.")]
+        XCTAssertFalse(meeting.needsGeneratedTitle)
+        XCTAssertFalse(meeting.applyGeneratedTitle("Запуск нового поиска"))
+        XCTAssertEqual(meeting.title, "Планерка Q4")
+        XCTAssertFalse(meeting.refreshAutomaticTitle())
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try MeetingLibrary(root: root)
+        try library.save(meeting)
+
+        var reloaded = try library.read(meeting.id)
+        XCTAssertEqual(reloaded.title, "Планерка Q4")
+        XCTAssertEqual(reloaded.titleOrigin, .custom)
+        XCTAssertNil(reloaded.automaticTitle)
+        XCTAssertFalse(reloaded.hasAutomaticTitle)
+        XCTAssertFalse(reloaded.needsGeneratedTitle)
+        XCTAssertFalse(reloaded.refreshAutomaticTitle())
+        XCTAssertFalse(reloaded.applyGeneratedTitle("Запуск нового поиска"))
+        XCTAssertEqual(reloaded.title, "Планерка Q4")
+    }
+
+    func testImportedAudioFallbackUsesDefaultTitleAndAllowsGeneration() {
+        let fixedDate = Date(timeIntervalSince1970: 1_765_000_000)
+        for junk in ["___ .m4a", "   .wav", ".m4a", ".MP3", "....mp3"] {
+            let fallback = Meeting.importedAudio(from: URL(fileURLWithPath: "/tmp/\(junk)"), date: fixedDate)
+            XCTAssertEqual(fallback.source, "Аудиофайл", junk)
+            XCTAssertEqual(fallback.date, fixedDate, junk)
+            XCTAssertEqual(fallback.title, fallback.defaultTitle, junk)
+            XCTAssertEqual(fallback.automaticTitle, fallback.title, junk)
+            XCTAssertNil(fallback.titleOrigin, junk)
+            XCTAssertTrue(fallback.hasAutomaticTitle, junk)
+            XCTAssertEqual(fallback.headingTitle, "Запись", junk)
+        }
+
+        var meeting = Meeting.importedAudio(from: URL(fileURLWithPath: "/tmp/___ .m4a"), date: fixedDate)
+        meeting.status = .ready
+        meeting.segments = [.init(start: 0, end: 20, speaker: "Анна", text: "Обсудили запуск нового поиска и договорились выпустить его в декабре.")]
+        XCTAssertTrue(meeting.needsGeneratedTitle)
+        XCTAssertTrue(meeting.applyGeneratedTitle("Запуск нового поиска"))
+        XCTAssertEqual(meeting.title, "Запуск нового поиска")
+        XCTAssertEqual(meeting.titleOrigin, .generated)
+        XCTAssertFalse(meeting.hasAutomaticTitle)
+    }
+
+    func testResettingImportedFileTitleRestoresDefaultAndAllowsGeneration() {
+        var meeting = Meeting.importedAudio(from: URL(fileURLWithPath: "/tmp/Планерка_Q4.m4a"))
+        meeting.status = .ready
+        meeting.segments = [.init(start: 0, end: 20, speaker: "Анна", text: "Обсудили запуск нового поиска и договорились выпустить его в декабре.")]
+        XCTAssertFalse(meeting.needsGeneratedTitle)
+
+        XCTAssertTrue(meeting.rename(to: "", resetIfEmpty: true))
+        XCTAssertEqual(meeting.title, meeting.defaultTitle)
+        XCTAssertEqual(meeting.automaticTitle, meeting.title)
+        XCTAssertNil(meeting.titleOrigin)
+        XCTAssertTrue(meeting.hasAutomaticTitle)
+        XCTAssertEqual(meeting.headingTitle, "Запись")
+        XCTAssertTrue(meeting.needsGeneratedTitle)
+        XCTAssertTrue(meeting.applyGeneratedTitle("Запуск нового поиска"))
+        XCTAssertEqual(meeting.title, "Запуск нового поиска")
     }
 
     private enum TestFailure: Error { case unexpectedInput, unavailable }

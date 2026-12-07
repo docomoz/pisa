@@ -303,6 +303,44 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
     }
     public init(title: String, source: String) { self.title = title; self.source = source }
 
+    public static func importedTitle(from url: URL) -> String? {
+        let lastComponent = url.lastPathComponent
+        guard !lastComponent.isEmpty, lastComponent != "/" else { return nil }
+        let pathExtension = url.pathExtension
+        if lastComponent.hasPrefix("."), pathExtension.isEmpty {
+            let candidateExtension = String(lastComponent.dropFirst())
+            if AudioImportFilter.isSupportedFileExtension(candidateExtension) {
+                return nil
+            }
+        }
+        let stem = !pathExtension.isEmpty && AudioImportFilter.isSupportedFileExtension(pathExtension)
+            ? url.deletingPathExtension().lastPathComponent
+            : lastComponent
+        let clean = stem
+            .precomposedStringWithCanonicalMapping
+            .replacingOccurrences(of: "_", with: " ")
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !clean.isEmpty, !clean.allSatisfy({ $0 == "." }) else { return nil }
+        return clean
+    }
+
+    public static func importedAudio(from url: URL, date: Date = Date()) -> Meeting {
+        var meeting = Meeting(title: "", source: "Аудиофайл")
+        meeting.date = date
+        if let title = importedTitle(from: url) {
+            meeting.title = title
+            meeting.titleOrigin = .custom
+            meeting.automaticTitle = nil
+        } else {
+            meeting.title = meeting.defaultTitle
+            meeting.automaticTitle = meeting.title
+            meeting.titleOrigin = nil
+        }
+        return meeting
+    }
+
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, title, date, source, duration, status, segments
         case liveCommittedUntil, interruptedBatchProgress, audioArchive
