@@ -1021,6 +1021,7 @@ struct MeetingPresentation: Equatable, Sendable {
     let isRecording: Bool
     let isSaving: Bool
     let isQueued: Bool
+    let isLivePaused: Bool
     let isTranscribing: Bool
     let showsTranscriptTools: Bool
     let showsAutomaticPlayer: Bool
@@ -1028,14 +1029,15 @@ struct MeetingPresentation: Equatable, Sendable {
     /// Permission to inspect saved tracks; the view still checks their actual availability.
     let allowsSavedAudio: Bool
 
-    init(meeting: Meeting, recordingID: UUID?, savingID: UUID?, processingID: UUID?, isQueued: Bool) {
+    init(meeting: Meeting, recordingID: UUID?, savingID: UUID?, processingID: UUID?, isQueued: Bool, isLivePaused: Bool = false) {
         isRecording = recordingID == meeting.id
         isSaving = savingID == meeting.id
         self.isQueued = isQueued
+        self.isLivePaused = isRecording && isLivePaused && !isQueued
         isTranscribing = meeting.status == .processing && processingID == meeting.id
         showsTranscriptTools = meeting.status == .ready && !isRecording && !isSaving && !isQueued
         showsAutomaticPlayer = !showsTranscriptTools && meeting.segments.isEmpty
-        showsTranscriptStatus = isSaving || isTranscribing || isQueued || (meeting.status == .failed && !meeting.segments.isEmpty)
+        showsTranscriptStatus = isSaving || isTranscribing || self.isLivePaused || isQueued || (meeting.status == .failed && !meeting.segments.isEmpty)
         allowsSavedAudio = !isRecording && !isSaving
     }
 }

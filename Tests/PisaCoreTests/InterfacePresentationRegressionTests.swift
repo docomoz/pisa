@@ -552,6 +552,50 @@ final class MeetingPresentationRegressionTests: XCTestCase {
         XCTAssertTrue(presentation.showsTranscriptTools)
         XCTAssertTrue(presentation.allowsSavedAudio)
     }
+
+    func testPausedLiveRecordingPreservesStatusWhenAnotherMeetingProcesses() {
+        let active = makeMeeting(status: .processing, hasText: false)
+        let other = makeMeeting(status: .processing, hasText: true)
+
+        for processingID in [active.id, nil, other.id] as [UUID?] {
+            let presentation = MeetingPresentation(
+                meeting: active,
+                recordingID: active.id,
+                savingID: nil,
+                processingID: processingID,
+                isQueued: false,
+                isLivePaused: true
+            )
+            XCTAssertTrue(presentation.isLivePaused)
+            XCTAssertTrue(presentation.showsTranscriptStatus)
+            XCTAssertFalse(presentation.showsTranscriptTools)
+            XCTAssertFalse(presentation.allowsSavedAudio)
+        }
+
+        let queuedWhilePaused = MeetingPresentation(
+            meeting: active,
+            recordingID: active.id,
+            savingID: nil,
+            processingID: other.id,
+            isQueued: true,
+            isLivePaused: true
+        )
+        XCTAssertTrue(queuedWhilePaused.isQueued)
+        XCTAssertFalse(queuedWhilePaused.isLivePaused)
+        XCTAssertTrue(queuedWhilePaused.showsTranscriptStatus)
+
+        let otherPresentation = MeetingPresentation(
+            meeting: other,
+            recordingID: active.id,
+            savingID: nil,
+            processingID: other.id,
+            isQueued: false,
+            isLivePaused: true
+        )
+        XCTAssertFalse(otherPresentation.isLivePaused)
+        XCTAssertTrue(otherPresentation.isTranscribing)
+        XCTAssertTrue(otherPresentation.showsTranscriptStatus)
+    }
 }
 
 final class QuitBlockerTests: XCTestCase {

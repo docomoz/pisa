@@ -32,7 +32,7 @@ private struct MainGlobalShortcuts: NSViewRepresentable {
                     guard let meeting = state.selected, state.canModify(meeting), !meeting.segments.isEmpty,
                           MeetingPresentation(meeting: meeting, recordingID: state.recordingMeetingID,
                                               savingID: state.savingMeetingID, processingID: state.processingID,
-                                              isQueued: state.isQueued(meeting.id)).showsTranscriptTools else { return event }
+                                              isQueued: state.isQueued(meeting.id), isLivePaused: state.livePaused).showsTranscriptTools else { return event }
                     state.focusTranscriptSearchTrigger &+= 1
                     return nil
                 }
@@ -441,12 +441,13 @@ struct MeetingView: View {
     private var presentation: MeetingPresentation {
         MeetingPresentation(meeting: meeting, recordingID: state.recordingMeetingID,
                             savingID: state.savingMeetingID, processingID: state.processingID,
-                            isQueued: state.isQueued(meeting.id))
+                            isQueued: state.isQueued(meeting.id), isLivePaused: state.livePaused)
     }
     private var isRecording: Bool { presentation.isRecording }
     private var isSaving: Bool { presentation.isSaving }
     private var isQueued: Bool { presentation.isQueued }
     private var isTranscribing: Bool { presentation.isTranscribing }
+    private var isLivePaused: Bool { presentation.isLivePaused }
     private var isStoppingProcessing: Bool { state.processingID == meeting.id && state.isStoppingProcessing }
     private var canStartLiveTranscription: Bool { isRecording && state.canStartLiveTranscription }
     private var showsTranscriptTools: Bool { presentation.showsTranscriptTools }
@@ -765,7 +766,7 @@ struct MeetingView: View {
                 VStack(spacing: PisaDesign.Spacing.section) {
                     Spacer()
                     if isRecording || isSaving || isTranscribing || isQueued {
-                        SectionHeading(isRecording && isTranscribing ? "Здесь появится черновик" : "Здесь появится расшифровка")
+                        SectionHeading(isRecording && (isTranscribing || isLivePaused) ? "Здесь появится черновик" : "Здесь появится расшифровка")
                         if canStartLiveTranscription && !showsTranscriptStatus {
                             liveTranscriptionButton.controlSize(.large)
                         }
@@ -1066,7 +1067,7 @@ struct MeetingView: View {
                 } else {
                     transcriptionStatusRow(hasAudio: hasAudio, compact: false)
                 }
-                if isSaving || (isTranscribing && !isRecording && !state.livePaused) {
+                if isSaving || (isTranscribing && !isRecording) {
                     let isLive = !isSaving && !state.liveStatus.isEmpty
                     let fraction = isSaving ? nil : isLive ? liveAudioProgress : processingProgress
                     TranscriptionProgress(fraction: fraction,
@@ -1085,7 +1086,7 @@ struct MeetingView: View {
     private func transcriptionStatusRow(hasAudio: Bool, compact: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.related) {
             Group {
-                if isRecording && isTranscribing {
+                if isRecording && (isTranscribing || isLivePaused) {
                     screenText(transcriptStatusTitle)
                         .textStyle(PisaDesign.Typography.detail)
                         .foregroundStyle(Color.mutedInk)
@@ -1100,7 +1101,7 @@ struct MeetingView: View {
                     .disabled(!state.canModify(meeting) || state.modelSetup.busy)
                     .measuredForInterfaceTest(.transcriptionStatusAction)
             }
-            if isRecording && isTranscribing {
+            if isRecording && (isTranscribing || isLivePaused) {
                 screenButton(state.livePaused ? "Продолжить расшифровку" : "Приостановить расшифровку") {
                     state.toggleLivePause()
                 }.actionButton()
@@ -1151,8 +1152,8 @@ struct MeetingView: View {
     private var transcriptStatusTitle: String {
         if isSaving { return "Сохраняю запись" }
         if isQueued { return "В очереди на расшифровку" }
+        if isLivePaused { return "Расшифровка на паузе. Запись\u{00a0}продолжается." }
         if isTranscribing {
-            if isRecording && state.livePaused { return "Расшифровка на паузе. Запись продолжается." }
             if isRecording && !state.liveStatus.isEmpty { return state.liveStatus }
             if state.liveStatus == "Собираю расшифровку" { return state.liveStatus }
             let isLive = !state.liveStatus.isEmpty

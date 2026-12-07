@@ -978,6 +978,131 @@ final class InterfacePreview: NSObject {
         try await waitForTranscriptionToStop(state)
     }
 
+    static func testQueuedTranscriptionStartsWhenLivePaused() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Paused-Live-Queue-Test-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let state = AppState(rootURL: root, memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024))
+        try prepareModelPath(for: state)
+        state.batchTranscribeOverrideForTest = { _ in
+            try await Task.sleep(for: .seconds(30))
+            return []
+        }
+
+        let active = Meeting(title: "Активная запись", source: state.source)
+        var queuedBatch = Meeting(title: "Встреча в очереди", source: state.source)
+        queuedBatch.audioFiles = ["queued-batch-mic.caf"]
+        queuedBatch.duration = 3
+        try writeAudio(to: state.library.audioURL(queuedBatch.audioFiles[0]), duration: 3, frequency: 180)
+
+        var queuedResume = Meeting(title: "Черновик в очереди", source: state.source)
+        queuedResume.status = .failed
+        queuedResume.liveCommittedUntil = 3
+        queuedResume.audioFiles = ["queued-resume-mic.caf"]
+        queuedResume.duration = 6
+        queuedResume.segments = [.init(start: 0, end: 2, speaker: "Я", text: "Сохранённая реплика")]
+        queuedResume.segments[0].audioFile = queuedResume.audioFiles[0]
+        try writeAudio(to: state.library.audioURL(queuedResume.audioFiles[0]), duration: 6, frequency: 180)
+
+        for meeting in [active, queuedBatch, queuedResume] { state.update(meeting) }
+        state.beginRecordingSession(active, automatic: false)
+
+        // 1. Live recording starts and another meeting enters the queue.
+        state.enqueue(active.id)
+        state.enqueue(queuedBatch.id)
+        guard state.processingID == active.id, !state.livePaused,
+              state.isQueued(queuedBatch.id) else {
+            throw PisaError.message("Не удалось подготовить активную live-расшифровку и встречу в очереди")
+        }
+
+        // 2. Pausing live frees processingID and immediately starts the queued meeting.
+        state.toggleLivePause()
+        for _ in 0..<200 {
+            if state.processingID == queuedBatch.id { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard state.processingID == queuedBatch.id,
+              !state.isQueued(queuedBatch.id),
+              state.livePaused,
+              state.recordingMeetingID == active.id,
+              state.isProgressActivelyAdvancing else {
+            throw PisaError.message("Пауза активной live-расшифровки не запустила встречу из очереди")
+        }
+
+        // 3. Cancelling the queued batch meeting leaves live paused on the active recording.
+        state.cancelProcessing(for: queuedBatch.id)
+        try await waitForTranscriptionToStop(state)
+        guard state.processingID == nil,
+              state.livePaused,
+              state.recordingMeetingID == active.id else {
+            throw PisaError.message("Отмена встречи из очереди сбросила паузу активной записи")
+        }
+
+        // 4. Starting a saved meeting in .resume mode preserves livePaused on the active recording.
+        state.enqueue(queuedResume.id)
+        guard state.processingID == queuedResume.id, state.livePaused else {
+            throw PisaError.message("Запуск .resume встречи сбросил паузу активной записи")
+        }
+
+        // 5. Resuming live while another meeting is processing queues the active recording.
+        state.toggleLivePause()
+        guard state.isQueued(active.id),
+              !state.livePaused,
+              state.processingID == queuedResume.id,
+              !state.canUseTurboTranscription(active.id) else {
+            throw PisaError.message("Снятие паузы во время обработки другой встречи не поставило активную запись в очередь")
+        }
+
+        // 6. Removing the active recording from the queue restores livePaused.
+        state.cancelQueued(active.id)
+        guard !state.isQueued(active.id), state.livePaused else {
+            throw PisaError.message("Удаление активной записи из очереди не вернуло её на паузу")
+        }
+
+        // 7. Re-queueing the active recording and stopping the foreground job auto-resumes live.
+        state.toggleLivePause()
+        guard state.isQueued(active.id), !state.livePaused else {
+            throw PisaError.message("Повторное снятие паузы не поставило активную запись в очередь")
+        }
+        state.cancelProcessing(for: queuedResume.id)
+        for _ in 0..<200 {
+            if state.processingID == active.id { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        guard state.processingID == active.id,
+              !state.isQueued(active.id),
+              !state.livePaused,
+              state.recordingMeetingID == active.id else {
+            throw PisaError.message("Активная запись не возобновила live-расшифровку после завершения другой встречи")
+        }
+
+        // 8. Pausing with an empty queue frees processingID, and unpausing resumes live immediately.
+        state.toggleLivePause()
+        try await waitForTranscriptionToStop(state)
+        guard state.processingID == nil,
+              state.livePaused,
+              state.recordingMeetingID == active.id else {
+            throw PisaError.message("Пауза при пустой очереди не освободила processingID")
+        }
+        state.toggleLivePause()
+        guard state.processingID == active.id, !state.livePaused else {
+            throw PisaError.message("Снятие паузы при пустой очереди не возобновило live-расшифровку сразу")
+        }
+
+        // 9. Stopping recording while paused clears livePaused and leaves nothing stuck in pending.
+        state.toggleLivePause()
+        try await waitForTranscriptionToStop(state)
+        guard state.livePaused else {
+            throw PisaError.message("Не удалось перевести запись на паузу перед остановкой")
+        }
+        await state.stopRecording(manual: true)
+        guard !state.livePaused,
+              state.recordingMeetingID == nil,
+              !state.isQueued(active.id),
+              !state.hasQueuedTranscriptions else {
+            throw PisaError.message("Остановка записи на паузе оставила livePaused или задачу в очереди")
+        }
+    }
+
     static func testQueueClearsAndReportsWhenModelMissing() async throws {
         let directRoot = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Missing-Model-Direct-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directRoot) }

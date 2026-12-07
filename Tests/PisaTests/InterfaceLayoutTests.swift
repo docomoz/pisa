@@ -2281,8 +2281,11 @@ private final class LayoutSuite {
 
     func checkRecordingHeaderSeparator(state: AppState) throws {
         var meeting = Meeting(title: "Созвон", source: "Системный звук")
+        var other = Meeting(title: "Другая встреча", source: "Аудиофайл")
+        other.status = .processing
         state.modelSetup.phase = .ready
         state.update(meeting)
+        state.update(other)
 
         for (size, scale) in [(CGSize(width: 980, height: 660), 1.2), (CGSize(width: 1200, height: 800), 1.0)] {
             scenario = "recording header idle \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
@@ -2345,6 +2348,20 @@ private final class LayoutSuite {
             }
             try saveScreenshot("recording-header-paused-\(Int(size.width))-\(Int(scale * 100))", in: host)
 
+            scenario = "recording header paused while another meeting processes \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+            state.processingID = other.id
+            host.settle()
+
+            if let measured = frames([.meetingStatus, .recordingHeaderSeparator], in: host) {
+                let (status, separator) = (measured[0], measured[1])
+                equal(separator.minY - status.maxY, PisaDesign.Spacing.related,
+                      "recording header separator sits one related gap below paused status while another meeting processes")
+                check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
+                      "recording header separator is visible while transcription is paused and another meeting processes")
+            }
+            try saveScreenshot("recording-header-paused-other-processing-\(Int(size.width))-\(Int(scale * 100))", in: host)
+
+            state.processingID = meeting.id
             scenario = "recording header live \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
             state.livePaused = false
             meeting.segments = (0..<18).map { index in

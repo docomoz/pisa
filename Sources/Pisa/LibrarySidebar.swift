@@ -532,6 +532,9 @@ struct LibrarySidebar: View {
     private func transcriptionLabel(for meeting: Meeting) -> String? {
         guard meeting.deletedAt == nil else { return nil }
         if state.isQueued(meeting.id) { return "В очереди" }
+        if state.recordingMeetingID == meeting.id, state.livePaused {
+            return "Расшифровка на паузе"
+        }
         if meeting.status == .recorded, !meeting.audioFiles.isEmpty,
            state.recordingMeetingID != meeting.id, state.savingMeetingID != meeting.id {
             return "Ещё не расшифрована"
@@ -543,7 +546,7 @@ struct LibrarySidebar: View {
         }
         guard meeting.status == .processing, state.processingID == meeting.id else { return nil }
         if state.recordingMeetingID == meeting.id {
-            return state.livePaused ? "Расшифровка на паузе" : "Расшифровка"
+            return "Расшифровка"
         }
         let usesSavedAudioProgress = !state.liveStatus.isEmpty
         let fraction = usesSavedAudioProgress

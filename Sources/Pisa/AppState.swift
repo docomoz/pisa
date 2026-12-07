@@ -178,6 +178,8 @@ final class AppState: ObservableObject {
     private var processingTask: Task<Void, Never>?
     private var liveTask: Task<Void, Never>?
     private var liveStopped = false
+    private var liveWakeContinuation: CheckedContinuation<Void, Never>?
+    private var liveWakeToken: UUID?
     private var timer: Timer?
     private var detector = CallDetector()
     private var activeMeeting: Meeting?
@@ -663,6 +665,7 @@ final class AppState: ObservableObject {
     var captureForTest: AudioCapture { capture }
     var startupCaptureFailureForTest: String? { startupCaptureFailure }
     var titleGeneratorOverride: ((UUID, [TranscriptSegment]) async throws -> String?)?
+    var batchTranscribeOverrideForTest: ((UUID) async throws -> [TranscriptSegment])?
     var pendingTitleIDsForTest: [UUID] { pendingTitleIDs }
     var isTitleGenerationActiveForTest: Bool { titleGenerationTask != nil }
     var isAudioArchiveActiveForTest: Bool { audioArchiveTask != nil }
@@ -924,7 +927,27 @@ final class AppState: ObservableObject {
         transcriptionPerformance.mode = liveCapture || preferences.usesQuietProcessing
             ? .quiet : enabled ? .turbo : .normal
     }
-    func toggleLivePause() { livePaused.toggle(); liveStatus = livePaused ? "Расшифровка на паузе" : "Готовлю черновик" }
+    func toggleLivePause() {
+        guard let id = recordingMeetingID else { return }
+        if livePaused {
+            if liveTask != nil && processingID == id {
+                livePaused = false
+                liveStatus = "Готовлю черновик"
+                return
+            }
+            livePaused = false
+            enqueue(id)
+            if processingID != id && !isQueued(id) {
+                livePaused = true
+            }
+        } else {
+            livePaused = true
+            if processingID == id {
+                liveStatus = "Расшифровка на паузе"
+                wakeLiveLoop()
+            }
+        }
+    }
     private func pollCall() {
         if let player, player.isPlaying, player.currentTime >= playbackEnd { player.stop(); playingSegmentID = nil }
         if let player, !player.isPlaying { playingSegmentID = nil }
@@ -1061,6 +1084,7 @@ final class AppState: ObservableObject {
         invalidateAudioStatus(for: meeting.id)
         activeMeeting = meeting; recording = true; recordingStarted = Date()
         automaticallyStarted = automatic; recordingStartedAutomatically = automatic
+        livePaused = false
         recordingMonitor.reset()
         showingTrash = false; folderFilter = nil; unfiledOnly = false
         upsert(meeting); selectAfterSearch = false; selection = meeting.id
@@ -1087,12 +1111,37 @@ final class AppState: ObservableObject {
                 liveStopped = true
                 livePaused = false
                 liveStatus = "Завершаю расшифровку"
+                wakeLiveLoop()
+            } else {
+                livePaused = false
+                if result.warning == nil && modelReady {
+                    enqueue(m.id)
+                } else {
+                    cancelQueued(id)
+                    if m.status == .processing {
+                        if m.segments.isEmpty {
+                            m.status = .recorded
+                        } else {
+                            m.status = .failed
+                            m.error = TranscriptionStatus.stoppedMessage
+                        }
+                        try? library.save(m)
+                        upsert(m)
+                    }
+                    if !modelReady {
+                        message = "Запись сохранена. Загрузите модели в настройках, чтобы расшифровать её"
+                    }
+                }
             }
-            else if result.warning == nil && modelReady { enqueue(m.id) }
-            else if !modelReady { message = "Запись сохранена. Загрузите модели в настройках, чтобы расшифровать её" }
         } catch {
             Analytics.recordingIssue(.stop)
-            if processingID == m.id { liveStopped = true; liveTask?.cancel() }
+            livePaused = false
+            cancelQueued(id)
+            if processingID == m.id {
+                liveStopped = true
+                wakeLiveLoop()
+                liveTask?.cancel()
+            }
             m = (try? library.read(id)) ?? meetings.first(where: { $0.id == id }) ?? m
             m.status = .failed; m.error = error.localizedDescription
             try? library.save(m); upsert(m); message = error.localizedDescription
@@ -1188,10 +1237,55 @@ final class AppState: ObservableObject {
             throw error
         }
     }
+    private func wakeLiveLoop() {
+        liveWakeToken = nil
+        liveWakeContinuation?.resume()
+        liveWakeContinuation = nil
+    }
+
+    private func wakeLiveLoop(token: UUID) {
+        guard liveWakeToken == token else { return }
+        wakeLiveLoop()
+    }
+
+    private func waitForLiveLoop(seconds: Double, wakeOnPause: Bool = true) async throws {
+        try Task.checkCancellation()
+        if liveStopped || (wakeOnPause && livePaused) { return }
+        wakeLiveLoop()
+        let token = UUID()
+        liveWakeToken = token
+        let sleeper = Task { @MainActor [weak self] in
+            try await Task.sleep(for: .seconds(seconds))
+            try Task.checkCancellation()
+            self?.wakeLiveLoop(token: token)
+        }
+        defer {
+            sleeper.cancel()
+            wakeLiveLoop(token: token)
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                if Task.isCancelled || self.liveStopped || (wakeOnPause && self.livePaused) {
+                    self.liveWakeToken = nil
+                    continuation.resume()
+                } else {
+                    self.liveWakeContinuation = continuation
+                }
+            }
+        } onCancel: {
+            sleeper.cancel()
+            Task { @MainActor [weak self] in
+                self?.wakeLiveLoop(token: token)
+            }
+        }
+        try Task.checkCancellation()
+    }
+
     private func runLiveTranscription(id: UUID, model: URL, committed: Double, mode: String, reprocess: Bool) async {
         Analytics.transcriptionStarted(mode: mode, reprocess: reprocess)
         let granted = model.startAccessingSecurityScopedResource()
         defer {
+            wakeLiveLoop()
             if granted { model.stopAccessingSecurityScopedResource() }
             stopLiveProgressPacer()
             liveTask = nil
@@ -1218,13 +1312,23 @@ final class AppState: ObservableObject {
                     if liveStatus != "Обработка отложена до охлаждения" {
                         liveStatus = "Обработка отложена до охлаждения"
                     }
-                    try await Task.sleep(for: .seconds(5))
+                    try await waitForLiveLoop(seconds: 5)
                     continue
                 }
-                if !stopped && (livePaused || failedDuringCapture || boundaryExhausted) {
+                if !stopped && livePaused {
                     pauseLiveProgressPacer()
-                    liveStatus = livePaused ? "Расшифровка на паузе" : "Черновик продолжится после записи"
-                    try await Task.sleep(nanoseconds: 1_000_000_000); continue
+                    liveStatus = "Расшифровка на паузе"
+                    await transcriber.finishLive()
+                    if !liveStopped && livePaused {
+                        break
+                    }
+                    continue
+                }
+                if !stopped && (failedDuringCapture || boundaryExhausted) {
+                    pauseLiveProgressPacer()
+                    liveStatus = "Черновик продолжится после записи"
+                    try await waitForLiveLoop(seconds: 1)
+                    continue
                 }
                 let tracks: [CaptureTrackBoundary]
                 if stopped {
@@ -1242,7 +1346,8 @@ final class AppState: ObservableObject {
                     guard !tracks.isEmpty else { throw PisaError.message("Аудио этой встречи недоступно") }
                 } else {
                     guard let boundary = await capture.transcriptionBoundary() else {
-                        try await Task.sleep(nanoseconds: 1_000_000_000); continue
+                        try await waitForLiveLoop(seconds: 1)
+                        continue
                     }
                     tracks = boundary
                 }
@@ -1304,7 +1409,8 @@ final class AppState: ObservableObject {
                         break
                     }
                     liveStatus = "Готовлю черновик"
-                    try await Task.sleep(nanoseconds: 1_000_000_000); continue
+                    try await waitForLiveLoop(seconds: 1)
+                    continue
                 }
                 if stopped && transcriptionPerformance.mode.pausesForHeat(thermal, isConstrainedMemory: false) {
                     schedule.fail(window)
@@ -1358,7 +1464,7 @@ final class AppState: ObservableObject {
                         if !stopped {
                             boundaryExhausted = !schedule.deferBoundary(window)
                             let delay = min(10.0, max(1.0, Date().timeIntervalSince(startedAt)))
-                            try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                            try await waitForLiveLoop(seconds: delay)
                             continue
                         }
                         // The safe cut leaves too little progress. Recognize
@@ -1386,7 +1492,7 @@ final class AppState: ObservableObject {
                     }
                     if !stopped {
                         let delay = min(10.0, max(1.0, Date().timeIntervalSince(startedAt)))
-                        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                        try await waitForLiveLoop(seconds: delay)
                     } else if committedEnd < available {
                         let coolingPause = transcriptionPerformance.mode.pause(
                             after: Date().timeIntervalSince(startedAt),
@@ -1473,6 +1579,22 @@ final class AppState: ObservableObject {
         }
         return pass
     }
+    private func startLiveTranscription(for saved: Meeting, model: URL? = nil) {
+        guard let model = model ?? modelURL() else { return }
+        var meeting = saved
+        meeting.status = .processing
+        meeting.error = nil
+        meeting.interruptedBatchProgress = nil
+        let committed = meeting.liveCommittedUntil ?? 0
+        meeting.liveCommittedUntil = committed
+        do { try library.save(meeting) } catch { message = error.localizedDescription; return }
+        upsert(meeting); cancelAudioArchive(); processingID = saved.id
+        livePaused = false; liveStopped = false; liveStatus = "Готовлю черновик"
+        liveTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor in
+            await self.runLiveTranscription(id: saved.id, model: model, committed: committed, mode: "live", reprocess: false)
+        }
+    }
+
     func enqueue(_ id: UUID, reprocess: Bool = false) {
         guard !demo, id != processingID, !isQueued(id),
               let saved = meetings.first(where: { $0.id == id }), saved.deletedAt == nil,
@@ -1483,17 +1605,11 @@ final class AppState: ObservableObject {
         }
         if id == recordingMeetingID {
             // An open recording can only be read through the capture boundaries.
-            guard !reprocess, memoryPolicy.allowsBackgroundTranscription, canStartLiveTranscription, let model = modelURL() else { return }
-            var meeting = saved
-            meeting.status = .processing; meeting.error = nil
-            meeting.interruptedBatchProgress = nil
-            let committed = meeting.liveCommittedUntil ?? 0
-            meeting.liveCommittedUntil = committed
-            do { try library.save(meeting) } catch { message = error.localizedDescription; return }
-            upsert(meeting); cancelAudioArchive(); processingID = id
-            livePaused = false; liveStopped = false; liveStatus = "Готовлю черновик"
-            liveTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor in
-                await self.runLiveTranscription(id: id, model: model, committed: committed, mode: "live", reprocess: false)
+            guard !reprocess, memoryPolicy.allowsBackgroundTranscription else { return }
+            if processingID == nil {
+                startLiveTranscription(for: saved)
+            } else {
+                pending.append(QueuedTranscription(id: id, reprocess: false))
             }
             return
         }
@@ -1502,6 +1618,10 @@ final class AppState: ObservableObject {
     func cancelQueued(_ id: UUID) {
         guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
         pending.remove(at: index)
+        if id == recordingMeetingID,
+           meetings.first(where: { $0.id == id })?.liveCommittedUntil != nil {
+            livePaused = true
+        }
     }
     private func runNext() {
         guard processingID == nil, !pending.isEmpty else { return }
@@ -1529,6 +1649,15 @@ final class AppState: ObservableObject {
             runNext()
             return
         }
+        if id == recordingMeetingID {
+            guard !reprocess, memoryPolicy.allowsBackgroundTranscription else {
+                runNext()
+                return
+            }
+            startLiveTranscription(for: m, model: model)
+            if processingID == nil { runNext() }
+            return
+        }
         let checkpointURL = library.batchTranscriptionURL(id)
         let hasInterruptedBatch = m.status == .failed && FileManager.default.fileExists(atPath: checkpointURL.path)
         // A manual retry of an interrupted draft must honor its saved checkpoint.
@@ -1542,7 +1671,7 @@ final class AppState: ObservableObject {
             do { try library.save(m) } catch { message = error.localizedDescription; runNext(); return }
             upsert(m); cancelAudioArchive(); processingID = id; progress = 0
             if request.turbo { setTurboTranscription(true, for: id) }
-            liveStopped = true; livePaused = false; liveStatus = "Подготавливаю аудио"
+            liveStopped = true; liveStatus = "Подготавливаю аудио"
             liveTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor in
                 await self.runLiveTranscription(id: id, model: model, committed: committed, mode: "resume", reprocess: reprocess)
             }
@@ -1581,12 +1710,26 @@ final class AppState: ObservableObject {
                     .filter { FileManager.default.fileExists(atPath: $0.0.path) }
                 guard !files.isEmpty else { throw PisaError.message("Аудио этой встречи недоступно") }
                 startBatchProgressPacer()
-                let result = try await transcriber.transcribe(files: files, modelDirectory: model, context: vocabulary,
+                let result: [TranscriptSegment]
+#if PISA_TESTS
+                if let batchTranscribeOverrideForTest {
+                    result = try await batchTranscribeOverrideForTest(id)
+                } else {
+                    result = try await transcriber.transcribe(files: files, modelDirectory: model, context: vocabulary,
+                        speakerDirectory: library.root.appendingPathComponent("Models/Speakers"), verifierDirectory: verifierModelURL(), performance: transcriptionPerformance,
+                        retainProcessedMicrophone: m.audioArchive == nil, checkpointURL: checkpointURL,
+                        progressUpdate: { [self] update in
+                            await self.updateProcessingProgress(update)
+                        }) { _, _ in }
+                }
+#else
+                result = try await transcriber.transcribe(files: files, modelDirectory: model, context: vocabulary,
                     speakerDirectory: library.root.appendingPathComponent("Models/Speakers"), verifierDirectory: verifierModelURL(), performance: transcriptionPerformance,
                     retainProcessedMicrophone: m.audioArchive == nil, checkpointURL: checkpointURL,
                     progressUpdate: { [self] update in
                         await self.updateProcessingProgress(update)
                     }) { _, _ in }
+#endif
                 let generated = try Set(result.compactMap(\.audioFile)).filter { $0.contains(".clean.") && !m.audioFiles.contains($0) }.map { try library.audioURL($0) }
                 var persisted = false
                 defer { if !persisted { for url in generated { try? FileManager.default.removeItem(at: url) } } }
@@ -1748,7 +1891,7 @@ final class AppState: ObservableObject {
     }
 
     var isProgressActivelyAdvancing: Bool {
-        guard processingID != nil, !livePaused else { return false }
+        guard let processingID, !(processingID == recordingMeetingID && livePaused) else { return false }
         let pausedStatus = liveStatus == "Обработка отложена до охлаждения"
             || liveStatus == "Жду доступа к записи"
             || phase == "Жду доступа к записи"

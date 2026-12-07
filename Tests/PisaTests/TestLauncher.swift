@@ -112,6 +112,7 @@ enum TestLauncher {
                     try await InterfacePreview.testQueuedTurboTranscription()
                     try await InterfacePreview.testQueuedResumeWithProtectedMetadata()
                     try await InterfacePreview.testTranscriptionDuringRecording()
+                    try await InterfacePreview.testQueuedTranscriptionStartsWhenLivePaused()
                     try await InterfacePreview.testQueueClearsAndReportsWhenModelMissing()
                     try await InterfacePreview.testSavingQuitBlockerClearsAfterStop()
                     print("QUEUE_TEST_OK"); exit(0)
