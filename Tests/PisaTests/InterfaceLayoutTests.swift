@@ -2356,6 +2356,8 @@ private final class LayoutSuite {
                     equal(measured[1].minY, measured[0].maxY, "the empty area starts directly below the recording separator")
                 }
                 try saveScreenshot("empty-recording-\(suffix)", in: host)
+                try checkFixedEmptySceneLayout(in: host, state: state, key: .meeting(recording.id),
+                                               capture: size.width == 1200 ? "scene-\(suffix)" : nil)
 
                 scenario = "empty scenes \(suffix) paused"
                 state.livePaused = true
@@ -2390,6 +2392,7 @@ private final class LayoutSuite {
                 let next = checkEmptyScene(in: host, candidates: morningScenes.filter { $0 != previous }, appearance: appearance)
                 check(previous != nil && next != nil && previous != next, "another meeting's first display avoids the previous artwork")
                 try saveScreenshot("empty-processing-\(suffix)", in: host)
+                try checkFixedEmptySceneLayout(in: host, state: state, key: .meeting(processing.id))
                 let clickedProcessing = try clickEmptyScene(in: host, current: next, appearance: appearance)
                 checkEmptySceneTabOrder(in: host)
 
@@ -2443,6 +2446,7 @@ private final class LayoutSuite {
                 state.openFolder(folder)
                 let folderScene = checkEmptyScene(in: host, candidates: [.cabinPines, .lakeBoatCat], appearance: appearance)
                 try saveScreenshot("empty-folder-\(suffix)", in: host)
+                try checkFixedEmptySceneLayout(in: host, state: state, key: .folder(folder))
                 let clickedFolder = try clickEmptyScene(in: host, current: folderScene, appearance: appearance,
                     capture: size.width == 1200 ? "clicked-folder-\(suffix)" : nil)
 
@@ -2493,6 +2497,46 @@ private final class LayoutSuite {
         }
     }
 
+    private func checkFixedEmptySceneLayout(in host: LayoutHost, state: AppState,
+                                            key: EmptyStateSceneAssignments.Key, capture: String? = nil) throws {
+        guard let initial = state.emptyScene(for: key) else {
+            check(false, "the current empty state has a scene to switch")
+            return
+        }
+        func select(_ scene: EmptyStateScene) {
+            if state.emptyScene(for: key) != scene {
+                state.changeEmptyScene(for: key) { choices in choices.first { $0 == scene } }
+            }
+        }
+        defer { select(initial); host.settle() }
+
+        var headings: [CGRect] = []
+        var boxes: [CGRect] = []
+        for scene in EmptyStateScene.allCases {
+            select(scene)
+            guard let measured = frames([.emptyScene(scene), .emptySceneHeading, .emptySceneBox], in: host) else { continue }
+            let (art, heading, box) = (measured[0], measured[1], measured[2])
+            check(art == box, "the artwork marker fills the illustration box for \(scene)")
+            equal(box.height, box.width * 9 / 16, "the shared box preserves its aspect ratio for \(scene)")
+            headings.append(heading)
+            boxes.append(box)
+            print("EMPTY_SCENE_FIXED \(scenario) \(scene.rawValue) heading=\(heading) box=\(box)")
+            if let capture { try saveScreenshot("\(capture)-\(scene.rawValue)", in: host) }
+        }
+        guard headings.count == EmptyStateScene.allCases.count else { return }
+        let measurements = [
+            ("heading minY", headings.map(\.minY)), ("heading maxY", headings.map(\.maxY)),
+            ("box minY", boxes.map(\.minY)), ("box maxY", boxes.map(\.maxY)),
+            ("box width", boxes.map(\.width)), ("box height", boxes.map(\.height)),
+        ]
+        for (name, values) in measurements {
+            if let min = values.min(), let max = values.max() {
+                print("EMPTY_SCENE_RANGE \(scenario) \(name)=\(max - min)")
+                equal(max, min, "\(name) stays fixed across all ten scenes in the same window")
+            }
+        }
+    }
+
     private func checkEmptySceneTabOrder(in host: LayoutHost) {
         guard let titleFrame = host.frames[.meetingTitle], let title = host.field(in: titleFrame),
               host.focus(title) else {
@@ -2510,7 +2554,7 @@ private final class LayoutSuite {
 
     private func clickEmptyScene(in host: LayoutHost, current: EmptyStateScene?, appearance: AppAppearance,
                                  capture: String? = nil, verifyFade: Bool? = nil) throws -> EmptyStateScene? {
-        guard let current, let art = host.frames[.emptyScene(current)],
+        guard let current, let art = host.frames[.emptyScene(current)], let box = host.frames[.emptySceneBox],
               let heading = host.frames[.emptySceneHeading], let area = host.frames[.emptySceneArea] else {
             check(false, "the current scene can be hit-tested")
             return nil
@@ -2530,10 +2574,14 @@ private final class LayoutSuite {
         check(host.wait { choices.contains { host.frames[.emptyScene($0)] != nil } },
               "clicking the artwork selects another scene")
         check(host.frames[.emptySceneArea] == area, "a scene change does not resize the empty area")
+        check(host.frames[.emptySceneHeading] == heading && host.frames[.emptySceneBox] == box,
+              "the heading and illustration box stay in place as the scene changes")
         if verifyFade == true, let capture { try saveScreenshot("fade-\(capture)", in: host) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.26))
         let next = checkEmptyScene(in: host, candidates: choices, appearance: appearance, checkLowerBand: false)
         check(next != nil && next != current, "the new artwork remains selected after the fade")
+        check(host.frames[.emptySceneHeading] == heading && host.frames[.emptySceneBox] == box,
+              "the heading and illustration box keep their position after the fade")
         if let verifyFade {
             if let before, let during, let after = host.snapshotBitmap() {
                 let changesFromStart = scenePixelsChanged(in: art, host: host, before, during)
@@ -2644,10 +2692,12 @@ private final class LayoutSuite {
         check(shownScene, "one of the expected scenes is shown: \(candidates)")
         guard shownScene, let scene = candidates.first(where: { host.frames[.emptyScene($0)] != nil }) else { return nil }
         let marker = InterfaceLayoutElement.emptyScene(scene)
-        guard let measured = frames([marker, .emptySceneHeading, .emptySceneArea], in: host) else { return nil }
-        let (art, heading, area) = (measured[0], measured[1], measured[2])
-        equal(art.width / art.height, 16.0 / 9.0, "the scene preserves its aspect ratio")
+        guard let measured = frames([marker, .emptySceneHeading, .emptySceneArea, .emptySceneBox], in: host) else { return nil }
+        let (art, heading, area, box) = (measured[0], measured[1], measured[2], measured[3])
+        equal(art.height, art.width * 9 / 16, "the scene preserves its aspect ratio")
         check(art.width <= 368.5, "the artwork fits within its approved width (actual \(art.width) pt)")
+        equal(box.union(heading).midY, area.midY, "the illustration box and heading center within the empty area")
+        equal(heading.minY - box.maxY, PisaDesign.Spacing.content, "the illustration box and heading have one content gap")
         check(!host.hasKeyView(for: marker, entirelyWithin: true), "decorative artwork does not accept keyboard focus")
 
         if let bitmap = host.snapshotBitmap() {
@@ -2662,7 +2712,6 @@ private final class LayoutSuite {
                 let gap = titleInk.minY - ink.maxY
                 print("EMPTY_SCENE_BALANCE \(scenario) \(scene) top=\(top) bottom=\(bottom) horizontal=\(ink.midX - area.midX) art=\(art) heading=\(heading) area=\(area)")
                 equal(area.maxY, host.bounds.maxY, "the empty area extends to the bottom of the window")
-                check(abs(top - bottom) <= 12, "the visible scene and heading balance vertically (top \(top), bottom \(bottom))")
                 check(abs(ink.midX - area.midX) <= 10 && abs(heading.midX - area.midX) <= 1,
                       "the visible scene and heading center horizontally")
                 check(top >= 0 && bottom >= 0 && gap >= 10, "there is a visible gap between the artwork and heading")

@@ -1460,8 +1460,7 @@ private struct IllustratedEmptyState<Content: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let ink = scene.map { EmptyStateIllustrationView.opticalBounds(for: $0) }
-            EmptySceneLayout(size: geometry.size, ink: ink) {
+            EmptySceneLayout(size: geometry.size) {
                 ZStack {
                     if let scene {
                         EmptyStateIllustrationView(scene: scene)
@@ -1473,18 +1472,20 @@ private struct IllustratedEmptyState<Content: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(false)
                 .overlay {
-                    if let ink {
+                    if let scene {
+                        let ink = EmptyStateIllustrationView.opticalBounds(for: scene)
                         GeometryReader { art in
                             Color.clear
                                 .frame(width: art.size.width, height: art.size.height * ink.height)
                                 .contentShape(Rectangle())
                                 .onTapGesture(perform: changeScene)
                                 .screenHelp("Сменить иллюстрацию")
-                                .position(x: art.size.width / 2, y: art.size.height * ink.midY)
+                                .position(x: art.size.width / 2, y: art.size.height / 2)
                         }
                     }
                 }
                 .accessibilityHidden(true)
+                .measuredForInterfaceTest(.emptySceneBox)
                 VStack(spacing: PisaDesign.Spacing.section) { content }
                     .multilineTextAlignment(.center)
             }
@@ -1496,33 +1497,25 @@ private struct IllustratedEmptyState<Content: View>: View {
 
 private struct EmptySceneLayout: Layout {
     let size: CGSize
-    let ink: CGRect?
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { size }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let textProposal = ProposedViewSize(width: bounds.width, height: nil)
-        guard let ink else {
-            subviews[0].place(at: bounds.origin, proposal: .zero)
-            subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: textProposal)
-            return
-        }
-
         let gap = PisaDesign.Spacing.content
         let textHeight = subviews[1].sizeThatFits(textProposal).height
         let aspect = EmptyStateIllustrationView.aspectRatio
         let availableHeight = max(0, bounds.height - textHeight - gap)
-        let imageWidth = min(EmptyStateIllustrationView.maxWidth, bounds.width, availableHeight * aspect / ink.height)
+        let imageWidth = min(EmptyStateIllustrationView.maxWidth, bounds.width, availableHeight * aspect)
         let imageHeight = imageWidth / aspect
-        let artworkHeight = imageHeight * ink.height
-        let top = bounds.midY - (artworkHeight + gap + textHeight) / 2
+        let top = bounds.midY - (imageHeight + gap + textHeight) / 2
 
         subviews[0].place(
-            at: CGPoint(x: bounds.midX - imageWidth * ink.midX, y: top - imageHeight * ink.minY),
-            anchor: .topLeading,
+            at: CGPoint(x: bounds.midX, y: top),
+            anchor: .top,
             proposal: ProposedViewSize(width: imageWidth, height: imageHeight)
         )
-        subviews[1].place(at: CGPoint(x: bounds.midX, y: top + artworkHeight + gap), anchor: .top, proposal: textProposal)
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: top + imageHeight + gap), anchor: .top, proposal: textProposal)
     }
 }
 

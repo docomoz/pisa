@@ -363,9 +363,10 @@ final class AppState: ObservableObject {
         saveEmptySceneAssignments()
     }
 
-    func changeEmptyScene(for key: EmptyStateSceneAssignments.Key) {
+    func changeEmptyScene(for key: EmptyStateSceneAssignments.Key,
+                          choose: ([EmptyStateScene]) -> EmptyStateScene? = { $0.randomElement() }) {
         guard emptySceneAssignments.scene(for: key) != nil else { return }
-        emptySceneAssignments.changeScene(for: key)
+        emptySceneAssignments.changeScene(for: key, choose: choose)
         saveEmptySceneAssignments()
     }
 

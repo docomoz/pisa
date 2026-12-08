@@ -38,14 +38,15 @@ struct EmptyStateIllustrationView: View {
 
     var body: some View {
         let spec = EmptySceneAnimationSpec.spec(for: scene)
-        let image = Self.loadArtwork(for: scene)?.image
+        let artwork = Self.loadArtwork(for: scene)
+        let ink = artwork?.opticalBounds
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !shouldAnimate)) { context in
             let elapsed = (testTime ?? self.elapsed(at: context.date)) * Self.calmSpeedScale
             GeometryReader { geo in
                 let size = geo.size
                 ZStack {
-                    if let image {
-                        Image(nsImage: image)
+                    if let artwork {
+                        Image(nsImage: artwork.image)
                             .renderingMode(.template)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
@@ -69,9 +70,12 @@ struct EmptyStateIllustrationView: View {
                         )
                     }
                 }
+                .offset(x: size.width * (0.5 - (ink?.midX ?? 0.5)),
+                        y: size.height * (0.5 - (ink?.midY ?? 0.5)))
             }
             .aspectRatio(Self.aspectRatio, contentMode: .fit)
             .frame(maxWidth: Self.maxWidth)
+            .clipped()
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -245,7 +249,7 @@ private struct EmptySceneAnimationSpec {
     let lampCone: LampConeSpec?
 
     // The highest moving details can extend into the transparent part of the template.
-    // Keep a stable optical edge so drifting clouds and falling rain do not move the layout.
+    // Include the moving details when centering the artwork inside its box.
     var upperOpticalEdge: CGFloat? {
         let cloud = clouds.map { $0.y - $0.scale * 0.051 }.min()
         let stars = stars.map { $0.v - $0.size / 304 }.min()
