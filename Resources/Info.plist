@@ -48,9 +48,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.9.135</string>
+	<string>0.9.136</string>
 	<key>CFBundleVersion</key>
-	<string>649</string>
+	<string>650</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSMicrophoneUsageDescription</key>

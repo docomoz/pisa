@@ -4,24 +4,50 @@ import XCTest
 @testable import PisaCore
 
 final class RecognitionScalingPerformanceTests: XCTestCase {
-    private static let terms: [String] = {
-        let brands = ["2ГИС", "B2B", "7BL", "Контур", "Сбер", "Авито", "Яндекс", "Тинькофф",
-                      "Купер", "Самокат", "Мегамаркет", "Прайм", "Геопэй", "Росатом", "МойСклад",
-                      "Kubernetes", "PostgreSQL", "Grafana", "SwiftUI", "ClickHouse", "OpenTelemetry",
-                      "GitHub Actions", "Elastic Search", "Redis", "Parakeet", "GigaAM"]
-        let surnames = ["Берёзкин", "Егоров", "Иванов", "Кузнецов", "Соколова", "Волков", "Смирнова", "Никитин",
-                        "Попова", "Морозов", "Лебедева", "Козлов", "Новикова", "Орлов", "Петрова", "Фёдоров",
-                        "Беляева", "Захаров", "Макарова", "Громов", "Борисова", "Антонов", "Тихонова", "Крылов"]
-        let productNames = ["Navio", "Docker", "Kafka", "Sentry", "Figma", "DataLens", "Vault",
-                            "Terraform", "Ansible", "Prometheus", "TypeScript", "FastAPI", "Redshift",
-                            "Nginx", "PostGIS", "OpenSearch", "RethinkDB", "Metabase", "Airflow", "Mattermost"]
-        let variants = productNames.flatMap { product in
-            ["ix", "ora", "ex", "ium", "iq", "ia"].map { product.lowercased().capitalized + $0 }
+    private static let terms: [String] = makeTerms()
+
+    private static func makeTerms() -> [String] {
+        let brands: [String] = [
+            "2ГИС", "B2B", "7BL", "Контур", "Сбер", "Авито", "Яндекс", "Тинькофф",
+            "Купер", "Самокат", "Мегамаркет", "Прайм", "Геопэй", "Росатом", "МойСклад",
+            "Kubernetes", "PostgreSQL", "Grafana", "SwiftUI", "ClickHouse", "OpenTelemetry",
+            "GitHub Actions", "Elastic Search", "Redis", "Parakeet", "GigaAM"
+        ]
+        let surnames: [String] = [
+            "Берёзкин", "Егоров", "Иванов", "Кузнецов", "Соколова", "Волков", "Смирнова", "Никитин",
+            "Попова", "Морозов", "Лебедева", "Козлов", "Новикова", "Орлов", "Петрова", "Фёдоров",
+            "Беляева", "Захаров", "Макарова", "Громов", "Борисова", "Антонов", "Тихонова", "Крылов"
+        ]
+        let productNames: [String] = [
+            "Navio", "Docker", "Kafka", "Sentry", "Figma", "DataLens", "Vault",
+            "Terraform", "Ansible", "Prometheus", "TypeScript", "FastAPI", "Redshift",
+            "Nginx", "PostGIS", "OpenSearch", "RethinkDB", "Metabase", "Airflow", "Mattermost"
+        ]
+        let suffixes: [String] = ["ix", "ora", "ex", "ium", "iq", "ia"]
+        var variants: [String] = []
+        variants.reserveCapacity(productNames.count * suffixes.count)
+        for product: String in productNames {
+            let base: String = product.lowercased().capitalized
+            for suffix: String in suffixes {
+                variants.append(base + suffix)
+            }
         }
-        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
-        let acronyms = (0..<30).map { "2XQZ" + String(letters[$0 / 26]) + String(letters[$0 % 26]) }
-        return brands + surnames + variants + acronyms
-    }()
+        let letters: [Character] = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        var acronyms: [String] = []
+        acronyms.reserveCapacity(30)
+        for index: Int in 0..<30 {
+            let first = letters[index / 26]
+            let second = letters[index % 26]
+            acronyms.append("2XQZ\(first)\(second)")
+        }
+        var result: [String] = []
+        result.reserveCapacity(brands.count + surnames.count + variants.count + acronyms.count)
+        result.append(contentsOf: brands)
+        result.append(contentsOf: surnames)
+        result.append(contentsOf: variants)
+        result.append(contentsOf: acronyms)
+        return result
+    }
 
     private static func turns(containing phrase: String) -> [String] {
         let topics = ["отчёт", "план", "бюджет", "график", "доклад", "макет", "анализ", "расчёт", "прогноз", "пилот",
