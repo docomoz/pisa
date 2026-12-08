@@ -7433,7 +7433,25 @@ private final class LayoutSuite {
                 let expected = segment.speaker != fallback
                 check((host.frames[.transcriptRenameAction(segment.id)] != nil) == expected,
                       "hover caption visibility for \(segment.speaker)")
-                if expected { try saveScreenshot("voice-rename-transcript-hover-\(Int(segment.start))-\(percent)", in: host) }
+                if expected {
+                    check(host.hasAccessibleButton(labeled: segment.speaker, help: "Переименовать…"),
+                          "transcript rename help uses Переименовать… for \(segment.speaker)")
+                    check(!host.hasAccessibleButton(labeled: segment.speaker, help: "Назвать…") &&
+                          !host.hasAccessibleButton(labeled: segment.speaker, help: "Изменить имя…"),
+                          "transcript rename help avoids legacy titles for \(segment.speaker)")
+                    let speakerFrame = host.frames[.transcriptSpeakerName(segment.id)]
+                    let renameFrame = host.frames[.transcriptRenameAction(segment.id)]
+                    let speakerBaseline = speakerFrame.flatMap { host.renderedInkBaseline(in: $0) }
+                    let renameBaseline = renameFrame.flatMap { host.renderedInkBaseline(in: $0) }
+                    if let speakerFrame, let renameFrame, let speakerBaseline, let renameBaseline {
+                        check(abs(renameBaseline - speakerBaseline) < 0.5,
+                              "transcript rename baseline aligns with speaker baseline for \(segment.speaker) (speakerBaseline=\(speakerBaseline), renameBaseline=\(renameBaseline), speakerFrame=\(speakerFrame), renameFrame=\(renameFrame))")
+                    } else {
+                        check(false,
+                              "missing speaker/rename baseline for \(segment.speaker) (speakerBaseline=\(String(describing: speakerBaseline)), renameBaseline=\(String(describing: renameBaseline)), speakerFrame=\(String(describing: speakerFrame)), renameFrame=\(String(describing: renameFrame)))")
+                    }
+                    try saveScreenshot("voice-rename-transcript-hover-\(Int(segment.start))-\(percent)", in: host)
+                }
             }
             hovered.segmentID = nil
             host.settle()
@@ -7477,12 +7495,27 @@ private final class LayoutSuite {
             hovered.segmentID = nil
 
             try openEditor()
+            check(host.hasSheetButton(titled: "Переименовать…"),
+                  "SegmentEditor uses Переименовать… for unnamed speaker")
+            check(!host.hasSheetButton(titled: "Назвать…") && !host.hasSheetButton(titled: "Изменить имя…"),
+                  "SegmentEditor avoids legacy rename titles for unnamed speaker")
             try saveSheetScreenshot("voice-rename-editor-\(percent)", in: host)
             try host.clickSheet(.segmentRename)
             try assertSelection(short, fieldValue: "", focused: true)
             check(host.sheetTextEditorTexts().isEmpty, "voices replaces the editor after dismissal")
             try host.clickSheet(.voiceDone)
             check(host.wait { !host.hasSheet }, "clean editor transition leaves no sheet after Done")
+
+            try click(.transcriptBody(named.id))
+            check(host.wait { host.sheetFrames[.segmentEditor] != nil &&
+                host.sheetTextEditorTexts() == [named.displayText] },
+                  "named segment body opens the matching editor")
+            check(host.hasSheetButton(titled: "Переименовать…"),
+                  "SegmentEditor uses Переименовать… for named speaker")
+            check(!host.hasSheetButton(titled: "Изменить имя…"),
+                  "SegmentEditor avoids Изменить имя… for named speaker")
+            check(host.dismissAttachedSheet() && host.wait { !host.hasSheet },
+                  "named segment editor dismisses cleanly")
 
             try openEditor()
             let revised = "Подтверждаю договорённость"
@@ -8909,6 +8942,80 @@ private final class LayoutHost {
         return search(root)
     }
 
+    private func withAccessibilityTree<T>(in root: NSView, _ body: @MainActor () -> T) -> T {
+        let app = NSApplication.shared as NSObject
+        let previous = app.value(forKey: "accessibilityEnhancedUserInterface") as? Bool ?? false
+        if !previous {
+            app.setValue(true, forKey: "accessibilityEnhancedUserInterface")
+            root.layoutSubtreeIfNeeded()
+        }
+        defer {
+            if !previous {
+                app.setValue(false, forKey: "accessibilityEnhancedUserInterface")
+            }
+        }
+        return body()
+    }
+
+    private nonisolated func accessibilityString(_ node: Any, selector: Selector) -> String? {
+        guard let obj = node as? NSObject, obj.responds(to: selector) else { return nil }
+        return obj.perform(selector)?.takeUnretainedValue() as? String
+    }
+
+    private func accessibilityButtonMatches(
+        in root: NSView,
+        predicate: (_ title: String?, _ label: String?, _ help: String?) -> Bool
+    ) -> Bool {
+        withAccessibilityTree(in: root) {
+            var visited = Set<ObjectIdentifier>()
+            @MainActor func search(_ node: Any) -> Bool {
+                let object = node as AnyObject
+                guard visited.insert(ObjectIdentifier(object)).inserted else { return false }
+                let role = accessibilityString(node, selector: #selector(NSAccessibilityProtocol.accessibilityRole))
+                if role == NSAccessibility.Role.button.rawValue {
+                    let title = accessibilityString(node, selector: #selector(NSAccessibilityProtocol.accessibilityTitle))?
+                        .replacingOccurrences(of: "\u{00A0}", with: " ")
+                    let label = accessibilityString(node, selector: #selector(NSAccessibilityProtocol.accessibilityLabel))?
+                        .replacingOccurrences(of: "\u{00A0}", with: " ")
+                    let help = accessibilityString(node, selector: #selector(NSAccessibilityProtocol.accessibilityHelp))?
+                        .replacingOccurrences(of: "\u{00A0}", with: " ")
+                    if predicate(title, label, help) {
+                        return true
+                    }
+                }
+                let childrenSel = #selector(NSAccessibilityProtocol.accessibilityChildren)
+                if let obj = node as? NSObject, obj.responds(to: childrenSel),
+                   let children = obj.perform(childrenSel)?.takeUnretainedValue() as? [Any] {
+                    for child in children where search(child) { return true }
+                }
+                if let view = node as? NSView {
+                    for subview in view.subviews where search(subview) { return true }
+                }
+                return false
+            }
+            return search(root)
+        }
+    }
+
+    func hasSheetButton(titled title: String) -> Bool {
+        guard let content = window.attachedSheet?.contentView else { return false }
+        if findNSButton(titled: title, in: content) != nil || findAccessibleButton(titled: title, in: content) != nil {
+            return true
+        }
+        let normalizedTitle = title.replacingOccurrences(of: "\u{00A0}", with: " ")
+        return accessibilityButtonMatches(in: content) { axTitle, axLabel, _ in
+            axTitle == normalizedTitle || axLabel == normalizedTitle
+        }
+    }
+
+    func hasAccessibleButton(labeled label: String, help: String) -> Bool {
+        let normalizedLabel = label.replacingOccurrences(of: "\u{00A0}", with: " ")
+        let normalizedHelp = help.replacingOccurrences(of: "\u{00A0}", with: " ")
+        return accessibilityButtonMatches(in: view) { axTitle, axLabel, axHelp in
+            (axTitle == normalizedLabel || axLabel == normalizedLabel) && axHelp == normalizedHelp
+        }
+    }
+
     func accessibleButtonFrame(titled title: String) -> CGRect? {
         let normalizedTarget = title.replacingOccurrences(of: "\u{00A0}", with: " ")
         var visited = Set<ObjectIdentifier>()
@@ -9006,6 +9113,35 @@ private final class LayoutHost {
         }
         guard minX < right, minY < bottom else { return nil }
         return (CGPoint(x: CGFloat(minX) / sx, y: CGFloat(minY) / sy), min(0.5, 1 / max(sx, sy)))
+    }
+
+    func renderedInkBaseline(in region: CGRect) -> CGFloat? {
+        guard let image = renderedHost() else { return nil }
+        let sx = CGFloat(image.pixelsWide) / view.bounds.width
+        let sy = CGFloat(image.pixelsHigh) / view.bounds.height
+        let left = max(0, Int(floor(region.minX * sx)))
+        let right = min(image.pixelsWide, Int(ceil(region.maxX * sx)))
+        let top = max(0, Int(floor(region.minY * sy)))
+        let bottom = min(image.pixelsHigh, Int(ceil(region.maxY * sy)))
+        guard left < right, top < bottom else { return nil }
+        var counts: [Int: Int] = [:]
+        for x in left..<right {
+            var bottomY: Int?
+            for y in stride(from: bottom - 1, through: top, by: -1) {
+                guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      color.alphaComponent > 0.8,
+                      max(color.redComponent, color.greenComponent, color.blueComponent) < 0.74 else { continue }
+                bottomY = y
+                break
+            }
+            if let bottomY {
+                counts[bottomY, default: 0] += 1
+            }
+        }
+        guard let mode = counts.max(by: { lhs, rhs in
+            lhs.value != rhs.value ? lhs.value < rhs.value : lhs.key < rhs.key
+        }) else { return nil }
+        return CGFloat(mode.key) / sy
     }
 
     func savePNG(to url: URL) throws {

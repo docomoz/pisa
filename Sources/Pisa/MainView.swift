@@ -1716,7 +1716,7 @@ private struct TranscriptSegmentRow: View {
             .foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
         if let renameTitle {
             Button(action: onRename) {
-                HStack(spacing: PisaDesign.Spacing.related) {
+                HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.related) {
                     label
                         .measuredForInterfaceTest(.transcriptSpeakerName(segment.id))
                     if showsHoverActions {
@@ -1859,7 +1859,7 @@ private struct TranscriptionProgress: View {
 
 private func segmentRenameTitle(_ speaker: String) -> String? {
     guard speaker != TranscriptSegment.unidentifiedSpeaker else { return nil }
-    return isAutomaticSpeakerName(speaker) ? "Назвать…" : "Изменить имя…"
+    return "Переименовать…"
 }
 
 private struct SegmentEditor: View {
