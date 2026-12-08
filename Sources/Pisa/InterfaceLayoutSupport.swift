@@ -26,6 +26,7 @@ enum InterfaceLayoutElement: Hashable {
     case sidebarRecording(UUID), sidebarTranscriptionStatus(UUID, String)
     case sidebarSearchSnippet(UUID)
     case sidebarRecordingFolder(UUID)
+    case sidebarRecordingElapsed(UUID)
     case sidebarFolders, sidebarAllRecordings, sidebarTrash, sidebarTrashLabel, sidebarTrashProgressCount, sidebarTrashPurgeProgress, sidebarTrashPurgeStatus, sidebarSectionHeading, sidebarOtherFoldersHeading
     case sidebarFolder(UUID), sidebarUnfiled, sidebarDropHighlight(RecordingDropDestination)
     case sidebarDateSectionHeading(String), sidebarDateSectionToggle(String)

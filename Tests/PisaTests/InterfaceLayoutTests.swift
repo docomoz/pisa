@@ -2259,6 +2259,7 @@ private final class LayoutSuite {
         scenario = "folder menu"
         check(destination.image?.isTemplate == true, "the folder menu draws the custom icon as a template")
         let recordingRow = InterfaceLayoutElement.sidebarRecording(meeting.id)
+        let elapsed = InterfaceLayoutElement.sidebarRecordingElapsed(meeting.id)
         let folderLabel = InterfaceLayoutElement.sidebarRecordingFolder(meeting.id)
         for (width, height, scale) in [(980, 660, 1.2), (1200, 800, 1.0)] {
             scenario = "active recording folder \(width)×\(height), \(Int(scale * 100))%"
@@ -2282,8 +2283,18 @@ private final class LayoutSuite {
                       "the folder move stayed active while protected file read was blocked by screen lock")
                 print("NOTE: skipped protected JSON readback while macOS screen is locked")
             }
-            if let measured = frames([recordingRow, folderLabel], in: host) {
-                check(measured[0].contains(measured[1]), "folder indicator fits within the active recording row")
+            if let measured = frames([recordingRow, elapsed, folderLabel], in: host) {
+                let scaleFactor = max(1, CGFloat(scale))
+                check(measured[0].contains(measured[1]), "active recording elapsed timer fits within the active recording row")
+                check(measured[0].contains(measured[2]), "folder indicator fits within the active recording row")
+                check(
+                    measured[1].width < PisaDesign.Metrics.elapsedWidth * scaleFactor - 10 * scaleFactor,
+                    "short active recording timer in sidebar does not reserve HH:MM:SS fixed width"
+                )
+                check(
+                    abs(measured[2].minX - measured[1].maxX) <= 1,
+                    "folder indicator sits immediately after the active recording timer without extra gap"
+                )
                 if let unfiledRow {
                     equal(measured[0].height, unfiledRow.height, "the folder indicator does not add a line")
                 }

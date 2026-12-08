@@ -520,8 +520,8 @@ struct LibrarySidebar: View {
             }
             if state.recordingMeetingID == meeting.id, let started = state.recordingStarted {
                 ViewThatFits(in: .horizontal) {
-                    recordingStatus(started, showsLabel: true)
-                    recordingStatus(started, showsLabel: false)
+                    recordingStatus(started, meetingID: meeting.id, showsLabel: true)
+                    recordingStatus(started, meetingID: meeting.id, showsLabel: false)
                 }
             } else {
                 screenText(sidebarDuration(meeting.duration)).monospacedDigit().fixedSize()
@@ -570,14 +570,15 @@ struct LibrarySidebar: View {
         .screenHelp(full)
     }
 
-    private func recordingStatus(_ started: Date, showsLabel: Bool) -> some View {
+    private func recordingStatus(_ started: Date, meetingID: UUID, showsLabel: Bool) -> some View {
         HStack(spacing: PisaDesign.Spacing.inline) {
             Circle().fill(Color.recordingRed).frame(width: 6, height: 6)
                 .accessibilityLabel(screenText("Идёт запись")).accessibilityHidden(showsLabel)
             if showsLabel {
                 screenText("Идёт запись").foregroundStyle(Color.recordingRed)
             }
-            RecordingElapsed(started: started)
+            RecordingElapsed(started: started, fixedWidth: false)
+                .measuredForInterfaceTest(.sidebarRecordingElapsed(meetingID))
         }
         .fixedSize()
     }

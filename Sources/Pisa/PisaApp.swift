@@ -141,11 +141,12 @@ private struct MainWindowConnection: View {
 struct RecordingElapsed: View {
     @Environment(\.appTextScale) private var textScale
     let started: Date
+    var fixedWidth: Bool = true
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { clock in
             screenText(recordingTimecode(clock.date.timeIntervalSince(started))).textStyle(PisaDesign.Typography.elapsed)
         }.frame(
-            width: PisaDesign.Metrics.elapsedWidth * max(1, textScale),
+            width: fixedWidth ? PisaDesign.Metrics.elapsedWidth * max(1, textScale) : nil,
             height: PisaDesign.Metrics.elapsedHeight * max(1, textScale),
             alignment: .leading
         )
