@@ -1,5 +1,10 @@
 import Foundation
 import CoreFoundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 public enum MCPClientConfiguration {
     public static func toml(commandPath: String) -> String {
@@ -15,10 +20,21 @@ public enum MCPClientConfiguration {
     }
 }
 
-public final class MCPHandler {
+public final class MCPHandler: @unchecked Sendable {
+    struct CacheStats: Equatable, Sendable {
+        var hits: Int = 0
+        var misses: Int = 0
+    }
+
     private let library: MeetingLibrary
+    private let stateLock = NSLock()
     private var initialized = false
     private let onToolSuccess: (MCPToolCall) -> Void
+    private let cache = MeetingCache()
+    private let timestampFormatter = TimestampFormatter()
+
+    var cacheStats: CacheStats { cache.stats }
+
     public init(library: MeetingLibrary, onToolSuccess: @escaping (MCPToolCall) -> Void = { _ in }) {
         self.library = library; self.onToolSuccess = onToolSuccess
     }
@@ -36,7 +52,9 @@ public final class MCPHandler {
             let params = request["params"] as? [String: Any] ?? [:]
             let requested = params["protocolVersion"] as? String ?? ""
             let supported = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+            stateLock.lock()
             initialized = true
+            stateLock.unlock()
             return result([
                 "protocolVersion": supported.contains(requested) ? requested : "2025-11-25",
                 "capabilities": ["tools": ["listChanged": false]],
@@ -61,7 +79,10 @@ public final class MCPHandler {
             ])
         }
         if method == "ping" { return result([:]) }
-        guard initialized else { return error(-32002, "Initialize first") }
+        stateLock.lock()
+        let isInitialized = initialized
+        stateLock.unlock()
+        guard isInitialized else { return error(-32002, "Initialize first") }
         var trackedTool: MCPTrackedTool?
         do {
             guard try library.preferences().mcpEnabled else { return error(-32001, "MCP отключён в настройках Pisa") }
@@ -127,7 +148,7 @@ public final class MCPHandler {
             return payload
 
         case "list_folders":
-            let meetings = try library.all()
+            let meetings = try cache.allMeetings(in: library)
             let folders = try library.folders().sorted {
                 $0.name == $1.name ? $0.id.uuidString < $1.id.uuidString : $0.name < $1.name
             }
@@ -144,7 +165,7 @@ public final class MCPHandler {
             let limit = try integer("limit", in: args, default: 10, range: 1...50)
             let context = try integer("context", in: args, default: 1, range: 0...3)
             let filters = try filters(args)
-            let hits = try MeetingSearch.fragments(in: library.all(), query: query, mode: mode,
+            let hits = try MeetingSearch.fragments(in: cache.allMeetings(in: library), query: query, mode: mode,
                                                    filters: filters, contextCount: context)
             let page = Array(hits.dropFirst(offset).prefix(limit))
             var payload = pagination(offset: offset, limit: limit, returned: page.count, total: hits.count)
@@ -169,7 +190,7 @@ public final class MCPHandler {
             let limit = try integer("limit", in: args, default: 100, range: 1...100)
             let meeting: Meeting
             do {
-                meeting = try library.read(id)
+                meeting = try cache.meeting(id: id, in: library)
             } catch {
                 if Self.isNoSuchFileError(error) {
                     throw InvalidArgument("Meeting not found")
@@ -189,14 +210,14 @@ public final class MCPHandler {
     }
 
     private func orderedMeetings() throws -> [Meeting] {
-        try library.all().sorted {
+        try cache.allMeetings(in: library).sorted {
             $0.date == $1.date ? $0.id.uuidString < $1.id.uuidString : $0.date > $1.date
         }
     }
 
     private func summary(_ meeting: Meeting) -> [String: Any] {
         ["id": meeting.id.uuidString, "title": meeting.title,
-         "date": ISO8601DateFormatter().string(from: meeting.date), "source": meeting.source,
+         "date": timestampFormatter.string(from: meeting.date), "source": meeting.source,
          "duration": meeting.duration, "status": TranscriptEvidence.ProcessingStatus(meeting).rawValue, "speakers": meeting.speakers,
          "folder_id": meeting.folderID.map { $0.uuidString as Any } ?? NSNull(),
          "quality": TranscriptEvidence.meeting(meeting, library: library)]
@@ -332,5 +353,204 @@ public final class MCPHandler {
         ["name": name, "description": description,
          "inputSchema": ["type": "object", "properties": properties, "required": required, "additionalProperties": false],
          "annotations": ["readOnlyHint": true, "destructiveHint": false, "openWorldHint": false]]
+    }
+}
+
+#if canImport(Darwin)
+private typealias POSIXStat = Darwin.stat
+private func readPOSIXStat(_ path: UnsafePointer<CChar>, _ info: UnsafeMutablePointer<POSIXStat>) -> Int32 {
+    stat(path, info)
+}
+#elseif canImport(Glibc)
+private typealias POSIXStat = Glibc.stat
+private func readPOSIXStat(_ path: UnsafePointer<CChar>, _ info: UnsafeMutablePointer<POSIXStat>) -> Int32 {
+    stat(path, info)
+}
+#endif
+
+private final class TimestampFormatter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let formatter = ISO8601DateFormatter()
+
+    func string(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.string(from: date)
+    }
+}
+
+private extension MCPHandler {
+    final class MeetingCache: @unchecked Sendable {
+        private struct FileStamp: Equatable {
+            let device: dev_t
+            let inode: ino_t
+            let size: off_t
+            let mtimeSeconds: Int
+            let mtimeNanoseconds: Int
+            let ctimeSeconds: Int
+            let ctimeNanoseconds: Int
+
+            init(_ info: POSIXStat) {
+                self.device = info.st_dev
+                self.inode = info.st_ino
+                self.size = info.st_size
+                #if canImport(Darwin)
+                self.mtimeSeconds = Int(info.st_mtimespec.tv_sec)
+                self.mtimeNanoseconds = Int(info.st_mtimespec.tv_nsec)
+                self.ctimeSeconds = Int(info.st_ctimespec.tv_sec)
+                self.ctimeNanoseconds = Int(info.st_ctimespec.tv_nsec)
+                #else
+                self.mtimeSeconds = Int(info.st_mtim.tv_sec)
+                self.mtimeNanoseconds = Int(info.st_mtim.tv_nsec)
+                self.ctimeSeconds = Int(info.st_ctim.tv_sec)
+                self.ctimeNanoseconds = Int(info.st_ctim.tv_nsec)
+                #endif
+            }
+        }
+
+        private enum StatResult {
+            case stamp(FileStamp)
+            case missing
+            case failure(NSError)
+        }
+
+        private struct Entry {
+            let stamp: FileStamp
+            let meeting: Meeting
+        }
+
+        private let lock = NSLock()
+        private var entries: [String: Entry] = [:]
+        private var _stats = CacheStats()
+        private let decoder: JSONDecoder = {
+            let decoder = JSONDecoder()
+            decoder.userInfo[TranscriptSegment.skipEmbeddingsUserInfoKey] = true
+            return decoder
+        }()
+
+        var stats: CacheStats {
+            lock.lock()
+            defer { lock.unlock() }
+            return _stats
+        }
+
+        func allMeetings(in library: MeetingLibrary) throws -> [Meeting] {
+            let urls = try FileManager.default.contentsOfDirectory(at: library.meetingsDirectory, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "json" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+
+            lock.lock()
+            defer { lock.unlock() }
+
+            let activeFilenames = Set(urls.map(\.lastPathComponent))
+            for filename in entries.keys where !activeFilenames.contains(filename) {
+                entries.removeValue(forKey: filename)
+            }
+
+            var meetings: [Meeting] = []
+            meetings.reserveCapacity(urls.count)
+            for url in urls {
+                let filename = url.lastPathComponent
+                switch Self.fileStamp(for: url) {
+                case .missing:
+                    entries.removeValue(forKey: filename)
+                    continue
+                case .failure(let error):
+                    entries.removeValue(forKey: filename)
+                    throw error
+                case .stamp(let stamp):
+                    if let cached = entries[filename], cached.stamp == stamp {
+                        _stats.hits += 1
+                        if cached.meeting.deletedAt == nil {
+                            meetings.append(cached.meeting)
+                        }
+                        continue
+                    }
+
+                    _stats.misses += 1
+                    let data: Data
+                    do {
+                        data = try Data(contentsOf: url)
+                    } catch where MCPHandler.isNoSuchFileError(error) {
+                        entries.removeValue(forKey: filename)
+                        continue
+                    } catch {
+                        entries.removeValue(forKey: filename)
+                        throw error
+                    }
+
+                    do {
+                        let meeting = try decoder.decode(Meeting.self, from: data)
+                        entries[filename] = Entry(stamp: stamp, meeting: meeting)
+                        if meeting.deletedAt == nil {
+                            meetings.append(meeting)
+                        }
+                    } catch {
+                        entries.removeValue(forKey: filename)
+                        if MeetingLibrary.isPermissionDenied(error) { throw error }
+                    }
+                }
+            }
+            return meetings
+        }
+
+        func meeting(id: UUID, in library: MeetingLibrary) throws -> Meeting {
+            let filename = id.uuidString + ".json"
+            let url = library.meetingsDirectory.appendingPathComponent(filename)
+
+            lock.lock()
+            defer { lock.unlock() }
+
+            switch Self.fileStamp(for: url) {
+            case .missing:
+                entries.removeValue(forKey: filename)
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT))
+            case .failure(let error):
+                entries.removeValue(forKey: filename)
+                throw error
+            case .stamp(let stamp):
+                if let cached = entries[filename], cached.stamp == stamp {
+                    _stats.hits += 1
+                    return cached.meeting
+                }
+
+                _stats.misses += 1
+                let data: Data
+                do {
+                    data = try Data(contentsOf: url)
+                } catch {
+                    entries.removeValue(forKey: filename)
+                    throw error
+                }
+
+                do {
+                    let meeting = try decoder.decode(Meeting.self, from: data)
+                    entries[filename] = Entry(stamp: stamp, meeting: meeting)
+                    return meeting
+                } catch {
+                    entries.removeValue(forKey: filename)
+                    throw error
+                }
+            }
+        }
+
+        private static func fileStamp(for url: URL) -> StatResult {
+            var info = POSIXStat()
+            let result = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+                guard let path else {
+                    errno = ENOENT
+                    return -1
+                }
+                return readPOSIXStat(path, &info)
+            }
+            if result == 0 {
+                return .stamp(FileStamp(info))
+            }
+            let code = errno
+            if code == ENOENT {
+                return .missing
+            }
+            return .failure(NSError(domain: NSPOSIXErrorDomain, code: Int(code)))
+        }
     }
 }

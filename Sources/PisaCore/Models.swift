@@ -107,6 +107,7 @@ struct LossyDecodableArray<Element: Decodable>: Decodable {
 }
 
 public struct TranscriptSegment: Codable, Identifiable, Equatable, Sendable {
+    public static let skipEmbeddingsUserInfoKey = CodingUserInfoKey(rawValue: "PisaCore.TranscriptSegment.skipEmbeddings")!
     static let unidentifiedSpeaker = "Собеседники"
 
     public var id: UUID = UUID()
@@ -148,7 +149,8 @@ public struct TranscriptSegment: Codable, Identifiable, Equatable, Sendable {
         self.text = text
         self.id = (try? container.decode(UUID.self, forKey: .id))
             ?? Self.deterministicID(start: start, end: end, speaker: speaker, text: text)
-        self.embedding = (try? container.decodeIfPresent([Float].self, forKey: .embedding)) ?? nil
+        let skipEmbeddings = (decoder.userInfo[Self.skipEmbeddingsUserInfoKey] as? Bool) == true
+        self.embedding = skipEmbeddings ? nil : ((try? container.decodeIfPresent([Float].self, forKey: .embedding)) ?? nil)
         self.embeddingDuration = (try? container.decodeIfPresent(Double.self, forKey: .embeddingDuration)) ?? nil
         self.speakerEvidenceIsMixed = (try? container.decodeIfPresent(Bool.self, forKey: .speakerEvidenceIsMixed)) ?? nil
         self.independentRecognitionLanguage = (try? container.decodeIfPresent(Bool.self, forKey: .independentRecognitionLanguage)) ?? nil

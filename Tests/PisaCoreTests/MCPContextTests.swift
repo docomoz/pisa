@@ -358,4 +358,202 @@ final class MCPContextTests: XCTestCase {
             XCTAssertEqual(configuration.components(separatedBy: "\n").count, 2)
         }
     }
+
+    func testSkipEmbeddingsUserInfoKeyDropsEmbeddingOnlyWhenEnabled() throws {
+        var meeting = try fixture()
+        meeting.segments[0].embedding = [0.125, -0.25, 0.5, 0.75]
+        meeting.segments[0].embeddingDuration = 2.4
+        meeting.segments[0].speakerEvidenceIsMixed = true
+        meeting.segments[0].independentRecognitionLanguage = true
+        meeting.segments[0].audioFile = "track-mic.caf"
+        let encoded = try JSONEncoder().encode(meeting)
+
+        let defaultDecoded = try JSONDecoder().decode(Meeting.self, from: encoded)
+        XCTAssertEqual(defaultDecoded.segments[0].embedding, [0.125, -0.25, 0.5, 0.75])
+
+        let explicitFalseDecoder = JSONDecoder()
+        explicitFalseDecoder.userInfo[TranscriptSegment.skipEmbeddingsUserInfoKey] = false
+        let falseDecoded = try explicitFalseDecoder.decode(Meeting.self, from: encoded)
+        XCTAssertEqual(falseDecoded.segments[0].embedding, [0.125, -0.25, 0.5, 0.75])
+
+        let skipDecoder = JSONDecoder()
+        skipDecoder.userInfo[TranscriptSegment.skipEmbeddingsUserInfoKey] = true
+        let skipped = try skipDecoder.decode(Meeting.self, from: encoded)
+        XCTAssertNil(skipped.segments[0].embedding)
+        XCTAssertEqual(skipped.segments[0].id, meeting.segments[0].id)
+        XCTAssertEqual(skipped.segments[0].start, meeting.segments[0].start)
+        XCTAssertEqual(skipped.segments[0].end, meeting.segments[0].end)
+        XCTAssertEqual(skipped.segments[0].speaker, meeting.segments[0].speaker)
+        XCTAssertEqual(skipped.segments[0].text, meeting.segments[0].text)
+        XCTAssertEqual(skipped.segments[0].embeddingDuration, 2.4)
+        XCTAssertEqual(skipped.segments[0].speakerEvidenceIsMixed, true)
+        XCTAssertEqual(skipped.segments[0].independentRecognitionLanguage, true)
+        XCTAssertEqual(skipped.segments[0].audioFile, "track-mic.caf")
+    }
+
+    func testCacheReusesUnchangedMeetingsAndInvalidatesOnAtomicAndInPlaceEdits() throws {
+        let folder = MeetingFolder(name: "Кэш")
+        try library.saveFolders([folder])
+
+        var first = Meeting(title: "Первая встреча", source: "Тест")
+        first.date = ISO8601DateFormatter().date(from: "2026-11-05T10:00:00Z")!
+        first.folderID = folder.id
+        first.status = .ready
+        first.segments = [TranscriptSegment(start: 0, end: 5, speaker: "Анна", text: "Текст один АААА")]
+        try library.save(first)
+
+        var second = Meeting(title: "Вторая встреча", source: "Тест")
+        second.date = ISO8601DateFormatter().date(from: "2026-11-05T09:00:00Z")!
+        second.status = .ready
+        second.segments = [TranscriptSegment(start: 0, end: 5, speaker: "Борис", text: "Текст два ББББ")]
+        try library.save(second)
+
+        let initialList = try payload("list_meetings")
+        XCTAssertEqual(initialList["total"] as? Int, 2)
+        XCTAssertEqual(handler.cacheStats, .init(hits: 0, misses: 2))
+
+        let repeatedList = try payload("list_meetings")
+        XCTAssertEqual(NSDictionary(dictionary: repeatedList), NSDictionary(dictionary: initialList))
+        XCTAssertEqual(handler.cacheStats, .init(hits: 2, misses: 2))
+
+        let firstRead = try payload("read_transcript", ["meeting_id": first.id.uuidString])
+        XCTAssertEqual((firstRead["segments"] as? [[String: Any]])?.first?["text"] as? String, "Текст один АААА")
+        XCTAssertEqual(handler.cacheStats, .init(hits: 3, misses: 2))
+
+        let folders = try payload("list_folders")
+        XCTAssertEqual((folders["folders"] as? [[String: Any]])?.first?["meeting_count"] as? Int, 1)
+        XCTAssertEqual(handler.cacheStats, .init(hits: 5, misses: 2))
+
+        // Atomic save with the exact same byte length and no sleep must invalidate immediately.
+        first.segments[0].text = "Текст один ВВВВ"
+        try library.save(first)
+
+        let updatedFirstRead = try payload("read_transcript", ["meeting_id": first.id.uuidString])
+        XCTAssertEqual((updatedFirstRead["segments"] as? [[String: Any]])?.first?["text"] as? String, "Текст один ВВВВ")
+        XCTAssertEqual(handler.cacheStats, .init(hits: 5, misses: 3))
+
+        let afterAtomicList = try payload("list_meetings")
+        XCTAssertEqual(afterAtomicList["total"] as? Int, 2)
+        XCTAssertEqual(handler.cacheStats, .init(hits: 7, misses: 3))
+
+        // In-place overwrite keeping the same inode must also invalidate immediately.
+        let secondURL = library.meetingsDirectory.appendingPathComponent("\(second.id.uuidString).json")
+        let inodeBefore = (try FileManager.default.attributesOfItem(atPath: secondURL.path)[.systemFileNumber] as? NSNumber)?.uint64Value
+        second.segments[0].text = "Текст два ГГГГ"
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let updatedData = try encoder.encode(second)
+        let handle = try FileHandle(forWritingTo: secondURL)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: updatedData)
+        try handle.close()
+        let inodeAfter = (try FileManager.default.attributesOfItem(atPath: secondURL.path)[.systemFileNumber] as? NSNumber)?.uint64Value
+        XCTAssertEqual(inodeBefore, inodeAfter)
+
+        let searchAfterInPlace = try payload("search_transcripts", ["query": "ГГГГ"])
+        XCTAssertEqual(searchAfterInPlace["total"] as? Int, 1)
+        XCTAssertEqual(handler.cacheStats, .init(hits: 8, misses: 4))
+
+        let readSecond = try payload("read_transcript", ["meeting_id": second.id.uuidString])
+        XCTAssertEqual((readSecond["segments"] as? [[String: Any]])?.first?["text"] as? String, "Текст два ГГГГ")
+        XCTAssertEqual(handler.cacheStats, .init(hits: 9, misses: 4))
+    }
+
+    func testCacheInvalidatesOnTrashAndFileDeletion() throws {
+        let folder = MeetingFolder(name: "Корзина")
+        try library.saveFolders([folder])
+
+        var first = try fixture(folder: folder.id)
+        let second = try fixture(folder: folder.id)
+
+        XCTAssertEqual(try payload("list_meetings")["total"] as? Int, 2)
+        XCTAssertEqual(((try payload("list_folders")["folders"] as? [[String: Any]])?.first?["meeting_count"]) as? Int, 2)
+
+        first.deletedAt = Date()
+        try library.save(first)
+
+        let afterTrashList = try payload("list_meetings")
+        XCTAssertEqual(afterTrashList["total"] as? Int, 1)
+        XCTAssertEqual((afterTrashList["meetings"] as? [[String: Any]])?.first?["id"] as? String, second.id.uuidString)
+        XCTAssertEqual(((try payload("list_folders")["folders"] as? [[String: Any]])?.first?["meeting_count"]) as? Int, 1)
+
+        let trashedReply = response("read_transcript", ["meeting_id": first.id.uuidString])
+        XCTAssertEqual((trashedReply["error"] as? [String: Any])?["message"] as? String, "Meeting is in Trash")
+
+        let secondURL = library.meetingsDirectory.appendingPathComponent("\(second.id.uuidString).json")
+        try FileManager.default.removeItem(at: secondURL)
+
+        XCTAssertEqual(try payload("list_meetings")["total"] as? Int, 0)
+        XCTAssertEqual(((try payload("list_folders")["folders"] as? [[String: Any]])?.first?["meeting_count"]) as? Int, 0)
+
+        let missingReply = response("read_transcript", ["meeting_id": second.id.uuidString])
+        XCTAssertEqual((missingReply["error"] as? [String: Any])?["message"] as? String, "Meeting not found")
+    }
+
+    func testWarmCacheHandlesLargeLibraryAndConcurrentRequests() throws {
+        let folder = MeetingFolder(name: "Нагрузка")
+        try library.saveFolders([folder])
+
+        let embedding = [Float](repeating: 0.25, count: 192)
+        var savedIDs: [UUID] = []
+        for index in 0..<30 {
+            var meeting = Meeting(title: "Встреча \(index)", source: "Тест")
+            meeting.date = Date(timeIntervalSince1970: 1_760_000_000 + Double(index * 60))
+            meeting.folderID = folder.id
+            meeting.duration = 1800
+            meeting.status = .ready
+            meeting.segments = (0..<60).map { segmentIndex in
+                var segment = TranscriptSegment(
+                    start: Double(segmentIndex * 10),
+                    end: Double(segmentIndex * 10 + 8),
+                    speaker: segmentIndex.isMultiple(of: 2) ? "Анна" : "Борис",
+                    text: "Реплика \(segmentIndex) про квартальный отчёт \(1000 + index)"
+                )
+                segment.embedding = embedding
+                return segment
+            }
+            try library.save(meeting)
+            savedIDs.append(meeting.id)
+        }
+
+        XCTAssertEqual(try payload("list_meetings", ["limit": 100])["total"] as? Int, 30)
+        XCTAssertEqual(handler.cacheStats, .init(hits: 0, misses: 30))
+
+        XCTAssertEqual(try payload("list_meetings", ["limit": 100])["total"] as? Int, 30)
+        XCTAssertEqual(((try payload("list_folders")["folders"] as? [[String: Any]])?.first?["meeting_count"]) as? Int, 30)
+        XCTAssertEqual(try payload("search_transcripts", ["query": "отчёт 1017"])["total"] as? Int, 60)
+        XCTAssertEqual(handler.cacheStats.misses, 30)
+        XCTAssertEqual(handler.cacheStats.hits, 90)
+
+        let errorsLock = NSLock()
+        var failures: [String] = []
+        DispatchQueue.concurrentPerform(iterations: 16) { iteration in
+            let request: [String: Any]
+            switch iteration % 4 {
+            case 0:
+                request = ["jsonrpc": "2.0", "id": 100 + iteration, "method": "tools/call",
+                           "params": ["name": "list_meetings", "arguments": ["limit": 30]]]
+            case 1:
+                request = ["jsonrpc": "2.0", "id": 100 + iteration, "method": "tools/call",
+                           "params": ["name": "list_folders", "arguments": [:]]]
+            case 2:
+                request = ["jsonrpc": "2.0", "id": 100 + iteration, "method": "tools/call",
+                           "params": ["name": "search_transcripts", "arguments": ["query": "отчёт 5", "limit": 50]]]
+            default:
+                let meetingID = savedIDs[iteration % savedIDs.count].uuidString
+                request = ["jsonrpc": "2.0", "id": 100 + iteration, "method": "tools/call",
+                           "params": ["name": "read_transcript", "arguments": ["meeting_id": meetingID, "limit": 60]]]
+            }
+            guard let reply = handler.handle(request),
+                  let result = reply["result"] as? [String: Any],
+                  result["isError"] as? Bool == false else {
+                errorsLock.lock()
+                failures.append("Request \(iteration) failed")
+                errorsLock.unlock()
+                return
+            }
+        }
+        XCTAssertTrue(failures.isEmpty, failures.joined(separator: "; "))
+        XCTAssertEqual(handler.cacheStats.misses, 30)
+    }
 }
