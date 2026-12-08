@@ -1,33 +1,19 @@
 import SwiftUI
 import AppKit
 
-private struct SelectableVoiceName: NSViewRepresentable {
-    let name: String
-    @Environment(\.appTextScale) private var textScale
+struct VoiceMeetingRequest: Identifiable {
+    typealias Target = VoiceSampleTarget
 
-    func makeNSView(context: Context) -> NSTextField {
-        let field = CopyableLabel(labelWithString: name)
-        field.isSelectable = true
-        field.maximumNumberOfLines = 0
-        field.lineBreakMode = .byWordWrapping
-        field.focusRingType = .none
-        return field
+    enum Origin {
+        case sidebar
+        case transcript
+        case segmentEditor
     }
 
-    private final class CopyableLabel: NSTextField {
-        override var canBecomeKeyView: Bool { false }
-    }
-
-    func updateNSView(_ field: NSTextField, context: Context) {
-        field.stringValue = name
-        field.textColor = PisaDesign.Colors.nativeInk
-        field.font = .systemFont(ofSize: PisaDesign.Typography.bodyStrong.size * textScale, weight: .semibold)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextField, context: Context) -> CGSize? {
-        let width = proposal.width ?? nsView.intrinsicContentSize.width
-        return nsView.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude))
-    }
+    let id = UUID()
+    let meetingID: UUID
+    var target: Target = .automatic
+    var origin: Origin = .sidebar
 }
 
 @MainActor
@@ -42,6 +28,7 @@ private final class VoiceManagerCache {
     struct LeftColumnData {
         let groups: [LeftGroup]
         let speakerNames: [String]
+        let replyCounts: [String: Int]
     }
 
     private struct LeftKey: Equatable {
@@ -68,7 +55,7 @@ private final class VoiceManagerCache {
     private var leftKey: LeftKey?
     private var leftMeetingID: UUID?
     private var leftSegments: [TranscriptSegment]?
-    private var leftData = LeftColumnData(groups: [], speakerNames: [])
+    private var leftData = LeftColumnData(groups: [], speakerNames: [], replyCounts: [:])
 
     private var selectedKey: SegmentKey?
     private var selectedSegment: TranscriptSegment?
@@ -106,7 +93,7 @@ private final class VoiceManagerCache {
                 previews: voiceSamples(for: anchor.speaker, in: replies)
             )
         }
-        let data = LeftColumnData(groups: groups, speakerNames: anchors.map(\.speaker))
+        let data = LeftColumnData(groups: groups, speakerNames: anchors.map(\.speaker), replyCounts: grouped.mapValues(\.count))
         leftKey = key
         leftMeetingID = meeting.id
         leftSegments = meeting.segments
@@ -180,9 +167,15 @@ struct VoiceManager: View {
     @EnvironmentObject var state: AppState
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appTextScale) private var textScale
-    let meetingID: UUID
+    let request: VoiceMeetingRequest
+    let onAssignment: (String, String, Bool) -> Void
+    let onReturnToSegment: (UUID) -> Void
     @State private var selected: UUID?
+    @State private var revealSelection: TranscriptSegment?
+    @State private var didSelectInitially = false
     @State private var name = ""
+    @State private var draftBaseline = ""
+    @State private var showsDraftWarning = false
     @State private var nameFocused = false
     @State private var suggestionSelection = FormSuggestionSelection()
     @State private var suggestionListFocused = false
@@ -194,12 +187,31 @@ struct VoiceManager: View {
     @State private var assignmentError: String?
     @State private var expandedGroups: Set<String> = []
     @State private var cache = VoiceManagerCache()
+    private var meetingID: UUID { request.meetingID }
+    private var isQuickEntry: Bool { request.origin != .sidebar }
+    private var requestedSegmentID: UUID? {
+        if case .segment(let id) = request.target { return id }
+        return nil
+    }
+
+    init(request: VoiceMeetingRequest,
+         onAssignment: @escaping (String, String, Bool) -> Void = { _, _, _ in },
+         onReturnToSegment: @escaping (UUID) -> Void = { _ in }) {
+        self.request = request
+        self.onAssignment = onAssignment
+        self.onReturnToSegment = onReturnToSegment
+    }
+
+    init(meetingID: UUID) {
+        self.init(request: VoiceMeetingRequest(meetingID: meetingID))
+    }
+
     private var meeting: Meeting? { state.meetings.first { $0.id == meetingID } }
     private var sample: TranscriptSegment? {
         cache.selectedSegment(for: selected, in: meeting, state: state)
     }
     private var canApplyName: Bool { !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    private var automaticName: Bool { isAutomaticSpeakerName(name) }
+    private var automaticName: Bool { !canApplyName || isAutomaticSpeakerName(name) }
     private var suggestions: [String] {
         guard suggestionSelection.isOpen else { return [] }
         let meetingNames = meeting.map { cache.leftColumnData(for: $0, state: state).speakerNames } ?? []
@@ -208,20 +220,35 @@ struct VoiceManager: View {
     private var automaticSample: TranscriptSegment? {
         cache.automaticSample(for: selected, in: meeting, state: state)
     }
-    private func select(_ segment: TranscriptSegment) {
+    private func select(_ segment: TranscriptSegment, startsWithEmptyName: Bool = false) {
         assignmentError = nil
         suggestionSelection.close()
         suggestionListFocused = false
         let currentSpeaker = sample?.speaker
         if currentSpeaker != segment.speaker {
             remember = true
+            showsDraftWarning = false
         }
         name = voiceNameForSelection(currentSpeaker: currentSpeaker, currentName: name, segment: segment)
+        if currentSpeaker != segment.speaker {
+            if startsWithEmptyName { name = "" }
+            draftBaseline = name
+        }
         selected = segment.id
+    }
+
+    private func selectInitially() {
+        guard !didSelectInitially else { return }
+        didSelectInitially = true
+        guard let meeting, let segment = voiceInitialSelection(for: request.target, in: meeting.segments) else { return }
+        select(segment, startsWithEmptyName: isAutomaticSpeakerName(segment.speaker))
+        revealSelection = segment
+        nameFocused = true
     }
 
     private func editName(_ newName: String) {
         name = newName
+        if newName == draftBaseline { showsDraftWarning = false }
         assignmentError = nil
         suggestionListFocused = false
         suggestionSelection.open()
@@ -241,21 +268,42 @@ struct VoiceManager: View {
         return suggestionSelection.dismiss(matches: suggestions)
     }
 
+    private func requestClose() {
+        guard assignment == nil else { return }
+        if name != draftBaseline {
+            suggestionSelection.close()
+            suggestionListFocused = false
+            showsDraftWarning = true
+        } else {
+            close()
+        }
+    }
+
+    private func close() {
+        if isQuickEntry, let requestedSegmentID { onReturnToSegment(requestedSegmentID) }
+        dismiss()
+    }
+
     private func applyName(rememberVoice: Bool) {
-        guard assignment == nil, canApplyName, let selected else { return }
+        guard assignment == nil, canApplyName, let sample else { return }
         suggestionSelection.close()
         suggestionListFocused = false
         assignmentError = nil
-        let name = name
+        showsDraftWarning = false
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let allMatching = allMatching
         let canRememberName = !automaticName
         let rememberVoice = rememberVoice && canRememberName
         assignment = Task {
             defer { assignment = nil }
             do {
-                try await state.assignVoice(meetingID: meetingID, segmentID: selected, name: name,
+                try await state.assignVoice(meetingID: meetingID, segmentID: sample.id, name: cleanName,
                                             allMatching: allMatching, remember: rememberVoice)
+                name = cleanName
+                draftBaseline = cleanName
                 if !rememberVoice, canRememberName, automaticSample != nil { remember = false }
+                onAssignment(sample.speaker, cleanName, allMatching)
+                if isQuickEntry { close() }
             } catch is CancellationError {
                 return
             } catch {
@@ -269,13 +317,26 @@ struct VoiceManager: View {
             HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
                 SectionHeading("Голоса встречи", subtitle: "Послушайте реплики и назначьте имена участникам", style: .settingsPanel)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                screenButton("Готово") { dismiss() }
+                screenButton("Готово", action: requestClose)
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
-                    .keyboardShortcut(.cancelAction)
                     .disabled(assignment != nil)
                     .background(TabOrderRegion(order: tabOrder, role: .region(2)))
                     .measuredForInterfaceTest(.voiceDone)
+            }
+
+            if showsDraftWarning {
+                HStack(alignment: .center, spacing: PisaDesign.Spacing.related) {
+                    SupportingText(canApplyName
+                        ? "Имя ещё не применено. Нажмите «Применить имя», чтобы сохранить изменение."
+                        : "Поле имени пустое. Введите имя, чтобы сохранить изменение.")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .measuredForInterfaceTest(.voiceDraftWarning)
+                    screenButton("Закрыть без сохранения", action: close)
+                        .actionButton(size: .small)
+                        .measuredForInterfaceTest(.voiceDiscardDraft)
+                        .background(TabOrderRegion(order: tabOrder, role: .region(3)))
+                }
             }
 
             HStack(alignment: .top, spacing: PisaDesign.Spacing.none) {
@@ -291,6 +352,7 @@ struct VoiceManager: View {
                 rightColumn
                     .frame(width: 340 * max(1, min(textScale, 1.15)), alignment: .topLeading)
                     .frame(maxHeight: .infinity, alignment: .topLeading)
+                    .focusSection()
                     .background(TabOrderRegion(order: tabOrder, role: .region(1)))
                     .overlayPreferenceValue(FormSuggestionFieldBounds.self, alignment: .topLeading) { anchor in
                         FormSuggestionOverlay(
@@ -317,27 +379,51 @@ struct VoiceManager: View {
         .popupCanvas()
         .frame(width: 940, height: 660)
         .background(TabOrderRegion(order: tabOrder, role: .installer))
-        .interactiveDismissDisabled(assignment != nil)
+        .interactiveDismissDisabled(assignment != nil || name != draftBaseline)
+        .task {
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            selectInitially()
+        }
         .onChange(of: allMatching) { assignmentError = nil }
         .onChange(of: remember) { assignmentError = nil }
-        .background(ClickToUnfocus(onEscape: dismissSuggestions))
+        .onExitCommand(perform: requestClose)
+        .background(ClickToUnfocus(onEscape: {
+            if !dismissSuggestions() { requestClose() }
+            return true
+        }))
         .onDisappear { assignment?.cancel(); state.stopPlayback() }
     }
 
     private var leftColumn: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-                if let meeting {
-                    let data = cache.leftColumnData(for: meeting, state: state)
-                    let savedNames = cache.savedProfileNames(state: state)
-                    ForEach(data.groups) { group in
-                        voiceGroup(group, savedNames: savedNames, in: meeting)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
+                    if let meeting {
+                        let data = cache.leftColumnData(for: meeting, state: state)
+                        let savedNames = cache.savedProfileNames(state: state)
+                        ForEach(data.groups) { group in
+                            voiceGroup(group, savedNames: savedNames, in: meeting)
+                                .id(group.id.uuidString)
+                        }
                     }
                 }
+                .padding(.bottom, PisaDesign.Spacing.compact)
             }
-            .padding(.bottom, PisaDesign.Spacing.compact)
+            .scrollEdgeFade(.paper)
+            .measuredForInterfaceTest(.voiceList)
+            .task(id: revealSelection?.id) { @MainActor in
+                guard let revealSelection, let meeting,
+                      let group = cache.leftColumnData(for: meeting, state: state).groups.first(where: {
+                          $0.speaker == revealSelection.speaker
+                      }) else { return }
+                // Materialize a distant group before locating its exact card.
+                proxy.scrollTo(group.id.uuidString, anchor: .top)
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                proxy.scrollTo(revealSelection.id, anchor: .center)
+            }
         }
-        .scrollEdgeFade(.paper)
     }
 
     @ViewBuilder
@@ -346,11 +432,13 @@ struct VoiceManager: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
                     let automaticSample = automaticSample
+                    let timestamp = timecode(sample.start)
+                    let count = meeting.map { cache.leftColumnData(for: $0, state: state).replyCounts[sample.speaker] ?? 0 } ?? 0
 
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                         SectionHeading(
                             "Кто говорит?",
-                            subtitle: "Фрагмент \(timecode(sample.start)) · сейчас «\(sample.speaker)»",
+                            subtitle: "Фрагмент \(timestamp), сейчас «\(sample.speaker)»",
                             style: .settingsSection
                         )
                         nameEditor
@@ -361,13 +449,19 @@ struct VoiceManager: View {
                         .frame(height: 1)
 
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                        screenToggle("Все реплики «\(sample.speaker)»", isOn: $allMatching, alignment: .top)
+                        screenToggle("Все реплики «\(sample.speaker)» (\(count))",
+                                     isOn: $allMatching, alignment: .top)
                             .textStyle(PisaDesign.Typography.detail)
                             .measuredForInterfaceTest(.voiceAllMatching)
+                        SupportingText(
+                            allMatching ? "Имя изменится во всех репликах с этой меткой" : "Имя изменится только в реплике на \(timestamp)",
+                            style: PisaDesign.Typography.caption
+                        )
+                        .measuredForInterfaceTest(.voiceScopeNote)
 
                         screenToggle(
-                            "Сохранить образец голоса",
-                            isOn: Binding(get: { remember && !automaticName }, set: { remember = $0 }),
+                            "Запомнить голос",
+                            isOn: Binding(get: { remember && !automaticName && automaticSample != nil }, set: { remember = $0 }),
                             alignment: .top
                         )
                         .textStyle(PisaDesign.Typography.detail)
@@ -378,15 +472,16 @@ struct VoiceManager: View {
                             SupportingText("Введите имя участника, чтобы сохранить образец голоса", style: PisaDesign.Typography.caption)
                         } else if remember, automaticSample != nil {
                             SupportingText(
-                                "Образец сохранится в настройках и поможет узнавать участника на новых встречах",
+                                "Образец из реплики на \(timestamp) сохранится в настройках и поможет узнавать участника на новых встречах",
                                 style: PisaDesign.Typography.caption
                             )
                             .measuredForInterfaceTest(.voiceRememberSampleNote)
                         } else if automaticSample == nil {
                             SupportingText(
-                                "В выбранном фрагменте нет 2 секунд доступного аудио без отмеченных наложений. Имя можно применить без сохранения образца.",
+                                "В выбранной реплике нет 2 секунд доступного аудио без отмеченных наложений. Имя применится в этой встрече без сохранения образца.",
                                 style: PisaDesign.Typography.caption
                             )
+                            .measuredForInterfaceTest(.voiceUnavailableSampleNote)
                         }
                     }
 
@@ -437,9 +532,12 @@ struct VoiceManager: View {
                     .accessibilityHidden(true)
                 SectionHeading(
                     "Выберите фрагмент слева",
-                    subtitle: "Нажмите на реплику, чтобы послушать голос и назначить имя",
+                    subtitle: requestedSegmentID != nil
+                        ? "Реплика, которую вы открыли, больше недоступна"
+                        : "Нажмите на реплику, чтобы послушать голос и назначить имя",
                     style: .settingsSection
                 )
+                .measuredForInterfaceTest(.voiceEntryHint)
             }
             .padding(PisaDesign.Spacing.content)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -461,8 +559,8 @@ struct VoiceManager: View {
             suggestionListFocused = true
             return true
         }
-        tabOrder.update(for: command)
-        return suggestionSelection.handle(command, matches: matches)
+        if suggestionSelection.handle(command, matches: matches) { return true }
+        return tabOrder.moveFromEditingField(for: command)
     }
 
     private func handleSuggestionCommand(_ command: Selector) -> Bool {
@@ -492,12 +590,21 @@ struct VoiceManager: View {
     private func voiceGroup(_ group: VoiceManagerCache.LeftGroup, savedNames: [String], in meeting: Meeting) -> some View {
         let speaker = group.speaker
         let replies = group.replies
-        let previews = group.previews
+        let selectedSample = sample
+        let previews = voicePreviews(group.previews, including: selectedSample?.speaker == speaker ? selectedSample : nil)
         let expanded = expandedGroups.contains(speaker)
         let isSaved = savedNames.contains { $0.caseInsensitiveCompare(speaker) == .orderedSame }
         return LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
             HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
-                SelectableVoiceName(name: speaker)
+                screenButton(speaker) {
+                    guard let fragment = group.previews.first ?? replies.first else { return }
+                    if let playing = state.playingSegmentID, playing != fragment.id { state.stopPlayback() }
+                    select(fragment)
+                }
+                .textStyle(PisaDesign.Typography.bodyStrong)
+                .multilineTextAlignment(.leading)
+                .shapeAwarePlainButton()
+                .measuredForInterfaceTest(.voiceGroupHeading(speaker))
                 if isSaved {
                     Image(systemName: "waveform")
                         .font(PisaDesign.Typography.Icon.small)
@@ -523,6 +630,7 @@ struct VoiceManager: View {
             }
             ForEach(expanded ? replies : previews) { segment in
                 fragmentCard(segment, in: meeting)
+                    .id(segment.id)
             }
         }
     }
@@ -554,7 +662,7 @@ private struct VoiceFragmentCard: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-        Button(action: action) {
+        let card = Button(action: action) {
             HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
                 AudioPlayIndicator(isPlaying: isPlaying, size: 30, isEnabled: canPlay)
                     .accessibilityHidden(true)
@@ -584,6 +692,13 @@ private struct VoiceFragmentCard: View {
         .measuredForInterfaceTest(.voiceSample(segment.id))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .screenHelp(canPlay ? (isPlaying ? "Остановить фрагмент" : "Прослушать до 8 секунд") : "Выбрать фрагмент")
+#if PISA_TESTS
+        return card.background {
+            if isSelected { Color.clear.measuredForInterfaceTest(.voiceSelectedSample(segment.id)) }
+        }
+#else
+        return card
+#endif
     }
 }
 

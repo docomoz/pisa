@@ -126,11 +126,24 @@ enum VoiceProfileTests {
         try check(try Data(contentsOf: voicesURL) == persistedVoices, "Failed save changed the persisted profiles")
         let originalSegment = active.segments[0]
         let correctedText = "Исправленная реплика"
-        state.editSegmentText(correctedText, from: originalSegment, meetingID: active.id)
+        try check(state.editSegmentText(correctedText, from: originalSegment, meetingID: active.id),
+                  "Current segment edit did not report success")
         expectedActive.segments[0].text = correctedText
         try checkTranscripts(in: state)
-        // An unchanged draft must preserve a newer edit saved after the draft was opened.
-        state.editSegmentText(originalSegment.text, from: originalSegment, meetingID: active.id)
+        // A stale editor must preserve a newer edit saved after it was opened.
+        try check(!state.editSegmentText("Устаревший черновик", from: originalSegment, meetingID: active.id),
+                  "A stale editor reported a successful edit")
+        try checkTranscripts(in: state)
+        let meetingURL = state.library.meetingsDirectory.appendingPathComponent(active.id.uuidString + ".json")
+        let meetingBackup = meetingURL.appendingPathExtension("backup")
+        try FileManager.default.moveItem(at: meetingURL, to: meetingBackup)
+        try FileManager.default.createDirectory(at: meetingURL, withIntermediateDirectories: false)
+        try check(!state.editSegmentText("Несохранённый черновик", from: expectedActive.segments[0], meetingID: active.id),
+                  "A write failure reported a successful edit")
+        try check(state.meetings.first { $0.id == active.id } == expectedActive && state.message == nil,
+                  "A write failure changed the meeting or presented a global error over the editor")
+        try FileManager.default.removeItem(at: meetingURL)
+        try FileManager.default.moveItem(at: meetingBackup, to: meetingURL)
         try checkTranscripts(in: state)
         let playing = original.examples![0]
         state.playExample(playing)
@@ -392,19 +405,21 @@ enum VoiceProfileTests {
         try await withStagedSample { task in task.cancel() }
         try checkUnchanged(expected: meeting)
 
-        try await withStagedSample { _ in
-            state.editSegmentText("Исправленная реплика", from: segment, meetingID: meetingID)
-        }
         var edited = meeting
         edited.segments[0].text = "Исправленная реплика"
         for index in edited.segments.indices { edited.segments[index].audioFile = meeting.audioFiles[0] }
+        try await withStagedSample { _ in
+            try check(!state.editSegmentText(edited.segments[0].text, from: segment, meetingID: meetingID),
+                      "An editor wrote over an active voice assignment")
+            // Simulate an independent transcript update while the extractor is paused.
+            try check(state.update(edited), "Could not stage a concurrent transcript change")
+        }
         try checkUnchanged(expected: edited)
 
-        try await withStagedSample { _ in
-            try await state.assignVoice(meetingID: meetingID, segmentID: segmentID, name: "Новое имя",
-                                    allMatching: false, remember: false)
-        }
         edited.segments[0].speaker = "Новое имя"
+        try await withStagedSample { _ in
+            try check(state.update(edited), "Could not stage a concurrent speaker change")
+        }
         try checkUnchanged(expected: edited)
 
         let meetingURL = state.library.meetingsDirectory.appendingPathComponent(meetingID.uuidString + ".json")

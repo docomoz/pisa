@@ -55,8 +55,14 @@ elif [[ ! -x "$binary" && -x "$app/Contents/MacOS/Pisa" ]]; then
   binary="$app/Contents/MacOS/Pisa"
 fi
 
+# Xcode can keep the test code in a companion library when optimization is disabled.
+has_layout_flag() {
+  LC_ALL=C grep -Faq -- "$1" "$binary" ||
+    { [[ -f "$binary.debug.dylib" ]] && LC_ALL=C grep -Faq -- "$1" "$binary.debug.dylib"; }
+}
+
 if (( list_scenarios )); then
-  if [[ -x "$binary" ]] && LC_ALL=C grep -Faq -- '--list-layout-scenarios' "$binary"; then
+  if [[ -x "$binary" ]] && has_layout_flag '--list-layout-scenarios'; then
     exec "$binary" --interface-layout-self-test --list-layout-scenarios
   fi
   printf '%s\n' \
@@ -81,6 +87,7 @@ if (( list_scenarios )); then
     "dictionary-search" \
     "voices" \
     "voice-labeling" \
+    "voice-rename-entry" \
     "voice-suggestions" \
     "voice-sample" \
     "term-review"
@@ -92,7 +99,7 @@ if [[ ! -x "$binary" ]]; then
   exit 2
 fi
 # The release Pisa.app does not include tests; an older binary would ignore an unknown argument.
-if ! LC_ALL=C grep -Faq -- '--interface-layout-self-test' "$binary"; then
+if ! has_layout_flag '--interface-layout-self-test'; then
   printf 'This build does not contain the interface layout tests (build PisaTests with ./scripts/build.sh --tests-only --skip-pretest): %s\n' "$app" >&2
   exit 2
 fi

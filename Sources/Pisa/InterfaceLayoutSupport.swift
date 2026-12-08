@@ -19,6 +19,8 @@ enum InterfaceLayoutElement: Hashable {
     case detailsScroll, detailsTopFade, detailsBottomFade
     case transcriptSegment(UUID), transcriptEditButton(UUID), transcriptSpeakerFilter, transcriptSpeakerReset, transcriptNoMatches, emptyTranscriptSpeakerReset
     case transcriptPlaybackButton(UUID), transcriptPlaybackHighlight(UUID)
+    case transcriptSpeakerName(UUID), transcriptRenameAction(UUID), transcriptBody(UUID)
+    case segmentEditor, segmentRename, segmentSave, segmentSaveAndContinue, segmentDiscardAndContinue, segmentKeepEditing, segmentSaveError
     case participantsHeading, participantsReset
     case participantRow(String), participantName(String), participantStatistics(String)
     case sidebarRecording(UUID), sidebarTranscriptionStatus(UUID, String)
@@ -56,8 +58,9 @@ enum InterfaceLayoutElement: Hashable {
     case savedVoiceBatchReset, savedVoiceBatchTarget(UUID), savedVoiceBatchPlay(UUID), savedVoiceBatchConfirm, savedVoiceBatchCancel
     case savedVoiceTransferPromptNew, savedVoiceTransferHighlighted
     case voiceMergeCandidate(UUID)
-    case voiceAllMatching, voiceRememberSample, voiceRememberSampleNote, voiceSuggestion(String)
+    case voiceAllMatching, voiceRememberSample, voiceRememberSampleNote, voiceUnavailableSampleNote, voiceSuggestion(String)
     case voiceDone, voiceApply, voiceExpand(String)
+    case voiceList, voiceSelectedSample(UUID), voiceGroupHeading(String), voiceEntryHint, voiceScopeNote, voiceDraftWarning, voiceDiscardDraft
     case aboutBrandMark, aboutHeading, aboutTagline, aboutVersionPill, aboutSeparator, aboutFooter, aboutAuthorCard
 }
 
@@ -69,6 +72,18 @@ struct InterfaceFrames: PreferenceKey {
     }
 }
 
+final class InterfaceSheetFrameReporter: Equatable {
+    let report: ([InterfaceLayoutElement: CGRect]) -> Void
+
+    init(_ report: @escaping ([InterfaceLayoutElement: CGRect]) -> Void) {
+        self.report = report
+    }
+
+    static func == (lhs: InterfaceSheetFrameReporter, rhs: InterfaceSheetFrameReporter) -> Bool {
+        lhs === rhs
+    }
+}
+
 extension EnvironmentValues {
     @Entry var measuresInterfaceLayout = false
     @Entry var showsAudioImportDropForTest = false
@@ -77,11 +92,17 @@ extension EnvironmentValues {
     // Only the website renderer supplies these; ordinary meetings keep their normal order and dates.
     @Entry var websiteScreenshotParticipantOrder: [String]? = nil
     @Entry var websiteScreenshotDateReference: Date? = nil
+    @Entry var hoveredTranscriptSegmentForTest: UUID? = nil
+    @Entry var interfaceSheetFrameReporter: InterfaceSheetFrameReporter? = nil
 }
 
 extension View {
     func measuredForInterfaceTest(_ element: InterfaceLayoutElement) -> some View {
         modifier(InterfaceMeasurement(element: element))
+    }
+
+    func reportInterfaceSheetFrames() -> some View {
+        modifier(InterfaceSheetMeasurement())
     }
 
     func scrollEdgeFade(_ color: Color,
@@ -90,6 +111,16 @@ extension View {
         scrollEdgeFade(color,
                        topModifier: InterfaceMeasurement(element: topElement),
                        bottomModifier: InterfaceMeasurement(element: bottomElement))
+    }
+}
+
+private struct InterfaceSheetMeasurement: ViewModifier {
+    @Environment(\.interfaceSheetFrameReporter) private var reporter
+
+    func body(content: Content) -> some View {
+        content
+            .coordinateSpace(name: "interface-layout-test")
+            .onPreferenceChange(InterfaceFrames.self) { reporter?.report($0) }
     }
 }
 
@@ -118,6 +149,10 @@ extension EnvironmentValues {
 
 extension View {
     func measuredForInterfaceTest(_ element: InterfaceLayoutElement) -> Self {
+        self
+    }
+
+    func reportInterfaceSheetFrames() -> Self {
         self
     }
 

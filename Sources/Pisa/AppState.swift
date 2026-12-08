@@ -17,7 +17,8 @@ final class AppState: ObservableObject {
     @Published var unfiledOnly = false
     @Published var renameTarget: Meeting?
     @Published var newFolderMeeting: Meeting?
-    @Published var voiceMeeting: Meeting?
+    @Published var voiceMeeting: VoiceMeetingRequest?
+    let voiceMeetingEvents = PassthroughSubject<VoiceMeetingEvent, Never>()
     @Published var reprocessTarget: Meeting?
     @Published var permanentDeleteTarget: Meeting?
     @Published private var emptySceneAssignments: EmptyStateSceneAssignments
@@ -2584,11 +2585,15 @@ final class AppState: ObservableObject {
               let index = meeting.segments.firstIndex(where: { $0.id == original.id }),
               meeting.segments[index].text == original.text else { return false }
         meeting.segments[index].text = text
-        if update(meeting) {
+        invalidateAudioStatus(for: meetingID)
+        do {
+            try saveMeetingUpdate(meeting)
             Analytics.feature(.transcriptEdited)
             return true
+        } catch {
+            // The editor keeps its draft and presents the error inline.
+            return false
         }
-        return false
     }
     func renameVoice(_ id: UUID, to name: String) throws {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)

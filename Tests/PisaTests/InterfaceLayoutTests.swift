@@ -1175,6 +1175,7 @@ enum InterfaceLayoutTests {
         "dictionary-search",
         "voices",
         "voice-labeling",
+        "voice-rename-entry",
         "voice-suggestions",
         "voice-sample",
         "term-review",
@@ -1329,16 +1330,21 @@ enum InterfaceLayoutTests {
             if runVoiceSuggestions {
                 try suite.checkVoiceSuggestions(state: AppState(rootURL: root.appendingPathComponent("voice-suggestions")))
             }
+            if runAll || tokens.contains("voice-rename-entry") {
+                try suite.checkVoiceRenameEntry(root: root.appendingPathComponent("voice-rename-entry"))
+            }
             if runAbout {
                 try suite.checkAboutWindow()
             }
             if runFolderMenu {
                 try suite.checkFolderMenu(state: AppState(rootURL: root.appendingPathComponent("folder-menu")))
             }
+            if runMainWindow || tokens.contains("voice-rename-entry") {
+                try suite.checkSpeakerFilter(state: AppState(rootURL: root.appendingPathComponent("speaker-filter")))
+            }
             if runMainWindow {
                 try suite.checkActiveRecordingFolder(state: AppState(rootURL: root.appendingPathComponent("active-folder")))
                 try suite.checkRecordingHeaderSeparator(state: AppState(rootURL: root.appendingPathComponent("recording-header-separator")))
-                try suite.checkSpeakerFilter(state: AppState(rootURL: root.appendingPathComponent("speaker-filter")))
                 try suite.checkTranscriptSearch(state: AppState(rootURL: root.appendingPathComponent("transcript-search")))
                 for scale: CGFloat in [1.0, 1.2] {
                     suite.checkRecordingLevels(state.recordingMonitor, scale: scale)
@@ -3741,8 +3747,9 @@ private final class LayoutSuite {
 
             if let segFrame = host.frames[.transcriptSegment(colleague.id)],
                let playFrame = host.frames[.transcriptPlaybackButton(colleague.id)],
+               let bodyFrame = host.frames[.transcriptBody(colleague.id)],
                let editFrame = host.frames[.transcriptEditButton(colleague.id)] {
-                let bodyPoint = CGPoint(x: (playFrame.maxX + editFrame.minX) / 2, y: segFrame.midY)
+                let bodyPoint = bodyFrame.center
                 check(segFrame.contains(bodyPoint) && bodyPoint.x > playFrame.maxX && bodyPoint.x < editFrame.minX,
                       "utterance body click target sits between playback and edit buttons")
                 check(!host.hasSheet, "no edit sheet is open before clicking the utterance body")
@@ -7138,6 +7145,8 @@ private final class LayoutSuite {
 
             let draftName = "Анна Черновик"
             check(host.type(draftName, into: field), "voice name accepts a draft before toggling fragment playback")
+            state.stopPlayback()
+            host.settle()
             let fragmentRight = CGPoint(x: sample.maxX - 20, y: sample.maxY - 12)
             host.click(fragmentRight)
             check(host.wait { state.playingSegmentID == reply.id },
@@ -7168,7 +7177,17 @@ private final class LayoutSuite {
                 check(false, "voice name field is available for the second reply")
                 continue
             }
+            check(nameField.stringValue == draftName, "listening to another reply from the same speaker keeps the uncommitted draft")
             check(host.frames[.voiceRememberSampleNote] == nil, "another reply from the same speaker keeps the checkbox cleared")
+            if let done = host.frames[.voiceDone] {
+                host.click(done.center)
+                check(host.wait { host.frames[.voiceDraftWarning] != nil },
+                      "Done asks about the uncommitted name")
+                check(nameField.stringValue == draftName, "Done preserves the uncommitted name")
+                check(state.meetings.first { $0.id == meeting.id }?.segments.first?.speaker == reply.speaker,
+                      "Done does not silently apply the name")
+                try saveScreenshot("voice-draft-warning-\(percent)", in: host)
+            }
             check(host.type("Анна Крылова", into: nameField), "voice name accepts a new value")
             host.pressReturn()
             check(host.wait {
@@ -7199,6 +7218,284 @@ private final class LayoutSuite {
         }
     }
 
+    func checkVoiceRenameEntry(root: URL) throws {
+        let fallback = TranscriptSegment.unidentifiedSpeaker
+        let named = TranscriptSegment(start: 0, end: 5, speaker: "Анна", text: "Уточним сроки и состав команды")
+        let own = TranscriptSegment(start: 5, end: 8, speaker: "Я", text: "Проверю сроки")
+        let first = TranscriptSegment(start: 8, end: 14, speaker: "Спикер 2", text: "Подготовим материалы для встречи")
+        let second = TranscriptSegment(start: 14, end: 20, speaker: first.speaker, text: "Обсудим их на следующей неделе")
+        let short = TranscriptSegment(start: 27, end: 28, speaker: first.speaker, text: "Договорились")
+        let unlabelled = TranscriptSegment(start: 28, end: 31, speaker: fallback, text: "На этом всё")
+
+        for (size, scale) in [(CGSize(width: 1250, height: 820), 1.0), (CGSize(width: 1200, height: 780), 1.2)] {
+            let percent = Int(scale * 100)
+            scenario = "voice rename entry, \(percent)%"
+            let state = AppState(rootURL: root.appendingPathComponent(String(percent)))
+            let audioFile = "voice-rename.caf"
+            try writeSyntheticAudio(to: state.library.audioURL(audioFile), durationSeconds: 32)
+            var meeting = Meeting(title: "Подготовка материалов", source: "Тестовое аудио")
+            meeting.status = .ready
+            meeting.duration = 32
+            meeting.audioFiles = [audioFile]
+            meeting.segments = [named, own, first, second, short, unlabelled]
+            state.update(meeting)
+            state.select(meeting.id)
+            if percent == 100 {
+                var longMeeting = Meeting(title: "Много участников", source: "Тестовое аудио")
+                longMeeting.status = .ready
+                longMeeting.segments = (0..<18).map { index in
+                    TranscriptSegment(start: Double(index * 3), end: Double(index * 3 + 3),
+                                      speaker: "Участник \(index + 1)", text: "Обсудим итоги встречи")
+                } + [first, second, short]
+                state.update(longMeeting)
+                let deepRequest = VoiceMeetingRequest(meetingID: longMeeting.id, target: .segment(short.id), origin: .transcript)
+                let deep = LayoutHost(VoiceManager(request: deepRequest).environmentObject(state),
+                                      size: CGSize(width: 940, height: 660), scale: scale)
+                check(deep.wait {
+                    guard let card = deep.frames[.voiceSelectedSample(short.id)], let list = deep.frames[.voiceList] else {
+                        return false
+                    }
+                    return list.contains(card.center)
+                }, "opening a reply below the fold scrolls the exact card into the left viewport")
+                check(state.playingSegmentID == nil, "restoring a distant reply does not play audio")
+                try saveScreenshot("voice-rename-scroll-exact-\(percent)", in: deep)
+                deep.close()
+            }
+            let missingRequest = VoiceMeetingRequest(meetingID: meeting.id, target: .segment(UUID()), origin: .transcript)
+            let unavailable = LayoutHost(VoiceManager(request: missingRequest).environmentObject(state),
+                                         size: CGSize(width: 940, height: 660), scale: scale)
+            check(unavailable.wait { unavailable.frames[.voiceEntryHint] != nil } &&
+                unavailable.frames[.voiceName] == nil && state.playingSegmentID == nil,
+                  "a vanished exact segment shows guidance without falling back to another reply")
+            try saveScreenshot("voice-rename-missing-\(percent)", in: unavailable)
+            unavailable.close()
+            let hovered = VoiceRenameHoverFixture()
+            if percent == 120 {
+                hovered.segmentID = first.id
+                let compact = LayoutHost(VoiceRenameMainFixture(hovered: hovered).environmentObject(state),
+                                         size: CGSize(width: 1050, height: 780), scale: scale)
+                check(compact.wait { compact.frames[.detailsButton] != nil &&
+                    compact.frames[.transcriptRenameAction(first.id)] != nil },
+                      "compact transcript shows the hover action alongside the Details entry")
+                try saveScreenshot("voice-rename-transcript-compact-\(percent)", in: compact)
+                compact.close()
+                hovered.segmentID = nil
+            }
+            let host = LayoutHost(VoiceRenameMainFixture(hovered: hovered).environmentObject(state),
+                                  size: size, scale: scale)
+            defer { host.close() }
+
+            func click(_ element: InterfaceLayoutElement) throws {
+                guard let frame = frames([element], in: host)?.first else {
+                    throw PisaError.message("Main window is missing \(element)")
+                }
+                host.click(frame.center)
+            }
+            func assertSelection(_ segment: TranscriptSegment, fieldValue: String,
+                                 focused: Bool = false, file: String? = nil) throws {
+                check(host.wait { host.sheetFrames[.voiceSelectedSample(segment.id)] != nil &&
+                    host.sheetContainsField(value: fieldValue) },
+                      "voice sheet selects first/exact \(segment.speaker) at \(timecode(segment.start))")
+                check(state.playingSegmentID == nil, "opening a group or the voice sheet leaves preview audio paused")
+                if focused {
+                    check(host.wait { host.sheetFieldSelection == NSRange(location: 0, length: (fieldValue as NSString).length) },
+                          "explicit rename focuses the name field and selects the current name")
+                }
+                if let file { try saveSheetScreenshot("voice-rename-\(file)-\(percent)", in: host) }
+            }
+            func selectInDetails(_ segment: TranscriptSegment) throws {
+                try click(.participantRow(segment.speaker))
+            }
+            func openFromDetails() throws {
+                try click(.firstMeetingAction)
+            }
+            func openEditor() throws {
+                try click(.transcriptBody(short.id))
+                check(host.wait { host.sheetFrames[.segmentEditor] != nil &&
+                    host.sheetTextEditorTexts() == [short.displayText] }, "text zone opens the matching editor")
+            }
+
+            check(host.wait { host.frames[.transcriptSpeakerName(short.id)] != nil },
+                  "unnamed speaker has a distinct native action")
+            check(host.frames[.transcriptRenameAction(short.id)] == nil, "rename caption is hidden in the resting transcript")
+            try saveScreenshot("voice-rename-transcript-rest-\(percent)", in: host)
+            for segment in [first, named, own, unlabelled] {
+                hovered.segmentID = segment.id
+                host.settle()
+                let expected = segment.speaker != fallback
+                check((host.frames[.transcriptRenameAction(segment.id)] != nil) == expected,
+                      "hover caption visibility for \(segment.speaker)")
+                if expected { try saveScreenshot("voice-rename-transcript-hover-\(Int(segment.start))-\(percent)", in: host) }
+            }
+            hovered.segmentID = nil
+            host.settle()
+
+            try openFromDetails()
+            try assertSelection(first, fieldValue: "", focused: true, file: "sidebar-default")
+            try host.clickSheet(.voiceApply)
+            check(host.hasSheet && host.sheetContainsField(value: "") &&
+                  state.meetings.first { $0.id == meeting.id }?.segments[2].speaker == first.speaker,
+                  "the unnamed sidebar selection cannot apply an empty name")
+            try host.clickSheet(.voiceGroupHeading(own.speaker))
+            try assertSelection(own, fieldValue: own.speaker)
+            try host.clickSheet(.voiceDone)
+            check(host.wait { !host.hasSheet }, "Done closes an unchanged sidebar sheet")
+
+            try selectInDetails(named)
+            try openFromDetails()
+            try assertSelection(named, fieldValue: named.speaker, focused: true, file: "sidebar-filtered")
+            try host.clickSheet(.voiceDone)
+            check(host.wait { !host.hasSheet }, "Done closes the filtered sidebar sheet")
+            check(host.frames[.transcriptSpeakerFilter] != nil, "opening voices preserves the current filter")
+            try click(.transcriptSpeakerReset)
+
+            try click(.transcriptSpeakerName(named.id))
+            try assertSelection(named, fieldValue: named.speaker, focused: true, file: "named-focus")
+            check(host.typeIntoSheetField("Анна Черновик"), "name field accepts a draft")
+            try host.clickSheet(.voiceDone)
+            check(host.wait { host.sheetFrames[.voiceDraftWarning] != nil && host.sheetContainsField(value: "Анна Черновик") },
+                  "Done warns before discarding the draft in a presented sheet")
+            try host.clickSheet(.voiceDiscardDraft)
+            check(host.wait { !host.hasSheet }, "the explicit discard closes a quick sheet")
+            check(state.meetings.first { $0.id == meeting.id }?.segments.first?.speaker == named.speaker,
+                  "discard leaves the old name in the transcript")
+
+            hovered.segmentID = short.id
+            try click(.transcriptRenameAction(short.id))
+            try assertSelection(short, fieldValue: "", focused: true, file: "short")
+            check(!state.voiceProfiles.contains { $0.name == first.speaker }, "quick selection does not enroll a voice")
+            try host.clickSheet(.voiceDone)
+            check(host.wait { !host.hasSheet }, "Done closes a quick sheet without a name")
+            hovered.segmentID = nil
+
+            try openEditor()
+            try saveSheetScreenshot("voice-rename-editor-\(percent)", in: host)
+            try host.clickSheet(.segmentRename)
+            try assertSelection(short, fieldValue: "", focused: true)
+            check(host.sheetTextEditorTexts().isEmpty, "voices replaces the editor after dismissal")
+            try host.clickSheet(.voiceDone)
+            check(host.wait { !host.hasSheet }, "clean editor transition leaves no sheet after Done")
+
+            try openEditor()
+            let revised = "Подтверждаю договорённость"
+            check(host.typeIntoSheetEditor(revised), "typing updates the segment editor draft")
+            try host.clickSheet(.segmentRename)
+            check(host.wait { host.sheetFrames[.segmentSaveAndContinue] != nil }, "dirty editor offers an explicit save and continue")
+            check((try? state.library.read(meeting.id))?.segments[4].text == short.text,
+                  "asking to rename does not save the modified text")
+            try saveSheetScreenshot("voice-rename-editor-dirty-\(percent)", in: host)
+            let meetingFile = state.library.meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json")
+            let backup = meetingFile.appendingPathExtension("backup")
+            try FileManager.default.moveItem(at: meetingFile, to: backup)
+            try FileManager.default.createDirectory(at: meetingFile, withIntermediateDirectories: false)
+            try host.clickSheet(.segmentSaveAndContinue)
+            check(host.wait { host.sheetFrames[.segmentSaveError] != nil && host.sheetTextEditorTexts() == [revised] },
+                  "failed segment save keeps the editor and draft open")
+            check(state.voiceMeeting == nil, "failed save does not present the voice sheet")
+            try saveSheetScreenshot("voice-rename-editor-save-error-\(percent)", in: host)
+            try FileManager.default.removeItem(at: meetingFile)
+            try FileManager.default.moveItem(at: backup, to: meetingFile)
+            try host.clickSheet(.segmentSaveAndContinue)
+            try assertSelection(short, fieldValue: "", focused: true)
+            check((try? state.library.read(meeting.id))?.segments[4].text == revised,
+                  "the explicit save persists before opening voices")
+            try host.clickSheet(.voiceDone)
+            check(host.wait { !host.hasSheet }, "editor retry transition leaves no sheet after Done")
+
+            try click(.transcriptBody(short.id))
+            check(host.wait { host.sheetTextEditorTexts() == [revised] }, "reopening the editor loads corrected text")
+            check(host.typeIntoSheetEditor(""), "the segment editor permits clearing the draft")
+            try host.clickSheet(.segmentRename)
+            check(host.wait { host.sheetFrames[.segmentDiscardAndContinue] != nil &&
+                host.sheetFrames[.segmentSaveAndContinue] == nil }, "the empty draft offers return or explicit discard")
+            try saveSheetScreenshot("voice-rename-editor-empty-\(percent)", in: host)
+            try host.clickSheet(.segmentKeepEditing)
+            check(host.wait { host.sheetFrames[.segmentDiscardAndContinue] == nil && host.sheetTextEditorTexts() == [""] },
+                  "returning to the editor preserves the empty draft")
+            try host.clickSheet(.segmentRename)
+            try host.clickSheet(.segmentDiscardAndContinue)
+            try assertSelection(short, fieldValue: "", focused: true)
+            check((try? state.library.read(meeting.id))?.segments[4].text == revised,
+                  "discard keeps the previously saved text")
+            try host.clickSheet(.voiceDone)
+            check(host.wait { !host.hasSheet }, "discard transition leaves no sheet after Done")
+
+            try selectInDetails(first)
+            try click(.transcriptSpeakerName(short.id))
+            try assertSelection(short, fieldValue: "", focused: true)
+            check(host.typeIntoSheetField("Борис"), "short exact reply accepts a real name")
+            check(host.wait { host.sheetFrames[.voiceUnavailableSampleNote] != nil &&
+                host.sheetFrames[.voiceRememberSampleNote] == nil },
+                  "short reply cannot enroll a longer sample from the same speaker")
+            try host.clickSheet(.voiceApply)
+            check(host.wait { !host.hasSheet && host.frames[.transcriptSegment(short.id)] != nil &&
+                host.frames[.transcriptSegment(named.id)] == nil && host.frames[.transcriptSpeakerFilter] != nil },
+                  "applying from a quick entry closes voices and remaps the transcript filter")
+            let persisted = try state.library.read(meeting.id)
+            check(persisted.segments.filter { $0.speaker == "Борис" }.map(\.id) == [first.id, second.id, short.id] &&
+                state.voiceProfiles.isEmpty, "all matching replies receive the new name without enrolling the short sample")
+            try saveScreenshot("voice-rename-return-filtered-\(percent)", in: host)
+        }
+        try checkVoiceReturnWithSearch(state: AppState(rootURL: root.appendingPathComponent("search-return")))
+    }
+
+    private func checkVoiceReturnWithSearch(state: AppState) throws {
+        scenario = "voice rename return with active transcript search"
+        let early = TranscriptSegment(start: 0, end: 2, speaker: "Анна", text: "Совпадение в начале")
+        let source = TranscriptSegment(start: 90, end: 92, speaker: "Спикер 1", text: "Совпадение в конце")
+        var meeting = Meeting(title: "Длинная расшифровка", source: "Тестовое аудио")
+        meeting.status = .ready
+        meeting.duration = 92
+        let context = (1...29).map { index in
+            let start = Double(index * 3)
+            return TranscriptSegment(start: start, end: start + 2, speaker: "Анна", text: "Реплика \(index)")
+        }
+        meeting.segments = [early] + context + [source]
+        state.update(meeting)
+        state.select(meeting.id)
+        let host = LayoutHost(MainView().environmentObject(state), size: CGSize(width: 1200, height: 780), scale: 1)
+        defer { host.close() }
+
+        guard let searchFrame = frames([.transcriptSearch], in: host)?.first,
+              let search = host.field(in: searchFrame, placeholder: "Поиск внутри записи"),
+              host.type("совпадение", into: search),
+              let mode = frames([.transcriptSearchMatches], in: host)?.first else {
+            throw PisaError.message("Could not activate transcript search for voice return")
+        }
+        host.click(mode.center)
+        guard let body = frames([.transcriptBody(source.id)], in: host)?.first else {
+            throw PisaError.message("The original search match is missing")
+        }
+        host.click(body.center)
+        check(host.wait { host.sheetTextEditorTexts() == [source.displayText] }, "the search match opens in the editor")
+        check(host.typeIntoSheetEditor("Исправленная реплика"), "the edit removes the match from the source reply")
+        try host.clickSheet(.segmentRename)
+        try host.clickSheet(.segmentSaveAndContinue)
+        check(host.wait { host.sheetFrames[.voiceSelectedSample(source.id)] != nil }, "the voice sheet opens on the edited reply")
+        try host.clickSheet(.voiceDone)
+
+        func isVisible(_ id: UUID) -> Bool {
+            guard let scroll = host.frames[.transcriptScroll], let row = host.frames[.transcriptSegment(id)] else { return false }
+            return scroll.contains(row.center)
+        }
+        check(host.wait { !host.hasSheet && isVisible(source.id) }, "returning from voices reveals the reply after leaving matches-only mode")
+        var returnStaysVisible = true
+        _ = host.wait(seconds: 0.4) {
+            returnStaysVisible = returnStaysVisible && isVisible(source.id)
+            return false
+        }
+        check(returnStaysVisible, "the pending search scroll does not override the voice return")
+        if let next = frames([.transcriptSearchNext], in: host)?.first {
+            host.click(next.center)
+            check(host.wait { isVisible(early.id) }, "explicit search navigation can scroll to the remaining match")
+        }
+    }
+
+    private func saveSheetScreenshot(_ name: String, in host: LayoutHost) throws {
+        guard let path = ProcessInfo.processInfo.environment["PISA_LAYOUT_SCREENSHOTS"] else { return }
+        try host.saveSheetPNG(to: URL(fileURLWithPath: path, isDirectory: true).appendingPathComponent(name + ".png"))
+    }
+
     func checkVoiceTabOrder(state: AppState) throws {
         let audioFile = "voice-tab-fixture.caf"
         try writeSyntheticAudio(to: state.library.audioURL(audioFile), durationSeconds: 18)
@@ -7220,15 +7517,18 @@ private final class LayoutSuite {
                                   size: CGSize(width: 940, height: 660), scale: scale)
             defer { host.close(); state.stopPlayback() }
             let expand = InterfaceLayoutElement.voiceExpand("Спикер 1")
+            let firstHeading = InterfaceLayoutElement.voiceGroupHeading("Спикер 1")
+            let lastHeading = InterfaceLayoutElement.voiceGroupHeading("Алёна")
             let fragments = meeting.segments.map { InterfaceLayoutElement.voiceSample($0.id) }
             func tab(_ expected: InterfaceLayoutElement, backwards: Bool = false, line: UInt = #line) throws {
                 host.tab(backwards: backwards)
                 try host.requireFocus(expected, line: line)
             }
 
+            checkInitialFocus(.voiceName, in: host)
             host.blur()
-            try tab(expand)
-            for element in [fragments[0], fragments[1], fragments[3], .voiceDone, expand] { try tab(element) }
+            for element in [firstHeading, expand, fragments[0], fragments[1], lastHeading, fragments[3],
+                            .voiceName, .voiceAllMatching, .voiceDone, firstHeading] { try tab(element) }
             guard let first = host.frames[fragments[0]] else { throw PisaError.message("Voice fixture missing first reply") }
             host.click(first.center)
             state.stopPlayback()
@@ -7280,8 +7580,9 @@ private final class LayoutSuite {
             guard host.frames[fragments[2]] != nil else { throw PisaError.message("Third reply not visible after expanding") }
             host.blur()
             try tab(.voiceDone, backwards: true)
-            for element in [expand] + fragments + [.voiceName] { try tab(element) }
-            for element in fragments.reversed() { try tab(element, backwards: true) }
+            let leftOrder = [firstHeading, expand, fragments[0], fragments[1], fragments[2], lastHeading, fragments[3]]
+            for element in leftOrder + [.voiceName] { try tab(element) }
+            for element in leftOrder.reversed() { try tab(element, backwards: true) }
             print("VOICE_TAB_ORDER_OK scale=\(percent)")
         }
     }
@@ -7313,7 +7614,9 @@ private final class LayoutSuite {
         }
         if let segment = meeting.segments.first, let sample = frames([.voiceSample(segment.id)], in: host)?.first {
             host.click(sample.center)
-            checkField(.voiceName, placeholder: false, nativePlaceholder: "Имя участника", in: host)
+            let startsEmpty = isAutomaticSpeakerName(segment.speaker)
+            checkField(.voiceName, placeholder: startsEmpty, value: startsEmpty ? "Анна" : nil,
+                       nativePlaceholder: "Имя участника", in: host)
             checkField(.voiceName, placeholder: true, clear: true, nativePlaceholder: "Имя участника", in: host)
             if let frame = host.frames[.voiceName], let name = host.field(in: frame, placeholder: "Имя участника") {
                 let prefix = String(savedVoice.name.prefix(3))
@@ -7554,6 +7857,20 @@ private final class SpeakerFilterTestViewport: ObservableObject {
     @Published var width: CGFloat = 1200
 }
 
+@Observable
+private final class VoiceRenameHoverFixture {
+    var segmentID: UUID?
+}
+
+private struct VoiceRenameMainFixture: View {
+    let hovered: VoiceRenameHoverFixture
+
+    var body: some View {
+        MainView()
+            .environment(\.hoveredTranscriptSegmentForTest, hovered.segmentID)
+    }
+}
+
 private struct SpeakerFilterTestWindow: View {
     @ObservedObject var viewport: SpeakerFilterTestViewport
 
@@ -7615,6 +7932,7 @@ private final class LayoutHost {
     private let window: OffscreenLayoutWindow
     private let view: NSHostingView<AnyView>
     private(set) var frames: [InterfaceLayoutElement: CGRect] = [:]
+    private(set) var sheetFrames: [InterfaceLayoutElement: CGRect] = [:]
     var bounds: CGRect { view.bounds }
     var effectiveAppearance: NSAppearance { window.effectiveAppearance }
     var hasSheet: Bool { window.attachedSheet != nil }
@@ -7654,6 +7972,9 @@ private final class LayoutHost {
             .frame(width: size.width, height: size.height)
             .coordinateSpace(name: "interface-layout-test")
             .environment(\.measuresInterfaceLayout, true)
+            .environment(\.interfaceSheetFrameReporter, InterfaceSheetFrameReporter { [weak self] in
+                self?.sheetFrames = $0
+            })
             .environment(\.locale, Locale(identifier: "ru_RU"))
             .background(Color.paper)
             .onPreferenceChange(InterfaceFrames.self) { [weak self] in self?.frames = $0 }
@@ -8150,7 +8471,7 @@ private final class LayoutHost {
         return frames.filter { element, frame in
             guard frame.contains(point) else { return false }
             switch element {
-            case .dictionaryRow, .dictionaryResult, .savedVoiceSampleCard:
+            case .dictionaryRow, .dictionaryResult, .savedVoiceSampleCard, .voiceSelectedSample:
                 return false
             default:
                 return true
@@ -8183,6 +8504,44 @@ private final class LayoutHost {
         }
         guard let content = window.attachedSheet?.contentView else { return false }
         return contains(content)
+    }
+
+    var sheetFieldSelection: NSRange? {
+        guard let editor = window.attachedSheet?.firstResponder as? NSTextView, editor.isFieldEditor else { return nil }
+        return editor.selectedRange()
+    }
+
+    func clickSheet(_ element: InterfaceLayoutElement) throws {
+        guard wait(for: { self.hasSheet && self.sheetFrames[element]?.isEmpty == false }),
+              let sheet = window.attachedSheet, let content = sheet.contentView,
+              let frame = sheetFrames[element] else {
+            throw PisaError.message("Offscreen sheet is missing \(element); found \(sheetFrames.keys)")
+        }
+        let local = CGPoint(x: frame.midX, y: content.isFlipped ? frame.midY : content.bounds.height - frame.midY)
+        sendClick(at: content.convert(local, to: nil), in: sheet)
+        settle()
+    }
+
+    func typeIntoSheetEditor(_ text: String) -> Bool {
+        guard let sheet = window.attachedSheet, let root = sheet.contentView else { return false }
+        func findEditor(in view: NSView) -> NSTextView? {
+            if let editor = view as? NSTextView, editor.isEditable, !editor.isFieldEditor { return editor }
+            return view.subviews.lazy.compactMap(findEditor).first
+        }
+        guard let editor = findEditor(in: root), sheet.makeFirstResponder(editor) else { return false }
+        editor.selectAll(nil)
+        if text.isEmpty { editor.deleteBackward(nil) }
+        else { editor.insertText(text, replacementRange: editor.selectedRange()) }
+        settle()
+        return editor.string == text
+    }
+
+    func typeIntoSheetField(_ text: String) -> Bool {
+        guard let editor = window.attachedSheet?.firstResponder as? NSTextView, editor.isFieldEditor else { return false }
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        settle()
+        return editor.string == text
     }
 
     func sheetTextEditorTexts() -> [String] {
@@ -8545,6 +8904,19 @@ private final class LayoutHost {
         settle()
         guard let image = renderedHost(), let data = image.representation(using: .png, properties: [:]) else {
             throw PisaError.message("Не удалось создать изображение интерфейса")
+        }
+        try data.write(to: url, options: .atomic)
+    }
+
+    func saveSheetPNG(to url: URL) throws {
+        settle()
+        guard let sheet = window.attachedSheet, let content = sheet.contentView,
+              let image = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
+            throw PisaError.message("Не удалось создать изображение диалога")
+        }
+        content.cacheDisplay(in: content.bounds, to: image)
+        guard let data = image.representation(using: .png, properties: [:]) else {
+            throw PisaError.message("Не удалось сохранить изображение диалога")
         }
         try data.write(to: url, options: .atomic)
     }

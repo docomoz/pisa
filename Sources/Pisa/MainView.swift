@@ -49,12 +49,18 @@ private struct MainGlobalShortcuts: NSViewRepresentable {
     }
 }
 
+enum VoiceMeetingEvent {
+    case renamed(meetingID: UUID, from: String, to: String, allMatching: Bool)
+    case returned(meetingID: UUID, segmentID: UUID)
+}
+
 struct MainView: View {
     @EnvironmentObject var state: AppState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.websiteScreenshotDateReference) private var websiteScreenshotDateReference
     @State private var recordingDateReference = Date()
     @State private var isDropTargeted = false
+    @State private var voiceReturn: VoiceMeetingEvent?
 #if PISA_TESTS
     @Environment(\.showsAudioImportDropForTest) private var showsAudioImportDropForTest
 #endif
@@ -177,7 +183,21 @@ struct MainView: View {
                 role: .destructive
             ) { state.startDeletingPermanently(meeting) }
         }
-        .sheet(item: $state.voiceMeeting) { meeting in VoiceManager(meetingID: meeting.id).environmentObject(state) }
+        .sheet(item: $state.voiceMeeting, onDismiss: {
+            if let voiceReturn {
+                self.voiceReturn = nil
+                state.voiceMeetingEvents.send(voiceReturn)
+            }
+        }) { request in
+            VoiceManager(request: request) { oldName, newName, allMatching in
+                state.voiceMeetingEvents.send(.renamed(meetingID: request.meetingID, from: oldName, to: newName,
+                                                       allMatching: allMatching))
+            } onReturnToSegment: { segmentID in
+                voiceReturn = .returned(meetingID: request.meetingID, segmentID: segmentID)
+            }
+            .environmentObject(state)
+            .reportInterfaceSheetFrames()
+        }
         .sheet(item: $state.newFolderMeeting) { meeting in
             FolderEditor(folder: nil) { name, symbol in
                 state.moveToNewFolder(meeting, name: name, symbol: symbol)
@@ -448,6 +468,8 @@ struct MeetingView: View {
     var emptyScene: EmptyStateScene? = nil
     var changeEmptyScene: () -> Void = {}
     @State private var editing: TranscriptSegment?
+    @State private var voiceAfterEditing: VoiceMeetingRequest?
+    @State private var returnedVoiceSegment: UUID?
     @State private var reviewingTerms = false
     @State private var termCandidates = TermReview.CandidateList()
     @State private var title = ""
@@ -512,10 +534,16 @@ struct MeetingView: View {
         showsTranscriptTools ? transcriptSearch.trimmingCharacters(in: .whitespacesAndNewlines) : ""
     }
     private var isFilteringSpeakers: Bool { showsTranscriptTools && selectedSpeaker != nil }
+    private var missingSpeakerFilter: String? {
+        guard state.voiceMeeting?.meetingID != meeting.id, let selectedSpeaker,
+              !meeting.participantNames.contains(selectedSpeaker) else { return nil }
+        return selectedSpeaker
+    }
     private var transcriptSearchInput: Binding<String> {
         Binding(get: { transcriptSearch }, set: { value in
             guard value != transcriptSearch else { return }
             hasEditedTranscriptSearch = true
+            returnedVoiceSegment = nil
             transcriptSearch = value
         })
     }
@@ -532,6 +560,11 @@ struct MeetingView: View {
         let matches = TranscriptSearchNavigation(segments: scope.segments, query: scope.query)
         transcriptMatches = matches
         transcriptMatchIndex = previous.flatMap { matches.segmentIDs.firstIndex(of: $0) } ?? matches.nextIndex(after: nil)
+        requestTranscriptSearchScroll()
+    }
+    private func requestTranscriptSearchScroll(explicit: Bool = false) {
+        if explicit { returnedVoiceSegment = nil }
+        guard returnedVoiceSegment == nil else { return }
         transcriptScrollTrigger &+= 1
     }
     private func moveTranscriptMatch(forward: Bool) {
@@ -540,7 +573,7 @@ struct MeetingView: View {
                            : transcriptMatches.previousIndex(before: transcriptMatchIndex)
         guard let next else { return }
         transcriptMatchIndex = next
-        transcriptScrollTrigger &+= 1
+        requestTranscriptSearchScroll(explicit: true)
     }
     private func handleTranscriptSearchCommand(_ command: Selector) -> Bool {
         guard !transcriptQuery.isEmpty else { return false }
@@ -587,6 +620,7 @@ struct MeetingView: View {
         .onChange(of: showsTranscriptTools) { _, visible in
             if !visible {
                 transcriptSearch = ""
+                returnedVoiceSegment = nil
                 selectedSpeaker = nil
                 showsMeetingDetails = false
             }
@@ -596,11 +630,10 @@ struct MeetingView: View {
             if !showsAutomaticPlayer { showsSavedAudio = true }
             audioPlaybackRequest = audioPlaybackRequest == nil ? .toggle : nil
         }
-        .onChange(of: selectedSpeaker == nil ? [] : meeting.participantNames) { _, names in
-            if let selected = selectedSpeaker, !names.contains(selected) {
-                selectedSpeaker = nil
-            }
+        .onChange(of: missingSpeakerFilter) { _, missing in
+            if missing != nil { selectedSpeaker = nil }
         }
+        .onReceive(state.voiceMeetingEvents, perform: handleVoiceMeetingEvent)
         .onExitCommand {
             showsMeetingDetails = false
             titleFocused = false
@@ -615,13 +648,19 @@ struct MeetingView: View {
                 role: .destructive
             ) { state.startDeletingAudio(meeting) }
         }
-        .sheet(item: $editing) { segment in
+        .sheet(item: $editing, onDismiss: {
+            guard let request = voiceAfterEditing else { return }
+            voiceAfterEditing = nil
+            state.voiceMeeting = request
+        }) { segment in
             SegmentEditor(segment: segment, meeting: meeting) { text in
-                if text != segment.displayText {
-                    state.editSegmentText(text, from: segment, meetingID: meeting.id)
-                }
+                state.editSegmentText(text, from: segment, meetingID: meeting.id)
+            } onRename: {
+                voiceAfterEditing = VoiceMeetingRequest(meetingID: meeting.id, target: .segment(segment.id),
+                                                       origin: .segmentEditor)
                 editing = nil
             }
+            .reportInterfaceSheetFrames()
         }
         .onChange(of: termReviewInput, initial: true) { _, input in
             if let input { termCandidates.prepare(input) }
@@ -909,7 +948,14 @@ struct MeetingView: View {
                         .onChange(of: state.sourceReveal) { _, _ in revealSource(using: proxy) }
                         .task(id: transcriptScrollTrigger) {
                             await Task.yield()
-                            guard !Task.isCancelled, !transcriptQuery.isEmpty, let target = activeTranscriptMatch else { return }
+                            guard !Task.isCancelled else { return }
+                            if let returnedVoiceSegment {
+                                var transaction = Transaction(animation: nil)
+                                transaction.disablesAnimations = true
+                                withTransaction(transaction) { proxy.scrollTo(returnedVoiceSegment, anchor: .center) }
+                                return
+                            }
+                            guard !transcriptQuery.isEmpty, let target = activeTranscriptMatch else { return }
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { proxy.scrollTo(target, anchor: .center) }
                         }
                         .onChange(of: state.focusTranscriptSearchTrigger) { _, _ in
@@ -929,18 +975,16 @@ struct MeetingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: state.transcriptSearchRequest, initial: true) { _, request in
             guard let request, request.meetingID == meeting.id, !hasEditedTranscriptSearch else { return }
+            returnedVoiceSegment = nil
             if transcriptSearch == request.query {
                 transcriptMatchIndex = transcriptMatches.nextIndex(after: nil)
-                transcriptScrollTrigger &+= 1
+                requestTranscriptSearchScroll()
             } else {
                 transcriptSearch = request.query
             }
         }
         .onChange(of: searchScope, initial: true) { previous, scope in
             updateTranscriptMatches(scope, preservingActiveMatch: previous.query == scope.query)
-        }
-        .onChange(of: transcriptMatchesOnly) { _, _ in
-            transcriptScrollTrigger &+= 1
         }
     }
 
@@ -959,12 +1003,34 @@ struct MeetingView: View {
             timecodeWidth: 56 * max(1, textScale),
             reduceMotion: reduceMotion,
             onPlay: { playFromTranscript(segment) },
-            onEdit: { editing = segment }
+            onEdit: { editing = segment },
+            onRename: {
+                state.voiceMeeting = VoiceMeetingRequest(meetingID: meeting.id, target: .segment(segment.id),
+                                                        origin: .transcript)
+            }
         )
+    }
+
+    private func handleVoiceMeetingEvent(_ event: VoiceMeetingEvent) {
+        switch event {
+        case let .renamed(meetingID, oldName, newName, allMatching):
+            guard meetingID == meeting.id, allMatching, selectedSpeaker == oldName else { return }
+            selectedSpeaker = newName
+        case let .returned(meetingID, segmentID):
+            guard meetingID == meeting.id,
+                  let segment = state.meetings.first(where: { $0.id == meetingID })?.segments.first(where: { $0.id == segmentID })
+            else { return }
+            // Scroll the returned reply before any search refresh can request another target.
+            returnedVoiceSegment = segmentID
+            if isFilteringSpeakers && selectedSpeaker != segment.speaker { selectedSpeaker = nil }
+            if transcriptMatchesOnly && !transcriptMatches.segmentIDs.contains(segmentID) { transcriptMatchesOnly = false }
+            transcriptScrollTrigger &+= 1
+        }
     }
 
     private func revealSource(using proxy: ScrollViewProxy) {
         guard let reveal = state.sourceReveal, reveal.meetingID == meeting.id else { return }
+        returnedVoiceSegment = nil
         transcriptSearch = ""
         if isFilteringSpeakers, let segment = meeting.segments.first(where: { $0.id == reveal.segmentID }),
            selectedSpeaker != segment.speaker {
@@ -1076,7 +1142,9 @@ struct MeetingView: View {
     private func transcriptSearchModeButton(_ label: String, matchesOnly: Bool) -> some View {
         let selected = transcriptMatchesOnly == matchesOnly
         return Button {
+            guard !selected else { return }
             transcriptMatchesOnly = matchesOnly
+            requestTranscriptSearchScroll(explicit: true)
         } label: {
             screenText(label)
                 .textStyle(PisaDesign.Typography.captionMedium)
@@ -1093,6 +1161,7 @@ struct MeetingView: View {
 
     private func resetSpeakerFilter(measurement: InterfaceLayoutElement) -> some View {
         SpeakerResetButton {
+            returnedVoiceSegment = nil
             selectedSpeaker = nil
         }
         .measuredForInterfaceTest(measurement)
@@ -1260,7 +1329,8 @@ struct MeetingView: View {
                 VStack(spacing: PisaDesign.Spacing.inline) {
                     Button {
                         showsMeetingDetails = false
-                        state.voiceMeeting = meeting
+                        let target = selectedSpeaker.map(VoiceMeetingRequest.Target.speaker) ?? .automatic
+                        state.voiceMeeting = VoiceMeetingRequest(meetingID: meeting.id, target: target)
                     } label: {
                         detailsActionLabel("Разметить голоса", iconName: "person.wave.2")
                     }
@@ -1324,6 +1394,7 @@ struct MeetingView: View {
                         ForEach(participants, id: \.speaker) { participant in
                             SpeakerTalkTimeRow(participant: participant,
                                                selected: selectedSpeaker == participant.speaker) {
+                                returnedVoiceSegment = nil
                                 selectedSpeaker = selectedSpeaker == participant.speaker ? nil : participant.speaker
                             }
                         }
@@ -1549,9 +1620,20 @@ private struct TranscriptSegmentRow: View {
     let reduceMotion: Bool
     let onPlay: () -> Void
     let onEdit: () -> Void
+    let onRename: () -> Void
     @State private var hovered = false
+#if PISA_TESTS
+    @Environment(\.hoveredTranscriptSegmentForTest) private var hoveredTranscriptSegmentForTest
+#endif
 
     private var canClickToEdit: Bool { showsTranscriptTools && canEdit }
+    private var renameTitle: String? { canClickToEdit ? segmentRenameTitle(segment.speaker) : nil }
+    private var showsHoverActions: Bool {
+#if PISA_TESTS
+        if hoveredTranscriptSegmentForTest == segment.id { return true }
+#endif
+        return hovered
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
@@ -1581,13 +1663,12 @@ private struct TranscriptSegmentRow: View {
             }
             HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                    screenText(segment.speaker, highlighting: query).textStyle(PisaDesign.Typography.detailStrong).foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
+                    speakerName
                     segmentBodyText
                 }
-                .allowsHitTesting(!canClickToEdit)
                 if showsTranscriptTools {
                     Button(action: onEdit) {
-                        SegmentEditIcon(hovered: hovered)
+                        SegmentEditIcon(hovered: showsHoverActions)
                     }
                     .buttonStyle(AccentIconStyle())
                     .controlKeyboardFocus()
@@ -1598,16 +1679,6 @@ private struct TranscriptSegmentRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if canClickToEdit {
-                    Button(action: onEdit) {
-                        Color.clear.contentShape(Rectangle())
-                    }
-                    .buttonStyle(TranscriptSegmentTapButtonStyle())
-                    .focusable(false)
-                    .accessibilityHidden(true)
-                }
-            }
         }
         .contentShape(Rectangle())
         .onHover { hovered = $0 }
@@ -1646,12 +1717,44 @@ private struct TranscriptSegmentRow: View {
     }
 
     @ViewBuilder
+    private var speakerName: some View {
+        let label = screenText(segment.speaker, highlighting: query)
+            .textStyle(PisaDesign.Typography.detailStrong)
+            .foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
+        if let renameTitle {
+            Button(action: onRename) {
+                HStack(spacing: PisaDesign.Spacing.related) {
+                    label
+                        .measuredForInterfaceTest(.transcriptSpeakerName(segment.id))
+                    if showsHoverActions {
+                        screenText(renameTitle)
+                            .textStyle(PisaDesign.Typography.caption)
+                            .foregroundStyle(Color.moss)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .measuredForInterfaceTest(.transcriptRenameAction(segment.id))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .shapeAwarePlainButton()
+            .accessibilityLabel(typographicText(segment.speaker))
+            .screenHelp(renameTitle)
+        } else {
+            label
+        }
+    }
+
+    @ViewBuilder
     private var segmentBodyText: some View {
         let base = screenText(segment.displayText, highlighting: query)
             .textStyle(PisaDesign.Typography.body)
             .frame(maxWidth: .infinity, alignment: .leading)
         if canClickToEdit {
-            base
+            Button(action: onEdit) { base.multilineTextAlignment(.leading) }
+                .buttonStyle(TranscriptSegmentTapButtonStyle())
+                .focusable(false)
+                .accessibilityRepresentation { screenText(segment.displayText, highlighting: query) }
+                .measuredForInterfaceTest(.transcriptBody(segment.id))
         } else {
             base.textSelection(.enabled)
         }
@@ -1761,39 +1864,72 @@ private struct TranscriptionProgress: View {
     }
 }
 
+private func segmentRenameTitle(_ speaker: String) -> String? {
+    guard speaker != TranscriptSegment.unidentifiedSpeaker else { return nil }
+    return isAutomaticSpeakerName(speaker) ? "Назвать…" : "Изменить имя…"
+}
+
 private struct SegmentEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
     @State private var tabOrder = WindowTabOrder()
+    @State private var confirmsRename = false
+    @State private var hasSaveError = false
     @FocusState private var editorFocused: Bool
-    private let speaker: String
     private let segment: TranscriptSegment
     private let meeting: Meeting
-    private let save: (String) -> Void
+    private let save: (String) -> Bool
+    private let onRename: () -> Void
 
-    init(segment: TranscriptSegment, meeting: Meeting, save: @escaping (String) -> Void) {
+    init(segment: TranscriptSegment, meeting: Meeting, save: @escaping (String) -> Bool, onRename: @escaping () -> Void) {
         self.segment = segment
         self.meeting = meeting
-        speaker = segment.speaker
         _text = State(initialValue: segment.displayText)
         self.save = save
+        self.onRename = onRename
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
             SectionHeading("Исправить реплику", style: .dialog)
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                screenText(speaker).textStyle(PisaDesign.Typography.detailStrong)
+                HStack(spacing: PisaDesign.Spacing.related) {
+                    screenText(segment.speaker).textStyle(PisaDesign.Typography.detailStrong)
+                    if let renameTitle = segmentRenameTitle(segment.speaker) {
+                        screenButton(renameTitle) {
+                            if text == segment.displayText { onRename() }
+                            else { confirmsRename = true }
+                        }
+                        .actionButton(size: .small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .measuredForInterfaceTest(.segmentRename)
+                    }
+                }
                 SegmentAudioPlayer(segment: segment, meeting: meeting)
                 FormTextEditor(text: $text)
                     .focused($editorFocused)
                     .background(TabOrderRegion(order: tabOrder, role: .tabExitsTextEditor))
                     .accessibilityLabel("Текст реплики")
             }
-            HStack(spacing: PisaDesign.Spacing.related) {
-                screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction)
-                Spacer()
-                screenButton("Сохранить") { save(text) }.actionButton(.primary).keyboardShortcut(.return, modifiers: .command)
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                if hasSaveError {
+                    screenText("Не удалось сохранить текст. Черновик остался в редакторе.")
+                        .textStyle(PisaDesign.Typography.caption)
+                        .foregroundStyle(SettingsStatusTone.error.foreground)
+                        .measuredForInterfaceTest(.segmentSaveError)
+                }
+                if confirmsRename {
+                    renameConfirmation
+                } else {
+                    HStack(spacing: PisaDesign.Spacing.related) {
+                        screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction)
+                        Spacer()
+                        screenButton("Сохранить") { saveDraft(then: { dismiss() }) }
+                            .actionButton(.primary)
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .measuredForInterfaceTest(.segmentSave)
+                    }
+                }
             }
         }
         .dialogContent()
@@ -1802,6 +1938,66 @@ private struct SegmentEditor: View {
         .background(TabOrderRegion(order: tabOrder, role: .installer))
         .defaultFocus($editorFocused, true)
         .onAppear { editorFocused = true }
+        .onChange(of: text) {
+            hasSaveError = false
+            if text == segment.displayText { confirmsRename = false }
+        }
+        .measuredForInterfaceTest(.segmentEditor)
+    }
+
+    private var renameConfirmation: some View {
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+            SupportingText(empty ? "Текст реплики стёрт. Вернитесь к правке или продолжите с прежним текстом."
+                           : "Текст реплики изменён. Сохраните его, чтобы перейти к имени участника.",
+                           style: PisaDesign.Typography.caption)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: PisaDesign.Spacing.related) {
+                    keepEditingButton
+                    Spacer(minLength: PisaDesign.Spacing.none)
+                    continueRenameButton(empty: empty)
+                }
+                VStack(alignment: .trailing, spacing: PisaDesign.Spacing.related) {
+                    keepEditingButton
+                    continueRenameButton(empty: empty)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+    }
+
+    private var keepEditingButton: some View {
+        screenButton("Вернуться к правке") {
+            confirmsRename = false
+            editorFocused = true
+        }
+        .actionButton()
+        .fixedSize(horizontal: true, vertical: false)
+        .keyboardShortcut(.cancelAction)
+        .measuredForInterfaceTest(.segmentKeepEditing)
+    }
+
+    @ViewBuilder
+    private func continueRenameButton(empty: Bool) -> some View {
+        if empty {
+            screenButton("Отбросить правку и перейти", action: onRename)
+                .actionButton()
+                .fixedSize(horizontal: true, vertical: false)
+                .measuredForInterfaceTest(.segmentDiscardAndContinue)
+        } else {
+            screenButton("Сохранить текст и перейти") { saveDraft(then: onRename) }
+                .actionButton(.primary)
+                .fixedSize(horizontal: true, vertical: false)
+                .measuredForInterfaceTest(.segmentSaveAndContinue)
+        }
+    }
+
+    private func saveDraft(then action: () -> Void) {
+        guard text == segment.displayText || save(text) else {
+            hasSaveError = true
+            return
+        }
+        action()
     }
 }
 

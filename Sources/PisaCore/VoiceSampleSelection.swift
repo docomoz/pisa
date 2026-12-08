@@ -1,5 +1,28 @@
 import Foundation
 
+enum VoiceSampleTarget {
+    case automatic
+    case segment(UUID)
+    case speaker(String)
+}
+
+func voiceInitialSelection(for target: VoiceSampleTarget, in segments: [TranscriptSegment]) -> TranscriptSegment? {
+    if case .segment(let id) = target {
+        return segments.first { $0.id == id && $0.speaker != TranscriptSegment.unidentifiedSpeaker }
+    }
+    let anchors = voiceGroupAnchors(in: segments)
+    let requested: TranscriptSegment?
+    if case .speaker(let speaker) = target {
+        requested = anchors.first { $0.speaker == speaker }
+    } else {
+        requested = nil
+    }
+    guard let anchor = requested ?? anchors.first(where: { isAutomaticSpeakerName($0.speaker) }) ?? anchors.first else {
+        return nil
+    }
+    return voiceSamples(for: anchor.speaker, in: segments).first ?? anchor
+}
+
 /// The first transcript segment anchors each voice group across renames.
 func voiceGroupAnchors(in segments: [TranscriptSegment]) -> [TranscriptSegment] {
     var seen = Set<String>()
@@ -26,6 +49,15 @@ func voiceSamples(for speaker: String, in segments: [TranscriptSegment]) -> [Tra
         if lhs.element.start != rhs.element.start { return lhs.element.start < rhs.element.start }
         return lhs.offset < rhs.offset
     }.map(\.element)
+}
+
+/// Keep the selected reply visible even when it did not qualify as a preview.
+func voicePreviews(_ rankedPreviews: [TranscriptSegment], including selected: TranscriptSegment?) -> [TranscriptSegment] {
+    guard let selected, !rankedPreviews.contains(where: { $0.id == selected.id }) else { return rankedPreviews }
+    let insertionIndex = rankedPreviews.firstIndex { $0.start > selected.start } ?? rankedPreviews.endIndex
+    var previews = rankedPreviews
+    previews.insert(selected, at: insertionIndex)
+    return previews
 }
 
 /// Retain only audio within the preview of the reply the user selected.

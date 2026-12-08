@@ -2,6 +2,39 @@ import XCTest
 @testable import PisaCore
 
 final class VoiceSampleSelectionTests: XCTestCase {
+    func testKeepsExplicitShortReplyAlongsideRankedPreviews() {
+        let short = TranscriptSegment(start: 6, end: 7, speaker: "Анна", text: "Да")
+        let early = TranscriptSegment(start: 0, end: 5, speaker: "Анна", text: "Вопрос")
+        let late = TranscriptSegment(start: 8, end: 16, speaker: "Анна", text: "Подробный ответ")
+        let replies = [early, short, late]
+
+        let ranked = voiceSamples(for: "Анна", in: replies)
+        XCTAssertEqual(voicePreviews(ranked, including: short).map(\.id), [early.id, short.id, late.id])
+        XCTAssertEqual(voicePreviews(ranked, including: nil).map(\.id), [early.id, late.id])
+        XCTAssertEqual(voicePreviews(ranked, including: early).map(\.id), [early.id, late.id])
+    }
+
+    func testOpeningVoicesPrefersAutomaticSpeakerAndHonorsExplicitSpeaker() {
+        let named = TranscriptSegment(start: 0, end: 8, speaker: "Анна", text: "Начинаем")
+        let unidentified = TranscriptSegment(start: 8, end: 12, speaker: "Собеседники", text: "Реплика без разметки")
+        let automatic = TranscriptSegment(start: 12, end: 16, speaker: "Спикер 2", text: "Предложение")
+        let replies = [named, unidentified, automatic]
+
+        XCTAssertEqual(voiceInitialSelection(for: .automatic, in: replies)?.id, automatic.id)
+        XCTAssertEqual(voiceInitialSelection(for: .speaker("Анна"), in: replies)?.id, named.id)
+        XCTAssertEqual(voiceInitialSelection(for: .speaker("Борис"), in: replies)?.id, automatic.id)
+        XCTAssertEqual(voiceInitialSelection(for: .automatic, in: [unidentified, named])?.id, named.id)
+    }
+
+    func testOpeningExactReplyDoesNotSubstituteAnotherReplyForMissingID() {
+        let short = TranscriptSegment(start: 0, end: 1, speaker: "Анна", text: "Да")
+        let ranked = TranscriptSegment(start: 10, end: 18, speaker: "Анна", text: "Предложение")
+        let replies = [short, ranked]
+
+        XCTAssertEqual(voiceInitialSelection(for: .segment(short.id), in: replies)?.id, short.id)
+        XCTAssertNil(voiceInitialSelection(for: .segment(UUID()), in: replies))
+    }
+
     func testUnidentifiedSpeechDoesNotCreateAVoiceGroup() {
         let unidentified = TranscriptSegment(start: 0, end: 4, speaker: "Собеседники", text: "Обсудим сроки")
         let named = TranscriptSegment(start: 5, end: 8, speaker: "Анна", text: "Хорошо")

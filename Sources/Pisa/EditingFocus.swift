@@ -71,6 +71,15 @@ final class WindowTabOrder {
         neighbor(of: field, backwards: command == #selector(NSResponder.insertBacktab(_:)))?.reveal()
     }
 
+    func moveFromEditingField(for command: Selector) -> Bool {
+        let backwards = command == #selector(NSResponder.insertBacktab(_:))
+        guard backwards || command == #selector(NSResponder.insertTab(_:)),
+              let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor, !editor.hasMarkedText(),
+              let field = editor.delegate as? NSTextField else { return false }
+        synchronize()
+        return move(from: field, backwards: backwards)
+    }
+
     /// The suggestion target is intentionally outside the ordinary cycle.
     func continueFromSuggestions(after field: NSTextField) -> Bool {
         synchronize()
