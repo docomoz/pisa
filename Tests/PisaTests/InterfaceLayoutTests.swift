@@ -7430,6 +7430,17 @@ private final class LayoutSuite {
             for segment in [first, named, own, unlabelled] {
                 hovered.segmentID = segment.id
                 host.settle()
+                let timecodeFrame = host.frames[.transcriptTimecode(segment.id)]
+                let speakerFrameForTimecode = host.frames[.transcriptSpeakerName(segment.id)]
+                let timecodeBaseline = timecodeFrame.flatMap { host.renderedInkBaseline(in: $0) }
+                let speakerBaselineForTimecode = speakerFrameForTimecode.flatMap { host.renderedInkBaseline(in: $0) }
+                if let timecodeFrame, let speakerFrameForTimecode, let timecodeBaseline, let speakerBaselineForTimecode {
+                    check(abs(timecodeBaseline - speakerBaselineForTimecode) < 0.5,
+                          "transcript timecode baseline aligns with speaker baseline for \(segment.speaker) (timecodeBaseline=\(timecodeBaseline), speakerBaseline=\(speakerBaselineForTimecode), timecodeFrame=\(timecodeFrame), speakerFrame=\(speakerFrameForTimecode))")
+                } else {
+                    check(false,
+                          "missing timecode/speaker baseline for \(segment.speaker) (timecodeBaseline=\(String(describing: timecodeBaseline)), speakerBaseline=\(String(describing: speakerBaselineForTimecode)), timecodeFrame=\(String(describing: timecodeFrame)), speakerFrame=\(String(describing: speakerFrameForTimecode)))")
+                }
                 let expected = segment.speaker != fallback
                 check((host.frames[.transcriptRenameAction(segment.id)] != nil) == expected,
                       "hover caption visibility for \(segment.speaker)")

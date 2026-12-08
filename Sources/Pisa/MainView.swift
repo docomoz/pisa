@@ -1629,21 +1629,22 @@ private struct TranscriptSegmentRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
+        HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.section) {
             if isRecording {
                 screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
-                    .frame(width: timecodeWidth, alignment: .leading).padding(.top, PisaDesign.Spacing.compact)
+                    .measuredForInterfaceTest(.transcriptTimecode(segment.id))
+                    .frame(width: timecodeWidth, alignment: .leading)
             } else {
                 let isPlaying = isActive && isPlayingSavedAudio
                 let label = isPlaying ? "Пауза" : "Воспроизвести с этой реплики"
                 Button(action: onPlay) {
                     VStack(spacing: PisaDesign.Spacing.inline) {
                         screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
+                            .measuredForInterfaceTest(.transcriptTimecode(segment.id))
                         Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                             .textStyle(PisaDesign.Typography.footnote)
                     }
                     .frame(width: timecodeWidth, alignment: .leading)
-                    .padding(.top, PisaDesign.Spacing.compact)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(AccentIconStyle())
@@ -1734,6 +1735,7 @@ private struct TranscriptSegmentRow: View {
             .screenHelp(renameTitle)
         } else {
             label
+                .measuredForInterfaceTest(.transcriptSpeakerName(segment.id))
         }
     }
 
