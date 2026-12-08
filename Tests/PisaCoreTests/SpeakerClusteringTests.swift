@@ -786,6 +786,153 @@ final class SpeakerClusteringTests: XCTestCase {
         segment.embedding = embedding
         return segment
     }
+
+    private func micTurn(start: Double, duration: Double, embedding: [Float]? = nil,
+                         speaker: String = "Я", mixed: Bool? = nil) -> TranscriptSegment {
+        var segment = TranscriptSegment(start: start, end: start + duration, speaker: speaker, text: "Реплика")
+        segment.audioFile = "meeting-mic.caf"
+        segment.embedding = embedding
+        segment.speakerEvidenceIsMixed = mixed
+        return segment
+    }
+
+    private func remoteTurn(start: Double, duration: Double, embedding: [Float]? = nil,
+                            speaker: String = "Собеседники", mixed: Bool? = nil) -> TranscriptSegment {
+        var segment = TranscriptSegment(start: start, end: start + duration, speaker: speaker, text: "Реплика")
+        segment.audioFile = "meeting-remote.caf"
+        segment.embedding = embedding
+        segment.speakerEvidenceIsMixed = mixed
+        return segment
+    }
+
+    func testSingleVoiceMicrophoneWithoutSelfProfileRemainsSelfAndLeavesRemoteNumberingAtOne() {
+        let turns = [
+            micTurn(start: 0, duration: 3.0, embedding: [1, 0, 0]),
+            micTurn(start: 4, duration: 1.0, embedding: nil),
+            remoteTurn(start: 6, duration: 4.0, embedding: [0, 1, 0]),
+            remoteTurn(start: 11, duration: 4.0, embedding: [0.05, 0.999, 0])
+        ]
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+        XCTAssertEqual(assigned.map(\.speaker), ["Я", "Я", "Спикер 1", "Спикер 1"])
+
+        // Even a single remote anchor alongside single-voice mic still receives "Спикер 1".
+        let singleRemote = [
+            micTurn(start: 0, duration: 3.0, embedding: [1, 0, 0]),
+            remoteTurn(start: 6, duration: 4.0, embedding: [0, 1, 0])
+        ]
+        XCTAssertEqual(SpeakerClustering.assign(singleRemote, profiles: []).map(\.speaker), ["Я", "Спикер 1"])
+    }
+
+    func testTwoVoicesOnMicrophoneWithoutSelfProfileSeparateIntoNumberedSpeakersAndShortBecomesUnidentified() {
+        let turns = [
+            micTurn(start: 0, duration: 4.0, embedding: [1, 0, 0]),
+            micTurn(start: 5, duration: 4.0, embedding: [0.99, 0.1, 0]),
+            micTurn(start: 10, duration: 4.0, embedding: [0, 1, 0]),
+            micTurn(start: 15, duration: 4.0, embedding: [0.05, 0.999, 0]),
+            micTurn(start: 20, duration: 1.0, embedding: nil)
+        ]
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+        XCTAssertEqual(assigned.map(\.speaker), [
+            "Спикер 1", "Спикер 1", "Спикер 2", "Спикер 2", TranscriptSegment.unidentifiedSpeaker
+        ])
+    }
+
+    func testTwoVoicesOnMicrophoneWithKnownProfilesSeparateByProfileAndShortBecomesUnidentified() {
+        let profiles = [
+            VoiceProfile(name: "Я", samples: [[1, 0, 0]]),
+            VoiceProfile(name: "Вадим Петров", samples: [[0, 1, 0]])
+        ]
+        let turns = [
+            micTurn(start: 0, duration: 4.0, embedding: [1, 0, 0]),
+            micTurn(start: 5, duration: 4.0, embedding: [0.99, 0.1, 0]),
+            micTurn(start: 10, duration: 4.0, embedding: [0, 1, 0]),
+            micTurn(start: 15, duration: 4.0, embedding: [0.05, 0.999, 0]),
+            micTurn(start: 20, duration: 1.0, embedding: nil)
+        ]
+        let assigned = SpeakerClustering.assign(turns, profiles: profiles)
+        XCTAssertEqual(assigned.map(\.speaker), [
+            "Я", "Я", "Вадим Петров", "Вадим Петров", TranscriptSegment.unidentifiedSpeaker
+        ])
+    }
+
+    func testSingleVoiceMicrophoneMatchingSelfProfileIncludesShortTurnsAsSelf() {
+        let profiles = [VoiceProfile(name: "Я", samples: [[1, 0, 0]])]
+        let turns = [
+            micTurn(start: 0, duration: 4.0, embedding: [1, 0, 0]),
+            micTurn(start: 5, duration: 1.0, embedding: nil)
+        ]
+        let assigned = SpeakerClustering.assign(turns, profiles: profiles)
+        XCTAssertEqual(assigned.map(\.speaker), ["Я", "Я"])
+    }
+
+    func testSingleForeignVoiceOnMicrophoneWithSelfProfileDoesNotClaimSelf() {
+        let profiles = [VoiceProfile(name: "Я", samples: [[1, 0, 0]])]
+        let turns = [
+            micTurn(start: 0, duration: 4.0, embedding: [0, 1, 0]),
+            micTurn(start: 5, duration: 4.0, embedding: [0.05, 0.999, 0]),
+            micTurn(start: 10, duration: 1.0, embedding: nil)
+        ]
+        let assigned = SpeakerClustering.assign(turns, profiles: profiles)
+        XCTAssertEqual(assigned.map(\.speaker), [
+            "Спикер 1", "Спикер 1", TranscriptSegment.unidentifiedSpeaker
+        ])
+    }
+
+    func testSingleVoiceMicrophoneMatchingForeignProfileWithoutSelfProfileUsesForeignName() {
+        let profiles = [VoiceProfile(name: "Вадим Петров", samples: [[0, 1, 0]])]
+        let turns = [
+            micTurn(start: 0, duration: 4.0, embedding: [0, 1, 0]),
+            micTurn(start: 5, duration: 4.0, embedding: [0.05, 0.999, 0]),
+            micTurn(start: 10, duration: 1.0, embedding: nil)
+        ]
+        let assigned = SpeakerClustering.assign(turns, profiles: profiles)
+        XCTAssertEqual(assigned.map(\.speaker), [
+            "Вадим Петров", "Вадим Петров", TranscriptSegment.unidentifiedSpeaker
+        ])
+    }
+
+    func testSingleVoiceMicrophoneMatchingRemoteClusterSharesRemoteClusterLabelInsteadOfSelf() {
+        let turns = [
+            remoteTurn(start: 0, duration: 4.0, embedding: [0, 1, 0]),
+            remoteTurn(start: 5, duration: 4.0, embedding: [0.04, 0.999, 0]),
+            micTurn(start: 10, duration: 4.0, embedding: [0.02, 0.999, 0]),
+            micTurn(start: 15, duration: 1.0, embedding: nil)
+        ]
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+        XCTAssertEqual(assigned.map(\.speaker), [
+            "Спикер 1", "Спикер 1", "Спикер 1", TranscriptSegment.unidentifiedSpeaker
+        ])
+    }
+
+    func testMicrophoneWithoutAnyEmbeddingsRemainsSelfUnlessMixed() {
+        let turns = [
+            micTurn(start: 0, duration: 1.0, embedding: nil),
+            micTurn(start: 2, duration: 1.2, embedding: nil),
+            micTurn(start: 4, duration: 1.0, embedding: nil, mixed: true)
+        ]
+        let assigned = SpeakerClustering.assign(turns, profiles: [VoiceProfile(name: "Я", samples: [[1, 0, 0]])])
+        XCTAssertEqual(assigned.map(\.speaker), [
+            "Я", "Я", TranscriptSegment.unidentifiedSpeaker
+        ])
+    }
+
+    func testDistinctUnclusteredShortVoiceOnMicrophonePreventsBlindSelfFallback() {
+        let turns = [
+            micTurn(start: 0, duration: 4.0, embedding: [1, 0, 0]),
+            micTurn(start: 5, duration: 4.0, embedding: [0.99, 0.1, 0]),
+            micTurn(start: 10, duration: 2.0, embedding: [0, 1, 0])
+        ]
+        let assigned = SpeakerClustering.assign(turns, profiles: [])
+        XCTAssertEqual(assigned.map(\.speaker), [
+            "Спикер 1", "Спикер 1", TranscriptSegment.unidentifiedSpeaker
+        ])
+
+        let matcherWithActiveSelf = VoiceMatcher(profiles: [VoiceProfile(name: "Я", samples: [[1, 0, 0]])])
+        XCTAssertTrue(matcherWithActiveSelf.hasProfile(named: "Я"))
+        XCTAssertFalse(matcherWithActiveSelf.hasProfile(named: "Вадим Петров"))
+        let matcherWithZeroSelf = VoiceMatcher(profiles: [VoiceProfile(name: "Я", samples: [[0, 0, 0]])])
+        XCTAssertFalse(matcherWithZeroSelf.hasProfile(named: "Я"))
+    }
 }
 
 final class SpeakerSampleQualityTests: XCTestCase {

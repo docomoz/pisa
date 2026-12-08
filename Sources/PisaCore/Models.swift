@@ -819,6 +819,9 @@ public struct VoiceMatcher {
     public func identify(_ embedding: [Float]) -> String? {
         identify(embedding, requiringCorroboration: false)
     }
+    public func hasProfile(named name: String) -> Bool {
+        candidates.contains { $0.name == name }
+    }
     /// Cluster context cannot override a closer saved identity on this turn.
     func supportsInheritedName(_ name: String, embedding: [Float]) -> Bool {
         let scores = candidates.map { candidate in

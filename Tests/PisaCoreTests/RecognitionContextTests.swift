@@ -1666,6 +1666,36 @@ final class RecognitionContextTests: XCTestCase {
         XCTAssertNil(RecognitionContext.previousSameSpeakerTail(before: otherSpeaker, in: [first, otherSpeaker], maxGap: 5.0))
     }
 
+    func testPreviousSameSpeakerTailChecksMicrophoneEmbeddingsAndMixedEvidence() {
+        var micFirst = segment(10, 18, "Сегодня мы разобрали критические задачи и перенесли запуск на четверг.", track: "mic")
+        micFirst.speaker = "Я"
+        micFirst.embedding = [1, 0, 0]
+
+        var micSame = segment(19.5, 24, "Поэтому тестирование нужно закончить вовремя.", track: "mic")
+        micSame.speaker = "Я"
+        micSame.embedding = [0.98, 0.1, 0]
+        XCTAssertNotNil(RecognitionContext.previousSameSpeakerTail(before: micSame, in: [micFirst, micSame], maxGap: 5.0, maxWords: 8))
+
+        var micDifferent = segment(19.5, 24, "Давай ещё раз перепроверим цифры.", track: "mic")
+        micDifferent.speaker = "Я"
+        micDifferent.embedding = [0, 1, 0]
+        XCTAssertNil(RecognitionContext.previousSameSpeakerTail(before: micDifferent, in: [micFirst, micDifferent], maxGap: 5.0))
+
+        var micNoEmbedding = segment(19.5, 24, "Хорошо, поехали дальше.", track: "mic")
+        micNoEmbedding.speaker = "Я"
+        XCTAssertNil(RecognitionContext.previousSameSpeakerTail(before: micNoEmbedding, in: [micFirst, micNoEmbedding], maxGap: 5.0))
+
+        var micMixed = segment(19.5, 24, "Давайте обсудим следующий вопрос.", track: "mic")
+        micMixed.speaker = "Я"
+        micMixed.embedding = [1, 0, 0]
+        micMixed.speakerEvidenceIsMixed = true
+        XCTAssertNil(RecognitionContext.previousSameSpeakerTail(before: micMixed, in: [micFirst, micMixed], maxGap: 5.0))
+
+        var micPlainFirst = segment(10, 18, "Сегодня мы разобрали критические задачи и перенесли запуск на четверг.", track: "mic")
+        micPlainFirst.speaker = "Я"
+        XCTAssertNotNil(RecognitionContext.previousSameSpeakerTail(before: micNoEmbedding, in: [micPlainFirst, micNoEmbedding], maxGap: 5.0, maxWords: 8))
+    }
+
     func testSameTurnEstablishedInitialismRepairsSubsequentCyrillicMisrecognition() throws {
         let vocabulary = "CLTV"
         let spoken = SpokenVocabulary(vocabulary)

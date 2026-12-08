@@ -38,6 +38,23 @@ final class SpeakerEmbeddingInputTests: XCTestCase {
         }
     }
 
+    func testMicrophoneRequestsEmbeddingWhenAllowedUnlessRecoveredOrMissingRange() {
+        let original = 32_001..<96_003
+        let single = SpeakerEmbeddingInput.forChunk(32_000..<96_000, chunkCount: 1, originalRange: original,
+            exclusions: [40_000..<48_000], isMicrophone: true, recoveredSpeech: false, allowMicrophone: true)
+        XCTAssertEqual(single, SpeakerEmbeddingInput(range: original, exclusions: [40_000..<48_000]))
+
+        let chunk = 32_000..<64_000
+        let split = SpeakerEmbeddingInput.forChunk(chunk, chunkCount: 2, originalRange: original,
+            exclusions: [], isMicrophone: true, recoveredSpeech: false, allowMicrophone: true)
+        XCTAssertEqual(split, SpeakerEmbeddingInput(range: chunk, exclusions: []))
+
+        XCTAssertNil(SpeakerEmbeddingInput.forChunk(chunk, chunkCount: 1, originalRange: original,
+            exclusions: [], isMicrophone: true, recoveredSpeech: true, allowMicrophone: true))
+        XCTAssertNil(SpeakerEmbeddingInput.forChunk(chunk, chunkCount: 1, originalRange: nil,
+            exclusions: [], isMicrophone: true, recoveredSpeech: false, allowMicrophone: true))
+    }
+
     func testMissingDiarizationEvidenceDoesNotInventEmbedding() {
         XCTAssertNil(SpeakerEmbeddingInput.forChunk(0..<160_000, chunkCount: 1,
             originalRange: nil, exclusions: [], isMicrophone: false, recoveredSpeech: false))

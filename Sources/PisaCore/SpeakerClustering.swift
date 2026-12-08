@@ -44,6 +44,10 @@ public enum SpeakerClustering {
         return dot.isFinite ? dot : -1
     }
 
+    private static func isMicrophoneSegment(_ segment: TranscriptSegment) -> Bool {
+        segment.audioFile?.contains("-mic.") == true
+    }
+
     private static func normalized(_ vector: [Float]?) -> [Float]? {
         guard let vector, !vector.isEmpty, vector.allSatisfy(\.isFinite) else { return nil }
         var sumSq: Float = 0
@@ -314,7 +318,11 @@ public enum SpeakerClustering {
         tiledThreshold: Int = internalValidityTileThreshold
     ) -> Bool {
         let clampedThreshold: Float = threshold.isFinite ? min(0.99, max(0.05, threshold)) : 0.55
-        let vectors = input.map { $0.speaker == "Я" || $0.speakerEvidenceIsMixed == true ? nil : normalized($0.embedding) }
+        let vectors = input.map { segment -> [Float]? in
+            guard segment.speakerEvidenceIsMixed != true else { return nil }
+            if !isMicrophoneSegment(segment), segment.speaker == "Я" { return nil }
+            return normalized(segment.embedding)
+        }
         let durations = input.map { segment -> Double in
             guard segment.start.isFinite, segment.end.isFinite else { return 0 }
             let turn = segment.end - segment.start
@@ -599,7 +607,11 @@ public enum SpeakerClustering {
             var minAnchorIndex: Int
         }
 
-        let vectors = input.map { $0.speaker == "Я" || $0.speakerEvidenceIsMixed == true ? nil : normalized($0.embedding) }
+        let vectors = input.map { segment -> [Float]? in
+            guard segment.speakerEvidenceIsMixed != true else { return nil }
+            if !isMicrophoneSegment(segment), segment.speaker == "Я" { return nil }
+            return normalized(segment.embedding)
+        }
         let durations = input.map { segment -> Double in
             guard segment.start.isFinite, segment.end.isFinite else { return 0 }
             let turn = segment.end - segment.start
@@ -1495,25 +1507,17 @@ public enum SpeakerClustering {
             }
             return independentPair ? name : nil
         }
-        let soleUnidentifiedVoice = clusters.count == 1 && known.allSatisfy { $0 == nil }
-        var result = input, names: [Int: String] = [:]
-        var reservedNames = Set(profiles.map(\.name))
-        var nextAnonymous = 1
-        for i in input.indices {
-            if input[i].speakerEvidenceIsMixed == true {
-                result[i].speaker = TranscriptSegment.unidentifiedSpeaker
-                continue
-            }
-            guard let vector = vectors[i] else { continue }
-            if let name = known[i] { result[i].speaker = name; continue }
+        func matchedCluster(for index: Int) -> (cluster: Int, supportedName: String?)? {
+            guard let vector = vectors[index] else { return nil }
             let ranked = clusters.indices.compactMap { cluster -> (Int, Float)? in
                 guard let unitSum = clusters[cluster].unitSum, vector.count == unitSum.count else { return nil }
                 let score = unitSimilarity(vector, unitSum)
-                guard score >= clampedThreshold, clusters[cluster].supports(vector, duration: durations[i], threshold: clampedThreshold) else { return nil }
+                guard score >= clampedThreshold,
+                      clusters[cluster].supports(vector, duration: durations[index], threshold: clampedThreshold) else { return nil }
                 return (cluster, score)
             }.sorted { $0.1 > $1.1 }
             guard let best = ranked.first,
-                  membership[i].map({ $0 == best.0 }) ?? true else { result[i].speaker = TranscriptSegment.unidentifiedSpeaker; continue }
+                  membership[index].map({ $0 == best.0 }) ?? true else { return nil }
             let supportedName = clusterNames[best.0].flatMap { name in
                 matcher.supportsInheritedName(name, embedding: vector) ? name : nil
             }
@@ -1523,33 +1527,181 @@ public enum SpeakerClustering {
             let competitor = ranked.dropFirst().first { candidate in
                 supportedName == nil || clusterNames[candidate.0] != supportedName
             }
-            guard competitor.map({ best.1 - $0.1 >= 0.04 }) ?? true else {
+            guard competitor.map({ best.1 - $0.1 >= 0.04 }) ?? true else { return nil }
+            return (best.0, supportedName)
+        }
+
+        var result = input
+        var micHandled = false
+        var micIsSingleSelfVoice = false
+        var micSelfClusterID: Int?
+
+        let micIndices = input.indices.filter { isMicrophoneSegment(input[$0]) }
+        if !micIndices.isEmpty {
+            let micVectorIndices = micIndices.filter { vectors[$0] != nil }
+            if micVectorIndices.isEmpty {
+                for i in micIndices {
+                    result[i].speaker = input[i].speakerEvidenceIsMixed == true
+                        ? TranscriptSegment.unidentifiedSpeaker
+                        : "Я"
+                }
+                micHandled = true
+            } else {
+                var micClusterIDs = Set<Int>()
+                var micKnownNames = Set<String>()
+                var micClusterByIndex: [Int: Int] = [:]
+                micClusterByIndex.reserveCapacity(micVectorIndices.count)
+                for i in micVectorIndices {
+                    if let cid = membership[i] ?? matchedCluster(for: i)?.cluster {
+                        micClusterIDs.insert(cid)
+                        micClusterByIndex[i] = cid
+                        if let cname = clusterNames[cid] {
+                            micKnownNames.insert(cname)
+                        }
+                    }
+                    if let kname = known[i] {
+                        micKnownNames.insert(kname)
+                    }
+                }
+
+                let micHasForeignProfile = micKnownNames.contains { $0 != "Я" }
+                var clusterHasRemoteAnchor = [Bool](repeating: false, count: clusters.count)
+                for (cid, cluster) in clusters.enumerated() {
+                    clusterHasRemoteAnchor[cid] = cluster.anchors.contains { !isMicrophoneSegment(input[$0.index]) }
+                }
+                let micSharesRemoteCluster = micClusterIDs.contains { cid in
+                    clusterNames[cid] != "Я" && clusterHasRemoteAnchor[cid]
+                }
+
+                let micHasDistinctUnclusteredVoice: Bool = {
+                    if micClusterIDs.count == 1, let cid = micClusterIDs.first, let centroid = clusters[cid].unitSum {
+                        for i in micVectorIndices where micClusterByIndex[i] != cid {
+                            if let vec = vectors[i], vec.count == centroid.count, unitSimilarity(vec, centroid) < 0.45 {
+                                return true
+                            }
+                        }
+                        return false
+                    }
+                    if micClusterIDs.isEmpty, micVectorIndices.count >= 2, let firstVec = vectors[micVectorIndices[0]] {
+                        var farIdx = micVectorIndices[0]
+                        var minSim: Float = .greatestFiniteMagnitude
+                        for i in micVectorIndices.dropFirst() {
+                            guard let vec = vectors[i], vec.count == firstVec.count else { continue }
+                            let sim = unitSimilarity(firstVec, vec)
+                            if sim < 0.45 {
+                                return true
+                            }
+                            if sim < minSim {
+                                minSim = sim
+                                farIdx = i
+                            }
+                        }
+                        if farIdx != micVectorIndices[0], let farVec = vectors[farIdx] {
+                            for i in micVectorIndices where i != farIdx {
+                                guard let vec = vectors[i], vec.count == farVec.count else { continue }
+                                if unitSimilarity(farVec, vec) < 0.45 {
+                                    return true
+                                }
+                            }
+                        }
+                    }
+                    return false
+                }()
+
+                let micHasMultipleVoices = micClusterIDs.count >= 2
+                    || micKnownNames.count >= 2
+                    || micHasDistinctUnclusteredVoice
+
+                let hasSelfProfile = matcher.hasProfile(named: "Я")
+                let micCentroid: [Float]? = {
+                    guard let firstVec = vectors[micVectorIndices[0]] else { return nil }
+                    let dim = firstVec.count
+                    guard dim > 0 else { return nil }
+                    var sum = [Float](repeating: 0, count: dim)
+                    for i in micVectorIndices {
+                        guard let vec = vectors[i], vec.count == dim else { continue }
+                        for d in 0..<dim { sum[d] += vec[d] }
+                    }
+                    return normalized(sum)
+                }()
+
+                if !micHasForeignProfile && !micSharesRemoteCluster && !micHasMultipleVoices {
+                    if !hasSelfProfile {
+                        micIsSingleSelfVoice = true
+                    } else {
+                        micIsSingleSelfVoice = (micKnownNames == ["Я"])
+                            || (micCentroid.map { matcher.supportsInheritedName("Я", embedding: $0) } ?? false)
+                    }
+                } else {
+                    micIsSingleSelfVoice = false
+                }
+
+                if micIsSingleSelfVoice {
+                    if micClusterIDs.count == 1 {
+                        micSelfClusterID = micClusterIDs.first
+                    }
+                    for i in micIndices {
+                        result[i].speaker = input[i].speakerEvidenceIsMixed == true
+                            ? TranscriptSegment.unidentifiedSpeaker
+                            : "Я"
+                    }
+                    micHandled = true
+                }
+            }
+        }
+
+        let nonSelfClusterCount = clusters.count - (micSelfClusterID != nil ? 1 : 0)
+        let soleUnidentifiedVoice = nonSelfClusterCount == 1
+            && input.indices.allSatisfy { (micIsSingleSelfVoice && isMicrophoneSegment(input[$0])) || known[$0] == nil }
+        var names: [Int: String] = [:]
+        var reservedNames = Set(profiles.map(\.name))
+        var nextAnonymous = 1
+        for i in input.indices {
+            if micHandled && isMicrophoneSegment(input[i]) {
+                continue
+            }
+            if input[i].speakerEvidenceIsMixed == true {
                 result[i].speaker = TranscriptSegment.unidentifiedSpeaker
                 continue
             }
-            if clusterNames[best.0] != nil {
+            guard vectors[i] != nil else {
+                if isMicrophoneSegment(input[i]) {
+                    result[i].speaker = TranscriptSegment.unidentifiedSpeaker
+                }
+                continue
+            }
+            if let name = known[i] { result[i].speaker = name; continue }
+            guard let match = matchedCluster(for: i) else {
+                result[i].speaker = TranscriptSegment.unidentifiedSpeaker
+                continue
+            }
+            if clusterNames[match.cluster] != nil {
                 // Conflicting identity evidence cannot create a second displayed
                 // voice inside this named acoustic cluster. Keep the uncertainty
                 // explicit until this turn independently supports its name.
-                result[i].speaker = supportedName ?? TranscriptSegment.unidentifiedSpeaker
+                result[i].speaker = match.supportedName ?? TranscriptSegment.unidentifiedSpeaker
+                continue
+            }
+            if match.cluster == micSelfClusterID {
+                result[i].speaker = TranscriptSegment.unidentifiedSpeaker
                 continue
             }
             // One isolated observation cannot establish another person in a
             // multi-voice recording. Require independent clean evidence before
             // introducing a numbered identity; keep a sole clear voice usable.
-            let independent = clusters[best.0].independentAnchors
+            let independent = clusters[match.cluster].independentAnchors
             guard soleUnidentifiedVoice || (independent.count >= 2 && independent.reduce(0, { $0 + $1.duration }) >= 6) else {
                 result[i].speaker = TranscriptSegment.unidentifiedSpeaker
                 continue
             }
-            if names[best.0] == nil {
+            if names[match.cluster] == nil {
                 while reservedNames.contains("Спикер \(nextAnonymous)") { nextAnonymous += 1 }
                 let name = "Спикер \(nextAnonymous)"
-                names[best.0] = name
+                names[match.cluster] = name
                 reservedNames.insert(name)
                 nextAnonymous += 1
             }
-            result[i].speaker = names[best.0]!
+            result[i].speaker = names[match.cluster]!
         }
         return result
     }

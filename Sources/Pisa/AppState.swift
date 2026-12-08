@@ -1392,6 +1392,29 @@ final class AppState: ObservableObject {
                 guard let window = schedule.next(available: schedulable, stopped: stopped) else {
                     if stopped {
                         liveStatus = "Собираю расшифровку"
+                        let preSnapshot = try await withLiveMeetingAccess { try library.read(id).segments }
+                        if preSnapshot.contains(where: { $0.audioFile?.contains("-mic.") == true && $0.embedding == nil }) {
+                            let currentContext = preferences.vocabulary
+                            let speakerDirectory = library.root.appendingPathComponent("Models/Speakers")
+                            let verifierDirectory = verifierModelURL()
+                            let finalizedMic = await transcriber.finalizeLiveMicrophone(
+                                segments: preSnapshot,
+                                files: tracks.map { ($0.url, $0.offset) },
+                                modelDirectory: model,
+                                context: currentContext,
+                                speakerDirectory: speakerDirectory,
+                                verifierDirectory: verifierDirectory,
+                                performance: transcriptionPerformance
+                            )
+                            try Task.checkCancellation()
+                            if finalizedMic != preSnapshot {
+                                _ = try await saveLiveMeeting(id) { meeting in
+                                    if meeting.segments == preSnapshot {
+                                        meeting.segments = finalizedMic
+                                    }
+                                }
+                            }
+                        }
                         await transcriber.finishLive()
                         await refreshSavedVoiceEmbeddings()
                         try Task.checkCancellation()

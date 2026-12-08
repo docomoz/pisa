@@ -70,4 +70,30 @@ final class SpeechChunkingTests: XCTestCase {
         let groups = SpeechChunking.coherentTurnGroups(turns)
         XCTAssertEqual(groups, [[0, 1], [2, 3], [4]])
     }
+
+    func testCoherentTurnGroupsSeparateDistinctMicrophoneSpeakersWhenSimilarityRequired() {
+        let spkA: [Float] = [1, 0, 0, 0]
+        let spkB: [Float] = [0, 1, 0, 0]
+        let turns: [SpeechChunking.CoherentTurnInput] = [
+            .init(start: 0, end: 5, isMic: true, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: spkA, embeddingDuration: 5, requiresSpeakerSimilarity: true),
+            .init(start: 5.4, end: 10, isMic: true, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: spkA, embeddingDuration: 4.6, requiresSpeakerSimilarity: true),
+            .init(start: 10.3, end: 15, isMic: true, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: spkB, embeddingDuration: 4.7, requiresSpeakerSimilarity: true),
+            .init(start: 15.4, end: 18, isMic: true, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: nil, embeddingDuration: nil, requiresSpeakerSimilarity: true)
+        ]
+        XCTAssertEqual(SpeechChunking.coherentTurnGroups(turns), [[0, 1], [2], [3]])
+
+        // Default mic behavior (`requiresSpeakerSimilarity` omitted) still merges across brief pauses.
+        let legacyMicTurns: [SpeechChunking.CoherentTurnInput] = [
+            .init(start: 0, end: 5, isMic: true, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: spkA, embeddingDuration: 5),
+            .init(start: 5.4, end: 10, isMic: true, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: spkB, embeddingDuration: 4.6)
+        ]
+        XCTAssertFalse(legacyMicTurns[0].requiresSpeakerSimilarity)
+        XCTAssertEqual(SpeechChunking.coherentTurnGroups(legacyMicTurns), [[0, 1]])
+    }
 }

@@ -172,11 +172,11 @@ enum AudioPipelineTests {
               nearOnly.allSatisfy({ $0.speaker == "Я" && $0.audioFile == mic.lastPathComponent }) else {
             throw PisaError.message("Near speech, microphone identity, or source track lost")
         }
-        // Microphone identity comes from its track. Remote voice extraction and
-        // clustering were tested above; unused microphone vectors stay absent.
-        guard nearOnly.allSatisfy({ $0.embedding == nil }),
-              SpeakerEmbeddingExtractor.inferenceMetrics.attemptedCalls == microphoneEmbeddingCalls else {
-            throw PisaError.message("Microphone transcription computed unused voice embeddings")
+        // Batch microphone transcription extracts speaker embeddings so multi-speaker
+        // microphone tracks can be separated, while single-speaker tracks stay "Я".
+        guard nearOnly.contains(where: { $0.embedding != nil }),
+              SpeakerEmbeddingExtractor.inferenceMetrics.attemptedCalls > microphoneEmbeddingCalls else {
+            throw PisaError.message("Microphone batch transcription did not extract speaker embeddings")
         }
         var mixed = echo
         let nearStart = 16000 * 5
@@ -265,6 +265,27 @@ enum AudioPipelineTests {
         print("SHORT_BOUNDARY_VAD_FIXTURE", detected.map { "\($0.start)-\($0.end)" }.joined(separator: ","))
         for time in starts {
             guard detected.contains(where: { $0.start < time + Double(short.count)/16000 && $0.end > time }) else { throw PisaError.message("Short answer lost at boundary \(time)") }
+        }
+        var micConversation: [Float] = []
+        let micPause = [Float](repeating: 0, count: 20_000)
+        for _ in 0..<4 {
+            micConversation += far + micPause + other + micPause
+        }
+        let micTwoSpeakers = root.appendingPathComponent("fixture-two-mic.caf")
+        do {
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(micConversation.count))!
+            buffer.frameLength = AVAudioFrameCount(micConversation.count)
+            micConversation.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: micConversation.count) }
+            let file = try AVAudioFile(forWriting: micTwoSpeakers, settings: format.settings)
+            try file.write(from: buffer)
+            file.close()
+        }
+        let twoMicResult = try await Transcriber().transcribe(files: [(micTwoSpeakers, 0)], modelDirectory: model, context: "", speakerDirectory: speakers, verifierDirectory: verifier, profiles: [], quiet: true) { _, _ in }
+        let twoMicSpeakers = Set(twoMicResult.map(\.speaker).filter { $0 != TranscriptSegment.unidentifiedSpeaker })
+        print("TWO_MIC_SPEAKERS", twoMicSpeakers.sorted().joined(separator: ","))
+        guard twoMicSpeakers.count >= 2,
+              !twoMicResult.contains(where: { $0.speaker == "Я" }) else {
+            throw PisaError.message("Two voices on microphone track were not separated (speakers: \(twoMicSpeakers))")
         }
         guard farOnlyPassed else { throw PisaError.message("Far-only synthetic speech duplicated on microphone") }
         print("SPEECH_PIPELINE_TEST_OK")

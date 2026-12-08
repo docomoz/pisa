@@ -103,11 +103,25 @@ enum SpeechChunking {
         var speakerEvidenceIsMixed: Bool?
         var embedding: [Float]?
         var embeddingDuration: Double?
+        let requiresSpeakerSimilarity: Bool
+
+        init(start: Double, end: Double, isMic: Bool, recoveredSpeech: Bool,
+             speakerEvidenceIsMixed: Bool? = nil, embedding: [Float]? = nil,
+             embeddingDuration: Double? = nil, requiresSpeakerSimilarity: Bool? = nil) {
+            self.start = start
+            self.end = end
+            self.isMic = isMic
+            self.recoveredSpeech = recoveredSpeech
+            self.speakerEvidenceIsMixed = speakerEvidenceIsMixed
+            self.embedding = embedding
+            self.embeddingDuration = embeddingDuration
+            self.requiresSpeakerSimilarity = requiresSpeakerSimilarity ?? !isMic
+        }
     }
 
     /// Group consecutive same-speaker fragments separated by a brief pause into
     /// coherent turns up to `maxDuration` seconds. Never merges across overlaps,
-    /// recovered speech, mixed speaker evidence, or distinct remote speakers.
+    /// recovered speech, mixed speaker evidence, or distinct speakers when similarity is required.
     static func coherentTurnGroups(_ turns: [CoherentTurnInput],
                                    maxPause: Double = 1.2,
                                    maxDuration: Double = 22.0,
@@ -149,10 +163,10 @@ enum SpeechChunking {
                 groups.append([index])
                 continue
             }
-            if candidate.isMic {
+            if !first.requiresSpeakerSimilarity && !candidate.requiresSpeakerSimilarity {
                 groups[groups.count - 1].append(index)
             } else {
-                // Require verified same-speaker embedding similarity on remote tracks.
+                // Require verified same-speaker embedding similarity when speaker separation is enabled.
                 let groupBest = group
                     .compactMap { i -> (vector: [Float], duration: Double)? in
                         guard let v = turns[i].embedding else { return nil }

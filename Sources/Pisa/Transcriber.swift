@@ -556,6 +556,464 @@ actor Transcriber {
         if let limit = previousLiveCacheLimit { Memory.cacheLimit = limit; previousLiveCacheLimit = nil }
     }
 
+    func finalizeLiveMicrophone(
+        segments: [TranscriptSegment],
+        files: [(URL, Double)],
+        modelDirectory: URL,
+        context: String,
+        speakerDirectory: URL,
+        verifierDirectory: URL? = nil,
+        performance: TranscriptionPerformance
+    ) async -> [TranscriptSegment] {
+        let micTargetIndices = segments.indices
+            .filter { segments[$0].audioFile?.contains("-mic.") == true && segments[$0].embedding == nil }
+            .sorted { segments[$0].start < segments[$1].start }
+        guard !micTargetIndices.isEmpty else { return segments }
+
+        let titanetURL = speakerDirectory.appendingPathComponent("titanet.onnx")
+        guard FileManager.default.fileExists(atPath: titanetURL.path) else { return segments }
+
+        guard let micEntry = files.first(where: { $0.0.lastPathComponent.contains("-mic.") && !$0.0.lastPathComponent.contains(".clean.") })
+            ?? files.first(where: { $0.0.lastPathComponent.contains("-mic.") }),
+              FileManager.default.fileExists(atPath: micEntry.0.path) else {
+            return segments
+        }
+
+        var scratchDirectory: URL?
+        var tempModel: ParakeetRecognitionSession?
+        var fallbackVoices: SpeakerEngine?
+        defer {
+            fallbackVoices?.releaseDiarizer()
+            tempModel?.releaseVerifier()
+            tempModel?.releasePrimary()
+            if let scratchDirectory {
+                try? FileManager.default.removeItem(at: scratchDirectory)
+            }
+        }
+
+        do {
+            let micOffset = micEntry.1
+            var analysisURL = micEntry.0
+            if let remoteEntry = files.first(where: { !$0.0.lastPathComponent.contains("-mic.") }),
+               FileManager.default.fileExists(atPath: remoteEntry.0.path) {
+                let directory = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("pisa-live-mic-finalize-" + UUID().uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                        attributes: [.posixPermissions: 0o700])
+                scratchDirectory = directory
+                let remoteReader = try PreparedTrackReader(url: remoteEntry.0)
+                analysisURL = try await AcousticEcho.clean(
+                    microphone: micEntry.0,
+                    offset: micOffset,
+                    reference: remoteEntry.0,
+                    referenceOffset: remoteEntry.1,
+                    outputStart: micOffset,
+                    outputDirectory: directory,
+                    referenceReader: remoteReader
+                ) { _, _ in }
+            }
+
+            let micReader = try PreparedTrackReader(url: analysisURL)
+            let total = micReader.sampleCount
+            guard total > 0 else { return segments }
+
+            let sampleRate = PreparedTrackReader.sampleRate
+            let sr = Int(sampleRate)
+            var speechIntervals: [Range<Int>] = []
+            speechIntervals.reserveCapacity(micTargetIndices.count)
+            for segIdx in micTargetIndices {
+                let seg = segments[segIdx]
+                let lo = max(0, Int(((seg.start - micOffset) * sampleRate).rounded()) - sr)
+                let hi = min(total, Int(((seg.end - micOffset) * sampleRate).rounded()) + sr)
+                if hi > lo {
+                    speechIntervals.append(lo..<hi)
+                }
+            }
+            guard !speechIntervals.isEmpty else { return segments }
+
+            let speechSpans = SpeechCoverage.joinNearby(speechIntervals, maximumGap: 15 * sr, maximumLength: .max)
+            let windows = speechSpans.flatMap { span in
+                SpeechChunking.remoteWindows(in: span, sampleRate: sr) { slice in
+                    micReader.samples(at: Int64(slice.lowerBound), count: slice.count)
+                }
+            }
+            guard !windows.isEmpty else { return segments }
+
+            let embThreads = SpeakerEngine.batchThreadCount(
+                for: performance.mode,
+                isConstrainedMemory: performance.memoryPolicy.isConstrained
+            )
+            let extractor = try SpeakerEmbeddingExtractor(model: titanetURL, numThreads: embThreads)
+            let embSampleRate = SpeakerEmbeddingExtractor.sampleRate
+            let segURL = speakerDirectory.appendingPathComponent("segmentation.onnx")
+            let directSegmenter = PyannoteSegmenter(modelURL: segURL, numThreads: 2)
+            let voicesForDiarization: SpeakerEngine?
+            if directSegmenter != nil {
+                voicesForDiarization = nil
+            } else if let existingVoices = liveVoices {
+                voicesForDiarization = existingVoices
+            } else if FileManager.default.fileExists(atPath: segURL.path) {
+                let created = try SpeakerEngine(
+                    directory: speakerDirectory,
+                    numThreads: 2,
+                    embeddingThreads: embThreads,
+                    provider: "coreml"
+                )
+                fallbackVoices = created
+                voicesForDiarization = created
+            } else {
+                voicesForDiarization = nil
+            }
+
+            var voiceRegions: [VoiceRegion] = []
+            for window in windows {
+                try Task.checkCancellation()
+                let lower = max(0, min(total, window.lowerBound))
+                let upper = max(lower, min(total, window.upperBound))
+                guard upper > lower else { continue }
+                let samples = micReader.samples(at: Int64(lower), count: upper - lower)
+                guard !samples.isEmpty else { continue }
+                let energy = samples.reduce(0.0) { $0 + Double($1 * $1) } / Double(samples.count)
+                guard energy > 0.000001 else { continue }
+
+                let rawRegions: [VoiceRegion]
+                if let directSegmenter {
+                    rawRegions = directSegmenter.regions(in: samples) ?? []
+                } else if let voicesForDiarization {
+                    rawRegions = voicesForDiarization.regions(samples, extractEmbeddings: false)
+                } else {
+                    rawRegions = []
+                }
+
+                let windowStartSeconds = micOffset + Double(lower) / sampleRate
+                for region in rawRegions {
+                    var embedding = region.embedding
+                    var embeddingDuration = region.embeddingDuration
+                    var mixed = region.speakerEvidenceIsMixed
+                    if let embRange = region.embeddingRange {
+                        let input = SpeakerEmbeddingInput(range: embRange, exclusions: region.embeddingExclusions)
+                        mixed = input.hasSustainedOverlap(sampleCount: samples.count, sampleRate: embSampleRate)
+                        if let excerpt = input.cleanRange(
+                            sampleCount: samples.count,
+                            minimumSamples: SpeakerEmbeddingExtractor.minimumSamples,
+                            maximumSamples: embSampleRate * 8
+                        ), let vector = extractor.vector(Array(samples[excerpt])) {
+                            embedding = vector
+                            embeddingDuration = Double(excerpt.count) / Double(embSampleRate)
+                        }
+                    }
+                    voiceRegions.append(VoiceRegion(
+                        start: windowStartSeconds + region.start,
+                        end: windowStartSeconds + region.end,
+                        embedding: embedding,
+                        embeddingDuration: embeddingDuration,
+                        speakerEvidenceIsMixed: mixed,
+                        embeddingExclusions: region.embeddingExclusions
+                    ))
+                }
+            }
+            voiceRegions.sort { $0.start < $1.start }
+
+            func extractDirectEmbedding(start: Double, end: Double) -> (vector: [Float], duration: Double)? {
+                let sLo = max(0, Int(((start - micOffset) * sampleRate).rounded()))
+                let sHi = min(total, Int(((end - micOffset) * sampleRate).rounded()))
+                let available = sHi - sLo
+                guard available >= SpeakerEmbeddingExtractor.minimumSamples else { return nil }
+                let count = min(available, embSampleRate * 8)
+                let excerpt = micReader.samples(at: Int64(sLo), count: count)
+                guard let vector = extractor.vector(excerpt) else { return nil }
+                return (vector, Double(excerpt.count) / Double(embSampleRate))
+            }
+
+            prepareVocabulary(context)
+
+            let resolvedVerifier = ParakeetRecognitionPolicy.verifierDirectory(
+                explicit: verifierDirectory,
+                speakerDirectory: speakerDirectory
+            )
+            func resolveModel() -> ParakeetRecognitionSession? {
+                if let existing = liveModel,
+                   existing.primaryDirectory == modelDirectory.standardizedFileURL,
+                   existing.verifierDirectory == resolvedVerifier.standardizedFileURL,
+                   existing.memoryPolicy == performance.memoryPolicy {
+                    return existing
+                }
+                if let tempModel { return tempModel }
+                guard SpeechModelFiles.isUsable(at: modelDirectory, kind: .parakeet) else { return nil }
+                tempModel = try? ParakeetRecognitionSession(
+                    primaryDirectory: modelDirectory,
+                    verifierDirectory: resolvedVerifier,
+                    computeDType: .bfloat16,
+                    keepPrimaryResident: false,
+                    memoryPolicy: performance.memoryPolicy
+                )
+                return tempModel
+            }
+
+            var localActivity = liveActivity
+            var attemptedActivityLoad = localActivity != nil
+            func resolveActivity() -> SpeechDetector? {
+                if let localActivity { return localActivity }
+                guard !attemptedActivityLoad else { return nil }
+                attemptedActivityLoad = true
+                localActivity = try? SpeechDetector()
+                return localActivity
+            }
+
+            let sortedMicIndices = segments.indices
+                .filter { segments[$0].audioFile?.contains("-mic.") == true }
+                .sorted {
+                    segments[$0].start == segments[$1].start
+                        ? segments[$0].end < segments[$1].end
+                        : segments[$0].start < segments[$1].start
+                }
+            var micPositionBySegIdx: [Int: Int] = [:]
+            micPositionBySegIdx.reserveCapacity(sortedMicIndices.count)
+            var micPrefixMaxEnd: [Double] = []
+            micPrefixMaxEnd.reserveCapacity(sortedMicIndices.count)
+            var runningMaxEnd = -Double.infinity
+            for (pos, idx) in sortedMicIndices.enumerated() {
+                micPositionBySegIdx[idx] = pos
+                runningMaxEnd = max(runningMaxEnd, segments[idx].end)
+                micPrefixMaxEnd.append(runningMaxEnd)
+            }
+
+            var updated = segments
+            var replacements: [Int: [TranscriptSegment]] = [:]
+            var regionCursor = 0
+
+            for segIdx in micTargetIndices {
+                try Task.checkCancellation()
+                let seg = segments[segIdx]
+                while regionCursor < voiceRegions.count && voiceRegions[regionCursor].end <= seg.start {
+                    regionCursor += 1
+                }
+                var overlapping: [VoiceRegion] = []
+                var scan = regionCursor
+                while scan < voiceRegions.count && voiceRegions[scan].start < seg.end {
+                    if voiceRegions[scan].end > seg.start {
+                        overlapping.append(voiceRegions[scan])
+                    }
+                    scan += 1
+                }
+
+                let significantWithEmbeddings = overlapping.filter { region in
+                    let overlap = min(seg.end, region.end) - max(seg.start, region.start)
+                    return overlap >= 1.0 && region.embedding != nil
+                }
+                var hasSpeakerChange = false
+                if significantWithEmbeddings.count >= 2 {
+                    outer: for i in 0..<(significantWithEmbeddings.count - 1) {
+                        guard let embA = significantWithEmbeddings[i].embedding else { continue }
+                        for j in (i + 1)..<significantWithEmbeddings.count {
+                            guard significantWithEmbeddings[i].end <= significantWithEmbeddings[j].start + 0.05,
+                                  let embB = significantWithEmbeddings[j].embedding else { continue }
+                            if VoiceMatcher.similarity(embA, embB) < 0.72 {
+                                hasSpeakerChange = true
+                                break outer
+                            }
+                        }
+                    }
+                }
+
+                if !hasSpeakerChange {
+                    if let dominant = overlapping.max(by: {
+                        (min(seg.end, $0.end) - max(seg.start, $0.start))
+                            < (min(seg.end, $1.end) - max(seg.start, $1.start))
+                    }) {
+                        updated[segIdx].embedding = dominant.embedding
+                        updated[segIdx].embeddingDuration = dominant.embeddingDuration
+                        updated[segIdx].speakerEvidenceIsMixed = dominant.speakerEvidenceIsMixed
+                        if dominant.embedding == nil,
+                           dominant.speakerEvidenceIsMixed != true,
+                           dominant.embeddingExclusions.isEmpty,
+                           seg.end - seg.start >= 1.5,
+                           let direct = extractDirectEmbedding(start: seg.start, end: seg.end) {
+                            updated[segIdx].embedding = direct.vector
+                            updated[segIdx].embeddingDuration = direct.duration
+                        }
+                    } else if seg.end - seg.start >= 1.5,
+                              let direct = extractDirectEmbedding(start: seg.start, end: seg.end) {
+                        updated[segIdx].embedding = direct.vector
+                        updated[segIdx].embeddingDuration = direct.duration
+                    }
+                } else {
+                    var subregions = overlapping.compactMap { region -> VoiceRegion? in
+                        let subStart = max(seg.start, region.start)
+                        let subEnd = min(seg.end, region.end)
+                        guard subEnd - subStart >= 0.2 else { return nil }
+                        var clipped = region
+                        clipped.start = subStart
+                        clipped.end = subEnd
+                        return clipped
+                    }
+                    guard subregions.count >= 2, let activeModel = resolveModel() else {
+                        updated[segIdx].speakerEvidenceIsMixed = true
+                        continue
+                    }
+
+                    let segLo = max(0, Int(((seg.start - micOffset) * sampleRate).rounded()))
+                    let segHi = min(total, Int(((seg.end - micOffset) * sampleRate).rounded()))
+                    if segHi > segLo, let activity = resolveActivity() {
+                        let segSamples = micReader.samples(at: Int64(segLo), count: segHi - segLo)
+                        let segSampleCount = segSamples.count
+                        let segOrigin = micOffset + Double(segLo) / sampleRate
+                        let vadSpeech = activity.regions(segSamples).map { region in
+                            Int((region.start * sampleRate).rounded())..<Int((region.end * sampleRate).rounded())
+                        }
+                        let covered = subregions.map { sub in
+                            Int(((sub.start - segOrigin) * sampleRate).rounded())..<Int(((sub.end - segOrigin) * sampleRate).rounded())
+                        }
+                        let uncovered = SpeechCoverage.uncovered(
+                            speech: vadSpeech,
+                            covered: covered,
+                            sampleCount: segSampleCount,
+                            minimumPartialLength: 4800
+                        )
+                        let minimumUncoveredSamples = Int(0.2 * sampleRate)
+                        var addedUncovered = false
+                        for gap in uncovered where gap.count >= minimumUncoveredSamples {
+                            subregions.append(VoiceRegion(
+                                start: segOrigin + Double(gap.lowerBound) / sampleRate,
+                                end: segOrigin + Double(gap.upperBound) / sampleRate,
+                                embedding: nil,
+                                speakerEvidenceIsMixed: nil,
+                                recoveredSpeech: true
+                            ))
+                            addedUncovered = true
+                        }
+                        if addedUncovered {
+                            subregions.sort { $0.start < $1.start }
+                        }
+                    }
+
+                    let micPos = micPositionBySegIdx[segIdx]
+                    let prevMicSample = micPos.flatMap { pos -> Int? in
+                        guard pos > 0 else { return nil }
+                        return max(0, Int(((micPrefixMaxEnd[pos - 1] - micOffset) * sampleRate).rounded()))
+                    } ?? 0
+                    let nextMicSample = micPos.flatMap { pos -> Int? in
+                        guard pos + 1 < sortedMicIndices.count else { return nil }
+                        return min(total, Int(((segments[sortedMicIndices[pos + 1]].start - micOffset) * sampleRate).rounded()))
+                    } ?? total
+
+                    var newSegments: [TranscriptSegment] = []
+                    newSegments.reserveCapacity(subregions.count)
+                    var splitSucceeded = true
+                    for (subIdx, sub) in subregions.enumerated() {
+                        let prevEnd = subIdx > 0 ? subregions[subIdx - 1].end : max(micOffset, seg.start - 0.25)
+                        let nextStart = subIdx + 1 < subregions.count ? subregions[subIdx + 1].start : min(micOffset + Double(total) / sampleRate, seg.end + 0.25)
+                        let leadDivisor = subIdx == 0 ? 1.0 : 2.0
+                        let trailDivisor = subIdx == subregions.count - 1 ? 1.0 : 2.0
+                        let leading = min(0.25, max(0, (sub.start - prevEnd) / leadDivisor))
+                        let trailing = min(0.25, max(0, (nextStart - sub.end) / trailDivisor))
+                        let sLo = max(0, Int(((sub.start - leading - micOffset) * sampleRate).rounded()))
+                        let sHi = min(total, Int(((sub.end + trailing - micOffset) * sampleRate).rounded()))
+                        guard sHi > sLo else {
+                            splitSucceeded = false
+                            break
+                        }
+                        let subSamples = micReader.samples(at: Int64(sLo), count: sHi - sLo)
+                        let subDuration = sub.end - sub.start
+                        let speechStart = max(0, sub.start - micOffset - Double(sLo) / sampleRate)
+                        let expandedSamples: [Float]?
+                        if subDuration < 2.0 {
+                            let bounds = max(0, Int(((sub.start - micOffset) * sampleRate).rounded()))..<min(total, Int(((sub.end - micOffset) * sampleRate).rounded()))
+                            let expPrev = subIdx > 0
+                                ? max(prevMicSample, max(0, Int(((subregions[subIdx - 1].end - micOffset) * sampleRate).rounded())))
+                                : prevMicSample
+                            let expNext = subIdx + 1 < subregions.count
+                                ? min(nextMicSample, min(total, Int(((subregions[subIdx + 1].start - micOffset) * sampleRate).rounded())))
+                                : nextMicSample
+                            if let expanded = SpeechCoverage.safeExpansion(
+                                region: bounds,
+                                base: sLo..<sHi,
+                                previousEnd: expPrev,
+                                nextStart: expNext,
+                                sampleCount: total,
+                                maximumPadding: 8000
+                            ) {
+                                expandedSamples = micReader.samples(at: Int64(expanded.lowerBound), count: expanded.count)
+                            } else {
+                                expandedSamples = nil
+                            }
+                        } else {
+                            expandedSamples = nil
+                        }
+
+                        guard let recognized = try? await recognize(
+                            subSamples,
+                            speechStart: speechStart,
+                            expandedSamples: expandedSamples,
+                            model: activeModel,
+                            russian: liveRussian,
+                            vocabulary: context,
+                            duration: subDuration,
+                            isMic: true,
+                            performance: performance
+                        ) else {
+                            try Task.checkCancellation()
+                            splitSucceeded = false
+                            break
+                        }
+                        let rawText = recognized.russianLexical ?? recognized.russianBackchannel ?? recognized.text
+                        let normalizedText = TranscriptOrthography.normalize(rawText, vocabulary: context)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if normalizedText.isEmpty {
+                            if sub.recoveredSpeech { continue }
+                            splitSucceeded = false
+                            break
+                        }
+                        var subSegment = TranscriptSegment(
+                            start: sub.start,
+                            end: sub.end,
+                            speaker: seg.speaker,
+                            text: normalizedText
+                        )
+                        subSegment.independentRecognitionLanguage = recognized.independentLanguage
+                        subSegment.audioFile = seg.audioFile
+                        if sub.embedding != nil {
+                            subSegment.embedding = sub.embedding
+                            subSegment.embeddingDuration = sub.embeddingDuration
+                        } else if sub.speakerEvidenceIsMixed != true,
+                                  sub.embeddingExclusions.isEmpty,
+                                  subDuration >= 1.5,
+                                  let direct = extractDirectEmbedding(start: sub.start, end: sub.end) {
+                            subSegment.embedding = direct.vector
+                            subSegment.embeddingDuration = direct.duration
+                        }
+                        subSegment.speakerEvidenceIsMixed = sub.speakerEvidenceIsMixed
+                        newSegments.append(subSegment)
+                    }
+
+                    if splitSucceeded && !newSegments.isEmpty {
+                        replacements[segIdx] = newSegments
+                    } else {
+                        updated[segIdx].speakerEvidenceIsMixed = true
+                    }
+                }
+            }
+
+            if replacements.isEmpty {
+                return updated
+            }
+            var result: [TranscriptSegment] = []
+            result.reserveCapacity(updated.count + replacements.count)
+            for idx in updated.indices {
+                if let split = replacements[idx] {
+                    result.append(contentsOf: split)
+                } else {
+                    result.append(updated[idx])
+                }
+            }
+            return result
+        } catch {
+            if error is CancellationError { return segments }
+            Self.transcriptionLog.error("Live microphone finalization skipped: \(error.localizedDescription, privacy: .public)")
+            return segments
+        }
+    }
+
     func commitLiveWindow(through committedEnd: Double) -> BatchTranscriptionCheckpoint.FirstPass? {
         recentLanguageSegments.removeAll { $0.end > committedEnd + 0.01 }
         pendingLiveLanguage.prune(after: committedEnd, olderThan: committedEnd - 120)
@@ -762,7 +1220,6 @@ actor Transcriber {
             let cleanOffset = micOffset + Double(AcousticEcho.outputStartFrame(offset: micOffset, start: mic.1)) / 16_000
             preparedFiles = preparedFiles.map { $0.0 == mic.0 ? (clean, cleanOffset) : $0 }
         }
-        let hasRemoteTrack = preparedFiles.contains { !$0.0.lastPathComponent.contains("-mic.") }
         let sortedFiles = preparedFiles.sorted(by: { !$0.0.lastPathComponent.contains("-mic.") && $1.0.lastPathComponent.contains("-mic.") })
         let russianDirectory = speakerDirectory.deletingLastPathComponent().appendingPathComponent(RussianSpeechRecognizer.directoryName)
 
@@ -1076,7 +1533,7 @@ actor Transcriber {
                                                         stageRange: progressScale.preparationRange)
                 await reportUpdate(prepStart, prepCeiling, "Определяю речь и голоса", true)
                 let titanetURL = speakerDirectory.appendingPathComponent("titanet.onnx")
-                let hasSpeakerModels = hasRemoteTrack && FileManager.default.fileExists(atPath: titanetURL.path)
+                let hasSpeakerModels = FileManager.default.fileExists(atPath: titanetURL.path)
                 var activity: SpeechDetector?
                 struct RemoteWorkItem: Sendable {
                     let fileIndex: Int
@@ -1092,6 +1549,7 @@ actor Transcriber {
                     let url: URL
                     let track: String
                     let offset: Double
+                    let isMic: Bool
                     let windowStartSample: Int
                     let windowSampleCount: Int
                     let sampleLower: Int
@@ -1199,9 +1657,10 @@ actor Transcriber {
                     let reader = try trackReader(for: url)
                     let total = reader.sampleCount
                     let isMic = url.lastPathComponent.contains("-mic.")
+                    let runsDiarization = !isMic || hasSpeakerModels
                     let sampleRate = PreparedTrackReader.sampleRate
                     let completed = checkpoint?.rangesCompleted[track] ?? 0
-                    let vadShare = isMic ? 0.85 : 0.20
+                    let vadShare = runsDiarization ? 0.20 : 0.85
                     let vadEndFraction = progressScale.interpolate(trackRange, unit: vadShare)
                     let speechRegions: [VoiceRegion]
                     if let detected = preDetected.removeValue(forKey: fileIndex) {
@@ -1215,13 +1674,13 @@ actor Transcriber {
                         }
                         speechRegions = try detector.regions(in: reader) { unit in
                             let f = progressScale.interpolate(trackRange, unit: unit * vadShare)
-                            let end = isMic ? trackRange.upperBound : vadEndFraction
+                            let end = runsDiarization ? vadEndFraction : trackRange.upperBound
                             reportFromSync(f, progressScale.ceiling(from: f, stepEnd: end, stageRange: trackRange),
                                            "Определяю речь и голоса")
                         }
                     }
 
-                    if isMic {
+                    if isMic && !hasSpeakerModels {
                         let detected = speechRegions.map {
                             Int(($0.start * 16000).rounded())..<Int(($0.end * 16000).rounded())
                         }
@@ -1476,7 +1935,7 @@ actor Transcriber {
                                                             return chunks.map { chunk in
                                                                 let input = SpeakerEmbeddingInput.forChunk(chunk, chunkCount: chunks.count,
                                                                     originalRange: region.embeddingRange, exclusions: region.embeddingExclusions,
-                                                                    isMicrophone: false, recoveredSpeech: region.recoveredSpeech)
+                                                                    isMicrophone: isMic, recoveredSpeech: region.recoveredSpeech, allowMicrophone: true)
                                                                 return VoiceRegion(start: Double(chunk.lowerBound) / 16000, end: Double(chunk.upperBound) / 16000,
                                                                     embedding: nil, recoveredSpeech: region.recoveredSpeech,
                                                                     embeddingExclusions: input?.exclusions ?? [], embeddingRange: input?.range)
@@ -1485,8 +1944,10 @@ actor Transcriber {
                                                         for (index, region) in regions.enumerated() {
                                                             let previous = regions[..<index].filter { !$0.recoveredSpeech }.map(\.end).max() ?? 0
                                                             let next = regions.dropFirst(index + 1).first { !$0.recoveredSpeech }?.start ?? duration
-                                                            let leading = region.recoveredSpeech ? 0 : min(0.25, max(0, (region.start - previous) / 2.0))
-                                                            let trailing = region.recoveredSpeech ? 0 : min(0.25, max(0, (next - region.end) / 2.0))
+                                                            let leadingDivisor = isMic && index == 0 ? 1.0 : 2.0
+                                                            let trailingDivisor = isMic && index == regions.count - 1 ? 1.0 : 2.0
+                                                            let leading = region.recoveredSpeech ? 0 : min(0.25, max(0, (region.start - previous) / leadingDivisor))
+                                                            let trailing = region.recoveredSpeech ? 0 : min(0.25, max(0, (next - region.end) / trailingDivisor))
                                                             var rLower = max(0, Int((region.start - leading) * 16000))
                                                             var rUpper = min(samples.count, Int((region.end + trailing) * 16000))
                                                             if let gap = region.recoveryRange {
@@ -1511,7 +1972,7 @@ actor Transcriber {
                                                             let speechRange = (work.offset + start + region.start)..<(work.offset + start + region.end)
                                                             let expandedRange: Range<Int>?
                                                             let overlap = max(0, previous - region.start) + max(0, region.end - next)
-                                                            if region.end - region.start < 2, !region.recoveredSpeech, overlap <= 0.15 {
+                                                            if region.end - region.start < 2, (!region.recoveredSpeech || isMic), overlap <= 0.15 {
                                                                 let bounds = max(0, Int(region.start * 16000))..<min(samples.count, Int(region.end * 16000))
                                                                 let expansionPrevious = regions[..<index].map(\.end).max() ?? 0
                                                                 let expansionNext = index + 1 < regions.count ? regions[index + 1].start : duration
@@ -1540,7 +2001,7 @@ actor Transcriber {
                                                             let recEvidence: Range<Double>? = region.recoveryRange == nil ? nil
                                                                 : (start + region.start)..<(start + region.end)
                                                             jobs.append(RemoteWorkerJob(
-                                                                url: work.url, track: work.track, offset: work.offset,
+                                                                url: work.url, track: work.track, offset: work.offset, isMic: isMic,
                                                                 windowStartSample: work.readRange.lowerBound, windowSampleCount: samples.count,
                                                                 sampleLower: work.readRange.lowerBound + rLower, sampleUpper: work.readRange.lowerBound + rUpper,
                                                                 speechStart: region.start - Double(rLower) / 16000,
@@ -1739,7 +2200,7 @@ actor Transcriber {
                                                         return chunks.map { chunk in
                                                             let input = SpeakerEmbeddingInput.forChunk(chunk, chunkCount: chunks.count,
                                                                 originalRange: region.embeddingRange, exclusions: region.embeddingExclusions,
-                                                                isMicrophone: false, recoveredSpeech: region.recoveredSpeech)
+                                                                isMicrophone: isMic, recoveredSpeech: region.recoveredSpeech, allowMicrophone: true)
                                                             return VoiceRegion(start: Double(chunk.lowerBound) / 16000, end: Double(chunk.upperBound) / 16000,
                                                                 embedding: nil, recoveredSpeech: region.recoveredSpeech,
                                                                 embeddingExclusions: input?.exclusions ?? [], embeddingRange: input?.range)
@@ -1748,8 +2209,10 @@ actor Transcriber {
                                                     for (index, region) in regions.enumerated() {
                                                         let previous = regions[..<index].filter { !$0.recoveredSpeech }.map(\.end).max() ?? 0
                                                         let next = regions.dropFirst(index + 1).first { !$0.recoveredSpeech }?.start ?? duration
-                                                        let leading = region.recoveredSpeech ? 0 : min(0.25, max(0, (region.start - previous) / 2.0))
-                                                        let trailing = region.recoveredSpeech ? 0 : min(0.25, max(0, (next - region.end) / 2.0))
+                                                        let leadingDivisor = isMic && index == 0 ? 1.0 : 2.0
+                                                        let trailingDivisor = isMic && index == regions.count - 1 ? 1.0 : 2.0
+                                                        let leading = region.recoveredSpeech ? 0 : min(0.25, max(0, (region.start - previous) / leadingDivisor))
+                                                        let trailing = region.recoveredSpeech ? 0 : min(0.25, max(0, (next - region.end) / trailingDivisor))
                                                         var rLower = max(0, Int((region.start - leading) * 16000))
                                                         var rUpper = min(samples.count, Int((region.end + trailing) * 16000))
                                                         if let gap = region.recoveryRange {
@@ -1774,7 +2237,7 @@ actor Transcriber {
                                                         let speechRange = (work.offset + start + region.start)..<(work.offset + start + region.end)
                                                         let expandedRange: Range<Int>?
                                                         let overlap = max(0, previous - region.start) + max(0, region.end - next)
-                                                        if region.end - region.start < 2, !region.recoveredSpeech, overlap <= 0.15 {
+                                                        if region.end - region.start < 2, (!region.recoveredSpeech || isMic), overlap <= 0.15 {
                                                             let bounds = max(0, Int(region.start * 16000))..<min(samples.count, Int(region.end * 16000))
                                                             let expansionPrevious = regions[..<index].map(\.end).max() ?? 0
                                                             let expansionNext = index + 1 < regions.count ? regions[index + 1].start : duration
@@ -1803,7 +2266,7 @@ actor Transcriber {
                                                         let recEvidence: Range<Double>? = region.recoveryRange == nil ? nil
                                                             : (start + region.start)..<(start + region.end)
                                                         jobs.append(RemoteWorkerJob(
-                                                            url: work.url, track: work.track, offset: work.offset,
+                                                            url: work.url, track: work.track, offset: work.offset, isMic: isMic,
                                                             windowStartSample: work.readRange.lowerBound, windowSampleCount: samples.count,
                                                             sampleLower: work.readRange.lowerBound + rLower, sampleUpper: work.readRange.lowerBound + rUpper,
                                                             speechStart: region.start - Double(rLower) / 16000,
@@ -1857,7 +2320,7 @@ actor Transcriber {
                                             return .init(gap: gap, evidence: ev)
                                         }()
                                         return BatchRegionJob(
-                                            url: j.url, track: j.track, offset: j.offset, isMic: false,
+                                            url: j.url, track: j.track, offset: j.offset, isMic: j.isMic,
                                             windowStartSample: j.windowStartSample, windowSampleCount: j.windowSampleCount,
                                             sampleLower: j.sampleLower, sampleUpper: j.sampleUpper,
                                             speechStart: j.speechStart, speech: j.speech, duration: j.duration,
@@ -1892,7 +2355,8 @@ actor Transcriber {
                                 start: job.speech.lowerBound, end: job.speech.upperBound,
                                 isMic: job.isMic, recoveredSpeech: job.recoveredSpeech,
                                 speakerEvidenceIsMixed: job.speakerEvidenceIsMixed,
-                                embedding: job.embedding, embeddingDuration: job.embeddingDuration
+                                embedding: job.embedding, embeddingDuration: job.embeddingDuration,
+                                requiresSpeakerSimilarity: !job.isMic || hasSpeakerModels
                             )
                         }
                         let groups = SpeechChunking.coherentTurnGroups(inputs)
@@ -1942,13 +2406,15 @@ actor Transcriber {
                                         start: prev.speech.lowerBound, end: prev.speech.upperBound,
                                         isMic: prev.isMic, recoveredSpeech: prev.recoveredSpeech,
                                         speakerEvidenceIsMixed: prev.speakerEvidenceIsMixed,
-                                        embedding: prev.embedding, embeddingDuration: prev.embeddingDuration
+                                        embedding: prev.embedding, embeddingDuration: prev.embeddingDuration,
+                                        requiresSpeakerSimilarity: !prev.isMic || hasSpeakerModels
                                     ),
                                     SpeechChunking.CoherentTurnInput(
                                         start: next.speech.lowerBound, end: next.speech.upperBound,
                                         isMic: next.isMic, recoveredSpeech: next.recoveredSpeech,
                                         speakerEvidenceIsMixed: next.speakerEvidenceIsMixed,
-                                        embedding: next.embedding, embeddingDuration: next.embeddingDuration
+                                        embedding: next.embedding, embeddingDuration: next.embeddingDuration,
+                                        requiresSpeakerSimilarity: !next.isMic || hasSpeakerModels
                                     )
                                 ]
                                 if SpeechChunking.coherentTurnGroups(pair, maxPause: 0.8, maxDuration: 22.0,

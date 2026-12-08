@@ -663,17 +663,29 @@ struct RecognitionContext {
                                         minSpeakerSimilarity: Float = 0.72) -> String? {
         guard let track = target.audioFile else { return nil }
         let isMic = track.contains("-mic.")
+        let targetHasEmbedding = target.embedding.map { !$0.isEmpty } ?? false
+        func hasMatchingEmbedding(_ seg: TranscriptSegment) -> Bool? {
+            guard let a = seg.embedding, let b = target.embedding, !a.isEmpty, !b.isEmpty else { return nil }
+            guard a.count == b.count else { return false }
+            var dot: Float = 0, na: Float = 0, nb: Float = 0
+            for i in a.indices { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
+            let denom = sqrt(na) * sqrt(nb)
+            return denom > 1e-6 && (dot / denom) >= minSpeakerSimilarity
+        }
         let candidates = segments.filter { seg in
             guard seg.id != target.id, seg.audioFile == track,
                   seg.end <= target.start + 0.05, target.start - seg.end <= maxGap,
                   seg.independentRecognitionLanguage != false else { return false }
-            if isMic { return true }
-            if let a = seg.embedding, let b = target.embedding, a.count == b.count, !a.isEmpty {
-                var dot: Float = 0, na: Float = 0, nb: Float = 0
-                for i in a.indices { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
-                let denom = sqrt(na) * sqrt(nb)
-                return denom > 1e-6 && (dot / denom) >= minSpeakerSimilarity
+            if isMic {
+                guard seg.speakerEvidenceIsMixed != true, target.speakerEvidenceIsMixed != true else { return false }
+                let segHasEmbedding = seg.embedding.map { !$0.isEmpty } ?? false
+                if segHasEmbedding || targetHasEmbedding {
+                    return hasMatchingEmbedding(seg) ?? false
+                }
+                if seg.speaker == "Я" && target.speaker == "Я" { return true }
+                return seg.speaker == target.speaker && !isAutomaticSpeakerName(seg.speaker) && seg.speaker != "Собеседник"
             }
+            if let matched = hasMatchingEmbedding(seg) { return matched }
             return seg.speaker == target.speaker && !isAutomaticSpeakerName(seg.speaker) && seg.speaker != "Собеседник"
         }
         guard let prior = candidates.max(by: { $0.end < $1.end }) else { return nil }
