@@ -3,19 +3,30 @@ import Foundation
 /// Language-neutral vocal acknowledgments need nearby conversation context.
 /// Known fillers can use a Russian spelling when a new audio decode is inconclusive.
 enum BackchannelLanguage {
-    private static let neutralVocalizations: Set<String> = ["ah", "uh", "huh", "uhhuh", "hmm", "hm", "mm", "mhm", "mmhmm", "uhum", "um"]
+    private static let neutralVocalizations: Set<String> = ["ah", "uh", "oh", "huh", "uhhuh", "hmm", "hm", "mm", "mhm", "mmhmm", "uhum", "um"]
     private static let latinVocalizations = neutralVocalizations.union(["ajá"])
     private static let englishAffirmatives: Set<String> = ["yeah", "yep", "yes"]
-    private static let englishOpenVowels: Set<String> = ["ah", "uh", "um"]
+    private static let englishOpenVowels: Set<String> = ["ah", "uh", "um", "oh"]
     private static let russianVocalizations: Set<String> = ["угу", "ага", "мгм", "хм", "мм", "м", "эм"]
     private static let fillerSpellings: [String: String] = [
-        "ah": "а", "uh": "а-а-а", "um": "ааа", "huh": "а",
+        "ah": "а", "uh": "а-а-а", "um": "ааа", "oh": "о", "huh": "а",
         "hmm": "хм", "hm": "хм", "mm": "мм", "mhm": "угу", "mmhmm": "угу",
         "uhum": "угу", "ajá": "ага",
         "uh huh": "угу", "uhhuh": "угу", "mm hmm": "угу",
         "yes": "да", "yeah": "да", "yep": "да", "da": "да", "ok": "окей", "okay": "окей",
         "sorry": "сорри",
     ]
+    private static let englishDiscourseMarkers: Set<String> = ["well", "no", "so", "right", "what", "and"]
+    private static let leadingDiscourseOrFillerTokens: Set<String> = latinVocalizations
+        .union(englishAffirmatives)
+        .union(fillerSpellings.keys)
+        .union(englishDiscourseMarkers)
+        .filter { $0.allSatisfy { $0.isASCII && $0.isLetter } }
+    private static let shortDiscourseTriggers: Set<String> = latinVocalizations
+        .union(englishAffirmatives)
+        .union(fillerSpellings.keys)
+        .union(["well", "no"])
+        .filter { $0.allSatisfy { $0.isASCII && $0.isLetter } }
     private static let russianFillers = Set(fillerSpellings.values).union(russianVocalizations).union(["аааа"])
     private static let shortSentenceWords: Set<String> = [
         "i", "you", "he", "she", "we", "they", "it", "am", "is", "are", "was", "were", "do", "does", "did",
@@ -29,6 +40,13 @@ enum BackchannelLanguage {
     private static let russianContextWords: Set<String> = [
         "вот", "давайте", "здесь", "очень", "потому", "сегодня", "сейчас",
         "спасибо", "тоже", "только", "уже", "чтобы", "это", "этот",
+        "который", "которая", "которое", "которые", "которого", "которой", "которых",
+        "нет", "был", "нужно", "нельзя", "конечно", "хорошо", "вообще", "говорит",
+        "меня", "тебя", "него", "этого", "этом", "этой", "этих", "типа",
+    ]
+    private static let colloquialShortRussianWords: Set<String> = [
+        "я", "ты", "он", "мы", "вы", "ну", "вот", "тут", "там",
+        "кто", "где", "уже", "все", "мне", "нам", "вам", "нет", "был",
     ]
     private static let literalMarks = try! NSRegularExpression(pattern:
         #"[/\\`"«»“”‘~@]|(?<![A-Za-z])['’]|['’](?![A-Za-z])|(?<=[A-Za-z])\.(?=[A-Za-z])"#)
@@ -143,15 +161,39 @@ enum BackchannelLanguage {
         guard letters.contains(where: { !$0.isASCII }) else { return false }
         let latin = latinLetter.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
         let distinctCyrillic = ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(text) && latin == 0
-        guard distinctCyrillic || latin * 2 > letters.count || shortVocalizationBeforeRussianWord(text),
+        let leadingDiscourseOrFiller = hasLeadingDiscourseOrFillerBeforeRussian(text)
+        guard distinctCyrillic || latin * 2 > letters.count || shortVocalizationBeforeRussianWord(text) || leadingDiscourseOrFiller,
               !MeetingSpeechText.containsForeignLetters(text), !containsLiteralMarks(text),
               text.rangeOfCharacter(from: lexicalLiteralMarks.union(.decimalDigits)) == nil else { return false }
         let words = text.split(whereSeparator: { !$0.isLetter })
         return (2...lexicalWordLimit).contains(words.count)
-            && (distinctCyrillic || words.filter({ word in word.unicodeScalars.allSatisfy { (0x400...0x52f).contains($0.value) } }).count <= 1)
+            && (distinctCyrillic || leadingDiscourseOrFiller
+                || words.filter({ word in word.unicodeScalars.allSatisfy { (0x400...0x52f).contains($0.value) } }).count <= 1)
             && !words.contains(where: { $0.dropFirst().contains(where: \.isUppercase) })
             && !words.dropFirst().contains(where: { $0.first?.isUppercase == true })
             && RussianRecognition.preservesVocabulary(candidate: "", original: text, vocabulary: vocabulary)
+    }
+
+    private static func hasLeadingDiscourseOrFillerBeforeRussian(_ text: String) -> Bool {
+        guard !ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(text) else { return false }
+        let rawWords = text.split(whereSeparator: { !$0.isLetter })
+        guard (2...6).contains(rawWords.count),
+              !rawWords.contains(where: { $0.dropFirst().contains(where: \.isUppercase) }) else { return false }
+        let words = RussianRecognition.words(text)
+        guard words.count == rawWords.count else { return false }
+        for leadCount in 1...min(2, words.count - 1) {
+            let remaining = words.dropFirst(leadCount)
+            guard (1...4).contains(remaining.count),
+                  words.prefix(leadCount).allSatisfy(leadingDiscourseOrFillerTokens.contains),
+                  remaining.allSatisfy(isStandardCyrillicWord),
+                  remaining.contains(where: {
+                      TranscriptTerms.isCommonRussianWord($0)
+                          || AbbreviationFamilies.isRussianFunctionWord($0)
+                          || colloquialShortRussianWords.contains($0)
+                  }) else { continue }
+            return true
+        }
+        return false
     }
 
     /// On short turns a multilingual primary can change the word boundaries
@@ -551,6 +593,43 @@ enum BackchannelLanguage {
         TranscriptTerms.isCommonRussianWord(word) || russianFillers.contains(word)
     }
 
+    private static func isKnownRussianDiscourseWord(_ word: String) -> Bool {
+        TranscriptTerms.isCommonRussianWord(word)
+            || AbbreviationFamilies.isRussianFunctionWord(word)
+            || russianFillers.contains(word)
+            || colloquialShortRussianWords.contains(word)
+    }
+
+    static func canCorroborateShortDiscourseRussian(heard: String) -> Bool {
+        let words = RussianRecognition.words(heard).map(\.precomposedStringWithCanonicalMapping)
+        guard !words.isEmpty else { return false }
+        return canCorroborateScriptReread(heard: heard)
+            || canProvideRussianRereadAlternative(heard: heard)
+            || (areStandardCyrillicWords(words) && words.allSatisfy(isKnownRussianDiscourseWord))
+    }
+
+    static func corroboratedShortDiscourseRussian(original: String, russian: String,
+                                                  corroboration: String, vocabulary: String) -> String? {
+        let rawCandidate = russianRereadAlternative(original: original, russian: russian,
+                corroboration: corroboration, vocabulary: vocabulary)
+            ?? corroboratedScriptReread(russian, corroboration: corroboration)
+            ?? {
+                let words = RussianRecognition.words(russian).map(\.precomposedStringWithCanonicalMapping)
+                guard !words.isEmpty, areStandardCyrillicWords(words),
+                      words.allSatisfy(isKnownRussianDiscourseWord),
+                      words == RussianRecognition.words(corroboration).map(\.precomposedStringWithCanonicalMapping) else {
+                    return nil
+                }
+                return russian.trimmingCharacters(in: .whitespacesAndNewlines)
+            }()
+        guard let candidate = rawCandidate,
+              preservesLexicalVocabulary(candidate: candidate, original: original, vocabulary: vocabulary) else { return nil }
+        let words = RussianRecognition.words(candidate)
+        guard !words.isEmpty else { return nil }
+        let longWords = words.filter { $0.count >= 3 }
+        return (longWords.isEmpty ? words : longWords).allSatisfy(isKnownRussianDiscourseWord) ? candidate : nil
+    }
+
     private static func areStandardCyrillicWords(_ words: [String]) -> Bool {
         !words.isEmpty && words.allSatisfy(isStandardCyrillicWord)
     }
@@ -834,6 +913,34 @@ enum BackchannelLanguage {
     static func needsIsolatedLanguageRead(latin: Bool, paddedConfirmsSource: Bool, isolatedAcoustic: String?) -> Bool {
         if latin { return !paddedConfirmsSource || isolatedAcoustic != nil }
         return ParakeetRecognitionPolicy.hasRussianTextEvidence(isolatedAcoustic ?? "")
+    }
+
+    static func shouldForceRussianCheckOnShortDiscourseLatin(_ text: String, duration: Double, vocabulary: String = "") -> Bool {
+        guard duration <= 2.5, isLatinSpeech(text), !containsLiteralMarks(text), !isStandaloneLatinTerm(text),
+              text.rangeOfCharacter(from: lexicalLiteralMarks.union(.decimalDigits)) == nil else { return false }
+        let words = RussianRecognition.words(text)
+        guard (1...4).contains(words.count), fillerSpelling(words) == nil,
+              preservesLexicalVocabulary(candidate: "", original: text, vocabulary: vocabulary) else { return false }
+        return shortDiscourseTriggers.contains(words[0])
+            || shortDiscourseTriggers.contains(words[words.count - 1])
+            || words.contains(where: { latinVocalizations.contains($0) || englishAffirmatives.contains($0) })
+    }
+
+    static func isUncertainShortDiscourseLatin(_ text: String, decodedLanguage: String?, corroboration: String?) -> Bool {
+        let heard = corroboration ?? ""
+        guard ParakeetRecognitionPolicy.hasRussianTextEvidence(heard) else { return false }
+        if decodedLanguage?.lowercased() != "english" { return true }
+        let heardWords = RussianRecognition.words(heard).map(\.precomposedStringWithCanonicalMapping)
+        guard !heardWords.isEmpty, areStandardCyrillicWords(heardWords),
+              heardWords.contains(where: { $0.count >= 3 && isKnownRussianDiscourseWord($0) })
+                || heardWords.allSatisfy(isKnownRussianDiscourseWord) else {
+            return false
+        }
+        let words = RussianRecognition.words(text)
+        if words.count <= 2, words.allSatisfy({ fillerSpellings[$0] != nil || englishDiscourseMarkers.contains($0) }) {
+            return true
+        }
+        return words.contains(where: latinVocalizations.contains)
     }
 
     /// Both readings refer to the diarized turn, without the surrounding voices.
@@ -1152,14 +1259,22 @@ enum BackchannelLanguage {
                 // establish a language switch. Require Russian speech on
                 // *both* sides nearby; audible foreign speech still vetoes it.
                 guard !closest.contains(where: { $0.language == .other }) else { return segment }
-                let decisive = relevant.filter { $0.language != .uncertain && gap($0.segment) <= 10 }
-                let left = decisive.filter { $0.segment.start <= segment.start }
-                let right = decisive.filter { $0.segment.start > segment.start }
-                func nearestIsRussian(_ side: [(segment: TranscriptSegment, language: ConversationLanguage)]) -> Bool {
-                    guard let best = side.map({ gap($0.segment) }).min() else { return false }
-                    return side.filter { gap($0.segment) == best }.allSatisfy { $0.language == .russian }
+                func hasRussianOnBothSides(in pool: [(segment: TranscriptSegment, language: ConversationLanguage)]) -> Bool {
+                    let decisive = pool.filter { $0.language != .uncertain && gap($0.segment) <= 10 }
+                    let left = decisive.filter { $0.segment.start <= segment.start }
+                    let right = decisive.filter { $0.segment.start > segment.start }
+                    func nearestIsRussian(_ side: [(segment: TranscriptSegment, language: ConversationLanguage)]) -> Bool {
+                        guard let best = side.map({ gap($0.segment) }).min() else { return false }
+                        return side.filter { gap($0.segment) == best }.allSatisfy { $0.language == .russian }
+                    }
+                    return nearestIsRussian(left) && nearestIsRussian(right)
                 }
-                guard nearestIsRussian(left), nearestIsRussian(right) else { return segment }
+                if !hasRussianOnBothSides(in: relevant) {
+                    guard !sameTrack.isEmpty,
+                          !sameTrack.contains(where: { $0.language == .other }),
+                          !nearby.contains(where: { $0.language == .other && gap($0.segment) <= 10 }),
+                          hasRussianOnBothSides(in: nearby) else { return segment }
+                }
             }
             return revised
         }
@@ -1171,7 +1286,7 @@ enum BackchannelLanguage {
     }
 
     private static func isOpenVowel(_ word: String) -> Bool {
-        word.allSatisfy { $0 == "а" }
+        word == "о" || (!word.isEmpty && word.allSatisfy { $0 == "а" })
     }
 
     private static func localizedFiller(_ text: String) -> String? {
@@ -1291,10 +1406,14 @@ enum BackchannelLanguage {
             // dictionary. Count the surrounding Russian words too when the
             // content words alone are inconclusive.
             let shortKnown = words.filter {
-                $0.count < 4 && (TranscriptTerms.isCommonRussianWord($0) || AbbreviationFamilies.isRussianFunctionWord($0))
+                $0.count < 4 && (TranscriptTerms.isCommonRussianWord($0)
+                    || AbbreviationFamilies.isRussianFunctionWord($0)
+                    || colloquialShortRussianWords.contains($0))
             }.count
             if !known.isEmpty, !content.isEmpty, words.contains(where: russianContextWords.contains), shortKnown > 0,
                known.count * 2 == content.count || (known.count + shortKnown) * 3 >= cyrillicWords.count * 2 { return .russian }
+            if known.isEmpty, content.count == 1, shortKnown >= 2, words.contains(where: russianContextWords.contains),
+               shortKnown * 3 >= cyrillicWords.count * 2 { return .russian }
             return .uncertain
         }
         if latin > 0, latin >= cyrillic * 2 { return .other }

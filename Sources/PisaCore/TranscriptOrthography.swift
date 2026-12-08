@@ -40,7 +40,7 @@ public enum TranscriptOrthography {
         let focus = "(?:focus|фокус)" + separator + "(групп(?:ами|ах|ам|ою|ой|а|ы|е|у)?)"
         let idea = "(иде(?:ями|ях|ям|ей|ею|я|и|е|ю|й))" + separator + "(?:fix|фикс)"
         let yo = "([а-яё]*е[а-яё]*)"
-        let filler = "(uh" + separator + "huh|mm" + separator + "hmm|uhhuh|uhum|hmm|hm|mmhmm|mhm|uh|huh|um|ah|ajá|yeah|yep|yes|ok|okay)"
+        let filler = "(uh" + separator + "huh|mm" + separator + "hmm|uhhuh|uhum|hmm|hm|mmhmm|mhm|uh|huh|um|ah|oh|ajá|yeah|yep|yes|ok|okay)"
         let alternatives = [focus, idea, "sorry|сори", yo, filler].joined(separator: "|")
         let pattern = #"(?i)(?<![\p{L}\p{N}_/\\@])(?:"# + alternatives + #")(?![\p{L}\p{N}_/\\@])"#
         return try! NSRegularExpression(pattern: pattern)
@@ -104,6 +104,12 @@ public enum TranscriptOrthography {
     private static let quotedOrLinked = try! NSRegularExpression(pattern:
         #"(?i)(?m:^[\t ]{0,3}((`|~)\2{2,})(?!\2)[^\r\n]*\R[\s\S]*?^[\t ]{0,3}\1\2*[\t ]*(?=\r?$))|(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\3(?!`)|"[^"\r\n]*"|(?<![\p{L}\p{N}])'[^'\r\n]*'(?![\p{L}\p{N}])|«[^»]*»|“[^”]*”|‘[^’]*’|\b(?:[a-z][a-z0-9+.-]*://|www\.|mailto:)\S+|[\p{L}\p{N}_.+%'-]+@[\p{L}\p{N}.-]+|(?:[\p{L}\p{N}-]+\.)+[\p{L}]{2,}(?:[/#?]\S*)?"#)
     private static let sentenceBreaks = CharacterSet(charactersIn: ".!?…\n\r")
+    private static let shortRussianClauseWords: Set<String> = [
+        "ну", "вот", "я", "ты", "он", "она", "оно", "мы", "вы", "они",
+        "мне", "нам", "вам", "тут", "там", "где", "кто", "уже", "все", "еще",
+        "мой", "моя", "мои", "был", "нет", "так", "как", "что", "это",
+    ]
+    private static let leadingAffirmatives: Set<String> = ["yeah", "yep", "ok", "okay"]
 
     static func literalRanges(in text: String) -> [NSRange] {
         let range = NSRange(text.startIndex..., in: text)
@@ -173,12 +179,17 @@ public enum TranscriptOrthography {
                 mask(NSRange(location: NSMaxRange(idea), length: NSMaxRange(match.range) - NSMaxRange(idea)), in: evidence)
             } else if match.range(at: 4).location != NSNotFound {
                 let context = sentenceContext(around: match.range, source: source, evidence: evidence)
+                let evidenceBefore = evidence.substring(with: NSRange(
+                    location: context.range.location,
+                    length: match.range.location - context.range.location
+                ))
                 let token = source.substring(with: match.range)
                 let isStandaloneVocalization = !context.before.contains(where: \.isLetter)
                     && !context.after.contains(where: \.isLetter)
                     && BackchannelLanguage.isVocalization(token)
                 if isIsolatedFiller(before: context.before, after: context.after)
-                    || isLeadingVocalization(token, before: context.before, after: context.after)
+                    || isLeadingFillerOrVocalization(token, evidenceBefore: evidenceBefore, after: context.after)
+                    || isTrailingVocalization(token, before: context.before, evidenceBefore: evidenceBefore, after: context.after)
                     || isStandaloneVocalization {
                     isolatedFillers.insert(match.range.location)
                     if isStandaloneVocalization { standaloneVocalizations.insert(match.range.location) }
@@ -224,9 +235,26 @@ public enum TranscriptOrthography {
             if standaloneVocalizations.contains(match.range.location) {
                 guard wholeTurnIsRussian else { continue }
             } else {
-                let words = RussianRecognition.words(evidence.substring(with: context.range))
-                let cyrillic = words.filter { $0.unicodeScalars.allSatisfy { (0x0430...0x044F).contains($0.value) } }.count
-                let latin = words.filter { $0.unicodeScalars.allSatisfy { (0x61...0x7A).contains($0.value) } }.count
+                let contextEvidence = evidence.substring(with: context.range)
+                let tokens = contextEvidence.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                var cyrillic = 0
+                var latin = 0
+                var acronyms = 0
+                for token in tokens {
+                    let folded = foldedRussianWord(token)
+                    if folded.unicodeScalars.allSatisfy({ (0x0430...0x044F).contains($0.value) }) {
+                        cyrillic += 1
+                    } else if folded.unicodeScalars.allSatisfy({ (0x61...0x7A).contains($0.value) }) {
+                        if isAllUppercaseAcronym(token) || TechnologyVocabulary.isCanonical(String(token)) {
+                            acronyms += 1
+                        } else {
+                            latin += 1
+                        }
+                    }
+                }
+                if cyrillic == 0 {
+                    latin += acronyms
+                }
                 guard cyrillic > latin else { continue }
             }
             let capitalize = !context.before.contains(where: \.isLetter)
@@ -314,19 +342,108 @@ public enum TranscriptOrthography {
             || (leading == "," && (trailing == "," || trailing == nil))
     }
 
-    private static func isLeadingVocalization(_ word: String, before: String, after: String) -> Bool {
-        guard before.allSatisfy(\.isWhitespace), after.first?.isWhitespace == true,
-              !ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(after),
-              BackchannelLanguage.isVocalization(word) else { return false }
-        let following = Array(RussianRecognition.words(after).prefix(4))
-        guard following.count >= 2,
-              let contentIndex = following.firstIndex(where: { $0.count >= 4 && TranscriptTerms.isCommonRussianWord($0) }) else {
+    private static func isKnownRussianClauseWord(_ word: String) -> Bool {
+        TranscriptTerms.isCommonRussianWord(word)
+            || AbbreviationFamilies.isRussianFunctionWord(word)
+            || shortRussianClauseWords.contains(word)
+    }
+
+    private static func isStandardCyrillicToken(_ raw: Substring) -> Bool {
+        !raw.isEmpty && raw.unicodeScalars.allSatisfy {
+            (0x0410...0x044F).contains($0.value) || $0.value == 0x0401 || $0.value == 0x0451
+        }
+    }
+
+    private static func isStandardLowercaseCyrillic(_ raw: Substring) -> Bool {
+        !raw.isEmpty && raw.unicodeScalars.allSatisfy { (0x0430...0x044F).contains($0.value) || $0.value == 0x0451 }
+    }
+
+    private static func foldedRussianWord(_ raw: Substring) -> String {
+        raw.lowercased().replacingOccurrences(of: "ё", with: "е")
+    }
+
+    private static func isAllUppercaseAcronym(_ raw: Substring) -> Bool {
+        guard (2...6).contains(raw.count) else { return false }
+        var hasUppercase = false
+        for scalar in raw.unicodeScalars {
+            if (0x41...0x5A).contains(scalar.value) {
+                hasUppercase = true
+            } else if !(0x30...0x39).contains(scalar.value) {
+                return false
+            }
+        }
+        return hasUppercase
+    }
+
+    private static func hasLowercaseNonAcronymEnglishWord(in text: String) -> Bool {
+        text.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { token in
+            token.unicodeScalars.allSatisfy { (0x61...0x7A).contains($0.value) }
+                && !TechnologyVocabulary.isCanonical(String(token))
+        }
+    }
+
+    private static func isLeadingFillerOrVocalization(_ word: String, evidenceBefore: String, after: String) -> Bool {
+        guard !evidenceBefore.contains(where: \.isLetter),
+              evidenceBefore.allSatisfy({ $0.isWhitespace || $0 == "," }),
+              after.first?.isWhitespace == true,
+              !ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(after) else { return false }
+        let rawFollowing = Array(after.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).prefix(4))
+        guard !rawFollowing.isEmpty else { return false }
+        if BackchannelLanguage.isVocalization(word) {
+            if rawFollowing.count >= 2,
+               rawFollowing.prefix(2).allSatisfy({
+                   isStandardLowercaseCyrillic($0) && isKnownRussianClauseWord(foldedRussianWord($0))
+               }),
+               rawFollowing.contains(where: {
+                   isStandardLowercaseCyrillic($0)
+                       && $0.count >= 4
+                       && TranscriptTerms.isCommonRussianWord(foldedRussianWord($0))
+               }) || rawFollowing.prefix(2).allSatisfy({
+                   let folded = foldedRussianWord($0)
+                   return AbbreviationFamilies.isRussianFunctionWord(folded) || shortRussianClauseWords.contains(folded)
+               }) {
+                return true
+            }
+            if isStandardLowercaseCyrillic(rawFollowing[0]),
+               rawFollowing[0].count >= 4,
+               isKnownRussianClauseWord(foldedRussianWord(rawFollowing[0])),
+               !hasLowercaseNonAcronymEnglishWord(in: after) {
+                return true
+            }
+            if rawFollowing.count >= 2,
+               (isAllUppercaseAcronym(rawFollowing[0]) || TechnologyVocabulary.isCanonical(String(rawFollowing[0]))),
+               isStandardLowercaseCyrillic(rawFollowing[1]),
+               isKnownRussianClauseWord(foldedRussianWord(rawFollowing[1])) {
+                return true
+            }
             return false
         }
-        let requiredCount = max(2, contentIndex + 1)
-        return following.prefix(requiredCount).allSatisfy {
-            $0.unicodeScalars.allSatisfy { (0x0430...0x044F).contains($0.value) }
-                && (TranscriptTerms.isCommonRussianWord($0) || AbbreviationFamilies.isRussianFunctionWord($0))
+        let lower = word.lowercased()
+        if leadingAffirmatives.contains(lower) {
+            let firstKnown = isStandardLowercaseCyrillic(rawFollowing[0]) && isKnownRussianClauseWord(foldedRussianWord(rawFollowing[0]))
+            if firstKnown && rawFollowing[0].count >= 3 && !hasLowercaseNonAcronymEnglishWord(in: after) {
+                return true
+            }
+            if rawFollowing.count >= 2,
+               rawFollowing.prefix(2).allSatisfy({
+                   isStandardLowercaseCyrillic($0) && isKnownRussianClauseWord(foldedRussianWord($0))
+               }),
+               !hasLowercaseNonAcronymEnglishWord(in: after) {
+                return true
+            }
+            return false
+        }
+        return false
+    }
+
+    private static func isTrailingVocalization(_ word: String, before: String, evidenceBefore: String, after: String) -> Bool {
+        guard word == word.lowercased(),
+              BackchannelLanguage.isVocalization(word),
+              !after.contains(where: \.isLetter),
+              before.last?.isWhitespace == true,
+              before.trimmingCharacters(in: .whitespaces).last?.isNumber != true else { return false }
+        return evidenceBefore.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).contains { token in
+            isStandardCyrillicToken(token) && isKnownRussianClauseWord(foldedRussianWord(token))
         }
     }
 

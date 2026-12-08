@@ -578,7 +578,8 @@ final class BackchannelLanguageTests: XCTestCase {
     func testLeadingVocalizationBeforeUnpunctuatedRussianSpeech() {
         XCTAssertEqual(TranscriptOrthography.normalize("Uh по каким"), "А-а-а по каким")
         XCTAssertEqual(TranscriptOrthography.normalize("Uh значит работа."), "А-а-а значит работа.")
-        for text in ["Uh I know.", "Uh ne знаю trend of", "Uh і", "Okay сегодня идёт дождь",
+        XCTAssertEqual(TranscriptOrthography.normalize("Okay сегодня идёт дождь"), "Окей сегодня идёт дождь")
+        for text in ["Uh I know.", "Uh ne знаю trend of", "Uh і",
                      "«Uh значит работа».", "Uh то ми по"] {
             XCTAssertEqual(TranscriptOrthography.normalize(text), text)
         }
@@ -1537,4 +1538,95 @@ final class BackchannelLanguageTests: XCTestCase {
         XCTAssertEqual(social.apply(to: "Запустили соушал кампанию."), "Запустили Social кампанию.")
     }
 
+    func testOhLocalizesInRussianContextWhileLexicalOhPhrasesStayEnglish() {
+        let russian = segment(10, "Сейчас мы обсудим оставшиеся вопросы проекта.", mic: false)
+        let english = segment(10, "Let us discuss the remaining questions now.", mic: false)
+        let oh = segment(12, "Oh.", mic: false)
+        XCTAssertEqual(BackchannelLanguage.resolve([oh], alternatives: [:], preceding: [russian])[0].text, "О.")
+        XCTAssertEqual(BackchannelLanguage.resolve([oh], alternatives: [:], preceding: [english])[0].text, "Oh.")
+        XCTAssertEqual(BackchannelLanguage.alternative(original: "Oh.", russian: "О.", corroboration: "О"), "О.")
+        XCTAssertTrue(BackchannelLanguage.shouldRecheckLexical("Oh No.", duration: 2))
+        XCTAssertTrue(BackchannelLanguage.shouldRecheckLexical("Oh, look.", duration: 2))
+    }
+
+    func testLeadingDiscourseMarkersAndFillersBeforeRussianWordsTriggerShortScriptVerification() {
+        for phrase in ["Well как бы.", "No можно", "Yeah через", "Uh what просят?"] {
+            XCTAssertTrue(BackchannelLanguage.shouldVerifyShortScript(phrase, duration: 1.5, vocabulary: ""), phrase)
+        }
+        XCTAssertFalse(BackchannelLanguage.shouldVerifyShortScript("Well как бы.", duration: 1.5, vocabulary: "Well"))
+        XCTAssertFalse(BackchannelLanguage.shouldVerifyShortScript("No можно", duration: 1.5, vocabulary: "можно"))
+        XCTAssertFalse(BackchannelLanguage.shouldVerifyShortScript("Well, I think.", duration: 1.5, vocabulary: ""))
+        XCTAssertFalse(BackchannelLanguage.shouldVerifyShortScript("Uh Артём", duration: 1.5, vocabulary: ""))
+    }
+
+    func testColloquialRussianContextAndCrossTrackBreathPauseRescueFillers() {
+        let colloquial = segment(10, "Ритл ритейл, Retail Media, который ты имеешь.", mic: true)
+        let reply = segment(12, "Uh yeah.", mic: true)
+        let distantMic = segment(30, "Мы позже обсудим это.", mic: true)
+        XCTAssertTrue(BackchannelLanguage.isRussianContext(colloquial.text))
+        XCTAssertTrue(BackchannelLanguage.isRussianContext("Типа есть такие вводные, и все."))
+        XCTAssertEqual(
+            BackchannelLanguage.resolve([colloquial, reply, distantMic], alternatives: [:], preceding: [])[1].text,
+            "А-а-а, да."
+        )
+
+        let pamps = segment(10, "Нет, в пампс был.", mic: false)
+        let look = segment(12, "Надо посмотреть.", mic: false)
+        let ah = segment(14, "Ah.", mic: false)
+        XCTAssertEqual(BackchannelLanguage.resolve([pamps, look, ah], alternatives: [:], preceding: [])[2].text, "А.")
+
+        let earlierUncertain = segment(0, "Что тр.", mic: true)
+        let remoteBefore = segment(25, "Сейчас обсудим детали этого проекта.", mic: false)
+        let micOkay = segment(30, "Okay.", mic: true)
+        let micMhm = segment(31.5, "Mm-hmm.", mic: true)
+        let remoteAfter = segment(33, "Потом вернёмся к итоговому отчёту.", mic: false)
+        let resolved = BackchannelLanguage.resolve(
+            [earlierUncertain, remoteBefore, micOkay, micMhm, remoteAfter],
+            alternatives: [:],
+            preceding: []
+        )
+        XCTAssertEqual(resolved[2].text, "Окей.")
+        XCTAssertEqual(resolved[3].text, "Угу.")
+
+        let earlierEnglish = segment(0, "Please send the report", mic: true)
+        let micYeah = segment(31.5, "Yeah.", mic: true)
+        let blocked = BackchannelLanguage.resolve(
+            [earlierEnglish, remoteBefore, micOkay, micYeah, remoteAfter],
+            alternatives: [:],
+            preceding: []
+        )
+        XCTAssertEqual(blocked[2].text, "Okay.")
+        XCTAssertEqual(blocked[3].text, "Yeah.")
+    }
+
+    func testShortDiscourseLatinTriggerAndUncertaintyDetection() {
+        for phrase in ["Well.", "No", "Okay, well.", "Ah, sweet Team.", "CX periods. Ah, so", "That's IT. Um"] {
+            XCTAssertTrue(BackchannelLanguage.shouldForceRussianCheckOnShortDiscourseLatin(phrase, duration: 2.5), phrase)
+            XCTAssertTrue(BackchannelLanguage.isUncertainShortDiscourseLatin(phrase, decodedLanguage: "English", corroboration: "ну"), phrase)
+            XCTAssertTrue(BackchannelLanguage.isUncertainShortDiscourseLatin(phrase, decodedLanguage: "English", corroboration: "а да"), phrase)
+            XCTAssertFalse(BackchannelLanguage.isUncertainShortDiscourseLatin(phrase, decodedLanguage: "English", corroboration: nil), phrase)
+            XCTAssertFalse(BackchannelLanguage.isUncertainShortDiscourseLatin(phrase, decodedLanguage: "English", corroboration: ""), phrase)
+        }
+        XCTAssertFalse(BackchannelLanguage.shouldForceRussianCheckOnShortDiscourseLatin("Customer service?", duration: 1.5))
+        XCTAssertFalse(BackchannelLanguage.shouldForceRussianCheckOnShortDiscourseLatin("Retail Media", duration: 1.5))
+        XCTAssertFalse(BackchannelLanguage.shouldForceRussianCheckOnShortDiscourseLatin("Well, Jira.", duration: 1.5, vocabulary: "Jira"))
+        XCTAssertFalse(BackchannelLanguage.shouldForceRussianCheckOnShortDiscourseLatin("Well.", duration: 2.6))
+        XCTAssertFalse(BackchannelLanguage.shouldForceRussianCheckOnShortDiscourseLatin("Well, I really think so.", duration: 2.0))
+        XCTAssertFalse(BackchannelLanguage.shouldForceRussianCheckOnShortDiscourseLatin("Yeah.", duration: 1.0))
+
+        for (phrase, translit) in [
+            ("No, thank you.", "ноу фэнк ю"),
+            ("Well, I think.", "велл ай синк"),
+            ("Well, right.", "велл райт"),
+        ] {
+            XCTAssertFalse(BackchannelLanguage.isUncertainShortDiscourseLatin(phrase, decodedLanguage: "English", corroboration: translit), phrase)
+            XCTAssertNil(BackchannelLanguage.corroboratedShortDiscourseRussian(original: phrase, russian: translit, corroboration: translit, vocabulary: ""), phrase)
+        }
+        XCTAssertNil(BackchannelLanguage.corroboratedShortDiscourseRussian(original: "Well.", russian: "вэлл", corroboration: "вэлл", vocabulary: ""))
+        XCTAssertEqual(BackchannelLanguage.corroboratedShortDiscourseRussian(original: "Well.", russian: "Ну.", corroboration: "ну", vocabulary: ""), "Ну.")
+        XCTAssertEqual(BackchannelLanguage.corroboratedShortDiscourseRussian(original: "Well, I think.", russian: "Ну, я думаю.", corroboration: "ну я думаю", vocabulary: ""), "Ну, я думаю.")
+        XCTAssertEqual(BackchannelLanguage.corroboratedShortDiscourseRussian(original: "Ah, sweet Team.", russian: "А, с этим.", corroboration: "а с этим", vocabulary: ""), "А, с этим.")
+        XCTAssertFalse(BackchannelLanguage.isUncertainShortDiscourseLatin("Well, I think.", decodedLanguage: "English", corroboration: "ну"))
+        XCTAssertTrue(BackchannelLanguage.isUncertainShortDiscourseLatin("Well, I think.", decodedLanguage: "Russian", corroboration: "ну"))
+    }
 }

@@ -5551,8 +5551,14 @@ actor Transcriber {
                 return RecognizedSpeech(text: text, acoustic: independent)
             }
             let decoded = try await generate(language: nil, context: "")
-            guard !BackchannelLanguage.confirmsLatinSource(original: text, reread: decoded.text),
-                  let independent = acoustic ?? acousticRecognition(samples, using: russian, session: model) else { return RecognizedSpeech(text: text) }
+            guard let independent = acoustic ?? acousticRecognition(samples, using: russian, session: model) else {
+                return RecognizedSpeech(text: text)
+            }
+            if BackchannelLanguage.confirmsLatinSource(original: text, reread: decoded.text),
+               !ParakeetRecognitionPolicy.hasRussianTextEvidence(independent.text)
+                || !BackchannelLanguage.canVerifyAlternative(original: text, corroboration: independent.text) {
+                return RecognizedSpeech(text: text)
+            }
             if BackchannelLanguage.confirmsFillerSequence(original: text, reread: decoded.text, corroboration: independent.text) {
                 return RecognizedSpeech(text: text, acoustic: independent)
             }
@@ -5691,7 +5697,39 @@ actor Transcriber {
             let words = RussianRecognition.words(text)
             let shortLatinWord = words.count == 1 && words[0].count <= 3 && words[0].utf8.allSatisfy { (97...122).contains($0) }
             let latinTurn = BackchannelLanguage.isLatinSpeech(text)
+            let forceShortDiscourseCheck = latinTurn
+                && BackchannelLanguage.shouldForceRussianCheckOnShortDiscourseLatin(text, duration: duration, vocabulary: vocabulary)
             let paddedConfirmsSource = BackchannelLanguage.confirmsLatinSource(original: text, reread: decoded.text)
+            func verifyShortDiscourse(evidence: RecognitionAcousticResult?, audio: [Float],
+                                      retainedEvidence: RecognitionAcousticResult?) async throws -> RecognizedSpeech? {
+                guard forceShortDiscourseCheck,
+                      let evidence, ParakeetRecognitionPolicy.hasRussianTextEvidence(evidence.text) else { return nil }
+                if !collectC1 || BackchannelLanguage.canCorroborateShortDiscourseRussian(heard: evidence.text) {
+                    let forced = try await generate(language: "Russian", context: "", audioSamples: audio)
+                    let forcedText = spokenVocabulary.apply(to: forced.text)
+                    if let agreed = BackchannelLanguage.corroboratedShortDiscourseRussian(original: text, russian: forcedText,
+                            corroboration: evidence.text, vocabulary: vocabulary) {
+                        if let diagnostic {
+                            contextDiagnostics.append(["kind": "short-discourse-latin", "start": String(diagnostic.start),
+                                "track": diagnostic.track, "source": text, "independent": evidence.text,
+                                "forcedRussian": forced.text, "candidate": agreed])
+                        }
+                        return RecognizedSpeech(text: text, russianLexical: agreed, acoustic: retainedEvidence)
+                    }
+                } else {
+                    recordC1PreFilterSkip(.russianRereadAlternative)
+                }
+                if BackchannelLanguage.isUncertainShortDiscourseLatin(text, decodedLanguage: decoded.language,
+                        corroboration: evidence.text) {
+                    if let diagnostic {
+                        contextDiagnostics.append(["kind": "short-discourse-uncertain", "start": String(diagnostic.start),
+                            "track": diagnostic.track, "source": text, "independent": evidence.text,
+                            "language": decoded.language ?? ""])
+                    }
+                    return RecognizedSpeech(text: text, uncertainLanguage: true, independentLanguage: false, acoustic: retainedEvidence)
+                }
+                return nil
+            }
             // Padding helps the initial decode, but on a short reply it can
             // contribute more sound than the speaker's actual words.
             func isolatedReading() async throws -> RecognizedSpeech? {
@@ -5703,12 +5741,20 @@ actor Transcriber {
                 let existing = sameAudio ? acoustic ?? spellingEvidence : nil
                 let isolated = existing ?? acousticRecognition(core, using: russian, session: model)
                 if sameAudio { acoustic = isolated }
-                guard BackchannelLanguage.needsIsolatedLanguageRead(latin: latinTurn, paddedConfirmsSource: paddedConfirmsSource,
-                    isolatedAcoustic: isolated?.text) else { return nil }
+                guard forceShortDiscourseCheck || BackchannelLanguage.needsIsolatedLanguageRead(
+                    latin: latinTurn, paddedConfirmsSource: paddedConfirmsSource, isolatedAcoustic: isolated?.text) else { return nil }
                 let reread = sameAudio ? decoded : try await generate(language: nil, context: "", audioSamples: core)
                 let reading = BackchannelLanguage.isolatedLatinReading(original: text, reread: reread.text,
                     language: reread.language, corroboration: isolated?.text, vocabulary: vocabulary)
                 let retainedEvidence = isolated?.offsettingWords(by: Double(range.lowerBound) / 16000)
+                if forceShortDiscourseCheck {
+                    let checkEvidence = isolated ?? (sameAudio ? nil : acoustic ?? acousticRecognition(samples, using: russian, session: model))
+                    let checkRetained = retainedEvidence ?? checkEvidence
+                    if let verified = try await verifyShortDiscourse(evidence: checkEvidence, audio: core,
+                            retainedEvidence: checkRetained) {
+                        return verified
+                    }
+                }
                 if reading == .source {
                     return RecognizedSpeech(text: text, independentLanguage: true, acoustic: retainedEvidence)
                 }
@@ -5769,6 +5815,14 @@ actor Transcriber {
             // including when the surrounding audio led to a different answer.
             if latinTurn, let reading = try await isolatedReading() { return reading }
             if paddedConfirmsSource {
+                if forceShortDiscourseCheck {
+                    let independent = acoustic ?? spellingEvidence ?? acousticRecognition(samples, using: russian, session: model)
+                    acoustic = independent
+                    if let verified = try await verifyShortDiscourse(evidence: independent, audio: samples,
+                            retainedEvidence: independent) {
+                        return verified
+                    }
+                }
                 if let diagnostic {
                     contextDiagnostics.append(["kind": "confirmed-latin", "start": String(diagnostic.start),
                         "track": diagnostic.track, "source": text, "reread": decoded.text])

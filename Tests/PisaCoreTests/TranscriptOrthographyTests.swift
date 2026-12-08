@@ -244,4 +244,33 @@ final class TranscriptOrthographyTests: XCTestCase {
         let literal = "«Леха и Артем»; `Федор`; ```\nАлена\n```; https://example.org/Алена."
         XCTAssertEqual(TranscriptOrthography.normalize(literal), literal)
     }
+
+    func testMixedClauseFillersVocalizationsOhAndAcronymGuards() {
+        for (input, expected) in [
+            ("Oh, сейчас тебя сброшу.", "О, сейчас тебя сброшу."),
+            ("Yeah через", "Да через"),
+            ("Okay понятно", "Окей понятно"),
+            ("Yes, играет сегодня.", "Да, играет сегодня."),
+            ("Uh ну я не вижу.", "А-а-а ну я не вижу."),
+            ("Uh ну все uh", "А-а-а ну все а-а-а"),
+            ("Okay, mhm понятно.", "Окей, угу понятно."),
+            ("Yeah, API готов.", "Да, API готов."),
+            ("Um B2B в том числе.", "Ааа B2B в том числе."),
+        ] {
+            XCTAssertEqual(TranscriptOrthography.normalize(input), expected, input)
+        }
+        for preserved in [
+            "Oh No.",
+            "Oh, look.",
+            "Yes играет сегодня.",
+            "Yeah, send the report.",
+            "Я слушаю Yes, потом Rush.",
+            "«Yeah»",
+            "Встреча в 10 uh",
+        ] {
+            XCTAssertEqual(TranscriptOrthography.normalize(preserved), preserved, preserved)
+        }
+        XCTAssertEqual(TranscriptOrthography.normalize("Yeah через", vocabulary: "Yeah"), "Yeah через")
+        XCTAssertEqual(TranscriptOrthography.normalize("Yeah, понятно.", vocabulary: "Yeah"), "Yeah, понятно.")
+    }
 }
