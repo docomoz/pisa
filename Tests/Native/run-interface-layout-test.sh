@@ -77,6 +77,8 @@ if (( list_scenarios )); then
     "drag-and-drop" \
     "large-sidebar" \
     "appearance" \
+    "folder-menu" \
+    "folder-editor" \
     "settings" \
     "settings-general" \
     "settings-recording" \

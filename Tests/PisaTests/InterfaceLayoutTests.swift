@@ -1165,6 +1165,7 @@ enum InterfaceLayoutTests {
         "large-sidebar",
         "appearance",
         "folder-menu",
+        "folder-editor",
         "settings",
         "settings-general",
         "settings-recording",
@@ -1263,6 +1264,7 @@ enum InterfaceLayoutTests {
             let runSidebarTrash = runAll || tokens.contains("sidebar-trash")
             let runLargeSidebar = runAll || tokens.contains("large-sidebar")
             let runFolderMenu = runAll || runMainWindow || tokens.contains("folder-menu")
+            let runFolderEditor = !runAll && tokens.contains("folder-editor")
             let runSettingsAll = tokens.contains("settings")
             let runDictionarySearch = runAll || runSettingsAll || tokens.contains("dictionary") || tokens.contains("dictionary-search")
             let runTermReview = runAll || tokens.contains("term-review")
@@ -1338,6 +1340,11 @@ enum InterfaceLayoutTests {
             }
             if runFolderMenu {
                 try suite.checkFolderMenu(state: AppState(rootURL: root.appendingPathComponent("folder-menu")))
+            }
+            if runFolderEditor {
+                for scale: CGFloat in [1.0, 1.2] {
+                    try suite.checkFolderEditor(scale: scale)
+                }
             }
             if runMainWindow || tokens.contains("voice-rename-entry") {
                 try suite.checkSpeakerFilter(state: AppState(rootURL: root.appendingPathComponent("speaker-filter")))
@@ -6772,35 +6779,75 @@ private final class LayoutSuite {
             checkField(.renameField, placeholder: false, in: host)
         }
 
+        try checkFolderEditor(scale: scale)
+
+        try checkVoiceLabeling(state: state, meeting: voiceMeeting, savedVoice: savedVoice, scale: scale)
+        try checkSavedVoicesSettings(state: state, meeting: meeting, scale: scale)
+    }
+
+    func checkFolderEditor(scale: CGFloat) throws {
+        let percent = Int((scale * 100).rounded())
+
         scenario = "new folder, \(percent)%"
         do {
             var saved: MeetingFolder?
             let host = LayoutHost(FolderEditor(folder: nil) { name, symbol in
                 saved = MeetingFolder(name: name, symbol: symbol)
             },
-                                  size: CGSize(width: 420, height: 500), scale: scale)
+                                  size: CGSize(width: 420, height: 540), scale: scale)
             defer { host.close() }
             checkInitialFocus(.folderName, in: host)
             try saveScreenshot("new-folder-\(percent)", in: host)
             checkField(.folderName, placeholder: true, value: "ПППППП", in: host)
 
-            let icons = ["pisa.necktie", "pisa.gavel", "waveform.path.ecg", "safari", "heart",
-                         "arrow.triangle.2.circlepath", "link", "mappin.and.ellipse"]
-            let above = ["cart", "person.crop.rectangle", "headphones", "paintpalette",
-                         "exclamationmark.triangle", "lock.shield", "ladybug", "arrow.triangle.branch"]
-            if let measured = frames((icons + above).map(InterfaceLayoutElement.folderIcon) + [.folderSave], in: host),
-               let save = measured.last {
-                for (index, icon) in icons.enumerated() {
-                    let cell = measured[index]
-                    let upperCell = measured[index + icons.count]
-                    equal(cell.midX, upperCell.midX, "\(icon) aligns with the column above")
-                    equal(cell.minY - upperCell.maxY, PisaDesign.Spacing.inline, "\(icon) follows the row above")
-                    check(cell.maxY < save.minY, "\(icon) fits above the save button")
-                    check(host.textInk(in: cell.insetBy(dx: 3, dy: 3)) != nil, "\(icon) renders a visible glyph")
-                    host.click(cell.center)
-                    host.click(save.center)
-                    check(saved?.name == "ПППППП" && saved?.iconName == icon, "saving a new folder preserves \(icon)")
+            let rows: [[String]] = [
+                ["folder", "briefcase", "person", "person.2", "person.3", "bubble.left.and.bubble.right", "phone", "video"],
+                ["doc.text", "graduationcap", "lightbulb", "calendar", "checkmark.circle", "flag", "star", "airplane"],
+                ["building.2", "globe", "map", "chart.bar", "chevron.left.forwardslash.chevron.right", "shippingbox", "megaphone", "creditcard"],
+                ["cart", "person.crop.rectangle", "headphones", "paintpalette", "exclamationmark.triangle", "lock.shield", "ladybug", "arrow.triangle.branch"],
+                ["pisa.necktie", "pisa.gavel", "waveform.path.ecg", "safari", "heart", "arrow.triangle.2.circlepath", "link", "mappin.and.ellipse"],
+                ["sparkles", "flame", "target", "building.columns", "square.stack.3d.up", "chart.line.uptrend.xyaxis", "car", "banknote"]
+            ]
+            let allIcons = rows.flatMap { $0 }
+            if let measured = frames(allIcons.map(InterfaceLayoutElement.folderIcon) + [.folderCancel, .folderSave], in: host) {
+                let cancel = measured[allIcons.count]
+                let save = measured[allIcons.count + 1]
+                for rowIndex in 0..<rows.count {
+                    for col in 0..<rows[rowIndex].count {
+                        let index = rowIndex * 8 + col
+                        let icon = rows[rowIndex][col]
+                        let cell = measured[index]
+                        equal(cell.width, 32, "\(icon) keeps its icon button width")
+                        equal(cell.height, 32, "\(icon) keeps its icon button height")
+                        check(host.bounds.contains(cell), "\(icon) fits inside the folder editor")
+                        check(cell.maxY < cancel.minY && cell.maxY < save.minY, "\(icon) fits above the action buttons")
+                        if col > 0 {
+                            let leftCell = measured[index - 1]
+                            equal(cell.midY, leftCell.midY, "\(icon) aligns horizontally with its row")
+                            equal(cell.minX - leftCell.maxX, PisaDesign.Spacing.inline, "\(icon) does not overlap the previous column")
+                        }
+                        if rowIndex > 0 {
+                            let upperCell = measured[(rowIndex - 1) * 8 + col]
+                            equal(cell.midX, upperCell.midX, "\(icon) aligns with the column above")
+                            equal(cell.minY - upperCell.maxY, PisaDesign.Spacing.inline, "\(icon) follows the row above")
+                        }
+                        if rowIndex >= 4 {
+                            check(host.textInk(in: cell.insetBy(dx: 3, dy: 3)) != nil, "\(icon) renders a visible glyph")
+                            host.click(cell.center)
+                            host.click(save.center)
+                            check(saved?.name == "ПППППП" && saved?.iconName == icon, "saving a new folder preserves \(icon)")
+                        }
+                    }
                 }
+            }
+
+            if let fieldFrame = host.frames[.folderName], let field = host.field(in: fieldFrame) {
+                check(host.focus(field), "folder name accepts focus before Tab traversal")
+                let iconElements = allIcons.map(InterfaceLayoutElement.folderIcon)
+                try host.assertTabSequence([iconElements[0]])
+                try host.assertTabSequence(Array(iconElements.dropFirst()) + [.folderCancel, .folderSave, .folderName], direct: true)
+                try host.assertTabSequence([.folderSave], backwards: true)
+                try host.assertTabSequence([.folderCancel] + iconElements.reversed() + [.folderName], backwards: true, direct: true)
             }
         }
 
@@ -6809,20 +6856,20 @@ private final class LayoutSuite {
             let folder = MeetingFolder(name: "Директорская планёрка", symbol: "pisa.necktie")
             var savedIcon: String?
             let host = LayoutHost(FolderEditor(folder: folder) { _, symbol in savedIcon = symbol },
-                                  size: CGSize(width: 420, height: 500), scale: scale)
+                                  size: CGSize(width: 420, height: 540), scale: scale)
             defer { host.close() }
             try saveScreenshot("edit-folder-\(percent)", in: host)
-            if let measured = frames([.folderSave, .folderIcon("pisa.gavel")], in: host) {
+            if let measured = frames([.folderSave, .folderIcon("pisa.gavel"), .folderIcon("banknote")], in: host) {
                 host.click(measured[0].center)
                 check(savedIcon == "pisa.necktie", "opening the editor preserves its saved icon")
                 host.click(measured[1].center)
                 host.click(measured[0].center)
                 check(savedIcon == "pisa.gavel", "editing a folder saves the newly selected icon")
+                host.click(measured[2].center)
+                host.click(measured[0].center)
+                check(savedIcon == "banknote", "editing a folder saves a sixth-row icon")
             }
         }
-
-        try checkVoiceLabeling(state: state, meeting: voiceMeeting, savedVoice: savedVoice, scale: scale)
-        try checkSavedVoicesSettings(state: state, meeting: meeting, scale: scale)
     }
 
     func checkSettingsVoicesTabOrder(state: AppState, meeting: Meeting) throws {

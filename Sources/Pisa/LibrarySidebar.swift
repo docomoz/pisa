@@ -1122,7 +1122,11 @@ struct FolderEditor: View {
         (FolderIcon.necktie, "Планёрки и встречи с руководством"), (FolderIcon.gavel, "Обратная связь"),
         ("waveform.path.ecg", "MBR и обзоры результатов"), ("safari", "Стратегия"),
         ("heart", "HR-встречи"), ("arrow.triangle.2.circlepath", "Регулярные синки"),
-        ("link", "Партнёрства"), ("mappin.and.ellipse", "Городские проекты и GR")
+        ("link", "Партнёрства"), ("mappin.and.ellipse", "Городские проекты и GR"),
+        ("sparkles", "AI и автоматизация"), ("flame", "Интенсивы и приоритеты"),
+        ("target", "Челенджи и роадмап"), ("building.columns", "РГ, советы и комитеты"),
+        ("square.stack.3d.up", "Платформа, данные и CDP"), ("chart.line.uptrend.xyaxis", "Рост и метрики"),
+        ("car", "Авто и транспорт"), ("banknote", "Бюджет и экономика")
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
@@ -1152,6 +1156,7 @@ struct FolderEditor: View {
             }
             HStack(spacing: PisaDesign.Spacing.related) {
                 screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction)
+                    .measuredForInterfaceTest(.folderCancel)
                 Spacer()
                 screenButton(folder == nil ? "Создать папку" : "Сохранить") { submit() }
                     .actionButton(.primary).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

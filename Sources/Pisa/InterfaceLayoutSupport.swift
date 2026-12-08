@@ -50,7 +50,7 @@ enum InterfaceLayoutElement: Hashable {
     case termSearch, termReplacement, termApply, termAdd, termUndo, termDone
     case termCandidate(String), termSuggestion(String), termOccurrence(String)
     case renameField, folderName, voiceName, voiceSample(UUID), savedVoiceSearch, savedVoiceName
-    case folderIcon(String), folderSave
+    case folderIcon(String), folderCancel, folderSave
     case savedVoiceHeading, savedVoiceRow(UUID), savedVoiceSamplePlay(UUID), savedVoiceSampleCard(UUID), savedVoiceDetail
     case savedVoiceBatchMergeToggle, savedVoiceRenameButton, savedVoiceQuickMergeButton
     case savedVoiceQualityBadge(UUID), savedVoiceSampleQuote(UUID), savedVoiceSampleMeeting(UUID), savedVoiceTransferSample(UUID), savedVoiceDeleteSample(UUID)
