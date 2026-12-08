@@ -18,6 +18,16 @@ enum EmptyStateScene: String, CaseIterable, Equatable, Hashable, Sendable {
     case catWindow = "08_cat_window"
     case dogSleepLamp = "09_dog_sleep_lamp"
     case cabinPines = "10_cabin_pines"
+    case bicycleCanal = "11_bicycle_canal"
+    case catVinyl = "12_cat_vinyl"
+    case hammockPines = "13_hammock_pines"
+    case dogAutumnPath = "14_dog_autumn_path"
+    case vintageTram = "15_vintage_tram"
+    case bookshelfCat = "16_bookshelf_cat"
+    case lighthouseSailboat = "17_lighthouse_sailboat"
+    case foxForest = "18_fox_forest"
+    case balconyTelescope = "19_balcony_telescope"
+    case parkBenchLeaves = "20_park_bench_leaves"
 
     var resourceName: String { rawValue }
 }
@@ -54,17 +64,17 @@ enum EmptyStateSceneCatalog {
         case .paused:
             return [.cafeRain]
         case .emptyFolder:
-            return [.cabinPines, .lakeBoatCat]
+            return [.cabinPines, .lakeBoatCat, .parkBenchLeaves, .hammockPines, .lighthouseSailboat]
         case .recordingDraft, .transcriptionPending:
             switch EmptyStateTimeSlot.local(hour: hour) {
             case .morning:
-                return [.balconyPisa, .trainSea, .lakeBoatCat]
+                return [.balconyPisa, .trainSea, .lakeBoatCat, .bicycleCanal, .lighthouseSailboat, .dogMountains]
             case .day:
-                return [.trainSea, .dogMountains, .lakeBoatCat, .balconyPisa]
+                return [.trainSea, .dogMountains, .bicycleCanal, .hammockPines, .dogAutumnPath, .vintageTram, .parkBenchLeaves, .lighthouseSailboat]
             case .evening:
-                return [.catLaptop, .twoCatsRoof, .catWindow, .cafeRain]
+                return [.catLaptop, .catVinyl, .bookshelfCat, .cafeRain, .twoCatsRoof, .foxForest, .parkBenchLeaves]
             case .night:
-                return [.catWindow, .dogSleepLamp, .cabinPines, .twoCatsRoof]
+                return [.catWindow, .balconyTelescope, .dogSleepLamp, .cabinPines, .twoCatsRoof, .foxForest]
             }
         }
     }

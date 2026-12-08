@@ -210,6 +210,14 @@ private struct SteamSpec {
 
 private struct RippleSpec {
     let u, v, phase: Double
+    let scale: Double
+
+    init(u: Double, v: Double, phase: Double, scale: Double = 1.0) {
+        self.u = u
+        self.v = v
+        self.phase = phase
+        self.scale = scale
+    }
 }
 
 private struct StarSpec {
@@ -228,34 +236,83 @@ private struct DraftLinesSpec {
 
 private struct LampConeSpec {
     let u, v, spread, len: Double
+    let tiltX: Double
+
+    init(u: Double, v: Double, spread: Double, len: Double, tiltX: Double = 0) {
+        self.u = u
+        self.v = v
+        self.spread = spread
+        self.len = len
+        self.tiltX = tiltX
+    }
 }
 
 private struct ClipRectSpec {
     let x0, y0, x1, y1, radius: Double
 }
 
+private struct DustMotesSpec {
+    let x0, x1, y0, y1: Double
+    let count: Int
+    let seed: Double
+}
+
+private struct FallingLeavesSpec {
+    let x0, x1, y0, y1: Double
+    let count: Int
+    let driftX: Double
+}
+
+private struct VinylSpinSpec {
+    let u, v, rx, ry: Double
+}
+
+private struct LighthouseBeamSpec {
+    let u, v, length, halfAngle: Double
+}
+
+private struct ShootingStarSpec {
+    let x0, y0, x1, y1, period, offset: Double
+    let clipped: Bool
+}
+
+private struct HaloGlowSpec {
+    let u, v, radius, speed, phase: Double
+}
+
+private struct ButterflySpec {
+    let u, v, ampX, ampY: Double
+}
+
 private struct EmptySceneAnimationSpec {
-    let zones: [EmptySceneDistortionZone]
-    let clip: ClipRectSpec?
-    let clouds: [CloudSpec]
-    let birds: [BirdSpec]
-    let seaGlints: (x0: Double, x1: Double, y0: Double, y1: Double)?
-    let steam: [SteamSpec]
-    let smokeOrigin: (u: Double, v: Double)?
-    let ripples: [RippleSpec]
-    let rain: RainSpec?
-    let draftLines: DraftLinesSpec?
-    let stars: [StarSpec]
-    let lampCone: LampConeSpec?
+    var zones: [EmptySceneDistortionZone] = []
+    var clip: ClipRectSpec? = nil
+    var clouds: [CloudSpec] = []
+    var birds: [BirdSpec] = []
+    var seaGlints: (x0: Double, x1: Double, y0: Double, y1: Double)? = nil
+    var steam: [SteamSpec] = []
+    var smokeOrigin: (u: Double, v: Double)? = nil
+    var ripples: [RippleSpec] = []
+    var rain: RainSpec? = nil
+    var draftLines: DraftLinesSpec? = nil
+    var stars: [StarSpec] = []
+    var lampCone: LampConeSpec? = nil
+    var dustMotes: DustMotesSpec? = nil
+    var fallingLeaves: FallingLeavesSpec? = nil
+    var vinylSpin: VinylSpinSpec? = nil
+    var lighthouseBeam: LighthouseBeamSpec? = nil
+    var shootingStar: ShootingStarSpec? = nil
+    var haloGlows: [HaloGlowSpec] = []
+    var butterfly: ButterflySpec? = nil
 
     // The highest moving details can extend into the transparent part of the template.
     // Include the moving details when centering the artwork inside its box.
     var upperOpticalEdge: CGFloat? {
         let cloud = clouds.map { $0.y - $0.scale * 0.051 }.min()
-        let stars = stars.map { $0.v - $0.size / 304 }.min()
+        let star = stars.map { $0.v - $0.size / 304 }.min()
         let smoke = smokeOrigin.map { $0.v - 0.295 }
-        let rain = rain.map { $0.y0 + 0.017 }
-        return [cloud, stars, smoke, rain].compactMap { $0 }.min().map { CGFloat($0) }
+        let rainTop = rain.map { $0.y0 + 0.017 }
+        return [cloud, star, smoke, rainTop].compactMap { $0 }.min().map { CGFloat($0) }
     }
 
     var hasActiveZones: Bool {
@@ -271,38 +328,33 @@ private struct EmptySceneAnimationSpec {
                     .init(cx: 0.634, cy: 0.500, rx: 0.044, ry: 0.038, ampX: 0.0024, ampY: 0.0058, speed: 2.20, phase: 0.3, pinAxis: 1, pinA: 0.542, pinB: 0.485),
                     .init(cx: 0.485, cy: 0.665, rx: 0.068, ry: 0.045, ampX: 0.0012, ampY: 0.0042, speed: 1.05, phase: 1.1, pinAxis: 1, pinA: 0.715, pinB: 0.640)
                 ],
-                clip: nil,
                 clouds: [.init(y: 0.245, xMin: 0.24, xMax: 0.66, scale: 1.0, speed: 0.014, phase: 0.48, clipped: false)],
                 birds: [.init(xMin: 0.48, xMax: 0.74, y: 0.29, speed: 0.024, phase: 0.2, count: 2, clipped: false)],
-                seaGlints: nil,
-                steam: [.init(u: 0.338, v: 0.610, count: 3, height: 34, amp: 3.4)],
-                smokeOrigin: nil, ripples: [], rain: nil, draftLines: nil, stars: [], lampCone: nil
+                steam: [.init(u: 0.338, v: 0.610, count: 2, height: 28, amp: 2.4)]
             )
+
         case .trainSea:
             return Self(
                 zones: [
-                    .init(cx: 0.445, cy: 0.558, rx: 0.135, ry: 0.062, ampX: 0.0110, ampY: 0.0018, speed: 1.55, phase: 0.0, pinAxis: 0, pinA: 0, pinB: 0)
+                    .init(cx: 0.490, cy: 0.495, rx: 0.135, ry: 0.062, ampX: 0.0105, ampY: 0.0016, speed: 1.50, phase: 0.0, pinAxis: 1, pinA: 0.562, pinB: 0.505)
                 ],
-                clip: .init(x0: 0.305, y0: 0.185, x1: 0.692, y1: 0.635, radius: 18),
-                clouds: [.init(y: 0.325, xMin: 0.31, xMax: 0.66, scale: 0.92, speed: 0.024, phase: 0.35, clipped: true)],
-                birds: [.init(xMin: 0.33, xMax: 0.67, y: 0.31, speed: 0.036, phase: 0.65, count: 2, clipped: true)],
-                seaGlints: (0.32, 0.62, 0.515, 0.615),
-                steam: [.init(u: 0.428, v: 0.680, count: 3, height: 34, amp: 3.2)],
-                smokeOrigin: nil, ripples: [], rain: nil, draftLines: nil, stars: [], lampCone: nil
+                clip: .init(x0: 0.350, y0: 0.168, x1: 0.651, y1: 0.568, radius: 22),
+                clouds: [.init(y: 0.242, xMin: 0.36, xMax: 0.64, scale: 0.88, speed: 0.022, phase: 0.62, clipped: true)],
+                birds: [.init(xMin: 0.36, xMax: 0.63, y: 0.295, speed: 0.032, phase: 0.68, count: 2, clipped: true)],
+                seaGlints: (0.365, 0.635, 0.425, 0.550)
             )
+
         case .dogMountains:
             return Self(
                 zones: [
-                    .init(cx: 0.332, cy: 0.815, rx: 0.058, ry: 0.036, ampX: 0.0030, ampY: 0.0082, speed: 1.65, phase: 0.4, pinAxis: 3, pinA: 0.368, pinB: 0.295),
-                    .init(cx: 0.415, cy: 0.640, rx: 0.052, ry: 0.098, ampX: 0.0020, ampY: 0.0065, speed: 1.25, phase: 0.0, pinAxis: 0, pinA: 0, pinB: 0),
-                    .init(cx: 0.295, cy: 0.420, rx: 0.075, ry: 0.105, ampX: 0.0052, ampY: 0.0008, speed: 0.78, phase: 0.6, pinAxis: 1, pinA: 0.52, pinB: 0.34)
+                    .init(cx: 0.335, cy: 0.742, rx: 0.052, ry: 0.036, ampX: 0.0035, ampY: 0.0085, speed: 1.75, phase: 0.4, pinAxis: 3, pinA: 0.382, pinB: 0.305),
+                    .init(cx: 0.405, cy: 0.555, rx: 0.052, ry: 0.105, ampX: 0.0018, ampY: 0.0062, speed: 1.20, phase: 0.0, pinAxis: 0, pinA: 0, pinB: 0),
+                    .init(cx: 0.285, cy: 0.440, rx: 0.052, ry: 0.105, ampX: 0.0055, ampY: 0.0008, speed: 0.85, phase: 0.6, pinAxis: 1, pinA: 0.560, pinB: 0.360)
                 ],
-                clip: nil,
-                clouds: [.init(y: 0.232, xMin: 0.30, xMax: 0.76, scale: 1.12, speed: 0.015, phase: 0.62, clipped: false)],
-                birds: [], seaGlints: nil,
-                steam: [.init(u: 0.521, v: 0.730, count: 3, height: 32, amp: 3.0)],
-                smokeOrigin: nil, ripples: [], rain: nil, draftLines: nil, stars: [], lampCone: nil
+                clouds: [.init(y: 0.236, xMin: 0.32, xMax: 0.76, scale: 1.05, speed: 0.015, phase: 0.62, clipped: false)],
+                birds: [.init(xMin: 0.44, xMax: 0.74, y: 0.305, speed: 0.022, phase: 0.35, count: 2, clipped: false)]
             )
+
         case .lakeBoatCat:
             return Self(
                 zones: [
@@ -310,95 +362,207 @@ private struct EmptySceneAnimationSpec {
                     .init(cx: 0.506, cy: 0.595, rx: 0.032, ry: 0.058, ampX: 0.0014, ampY: 0.0046, speed: 1.25, phase: 1.2, pinAxis: 0, pinA: 0, pinB: 0),
                     .init(cx: 0.245, cy: 0.335, rx: 0.085, ry: 0.090, ampX: 0.0045, ampY: 0.0008, speed: 0.75, phase: 0.3, pinAxis: 1, pinA: 0.41, pinB: 0.26)
                 ],
-                clip: nil,
                 clouds: [.init(y: 0.218, xMin: 0.25, xMax: 0.76, scale: 1.15, speed: 0.014, phase: 0.68, clipped: false)],
                 birds: [.init(xMin: 0.24, xMax: 0.76, y: 0.28, speed: 0.022, phase: 0.15, count: 2, clipped: false)],
-                seaGlints: nil, steam: [], smokeOrigin: nil,
                 ripples: [
                     .init(u: 0.33, v: 0.535, phase: 0.0),
                     .init(u: 0.67, v: 0.548, phase: 0.35),
                     .init(u: 0.43, v: 0.585, phase: 0.70)
-                ],
-                rain: nil, draftLines: nil, stars: [], lampCone: nil
+                ]
             )
+
         case .cafeRain:
             return Self(
                 zones: [
                     .init(cx: 0.642, cy: 0.340, rx: 0.100, ry: 0.130, ampX: 0.0085, ampY: 0.0028, speed: 0.92, phase: 0.2, pinAxis: 0, pinA: 0, pinB: 0)
                 ],
-                clip: nil, clouds: [], birds: [], seaGlints: nil,
-                steam: [.init(u: 0.439, v: 0.626, count: 3, height: 34, amp: 3.2)],
-                smokeOrigin: nil, ripples: [],
+                steam: [.init(u: 0.439, v: 0.626, count: 2, height: 28, amp: 2.4)],
                 rain: .init(x0: 0.356, x1: 0.705, y0: 0.195, y1: 0.655, count: 14),
-                draftLines: nil, stars: [],
                 lampCone: .init(u: 0.500, v: 0.378, spread: 36, len: 68)
             )
+
         case .catLaptop:
             return Self(
                 zones: [
-                    .init(cx: 0.720, cy: 0.590, rx: 0.085, ry: 0.095, ampX: 0.0020, ampY: 0.0085, speed: 1.25, phase: 0.0, pinAxis: 4, pinA: 0.640, pinB: 0.688),
-                    .init(cx: 0.725, cy: 0.752, rx: 0.092, ry: 0.048, ampX: 0.0042, ampY: 0.0068, speed: 0.90, phase: 1.5, pinAxis: 2, pinA: 0.735, pinB: 0.768)
+                    .init(cx: 0.675, cy: 0.545, rx: 0.075, ry: 0.088, ampX: 0.0018, ampY: 0.0078, speed: 1.18, phase: 0.0, pinAxis: 4, pinA: 0.628, pinB: 0.665),
+                    .init(cx: 0.672, cy: 0.655, rx: 0.075, ry: 0.036, ampX: 0.0038, ampY: 0.0052, speed: 0.90, phase: 1.5, pinAxis: 4, pinA: 0.626, pinB: 0.655),
+                    .init(cx: 0.253, cy: 0.495, rx: 0.045, ry: 0.045, ampX: 0.0040, ampY: 0.0012, speed: 0.95, phase: 0.7, pinAxis: 1, pinA: 0.542, pinB: 0.465)
                 ],
-                clip: nil, clouds: [], birds: [], seaGlints: nil,
-                steam: [.init(u: 0.258, v: 0.562, count: 2, height: 28, amp: 2.6)],
-                smokeOrigin: nil, ripples: [], rain: nil,
-                draftLines: .init(x: 0.422, y: 0.382, w: 0.135, gap: 0.024, count: 5),
-                stars: [], lampCone: nil
+                draftLines: .init(x: 0.425, y: 0.382, w: 0.105, gap: 0.028, count: 4)
             )
+
         case .twoCatsRoof:
             return Self(
                 zones: [
                     .init(cx: 0.504, cy: 0.785, rx: 0.072, ry: 0.072, ampX: 0.0105, ampY: 0.0018, speed: 0.95, phase: 0.0, pinAxis: 2, pinA: 0.720, pinB: 0.765),
                     .init(cx: 0.496, cy: 0.605, rx: 0.082, ry: 0.090, ampX: 0.0014, ampY: 0.0048, speed: 1.15, phase: 0.5, pinAxis: 0, pinA: 0, pinB: 0)
                 ],
-                clip: nil, clouds: [],
                 birds: [.init(xMin: 0.30, xMax: 0.74, y: 0.305, speed: 0.025, phase: 0.75, count: 2, clipped: false)],
-                seaGlints: nil, steam: [], smokeOrigin: nil, ripples: [], rain: nil, draftLines: nil,
                 stars: [
                     .init(u: 0.548, v: 0.235, speed: 1.05, phase: 0.0, size: 4.5),
                     .init(u: 0.635, v: 0.215, speed: 0.88, phase: 2.1, size: 3.8),
                     .init(u: 0.425, v: 0.255, speed: 0.92, phase: 4.0, size: 3.2)
-                ],
-                lampCone: nil
+                ]
             )
+
         case .catWindow:
             return Self(
                 zones: [
-                    .init(cx: 0.285, cy: 0.505, rx: 0.090, ry: 0.195, ampX: 0.0135, ampY: 0.0052, speed: 1.08, phase: 0.0, pinAxis: 3, pinA: 0.346, pinB: 0.288),
-                    .init(cx: 0.472, cy: 0.805, rx: 0.038, ry: 0.078, ampX: 0.0110, ampY: 0.0014, speed: 0.92, phase: 1.1, pinAxis: 2, pinA: 0.725, pinB: 0.790),
-                    .init(cx: 0.468, cy: 0.625, rx: 0.044, ry: 0.088, ampX: 0.0012, ampY: 0.0048, speed: 1.18, phase: 0.0, pinAxis: 0, pinA: 0, pinB: 0)
+                    .init(cx: 0.295, cy: 0.565, rx: 0.068, ry: 0.195, ampX: 0.0135, ampY: 0.0048, speed: 1.05, phase: 0.0, pinAxis: 3, pinA: 0.352, pinB: 0.280),
+                    .init(cx: 0.452, cy: 0.790, rx: 0.026, ry: 0.055, ampX: 0.0105, ampY: 0.0014, speed: 0.95, phase: 1.1, pinAxis: 2, pinA: 0.742, pinB: 0.785),
+                    .init(cx: 0.452, cy: 0.640, rx: 0.036, ry: 0.068, ampX: 0.0012, ampY: 0.0046, speed: 1.15, phase: 0.0, pinAxis: 1, pinA: 0.705, pinB: 0.610)
                 ],
-                clip: nil, clouds: [], birds: [], seaGlints: nil,
-                steam: [.init(u: 0.545, v: 0.642, count: 2, height: 30, amp: 2.8)],
-                smokeOrigin: nil, ripples: [], rain: nil, draftLines: nil,
+                clip: .init(x0: 0.420, y0: 0.210, x1: 0.618, y1: 0.460, radius: 2),
                 stars: [
-                    .init(u: 0.439, v: 0.415, speed: 1.0, phase: 0.0, size: 4.4),
-                    .init(u: 0.563, v: 0.285, speed: 0.85, phase: 2.3, size: 3.8)
+                    .init(u: 0.493, v: 0.278, speed: 1.00, phase: 0.0, size: 4.2),
+                    .init(u: 0.592, v: 0.368, speed: 0.85, phase: 2.3, size: 3.8),
+                    .init(u: 0.458, v: 0.345, speed: 0.92, phase: 4.1, size: 2.8)
                 ],
-                lampCone: nil
+                shootingStar: .init(x0: 0.445, y0: 0.228, x1: 0.595, y1: 0.335, period: 11.5, offset: 3.2, clipped: true)
             )
+
         case .dogSleepLamp:
             return Self(
                 zones: [
-                    .init(cx: 0.492, cy: 0.545, rx: 0.125, ry: 0.095, ampX: 0.0018, ampY: 0.0092, speed: 1.18, phase: 0.0, pinAxis: 1, pinA: 0.655, pinB: 0.580),
-                    .init(cx: 0.545, cy: 0.695, rx: 0.078, ry: 0.036, ampX: 0.0055, ampY: 0.0032, speed: 0.82, phase: 1.2, pinAxis: 0, pinA: 0, pinB: 0)
+                    .init(cx: 0.465, cy: 0.505, rx: 0.115, ry: 0.075, ampX: 0.0016, ampY: 0.0088, speed: 1.12, phase: 0.0, pinAxis: 1, pinA: 0.615, pinB: 0.480),
+                    .init(cx: 0.545, cy: 0.620, rx: 0.058, ry: 0.035, ampX: 0.0045, ampY: 0.0028, speed: 0.80, phase: 1.2, pinAxis: 0, pinA: 0, pinB: 0)
                 ],
-                clip: nil, clouds: [], birds: [], seaGlints: nil,
-                steam: [.init(u: 0.726, v: 0.608, count: 3, height: 32, amp: 3.0)],
-                smokeOrigin: nil, ripples: [], rain: nil, draftLines: nil, stars: [],
-                lampCone: .init(u: 0.614, v: 0.312, spread: 40, len: 76)
+                lampCone: .init(u: 0.556, v: 0.256, spread: 42, len: 88, tiltX: -0.045),
+                dustMotes: .init(x0: 0.44, x1: 0.57, y0: 0.28, y1: 0.44, count: 4, seed: 1.3)
             )
+
         case .cabinPines:
             return Self(
                 zones: [
                     .init(cx: 0.335, cy: 0.325, rx: 0.090, ry: 0.160, ampX: 0.0085, ampY: 0.0014, speed: 0.82, phase: 0.0, pinAxis: 1, pinA: 0.500, pinB: 0.315),
                     .init(cx: 0.678, cy: 0.335, rx: 0.080, ry: 0.150, ampX: 0.0080, ampY: 0.0014, speed: 0.82, phase: 0.6, pinAxis: 1, pinA: 0.500, pinB: 0.325)
                 ],
-                clip: nil,
                 clouds: [.init(y: 0.245, xMin: 0.30, xMax: 0.72, scale: 0.96, speed: 0.015, phase: 0.42, clipped: false)],
-                birds: [], seaGlints: nil, steam: [],
-                smokeOrigin: (0.554, 0.432),
-                ripples: [], rain: nil, draftLines: nil, stars: [], lampCone: nil
+                smokeOrigin: (0.554, 0.432)
+            )
+
+        case .bicycleCanal:
+            return Self(
+                zones: [
+                    .init(cx: 0.482, cy: 0.375, rx: 0.046, ry: 0.068, ampX: 0.0068, ampY: 0.0014, speed: 1.05, phase: 0.0, pinAxis: 1, pinA: 0.442, pinB: 0.345),
+                    .init(cx: 0.688, cy: 0.502, rx: 0.058, ry: 0.028, ampX: 0.0032, ampY: 0.0055, speed: 1.35, phase: 0.8, pinAxis: 0, pinA: 0, pinB: 0),
+                    .init(cx: 0.770, cy: 0.340, rx: 0.028, ry: 0.055, ampX: 0.0035, ampY: 0.0008, speed: 0.82, phase: 1.4, pinAxis: 1, pinA: 0.405, pinB: 0.300)
+                ],
+                birds: [.init(xMin: 0.26, xMax: 0.52, y: 0.24, speed: 0.020, phase: 0.30, count: 2, clipped: false)],
+                seaGlints: (0.58, 0.77, 0.535, 0.640),
+                ripples: [
+                    .init(u: 0.662, v: 0.498, phase: 0.0, scale: 0.72),
+                    .init(u: 0.713, v: 0.522, phase: 0.45, scale: 0.72),
+                    .init(u: 0.625, v: 0.585, phase: 0.82, scale: 0.85)
+                ]
+            )
+
+        case .catVinyl:
+            return Self(
+                zones: [
+                    .init(cx: 0.642, cy: 0.388, rx: 0.072, ry: 0.108, ampX: 0.0062, ampY: 0.0018, speed: 0.90, phase: 0.0, pinAxis: 1, pinA: 0.496, pinB: 0.330),
+                    .init(cx: 0.305, cy: 0.655, rx: 0.044, ry: 0.032, ampX: 0.0042, ampY: 0.0052, speed: 1.05, phase: 0.9, pinAxis: 3, pinA: 0.352, pinB: 0.285),
+                    .init(cx: 0.432, cy: 0.325, rx: 0.048, ry: 0.065, ampX: 0.0018, ampY: 0.0038, speed: 1.25, phase: 0.4, pinAxis: 1, pinA: 0.398, pinB: 0.300)
+                ],
+                dustMotes: .init(x0: 0.46, x1: 0.60, y0: 0.36, y1: 0.50, count: 3, seed: 2.7),
+                vinylSpin: .init(u: 0.520, v: 0.560, rx: 0.076, ry: 0.034)
+            )
+
+        case .hammockPines:
+            return Self(
+                zones: [
+                    .init(cx: 0.500, cy: 0.605, rx: 0.132, ry: 0.125, ampX: 0.0042, ampY: 0.0095, speed: 0.92, phase: 0.0, pinAxis: 0, pinA: 0, pinB: 0),
+                    .init(cx: 0.342, cy: 0.295, rx: 0.088, ry: 0.165, ampX: 0.0068, ampY: 0.0012, speed: 0.80, phase: 0.0, pinAxis: 1, pinA: 0.450, pinB: 0.240),
+                    .init(cx: 0.658, cy: 0.305, rx: 0.088, ry: 0.165, ampX: 0.0068, ampY: 0.0012, speed: 0.80, phase: 0.9, pinAxis: 1, pinA: 0.455, pinB: 0.245)
+                ],
+                clouds: [.init(y: 0.272, xMin: 0.41, xMax: 0.59, scale: 0.78, speed: 0.016, phase: 0.55, clipped: false)],
+                butterfly: .init(u: 0.485, v: 0.368, ampX: 0.048, ampY: 0.026)
+            )
+
+        case .dogAutumnPath:
+            return Self(
+                zones: [
+                    .init(cx: 0.565, cy: 0.195, rx: 0.125, ry: 0.115, ampX: 0.0055, ampY: 0.0075, speed: 0.92, phase: 0.0, pinAxis: 3, pinA: 0.688, pinB: 0.515),
+                    .init(cx: 0.392, cy: 0.790, rx: 0.032, ry: 0.024, ampX: 0.0025, ampY: 0.0075, speed: 2.30, phase: 0.2, pinAxis: 3, pinA: 0.422, pinB: 0.372),
+                    .init(cx: 0.485, cy: 0.615, rx: 0.055, ry: 0.115, ampX: 0.0018, ampY: 0.0052, speed: 1.35, phase: 0.6, pinAxis: 1, pinA: 0.760, pinB: 0.560)
+                ],
+                fallingLeaves: .init(x0: 0.47, x1: 0.62, y0: 0.24, y1: 0.77, count: 5, driftX: -0.028)
+            )
+
+        case .vintageTram:
+            return Self(
+                zones: [
+                    .init(cx: 0.676, cy: 0.555, rx: 0.026, ry: 0.062, ampX: 0.0042, ampY: 0.0012, speed: 0.90, phase: 0.0, pinAxis: 1, pinA: 0.620, pinB: 0.520),
+                    .init(cx: 0.370, cy: 0.435, rx: 0.022, ry: 0.042, ampX: 0.0038, ampY: 0.0014, speed: 1.05, phase: 0.7, pinAxis: 0, pinA: 0, pinB: 0),
+                    .init(cx: 0.575, cy: 0.310, rx: 0.055, ry: 0.022, ampX: 0.0006, ampY: 0.0028, speed: 1.15, phase: 1.3, pinAxis: 0, pinA: 0, pinB: 0)
+                ],
+                birds: [.init(xMin: 0.53, xMax: 0.70, y: 0.22, speed: 0.020, phase: 0.40, count: 2, clipped: false)],
+                dustMotes: .init(x0: 0.31, x1: 0.42, y0: 0.28, y1: 0.44, count: 3, seed: 4.1),
+                haloGlows: [
+                    .init(u: 0.345, v: 0.322, radius: 19, speed: 1.15, phase: 0.0),
+                    .init(u: 0.470, v: 0.658, radius: 11, speed: 0.95, phase: 1.6)
+                ]
+            )
+
+        case .bookshelfCat:
+            return Self(
+                zones: [
+                    .init(cx: 0.455, cy: 0.280, rx: 0.105, ry: 0.068, ampX: 0.0016, ampY: 0.0085, speed: 1.15, phase: 0.0, pinAxis: 1, pinA: 0.352, pinB: 0.260),
+                    .init(cx: 0.665, cy: 0.755, rx: 0.055, ry: 0.135, ampX: 0.0115, ampY: 0.0022, speed: 0.88, phase: 0.4, pinAxis: 2, pinA: 0.635, pinB: 0.720),
+                    .init(cx: 0.642, cy: 0.275, rx: 0.065, ry: 0.072, ampX: 0.0055, ampY: 0.0016, speed: 0.96, phase: 0.8, pinAxis: 1, pinA: 0.350, pinB: 0.250)
+                ],
+                dustMotes: .init(x0: 0.30, x1: 0.71, y0: 0.18, y1: 0.72, count: 4, seed: 5.5)
+            )
+
+        case .lighthouseSailboat:
+            return Self(
+                zones: [
+                    .init(cx: 0.708, cy: 0.540, rx: 0.042, ry: 0.078, ampX: 0.0058, ampY: 0.0052, speed: 1.05, phase: 0.0, pinAxis: 1, pinA: 0.615, pinB: 0.515),
+                    .init(cx: 0.285, cy: 0.585, rx: 0.068, ry: 0.080, ampX: 0.0075, ampY: 0.0018, speed: 1.20, phase: 0.6, pinAxis: 1, pinA: 0.665, pinB: 0.545)
+                ],
+                clouds: [.init(y: 0.275, xMin: 0.48, xMax: 0.78, scale: 1.05, speed: 0.014, phase: 0.48, clipped: false)],
+                birds: [.init(xMin: 0.48, xMax: 0.76, y: 0.41, speed: 0.022, phase: 0.52, count: 2, clipped: false)],
+                seaGlints: (0.53, 0.78, 0.60, 0.76),
+                ripples: [
+                    .init(u: 0.600, v: 0.728, phase: 0.15, scale: 0.75),
+                    .init(u: 0.495, v: 0.755, phase: 0.62, scale: 0.80)
+                ],
+                lighthouseBeam: .init(u: 0.390, v: 0.282, length: 145, halfAngle: 0.13)
+            )
+
+        case .foxForest:
+            return Self(
+                zones: [
+                    .init(cx: 0.490, cy: 0.475, rx: 0.062, ry: 0.095, ampX: 0.0018, ampY: 0.0068, speed: 1.18, phase: 0.0, pinAxis: 1, pinA: 0.585, pinB: 0.440),
+                    .init(cx: 0.345, cy: 0.625, rx: 0.072, ry: 0.130, ampX: 0.0072, ampY: 0.0022, speed: 0.88, phase: 0.2, pinAxis: 3, pinA: 0.415, pinB: 0.315),
+                    .init(cx: 0.655, cy: 0.620, rx: 0.072, ry: 0.145, ampX: 0.0072, ampY: 0.0022, speed: 0.88, phase: 1.2, pinAxis: 4, pinA: 0.585, pinB: 0.685)
+                ],
+                dustMotes: .init(x0: 0.31, x1: 0.69, y0: 0.22, y1: 0.66, count: 5, seed: 7.2)
+            )
+
+        case .balconyTelescope:
+            return Self(
+                zones: [
+                    .init(cx: 0.338, cy: 0.515, rx: 0.048, ry: 0.120, ampX: 0.0068, ampY: 0.0016, speed: 0.92, phase: 0.0, pinAxis: 1, pinA: 0.638, pinB: 0.460)
+                ],
+                stars: [
+                    .init(u: 0.471, v: 0.190, speed: 1.05, phase: 0.0, size: 4.0),
+                    .init(u: 0.418, v: 0.248, speed: 0.88, phase: 1.8, size: 4.2),
+                    .init(u: 0.552, v: 0.371, speed: 0.96, phase: 3.1, size: 3.8),
+                    .init(u: 0.640, v: 0.159, speed: 0.82, phase: 4.4, size: 3.6),
+                    .init(u: 0.681, v: 0.343, speed: 1.12, phase: 2.5, size: 3.2),
+                    .init(u: 0.351, v: 0.208, speed: 0.90, phase: 5.2, size: 3.0)
+                ],
+                shootingStar: .init(x0: 0.39, y0: 0.145, x1: 0.67, y1: 0.265, period: 10.0, offset: 2.0, clipped: false)
+            )
+
+        case .parkBenchLeaves:
+            return Self(
+                zones: [
+                    .init(cx: 0.545, cy: 0.275, rx: 0.175, ry: 0.155, ampX: 0.0065, ampY: 0.0072, speed: 0.86, phase: 0.0, pinAxis: 4, pinA: 0.340, pinB: 0.500),
+                    .init(cx: 0.410, cy: 0.685, rx: 0.022, ry: 0.028, ampX: 0.0042, ampY: 0.0012, speed: 1.05, phase: 0.9, pinAxis: 2, pinA: 0.655, pinB: 0.688)
+                ],
+                fallingLeaves: .init(x0: 0.46, x1: 0.69, y0: 0.34, y1: 0.78, count: 6, driftX: 0.032)
             )
         }
     }
@@ -434,7 +598,7 @@ private struct EmptySceneAnimationSpec {
                               control1: CGPoint(x: cx + 22 * s, y: cy - 11 * s),
                               control2: CGPoint(x: cx + 33 * s, y: cy - 2 * s))
                 path.closeSubpath()
-                layer.stroke(path, with: .color(ink.opacity(0.68 * fade)), style: StrokeStyle(lineWidth: 1.0, lineCap: .round, lineJoin: .round))
+                layer.stroke(path, with: .color(ink.opacity(0.56 * fade)), style: StrokeStyle(lineWidth: 0.90, lineCap: .round, lineJoin: .round))
             }
         }
 
@@ -447,18 +611,18 @@ private struct EmptySceneAnimationSpec {
                     let x = (bg.xMax - u * (bg.xMax - bg.xMin)) * w
                     let y = (bg.y + Double(i) * 0.032) * h + sin(t * 1.5 + Double(i) * 2.0) * 3.0
                     let fade = min(min(u / 0.14, (1.0 - u) / 0.14), 1.0)
-                    let sz = (6.5 - Double(i) * 1.2) * scaleFactor
+                    let sz = (6.2 - Double(i) * 1.1) * scaleFactor
                     let tipY = sin(t * 3.6 + Double(i) * 1.8) * sz * 0.45
                     var p = Path()
                     p.move(to: CGPoint(x: x - sz, y: y + tipY))
                     p.addQuadCurve(to: CGPoint(x: x, y: y), control: CGPoint(x: x - sz * 0.45, y: y - sz * 0.45))
                     p.addQuadCurve(to: CGPoint(x: x + sz, y: y + tipY), control: CGPoint(x: x + sz * 0.45, y: y - sz * 0.45))
-                    layer.stroke(p, with: .color(ink.opacity(0.68 * fade)), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+                    layer.stroke(p, with: .color(ink.opacity(0.60 * fade)), style: StrokeStyle(lineWidth: 0.90, lineCap: .round))
                 }
             }
         }
 
-        // 3. Sea glints
+        // 3. Water / sea glints
         if let sg = seaGlints {
             ctx.drawLayer { layer in
                 if let clip { layer.clip(to: clipPath(clip)) }
@@ -466,60 +630,60 @@ private struct EmptySceneAnimationSpec {
                     let u = (t * 0.11 + Double(i) * 0.17).truncatingRemainder(dividingBy: 1.0)
                     let x = (sg.x1 - u * (sg.x1 - sg.x0)) * w
                     let y = (sg.y0 + (Double(i) * 0.23).truncatingRemainder(dividingBy: 1.0) * (sg.y1 - sg.y0)) * h
-                    let alpha = sin(u * .pi) * 0.42
+                    let alpha = sin(u * .pi) * 0.36
                     var p = Path()
-                    p.move(to: CGPoint(x: x - 9 * scaleFactor, y: y))
-                    p.addLine(to: CGPoint(x: x + 9 * scaleFactor, y: y))
-                    layer.stroke(p, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 0.9, lineCap: .round))
+                    p.move(to: CGPoint(x: x - 8.5 * scaleFactor, y: y))
+                    p.addLine(to: CGPoint(x: x + 8.5 * scaleFactor, y: y))
+                    layer.stroke(p, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 0.85, lineCap: .round))
                 }
             }
         }
 
-        // 4. Steam wisps
+        // 4. Ultra-delicate whisper steam wisps (only on the 2 coffee scenes)
         for st in steam {
             for i in 0..<st.count {
-                let phase = (t * 0.30 + Double(i) / Double(st.count)).truncatingRemainder(dividingBy: 1.0)
-                let alpha = sin(phase * .pi) * 0.65
+                let phase = (t * 0.26 + Double(i) / Double(st.count)).truncatingRemainder(dividingBy: 1.0)
+                let alpha = sin(phase * .pi) * 0.28
                 let bx = (st.u + (Double(i) - Double(st.count - 1) / 2.0) * 0.011) * w
-                let by = st.v * h - phase * (st.height * scaleFactor * 0.78)
+                let by = st.v * h - phase * (st.height * scaleFactor * 0.72)
                 var p = Path()
                 for k in 0...12 {
                     let f = Double(k) / 12.0
-                    let x = bx + sin(f * 5.2 + t * 1.9 + Double(i) * 2.2) * st.amp * scaleFactor
+                    let x = bx + sin(f * 4.8 + t * 1.6 + Double(i) * 2.4) * st.amp * scaleFactor
                     let y = by - f * st.height * scaleFactor
                     if k == 0 { p.move(to: CGPoint(x: x, y: y)) } else { p.addLine(to: CGPoint(x: x, y: y)) }
                 }
-                ctx.stroke(p, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 1.05, lineCap: .round))
+                ctx.stroke(p, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 0.72, lineCap: .round))
             }
         }
 
-        // 5. Chimney smoke ribbon
+        // 5. Gentle chimney smoke ribbon
         if let sm = smokeOrigin {
-            for r in 0..<3 {
-                let phase = (t * 0.21 + Double(r) / 3.0).truncatingRemainder(dividingBy: 1.0)
-                let alpha = sin(phase * .pi) * 0.64
+            for r in 0..<2 {
+                let phase = (t * 0.19 + Double(r) * 0.5).truncatingRemainder(dividingBy: 1.0)
+                let alpha = sin(phase * .pi) * 0.40
                 let sx = sm.u * w
                 let sy = sm.v * h
                 var p = Path()
                 for k in 0...22 {
                     let f = Double(k) / 22.0
                     let rise = phase * 0.26 + f * 0.74
-                    let x = sx + rise * 26 * scaleFactor + sin(rise * 8.2 - t * 1.7 + Double(r) * 2.1) * (4 + rise * 12) * scaleFactor
-                    let y = sy - rise * (h * 0.32)
+                    let x = sx + rise * 26 * scaleFactor + sin(rise * 7.8 - t * 1.5 + Double(r) * 2.4) * (3.5 + rise * 11) * scaleFactor
+                    let y = sy - rise * (h * 0.30)
                     if k == 0 { p.move(to: CGPoint(x: x, y: y)) } else { p.addLine(to: CGPoint(x: x, y: y)) }
                 }
-                ctx.stroke(p, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+                ctx.stroke(p, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 0.85, lineCap: .round))
             }
         }
 
-        // 6. Lake ripples
+        // 6. Water ripples
         for rp in ripples {
             let u = (t * 0.24 + rp.phase).truncatingRemainder(dividingBy: 1.0)
-            let alpha = sin(u * .pi) * 0.50
-            let rx = (10 + u * 34) * scaleFactor
-            let ry = (2.0 + u * 5.2) * scaleFactor
+            let alpha = sin(u * .pi) * 0.44
+            let rx = (10 + u * 34) * rp.scale * scaleFactor
+            let ry = (2.0 + u * 5.2) * rp.scale * scaleFactor
             let rect = CGRect(x: rp.u * w - rx, y: rp.v * h - ry, width: rx * 2, height: ry * 2)
-            ctx.stroke(Path(ellipseIn: rect), with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 0.95))
+            ctx.stroke(Path(ellipseIn: rect), with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 0.85))
         }
 
         // 7. Cozy cafe rain
@@ -530,7 +694,7 @@ private struct EmptySceneAnimationSpec {
                 for i in 0..<rn.count {
                     let dur = 2.6 + Double(i % 4) * 0.45
                     let u = ((t + Double(i) * 0.67).truncatingRemainder(dividingBy: dur)) / dur
-                    let alpha = sin(u * .pi) * 0.56
+                    let alpha = sin(u * .pi) * 0.50
                     let startX = rn.x0 + 0.04 + (Double(i) * 0.137).truncatingRemainder(dividingBy: 1.0) * (rn.x1 - rn.x0 + 0.06)
                     let x = startX * w - u * 44 * scaleFactor
                     let y = (rn.y0 - 0.04) * h + u * ((rn.y1 - rn.y0 + 0.08) * h)
@@ -538,14 +702,14 @@ private struct EmptySceneAnimationSpec {
                     var p = Path()
                     p.move(to: CGPoint(x: x, y: y))
                     p.addLine(to: CGPoint(x: x - len * 0.42, y: y + len))
-                    layer.stroke(p, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: i % 3 == 0 ? 1.05 : 0.85, lineCap: .round))
+                    layer.stroke(p, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: i % 3 == 0 ? 0.95 : 0.78, lineCap: .round))
                 }
             }
         }
 
         // 8. Live writing draft lines on laptop screen
         if let dl = draftLines {
-            let widths = [0.42, 0.92, 0.78, 0.88, 0.62]
+            let widths = [0.46, 0.94, 0.80, 0.64, 0.72]
             let cycle = (t * 0.55).truncatingRemainder(dividingBy: Double(dl.count) + 1.8)
             let fadeAll = cycle > Double(dl.count) + 0.9 ? max(0, 1.0 - (cycle - (Double(dl.count) + 0.9)) / 0.8) : 1.0
             var curX = dl.x * w
@@ -559,23 +723,23 @@ private struct EmptySceneAnimationSpec {
                     var p = Path()
                     p.move(to: CGPoint(x: x0, y: y))
                     p.addLine(to: CGPoint(x: x1, y: y))
-                    ctx.stroke(p, with: .color(ink.opacity(0.65 * fadeAll)), style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+                    ctx.stroke(p, with: .color(ink.opacity(0.62 * fadeAll)), style: StrokeStyle(lineWidth: 1.05, lineCap: .round))
                     curX = x1 + 3.5 * scaleFactor
                     curY = y
                 }
             }
-            let curOp = (0.2 + 0.7 * (0.5 + 0.5 * sin(t * 3.8))) * fadeAll
+            let curOp = (0.2 + 0.68 * (0.5 + 0.5 * sin(t * 3.8))) * fadeAll
             var cp = Path()
             cp.move(to: CGPoint(x: curX, y: curY - 4 * scaleFactor))
             cp.addLine(to: CGPoint(x: curX, y: curY + 4 * scaleFactor))
-            ctx.stroke(cp, with: .color(ink.opacity(curOp)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+            ctx.stroke(cp, with: .color(ink.opacity(curOp)), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
         }
 
         // 9. Twinkling 4-point stars
         for st in stars {
             let pulse = 0.5 + 0.5 * sin(t * st.speed + st.phase)
-            let r = st.size * scaleFactor * (0.4 + 0.7 * pulse)
-            let alpha = 0.18 + 0.60 * pulse
+            let r = st.size * scaleFactor * (0.4 + 0.68 * pulse)
+            let alpha = 0.16 + 0.56 * pulse
             let sx = st.u * w
             let sy = st.v * h
             var p = Path()
@@ -583,20 +747,203 @@ private struct EmptySceneAnimationSpec {
             p.addLine(to: CGPoint(x: sx + r, y: sy))
             p.move(to: CGPoint(x: sx, y: sy - r))
             p.addLine(to: CGPoint(x: sx, y: sy + r))
-            ctx.stroke(p, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 0.95, lineCap: .round))
+            ctx.stroke(p, with: .color(ink.opacity(alpha)), style: StrokeStyle(lineWidth: 0.90, lineCap: .round))
         }
 
         // 10. Warm breathing lamp light cone
         if let lc = lampCone {
-            let glow = 0.12 + 0.24 * (0.5 + 0.5 * sin(t * 1.15))
+            let glow = 0.10 + 0.22 * (0.5 + 0.5 * sin(t * 1.15))
             let lx = lc.u * w
             let ly = lc.v * h
             for k in [-1.0, -0.35, 0.35, 1.0] {
                 var p = Path()
-                p.move(to: CGPoint(x: lx + k * lc.spread * 0.28 * scaleFactor, y: ly))
-                p.addLine(to: CGPoint(x: lx + k * lc.spread * scaleFactor, y: ly + lc.len * scaleFactor))
-                ctx.stroke(p, with: .color(ink.opacity(glow)), style: StrokeStyle(lineWidth: 0.85, lineCap: .round, dash: [4, 4]))
+                p.move(to: CGPoint(x: lx + k * lc.spread * 0.24 * scaleFactor, y: ly))
+                p.addLine(to: CGPoint(x: lx + lc.tiltX * w + k * lc.spread * scaleFactor, y: ly + lc.len * scaleFactor))
+                ctx.stroke(p, with: .color(ink.opacity(glow)), style: StrokeStyle(lineWidth: 0.80, lineCap: .round, dash: [4, 4]))
             }
+        }
+
+        // 11. Softly drifting dust motes / woodland fireflies
+        if let dm = dustMotes {
+            for i in 0..<dm.count {
+                let fi = Double(i)
+                let baseU = dm.x0 + ((fi * 0.37 + dm.seed * 0.19).truncatingRemainder(dividingBy: 1.0)) * (dm.x1 - dm.x0)
+                let baseV = dm.y0 + ((fi * 0.53 + dm.seed * 0.31).truncatingRemainder(dividingBy: 1.0)) * (dm.y1 - dm.y0)
+                let dx = sin(t * (0.65 + fi * 0.11) + fi * 1.9 + dm.seed) * 9.0 * scaleFactor
+                let dy = cos(t * (0.52 + fi * 0.09) + fi * 2.7 + dm.seed) * 7.0 * scaleFactor
+                let pulse = 0.5 + 0.5 * sin(t * (1.1 + fi * 0.23) + fi * 2.1)
+                let r = (1.15 + 0.75 * pulse) * scaleFactor
+                let rect = CGRect(x: baseU * w + dx - r, y: baseV * h + dy - r, width: r * 2, height: r * 2)
+                ctx.fill(Path(ellipseIn: rect), with: .color(ink.opacity(0.14 + 0.36 * pulse)))
+            }
+        }
+
+        // 12. Slowly drifting, gently tumbling monoline autumn leaves
+        if let fl = fallingLeaves {
+            for i in 0..<fl.count {
+                let fi = Double(i)
+                let dur = 5.2 + Double(i % 3) * 1.1
+                let u = ((t + fi * 1.37).truncatingRemainder(dividingBy: dur)) / dur
+                let fade = min(min(u / 0.16, (1.0 - u) / 0.20), 1.0)
+                let startU = fl.x0 + ((fi * 0.31 + 0.12).truncatingRemainder(dividingBy: 1.0)) * (fl.x1 - fl.x0)
+                let sway = sin(u * .pi * 2.6 + fi * 1.7) * 14.0 * scaleFactor
+                let cx = (startU + u * fl.driftX) * w + sway
+                let cy = (fl.y0 + u * (fl.y1 - fl.y0)) * h
+                let angle = sin(u * .pi * 2.6 + fi * 1.7) * 0.65 + fi * 0.4
+                let sz = (5.2 + Double(i % 2) * 1.4) * scaleFactor
+                let cosA = cos(angle)
+                let sinA = sin(angle)
+                func rot(_ px: Double, _ py: Double) -> CGPoint {
+                    CGPoint(x: cx + px * cosA - py * sinA, y: cy + px * sinA + py * cosA)
+                }
+                var leaf = Path()
+                leaf.move(to: rot(-sz, 0))
+                leaf.addQuadCurve(to: rot(sz, 0), control: rot(0, -sz * 0.68))
+                leaf.addQuadCurve(to: rot(-sz, 0), control: rot(0, sz * 0.68))
+                leaf.move(to: rot(-sz * 1.25, 0))
+                leaf.addLine(to: rot(sz * 0.85, 0))
+                ctx.stroke(leaf, with: .color(ink.opacity(0.56 * fade)), style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round))
+            }
+        }
+
+        // 13. Subtle rotating specular sheen on the spinning vinyl platter
+        if let vs = vinylSpin {
+            let cx = vs.u * w
+            let cy = vs.v * h
+            let rx = vs.rx * w
+            let ry = vs.ry * h
+            for arcIdx in 0..<2 {
+                let baseAngle = t * 1.35 + Double(arcIdx) * .pi
+                let radiusScale = arcIdx == 0 ? 0.72 : 0.48
+                var arc = Path()
+                for step in 0...14 {
+                    let frac = Double(step) / 14.0
+                    let a = baseAngle + frac * 0.62
+                    let pt = CGPoint(x: cx + cos(a) * rx * radiusScale, y: cy + sin(a) * ry * radiusScale)
+                    if step == 0 { arc.move(to: pt) } else { arc.addLine(to: pt) }
+                }
+                let shimmer = 0.24 + 0.16 * (0.5 + 0.5 * sin(baseAngle * 2.0))
+                ctx.stroke(arc, with: .color(ink.opacity(shimmer)), style: StrokeStyle(lineWidth: 0.90, lineCap: .round))
+            }
+            // Delicate orbiting groove highlight dot
+            let dotA = t * 1.35 + 0.8
+            let dr = 1.35 * scaleFactor
+            let dotRect = CGRect(
+                x: cx + cos(dotA) * rx * 0.86 - dr,
+                y: cy + sin(dotA) * ry * 0.86 - dr,
+                width: dr * 2,
+                height: dr * 2
+            )
+            ctx.fill(Path(ellipseIn: dotRect), with: .color(ink.opacity(0.38)))
+        }
+
+        // 14. Slow sweeping translucent lighthouse light beam
+        if let lb = lighthouseBeam {
+            let ox = lb.u * w
+            let oy = lb.v * h
+            let sweep = sin(t * 0.55)
+            let centerAngle = -0.06 + sweep * 0.24
+            let len = lb.length * scaleFactor
+            let beamAlpha = 0.08 + 0.10 * (1.0 - abs(sweep) * 0.5)
+
+            var cone = Path()
+            cone.move(to: CGPoint(x: ox, y: oy))
+            cone.addLine(to: CGPoint(x: ox + cos(centerAngle - lb.halfAngle) * len, y: oy + sin(centerAngle - lb.halfAngle) * len))
+            cone.addLine(to: CGPoint(x: ox + cos(centerAngle + lb.halfAngle) * len, y: oy + sin(centerAngle + lb.halfAngle) * len))
+            cone.closeSubpath()
+            ctx.fill(
+                cone,
+                with: .linearGradient(
+                    Gradient(colors: [ink.opacity(beamAlpha), ink.opacity(0.0)]),
+                    startPoint: CGPoint(x: ox, y: oy),
+                    endPoint: CGPoint(x: ox + cos(centerAngle) * len, y: oy + sin(centerAngle) * len)
+                )
+            )
+
+            // Whisper-fine dashed edge rays + gentle lantern core glow
+            for sign in [-1.0, 1.0] {
+                var ray = Path()
+                let a = centerAngle + sign * lb.halfAngle * 0.82
+                ray.move(to: CGPoint(x: ox + cos(a) * 8 * scaleFactor, y: oy + sin(a) * 8 * scaleFactor))
+                ray.addLine(to: CGPoint(x: ox + cos(a) * len * 0.72, y: oy + sin(a) * len * 0.72))
+                ctx.stroke(ray, with: .color(ink.opacity(beamAlpha * 1.4)), style: StrokeStyle(lineWidth: 0.72, lineCap: .round, dash: [4, 5]))
+            }
+            let lr = 5.5 * scaleFactor * (0.9 + 0.2 * (0.5 + 0.5 * sin(t * 1.1)))
+            ctx.fill(Path(ellipseIn: CGRect(x: ox - lr, y: oy - lr, width: lr * 2, height: lr * 2)), with: .color(ink.opacity(0.16)))
+        }
+
+        // 15. Rare delicate shooting star
+        if let ss = shootingStar {
+            let phase = (t + ss.offset).truncatingRemainder(dividingBy: ss.period)
+            let activeDur = 1.25
+            if phase < activeDur {
+                ctx.drawLayer { layer in
+                    if ss.clipped, let clip { layer.clip(to: clipPath(clip)) }
+                    let u = phase / activeDur
+                    let fade = sin(u * .pi)
+                    let hx = (ss.x0 + u * (ss.x1 - ss.x0)) * w
+                    let hy = (ss.y0 + u * (ss.y1 - ss.y0)) * h
+                    let tailFrac = max(0.0, u - 0.24)
+                    let tx = (ss.x0 + tailFrac * (ss.x1 - ss.x0)) * w
+                    let ty = (ss.y0 + tailFrac * (ss.y1 - ss.y0)) * h
+                    var streak = Path()
+                    streak.move(to: CGPoint(x: tx, y: ty))
+                    streak.addLine(to: CGPoint(x: hx, y: hy))
+                    layer.stroke(
+                        streak,
+                        with: .linearGradient(
+                            Gradient(colors: [ink.opacity(0.0), ink.opacity(0.62 * fade)]),
+                            startPoint: CGPoint(x: tx, y: ty),
+                            endPoint: CGPoint(x: hx, y: hy)
+                        ),
+                        style: StrokeStyle(lineWidth: 1.05, lineCap: .round)
+                    )
+                    let hr = 1.5 * scaleFactor
+                    layer.fill(Path(ellipseIn: CGRect(x: hx - hr, y: hy - hr, width: hr * 2, height: hr * 2)), with: .color(ink.opacity(0.70 * fade)))
+                }
+            }
+        }
+
+        // 16. Soft breathing lantern / streetlamp halo glow
+        for hg in haloGlows {
+            let pulse = 0.5 + 0.5 * sin(t * hg.speed + hg.phase)
+            let cx = hg.u * w
+            let cy = hg.v * h
+            let r = hg.radius * scaleFactor * (0.88 + 0.22 * pulse)
+            let alpha = 0.09 + 0.11 * pulse
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)),
+                with: .radialGradient(
+                    Gradient(colors: [ink.opacity(alpha), ink.opacity(0.0)]),
+                    center: CGPoint(x: cx, y: cy),
+                    startRadius: 0,
+                    endRadius: r
+                )
+            )
+            let ringR = r * 0.72
+            ctx.stroke(
+                Path(ellipseIn: CGRect(x: cx - ringR, y: cy - ringR, width: ringR * 2, height: ringR * 2)),
+                with: .color(ink.opacity(alpha * 1.1)),
+                style: StrokeStyle(lineWidth: 0.72, dash: [3, 4])
+            )
+        }
+
+        // 17. Delicate fluttering monoline butterfly
+        if let bf = butterfly {
+            let bx = (bf.u + sin(t * 0.55) * bf.ampX) * w
+            let by = (bf.v + sin(t * 1.10) * bf.ampY) * h
+            let flap = 0.35 + 0.65 * abs(sin(t * 4.2))
+            let s = 4.6 * scaleFactor
+            var p = Path()
+            // Left upper & lower wing
+            p.move(to: CGPoint(x: bx, y: by))
+            p.addQuadCurve(to: CGPoint(x: bx - s * 1.15 * flap, y: by - s * 0.75), control: CGPoint(x: bx - s * 0.9 * flap, y: by - s * 1.15))
+            p.addQuadCurve(to: CGPoint(x: bx, y: by + s * 0.35), control: CGPoint(x: bx - s * 0.85 * flap, y: by + s * 0.45))
+            // Right upper & lower wing
+            p.move(to: CGPoint(x: bx, y: by))
+            p.addQuadCurve(to: CGPoint(x: bx + s * 1.15 * flap, y: by - s * 0.75), control: CGPoint(x: bx + s * 0.9 * flap, y: by - s * 1.15))
+            p.addQuadCurve(to: CGPoint(x: bx, y: by + s * 0.35), control: CGPoint(x: bx + s * 0.85 * flap, y: by + s * 0.45))
+            ctx.stroke(p, with: .color(ink.opacity(0.62)), style: StrokeStyle(lineWidth: 0.85, lineCap: .round, lineJoin: .round))
         }
     }
 }

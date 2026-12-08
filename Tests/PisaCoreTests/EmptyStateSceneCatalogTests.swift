@@ -28,7 +28,7 @@ final class EmptyStateSceneCatalogTests: XCTestCase {
         XCTAssertNotEqual(first, second)
         XCTAssertEqual(assignments.select(meetingA, for: .paused, hour: 21, choose: chooseFirst), first)
 
-        let clicked = assignments.changeScene(for: meetingA) { $0.last }
+        let clicked = assignments.changeScene(for: meetingA) { $0.first { $0 == .cabinPines } }
         XCTAssertEqual(clicked, .cabinPines)
         XCTAssertEqual(assignments.select(meetingB, for: .transcriptionPending, hour: 21, choose: chooseFirst), second)
         XCTAssertEqual(assignments.select(meetingA, for: .transcriptionPending, hour: 21, choose: chooseFirst), clicked)
@@ -134,16 +134,20 @@ final class EmptyStateSceneCatalogTests: XCTestCase {
         XCTAssertEqual(scene, .cafeRain)
     }
 
-    func testEverySceneHasUniqueResourceNameAndCanBeSelected() {
+    func testEverySceneHasUniqueResourceNameAndCanBeSelectedForMeetings() {
         let names = Set(EmptyStateScene.allCases.map(\.resourceName))
-        XCTAssertEqual(names.count, 10)
-        let recordingScenes = (0..<24).flatMap {
-            EmptyStateSceneCatalog.candidates(for: .recordingDraft, hour: $0)
+        XCTAssertEqual(names.count, 20)
+        for screen in [EmptyStateScreenKind.recordingDraft, .transcriptionPending] {
+            let scenes = (0..<24).flatMap { EmptyStateSceneCatalog.candidates(for: screen, hour: $0) }
+            XCTAssertEqual(Set(scenes), Set(EmptyStateScene.allCases))
         }
-        XCTAssertEqual(Set(recordingScenes), Set(EmptyStateScene.allCases))
     }
 
-    func testEmptyFoldersAlternateBetweenCabinAndLake() {
+    func testEmptyFoldersHaveFiveCandidatesAndAvoidImmediateRepeat() {
+        let expected: [EmptyStateScene] = [.cabinPines, .lakeBoatCat, .parkBenchLeaves, .hammockPines, .lighthouseSailboat]
+        for hour in 0..<24 {
+            XCTAssertEqual(EmptyStateSceneCatalog.candidates(for: .emptyFolder, hour: hour), expected)
+        }
         let chooseFirst: ([EmptyStateScene]) -> EmptyStateScene? = { $0.first }
         let first = EmptyStateSceneCatalog.scene(for: .emptyFolder, hour: 21, choose: chooseFirst)
         XCTAssertEqual(first, .cabinPines)

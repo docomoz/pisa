@@ -2451,7 +2451,8 @@ private final class LayoutSuite {
 
                 scenario = "empty scenes \(suffix) folder"
                 state.openFolder(folder)
-                let folderScene = checkEmptyScene(in: host, candidates: [.cabinPines, .lakeBoatCat], appearance: appearance)
+                let folderScenes = EmptyStateSceneCatalog.candidates(for: .emptyFolder, hour: 8)
+                let folderScene = checkEmptyScene(in: host, candidates: folderScenes, appearance: appearance)
                 try saveScreenshot("empty-folder-\(suffix)", in: host)
                 try checkFixedEmptySceneLayout(in: host, state: state, key: .folder(folder))
                 let clickedFolder = try clickEmptyScene(in: host, current: folderScene, appearance: appearance,
@@ -2539,7 +2540,7 @@ private final class LayoutSuite {
         for (name, values) in measurements {
             if let min = values.min(), let max = values.max() {
                 print("EMPTY_SCENE_RANGE \(scenario) \(name)=\(max - min)")
-                equal(max, min, "\(name) stays fixed across all ten scenes in the same window")
+                equal(max, min, "\(name) stays fixed across all \(EmptyStateScene.allCases.count) scenes in the same window")
             }
         }
     }
