@@ -3643,9 +3643,14 @@ private final class LayoutSuite {
             guard let baseline = frames([.participantsHeading, .participantRow("Я"), .participantRow(longName),
                                          .participantName(longName), .participantStatistics(longName),
                                          .transcriptSearch, .transcriptSegment(unidentified.id),
-                                         .firstMeetingAction], in: host) else { continue }
+                                         .firstMeetingAction, .detailsScroll], in: host) else { continue }
             let heading = baseline[0], ownRow = baseline[1], longRow = baseline[2]
-            let name = baseline[3], statistics = baseline[4], action = baseline[7]
+            let name = baseline[3], statistics = baseline[4], action = baseline[7], detailsScroll = baseline[8]
+            check(host.frames[.detailsTopFade] == nil && host.frames[.detailsBottomFade] == nil,
+                  "short speaker list shows no scroll fades in details column at \(percent)%")
+            checkDetailsActionFits("Разметить термины", iconName: "text.magnifyingglass",
+                                   actionWidth: action.width, detailsWidth: detailsScroll.width,
+                                   scale: scale, percent: percent)
             check(heading.maxY <= ownRow.minY && ownRow.maxY <= longRow.minY, "participant rows follow the heading and talk-time order")
             equal(ownRow.minX, action.minX, "participant row aligns with the left edge of the actions above")
             equal(ownRow.maxX, action.maxX, "participant row aligns with the right edge of the actions above")
@@ -3879,7 +3884,144 @@ private final class LayoutSuite {
                 check(host.wait { host.frames[.transcriptSegment(unidentified.id)] != nil && host.frames[.transcriptSpeakerReset] == nil },
                       "returning to ready clears the speaker filter")
             }
+
+            try checkDetailsColumnOverflow(in: host, state: state, baseMeetings: [meeting, another], scale: scale, percent: percent)
         }
+    }
+
+    private func checkDetailsActionFits(
+        _ title: String,
+        iconName: String,
+        actionWidth: CGFloat,
+        detailsWidth: CGFloat,
+        scale: CGFloat,
+        percent: Int
+    ) {
+        equal(actionWidth, detailsWidth - PisaDesign.Spacing.content,
+              "details action keeps full width without scrollbar reservation at \(percent)%")
+        let probe = NSHostingView(
+            rootView: HStack(spacing: PisaDesign.Spacing.inline) {
+                Image(systemName: iconName)
+                    .frame(width: PisaDesign.Metrics.labelIconWidth, alignment: .leading)
+                screenText(title)
+            }
+            .textStyle(PisaDesign.Typography.button)
+            .padding(.horizontal, PisaDesign.Spacing.content)
+            .fixedSize()
+            .environment(\.appTextScale, scale)
+            .environment(\.locale, Locale(identifier: "ru_RU"))
+        )
+        probe.sizingOptions = [.intrinsicContentSize]
+        probe.layoutSubtreeIfNeeded()
+        check(probe.fittingSize.width <= actionWidth + 0.5,
+              "action «\(title)» fits without truncation (needed \(probe.fittingSize.width), available \(actionWidth)) at \(percent)%")
+    }
+
+    private func checkDetailsColumnOverflow(
+        in host: LayoutHost,
+        state: AppState,
+        baseMeetings: [Meeting],
+        scale: CGFloat,
+        percent: Int
+    ) throws {
+        scenario = "details column overflow, \(percent)%"
+        let speakers = (1...18).map { "Собеседник \($0)" }
+        let lastSpeaker = speakers.last!
+        var overflow = Meeting(title: "Встреча с большим составом участников", source: "Тестовое аудио")
+        overflow.status = .ready
+        var cursor: TimeInterval = 0
+        overflow.segments = speakers.enumerated().map { index, speaker in
+            let duration = TimeInterval(40 - index)
+            let start = cursor
+            cursor += duration + 5
+            return TranscriptSegment(
+                start: start,
+                end: start + duration,
+                speaker: speaker,
+                text: "Реплика участника \(index + 1). Продолжаем обсуждать план проекта, распределение задач и контрольные сроки."
+            )
+        }
+        overflow.duration = cursor
+        state.meetings = [overflow] + baseMeetings
+        state.select(overflow.id)
+        defer {
+            state.meetings = baseMeetings
+            state.select(baseMeetings.first?.id)
+            host.settle()
+        }
+
+        guard let measured = frames([
+            .detailsScroll, .transcriptScroll, .firstMeetingAction,
+            .participantRow(speakers[0]), .detailsBottomFade
+        ], in: host) else { return }
+        let (detailsScroll, transcriptScroll, action) = (measured[0], measured[1], measured[2])
+
+        checkDetailsActionFits("Разметить термины", iconName: "text.magnifyingglass",
+                               actionWidth: action.width, detailsWidth: detailsScroll.width,
+                               scale: scale, percent: percent)
+
+        if let transcriptNSScrollView = host.scrollView(for: .transcriptScroll) {
+            check(transcriptNSScrollView.hasVerticalScroller,
+                  "negative control: transcript NSScrollView keeps its vertical scroller at \(percent)%")
+        } else {
+            check(false, "transcript NSScrollView is discoverable at \(percent)%")
+        }
+
+        guard let detailsNSScrollView = host.scrollView(for: .detailsScroll) else {
+            check(false, "details NSScrollView is discoverable at \(percent)%")
+            return
+        }
+        check(!detailsNSScrollView.hasVerticalScroller,
+              "details NSScrollView hides its vertical scroller at \(percent)%")
+        check(!detailsNSScrollView.hasHorizontalScroller,
+              "details NSScrollView hides its horizontal scroller at \(percent)%")
+        check(abs(detailsNSScrollView.contentView.bounds.width - detailsNSScrollView.bounds.width) < 0.5,
+              "details NSScrollView reserves zero legacy scrollbar width (clip=\(detailsNSScrollView.contentView.bounds.width), scroll=\(detailsNSScrollView.bounds.width)) at \(percent)%")
+        equal(transcriptScroll.maxY, detailsScroll.maxY,
+              "details column extends to the same bottom edge as the transcript at \(percent)%")
+
+        check(host.frames[.detailsTopFade] == nil,
+              "details top fade stays hidden at the top when overflowing at \(percent)%")
+        let topBottomFade = measured[4]
+        equal(topBottomFade.height, PisaDesign.Spacing.related,
+              "details bottom fade keeps standard height at \(percent)%")
+        equal(topBottomFade.maxY, detailsScroll.maxY,
+              "details bottom fade sits at the bottom edge of the details column at \(percent)%")
+        if let topLastRow = host.frames[.participantRow(lastSpeaker)] {
+            check(topLastRow.maxY > detailsScroll.maxY,
+                  "last speaker «\(lastSpeaker)» starts below the fold before scrolling at \(percent)%")
+        } else {
+            check(false, "last speaker «\(lastSpeaker)» frame is measured before scrolling at \(percent)%")
+        }
+        try saveScreenshot("speakers-overflow-top-\(percent)", in: host)
+
+        check(host.scroll(containing: detailsScroll.center, by: 90),
+              "details column scrolls down partway at \(percent)%")
+        check(host.wait { host.frames[.detailsTopFade] != nil && host.frames[.detailsBottomFade] != nil },
+              "details column shows both top and bottom fades when scrolled partway at \(percent)%")
+        if let midTopFade = host.frames[.detailsTopFade], let midBottomFade = host.frames[.detailsBottomFade] {
+            equal(midTopFade.minY, detailsScroll.minY,
+                  "details top fade sits at the top edge of the details column at \(percent)%")
+            equal(midTopFade.height, PisaDesign.Spacing.related,
+                  "details top fade keeps standard height at \(percent)%")
+            equal(midBottomFade.maxY, detailsScroll.maxY,
+                  "scrolled details column keeps bottom fade at the bottom edge at \(percent)%")
+            equal(midBottomFade.height, PisaDesign.Spacing.related,
+                  "scrolled details bottom fade keeps standard height at \(percent)%")
+        }
+        check(!detailsNSScrollView.hasVerticalScroller,
+              "details NSScrollView keeps vertical scroller hidden while scrolled at \(percent)%")
+        try saveScreenshot("speakers-overflow-mid-\(percent)", in: host)
+
+        check(host.scroll(containing: detailsScroll.center, by: 2_500),
+              "details column scrolls to the bottom at \(percent)%")
+        check(host.wait { host.frames[.detailsBottomFade] == nil && host.frames[.detailsTopFade] != nil },
+              "details bottom fade disappears and top fade stays visible at the bottom at \(percent)%")
+        if let lastRow = frames([.participantRow(lastSpeaker)], in: host)?.first {
+            check(lastRow.maxY <= detailsScroll.maxY + 0.5,
+                  "last speaker row fits inside the details viewport at the bottom at \(percent)%")
+        }
+        try saveScreenshot("speakers-overflow-bottom-\(percent)", in: host)
     }
 
     func checkTranscriptSearch(state: AppState) throws {
@@ -7607,6 +7749,23 @@ private final class LayoutHost {
     func doubleClickWindowPoint(_ location: CGPoint, throughApplication: Bool = true) {
         Self.sendMouseClick(at: location, in: window, clickCount: 2, throughApplication: throughApplication)
         settle()
+    }
+
+    func scrollView(for element: InterfaceLayoutElement) -> NSScrollView? {
+        guard let frame = frames[element] else { return nil }
+        let local = CGPoint(x: frame.midX, y: view.isFlipped ? frame.midY : view.bounds.height - frame.midY)
+        var matches: [(scroll: NSScrollView, area: CGFloat)] = []
+        func collect(_ node: NSView) {
+            if let scroll = node as? NSScrollView {
+                let rect = layoutRect(for: scroll)
+                if scroll.bounds.contains(scroll.convert(local, from: view)) && abs(rect.width - frame.width) <= 4 {
+                    matches.append((scroll, rect.width * rect.height))
+                }
+            }
+            for child in node.subviews { collect(child) }
+        }
+        collect(view)
+        return matches.min(by: { $0.area < $1.area })?.scroll
     }
 
     func scrollToBottom(containing point: CGPoint? = nil) -> CGRect? {

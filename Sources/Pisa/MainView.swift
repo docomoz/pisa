@@ -686,13 +686,19 @@ struct MeetingView: View {
                         transcriptColumn(showsDetailsButton: !showsColumn, audioSources: visibleAudioSources,
                                          hasAudio: hasAudio, canPlaySegments: canPlaySegments)
                         if showsColumn {
-                            ScrollView {
+                            ScrollView(.vertical, showsIndicators: false) {
                                 meetingDetails(buttonSize: .regular)
                                     .padding(.leading, PisaDesign.Spacing.content)
+                                    .padding(.bottom, PisaDesign.Spacing.related)
                             }
+                            .scrollIndicators(.never)
+                            .scrollEdgeFade(.paper, topElement: .detailsTopFade, bottomElement: .detailsBottomFade)
+                            .measuredForInterfaceTest(.detailsScroll)
                             .frame(width: detailsWidth)
-                            .background(alignment: .leading) {
+                            .overlay(alignment: .leading) {
                                 Rectangle().fill(PisaDesign.Colors.separator).frame(width: 1)
+                                    .allowsHitTesting(false)
+                                    .accessibilityHidden(true)
                             }
                         }
                     }
