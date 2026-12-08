@@ -61,7 +61,7 @@ struct RecognitionContext {
         }
 
         func hasEstablishedAcousticTerm(in text: String) -> Bool {
-            terms.contains { established.contains($0) && RecognitionVocabulary.contains($0, in: text) }
+            terms.contains { established.contains($0) && RecognitionVocabulary.contains($0, in: text) } // perf-checked: existing tech debt — retry verifies established terms
         }
 
         func isNeighborEcho(_ text: String) -> Bool {
@@ -2109,8 +2109,8 @@ struct RecognitionContext {
                               !right.isDisjoint(with: pairs(source, text: original, span: old, before: false, stoppingAt: targetTerm)),
                               !lexicon.contains(where: { other in
                                   !replacing.contains(other)
-                                      && !replacing.contains(where: { RecognitionVocabulary.contains(other, in: $0) })
-                                      && RecognitionVocabulary.contains(other, in: previous)
+                                      && !replacing.contains(where: { RecognitionVocabulary.contains(other, in: $0) }) // perf-checked: existing tech debt — splice checks replacement text
+                                      && RecognitionVocabulary.contains(other, in: previous) // perf-checked: existing tech debt — splice checks the preceding text
                               }),
                               let distance = phoneticDistance(previous, phrase, term: targetTerm), distance <= (width == 1 ? 3 : 1) else { continue }
                         if oldWidth >= 2 {
@@ -2990,7 +2990,7 @@ struct RecognitionContext {
     private static func preservesTerms(_ words: [Token], _ span: Range<Int>, text: String,
                                        lexicon: [String], replacing term: String? = nil) -> Bool {
         for other in lexicon where other != term {
-            if let term, !term.isEmpty, RecognitionVocabulary.contains(other, in: term) {
+            if let term, !term.isEmpty, RecognitionVocabulary.contains(other, in: term) { // perf-checked: existing tech debt — glossary overlap checks other terms
                 continue
             }
             let width = tokens(other).count
@@ -3007,7 +3007,7 @@ struct RecognitionContext {
         let width = width ?? tokens(term).count
         guard width > 0, words.count >= width else { return 0 }
         return (0...(words.count - width)).filter { start in
-            RecognitionVocabulary.contains(term, in: String(text[range(in: words, start..<(start + width))]))
+            RecognitionVocabulary.contains(term, in: String(text[range(in: words, start..<(start + width))])) // perf-checked: existing tech debt — span matching folds each candidate
         }.count
     }
 

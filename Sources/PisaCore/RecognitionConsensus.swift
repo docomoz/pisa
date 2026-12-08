@@ -1490,7 +1490,7 @@ enum RecognitionConsensus {
                       || families.isExplicit(String(original[source[$0].range]))
                       || families.hasKnownBase(String(original[source[$0].range]))
               }),
-              !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: oldText) }) else { return nil }
+              !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: oldText) }) else { return nil } // perf-checked: existing tech debt — inflection repair checks competing terms
         let rawSpan = wordRange(oldRange, tokens: source)
         let attached = "_/@\\-‐‑`«»“”\""
         guard original[..<rawSpan.lowerBound].last.map(attached.contains) != true,

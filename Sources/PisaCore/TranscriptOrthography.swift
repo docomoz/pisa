@@ -54,10 +54,10 @@ public enum TranscriptOrthography {
         init(_ spelling: String, before: String? = nil, after: String? = nil) {
             self.spelling = spelling
             self.before = before.map {
-                try! NSRegularExpression(pattern: #"(?i)(?<![\p{L}\p{N}_])(?:"# + $0 + #")\h+$"#)
+                try! NSRegularExpression(pattern: #"(?i)(?<![\p{L}\p{N}_])(?:"# + $0 + #")\h+$"#) // perf-checked: existing tech debt — static ё context compiles the before pattern once
             }
             self.after = after.map {
-                try! NSRegularExpression(pattern: #"(?i)^(?:"# + $0 + ")")
+                try! NSRegularExpression(pattern: #"(?i)^(?:"# + $0 + ")") // perf-checked: existing tech debt — static ё context compiles the after pattern once
             }
         }
 

@@ -67,6 +67,52 @@ class GitVersioningTest(unittest.TestCase):
         self.git('commit', '-qm', 'merge')
         self.assertEqual(self.version(), ('0.4.8', '48'))
 
+    def test_recognition_hook_checks_staged_contents_and_runs_scaling(self):
+        for name in ("pretest.py", "check-recognition-perf.py"):
+            shutil.copy(ROOT / "scripts" / name, self.repo / "scripts" / name)
+        source = self.repo / "Sources/PisaCore/RecognitionContext.swift"
+        source.parent.mkdir(parents=True)
+        source.write_text("let approved = true\n")
+        transcriber = self.repo / "Sources/Pisa/Transcriber.swift"
+        transcriber.parent.mkdir()
+        transcriber.write_text("let approved = true\n")
+        self.git("add", "scripts/pretest.py", "scripts/check-recognition-perf.py", "Sources")
+        swift = self.repo / "swift"
+        swift.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$SWIFT_LOG"\n')
+        swift.chmod(0o755)
+        log = self.repo / "swift.log"
+        env = dict(os.environ, PATH=f"{self.repo}:{os.environ['PATH']}", SWIFT_LOG=str(log))
+        log_arguments = ["test", "--filter", "RecognitionScalingPerformanceTests"]
+        first = self.commit_recognition(env, "add checks")
+        self.assertEqual(log.read_text().splitlines(), log_arguments, first.stderr)
+
+        # A clean working file must not hide a violation staged in the index.
+        log.unlink()
+        source.write_text("for term in terms { terms.filter(matches) }\n")
+        self.git("add", "Sources")
+        source.write_text("let approved = true\n")
+        bad = self.commit_recognition(env, "reject staged regression", check=False)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("no-nested-term-scan", bad.stdout + bad.stderr)
+        self.assertEqual(source.read_text(), "let approved = true\n")
+        self.assertFalse(log.exists())
+
+        # Force the Swift side to fail with a good staged source, then verify the
+        # hook propagates the failure before the automatic version bump.
+        source.write_text("let approved = false\n")
+        self.git("add", "Sources")
+        source.write_text("for term in terms { terms.filter(matches) }\n")
+        swift.write_text('#!/bin/sh\ncat Sources/PisaCore/RecognitionContext.swift > "$SWIFT_LOG"\nexit 19\n')
+        before = self.version()
+        failed = self.commit_recognition(env, "reject scaling regression", check=False)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(log.read_text(), "let approved = false\n")
+        self.assertEqual(self.version(), before)
+
+    def commit_recognition(self, env, message, check=True):
+        return subprocess.run(["git", "commit", "-qm", message], cwd=self.repo, env=env,
+                              check=check, capture_output=True, text=True)
+
     def test_unstaged_plist_edits_survive(self):
         p = self.repo / 'Resources/Info.plist'
         data = plistlib.loads(p.read_bytes())

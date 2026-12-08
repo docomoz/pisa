@@ -102,7 +102,7 @@ enum RussianRecognition {
             let range = retry[position].range.lowerBound..<retry[position + 1].range.upperBound
             let replacement = String(candidate[range])
             guard !retryLiterals.contains(where: { NSIntersectionRange($0, NSRange(range, in: candidate)).length > 0 }),
-                  !allTerms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: replacement) }) else { continue }
+                  !allTerms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: replacement) }) else { continue } // perf-checked: existing tech debt — Cyrillic repair checks competing terms
             edits.append((source[index].range, replacement))
         }
         guard edits.count == 1, let edit = edits.first else { return nil }
@@ -843,7 +843,7 @@ enum RussianRecognition {
             guard !families.isExplicit(token),
                   !families.isExplicit(baseToken),
                   !families.hasKnownBase(token),
-                  !parsed.all.contains(where: { RecognitionVocabulary.contains($0, in: token) }) else { continue }
+                  !parsed.all.contains(where: { RecognitionVocabulary.contains($0, in: token) }) else { continue } // perf-checked: existing tech debt — repair checks candidate against the glossary
             for entry in numericTerms {
                 if AbbreviationFamilies.isNumericAcronymNearMiss(token, of: entry.form, allowEndingMismatch: true) {
                     return true
@@ -2023,7 +2023,7 @@ enum RussianRecognition {
                           ),
                           allowedOld,
                           oldText.allSatisfy({ $0.isLetter || $0.isWhitespace || "-‐‑".contains($0) }),
-                          !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: oldText) }),
+                          !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: oldText) }), // perf-checked: existing tech debt — fallback protects prior explicit terms
                           safe(original, source, old), safe(candidate, retry, span), safe(hypothesis, evidence, heard) else { continue }
                     edits.append((oldRange, replacement))
                   }

@@ -42,7 +42,7 @@ enum RecognitionPromptEcho {
                 for width in 1...last.count where prefix.suffix(width).elementsEqual(last.prefix(width)) {
                     var matched: Set<[String]> = width == last.count ? [last] : []
                     var remaining = prefix.dropLast(width)
-                    for entry in entries[..<index].reversed() {
+                    for entry in entries[..<index].reversed() { // perf-checked: existing tech debt — ordered prompt-echo backtracking
                         guard remaining.suffix(entry.count).elementsEqual(entry) else { continue }
                         matched.insert(entry)
                         if matched.count >= minimumTerms { return true }

@@ -36,6 +36,10 @@ for name in ('pre-commit', 'pre-merge-commit'):
     if name == 'pre-merge-commit':
         target.write_text('#!/bin/sh\n' + marker + '\necho "Pisa: use git merge --no-commit, then git commit, so the version can advance." >&2\nexit 1\n')
     else:
-        target.write_text('#!/bin/sh\n' + marker + '\nset -e\ncommon=$(git rev-parse --git-common-dir)\nexec python3 "$common/pisa-versioning/bump.py"\n')
+        target.write_text('#!/bin/sh\n' + marker + '\nset -e\n'
+                          'if [ -f scripts/check-recognition-perf.py ]; then\n'
+                          '    python3 scripts/pretest.py --staged-recognition\n'
+                          'fi\n'
+                          'common=$(git rev-parse --git-common-dir)\nexec python3 "$common/pisa-versioning/bump.py"\n')
     os.chmod(target, 0o755)
 print('Pisa version hooks installed for this clone and its worktrees.')

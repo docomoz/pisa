@@ -5738,8 +5738,8 @@ actor Transcriber {
                             }
                             cropOutputs.append(cropChecked.text)
                             cropPromptTerms.formUnion(promptTerms(cropVocab).filter { term in
-                                RecognitionVocabulary.contains(term, in: cropHyp)
-                                    || RecognitionVocabulary.contains(term, in: window.cropSourceText)
+                                RecognitionVocabulary.contains(term, in: cropHyp) // perf-checked: existing tech debt — crop retry checks its acoustic text
+                                    || RecognitionVocabulary.contains(term, in: window.cropSourceText) // perf-checked: existing tech debt — crop retry checks its source text
                             })
                         }
                         if allRussian,
@@ -5751,8 +5751,8 @@ actor Transcriber {
                             // in the full shortlist can also be accounted for by
                             // agreement between both acoustic reads outside the crop.
                             cropPromptTerms.formUnion(promptTerms(compactVocabulary).filter { term in
-                                RecognitionVocabulary.contains(term, in: canonical)
-                                    && RecognitionVocabulary.contains(term, in: text)
+                                RecognitionVocabulary.contains(term, in: canonical) // perf-checked: existing tech debt — diagnostics check the canonical text
+                                    && RecognitionVocabulary.contains(term, in: text) // perf-checked: existing tech debt — diagnostics check the primary text
                             })
                             if !cropPromptTerms.isEmpty { recordPromptedTerms(cropPromptTerms.sorted()) }
                             if let revised = RussianRecognition.revisedText(original: text, candidate: spliced.normalized,

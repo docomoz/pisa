@@ -580,7 +580,7 @@ struct SpokenVocabulary {
                 return key.first == old.first && key.last == old.last && zip(key, old).filter({ $0.0 != $0.1 }).count == 1
             })
             guard matches.count == 1, let form = matches.first else { continue }
-            let adjacent = terms.filter { RecognitionVocabulary.contains($0, in: original) }.prefix(7)
+            let adjacent = terms.filter { RecognitionVocabulary.contains($0, in: original) }.prefix(7) // perf-checked: existing tech debt — shortened phrase finds adjacent terms
             let context = (Array(adjacent) + [form]).joined(separator: ", ")
             let reading = CyrillicNameReading(original: original, vocabulary: vocabulary, range: site, left: Array(keys[..<i].suffix(2)),
                 right: Array(keys[(i + 1)...].prefix(2)), form: form, context: context)
@@ -615,7 +615,7 @@ struct SpokenVocabulary {
 
     private func numericRepairForm(_ source: String) -> String? {
         guard Self.isRussianWord(source), apply(to: source) == source,
-              !terms.contains(where: { RecognitionVocabulary.contains($0, in: source) }),
+              !terms.contains(where: { RecognitionVocabulary.contains($0, in: source) }), // perf-checked: existing tech debt — suggestion checks source against active terms
               let suggestion = numericSuggestion(source), promptHypothesis(source) == suggestion,
               let apostrophe = suggestion.firstIndex(of: "'") else { return nil }
         let term = String(suggestion[..<apostrophe])
@@ -623,7 +623,7 @@ struct SpokenVocabulary {
         let acronym = String(term.drop(while: \.isNumber)).lowercased().replacingOccurrences(of: "ё", with: "е")
         let lower = source.lowercased().replacingOccurrences(of: "ё", with: "е")
         guard !ending.isEmpty, lower.hasSuffix(acronym + ending),
-              !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: suggestion) }) else { return nil }
+              !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: suggestion) }) else { return nil } // perf-checked: existing tech debt — suggestion checks competing terms
         return suggestion
     }
 
@@ -637,7 +637,7 @@ struct SpokenVocabulary {
         let observed = texts.flatMap { [$0, promptHypothesis($0)] }
         var seen: Set<String> = []
         var relevant: [String] = []
-        for term in terms where observed.contains(where: { RecognitionVocabulary.contains(term, in: $0) }) {
+        for term in terms where observed.contains(where: { RecognitionVocabulary.contains(term, in: $0) }) { // perf-checked: existing tech debt — prompt shortlist scans observations
             if seen.insert(term.lowercased()).inserted { relevant.append(term) }
             if relevant.count == 8 { break }
         }
@@ -997,7 +997,7 @@ struct SpokenVocabulary {
 
     private func cyrillicSuggestion(_ source: String, presentTerms: [String]? = nil) -> String? {
         let activeTerms = presentTerms ?? terms
-        guard !activeTerms.contains(where: { RecognitionVocabulary.contains($0, in: source) }) else { return nil }
+        guard !activeTerms.contains(where: { RecognitionVocabulary.contains($0, in: source) }) else { return nil } // perf-checked: existing tech debt — local spelling checks active terms
         if source.first?.isNumber == true {
             let endings = [""] + AbbreviationFamilies.endings
             var numericMatches: [String] = []
@@ -1105,7 +1105,7 @@ struct SpokenVocabulary {
               !AbbreviationFamilies.isRussianFunctionWord(secondFolded) else { return nil }
         let activeTerms = presentTerms ?? terms
         let spaced = firstWord + " " + secondWord
-        guard !activeTerms.contains(where: { RecognitionVocabulary.contains($0, in: spaced) }) else { return nil }
+        guard !activeTerms.contains(where: { RecognitionVocabulary.contains($0, in: spaced) }) else { return nil } // perf-checked: existing tech debt — joined spelling checks active terms
         let joined = firstWord + secondWord
         let joinedFolded = firstFolded + secondFolded
         guard joinedFolded.count >= 6,
@@ -1255,7 +1255,7 @@ struct SpokenVocabulary {
 
     private func suggestion(_ source: String, presentTerms: [String]? = nil) -> String? {
         let activeTerms = presentTerms ?? terms
-        guard !activeTerms.contains(where: { RecognitionVocabulary.contains($0, in: source) }) else { return nil }
+        guard !activeTerms.contains(where: { RecognitionVocabulary.contains($0, in: source) }) else { return nil } // perf-checked: existing tech debt — joined candidate checks source terms
         let foldedSource = source.lowercased().replacingOccurrences(of: "ё", with: "е")
         if Self.isRussianWord(source) {
             if explicitInflectedTerms.contains(foldedSource)

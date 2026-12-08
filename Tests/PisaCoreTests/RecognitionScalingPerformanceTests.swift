@@ -1,0 +1,179 @@
+import Darwin
+import Foundation
+import XCTest
+@testable import PisaCore
+
+final class RecognitionScalingPerformanceTests: XCTestCase {
+    private static let terms: [String] = {
+        let brands = ["2ГИС", "B2B", "7BL", "Контур", "Сбер", "Авито", "Яндекс", "Тинькофф",
+                      "Купер", "Самокат", "Мегамаркет", "Прайм", "Геопэй", "Росатом", "МойСклад",
+                      "Kubernetes", "PostgreSQL", "Grafana", "SwiftUI", "ClickHouse", "OpenTelemetry",
+                      "GitHub Actions", "Elastic Search", "Redis", "Parakeet", "GigaAM"]
+        let surnames = ["Берёзкин", "Егоров", "Иванов", "Кузнецов", "Соколова", "Волков", "Смирнова", "Никитин",
+                        "Попова", "Морозов", "Лебедева", "Козлов", "Новикова", "Орлов", "Петрова", "Фёдоров",
+                        "Беляева", "Захаров", "Макарова", "Громов", "Борисова", "Антонов", "Тихонова", "Крылов"]
+        let productNames = ["Navio", "Docker", "Kafka", "Sentry", "Figma", "DataLens", "Vault",
+                            "Terraform", "Ansible", "Prometheus", "TypeScript", "FastAPI", "Redshift",
+                            "Nginx", "PostGIS", "OpenSearch", "RethinkDB", "Metabase", "Airflow", "Mattermost"]
+        let variants = productNames.flatMap { product in
+            ["ix", "ora", "ex", "ium", "iq", "ia"].map { product.lowercased().capitalized + $0 }
+        }
+        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        let acronyms = (0..<30).map { "2XQZ" + String(letters[$0 / 26]) + String(letters[$0 % 26]) }
+        return brands + surnames + variants + acronyms
+    }()
+
+    private static func turns(containing phrase: String) -> [String] {
+        let topics = ["отчёт", "план", "бюджет", "график", "доклад", "макет", "анализ", "расчёт", "прогноз", "пилот",
+                      "релиз", "договор", "протокол", "пакет", "реестр", "список", "архив", "проект", "обзор", "сценарий"]
+        let turns = topics.map { topic in
+            "Сегодня команда обсуждала новый план работы на следующий месяц. Сначала участники посмотрели свежие данные, " +
+            "затем сравнили сроки и отдельно уточнили бюджет. Позже коллеги проверили \(phrase) перед общим созвоном, " +
+            "подготовили \(topic) для руководителя. Завтра утром они соберутся, чтобы выбрать удобный порядок действий, " +
+            "назначить ответственных и согласовать дату следующей встречи."
+        }
+        XCTAssertEqual(turns.count, 20)
+        XCTAssertTrue(turns.allSatisfy { (45...55).contains(RussianRecognition.words($0).count) })
+        return turns
+    }
+
+    func testDictionaryScalingCanRevise() {
+        let turns = Self.turns(containing: "7BLXZ")
+        assertDictionaryScaling("canRevise", limit: 3.0) { vocabulary in
+            {
+                let canRevise = turns.filter { turn in
+                    RussianRecognition.canRevise(original: turn, corroboration: turn, hypothesis: turn,
+                                                 vocabulary: vocabulary, dictionaryCorroboration: turn)
+                }
+                XCTAssertTrue(canRevise.isEmpty)
+            }
+        }
+    }
+
+    func testDictionaryScalingSpokenVocabularyAndOrthography() {
+        let services = Self.terms.filter { $0.hasSuffix("ium") }
+        let turns = services.enumerated().map { index, service in
+            let opening = index.isMultiple(of: 5) ? "На созвоне договорились, что" : "In the call we agreed that"
+            return opening + " PostgreSQL and Grafana are ready for the next release. We will check the logs after " +
+                "the daily call, send a quick update to the on call team, and use \(service) for the pilot before Wednesday if all smoke tests pass overnight."
+        }
+        XCTAssertEqual(turns.count, 20)
+        XCTAssertTrue(turns.allSatisfy { (45...55).contains(RussianRecognition.words($0).count) })
+        assertDictionaryScaling("spoken vocabulary and orthography", limit: 12.0) { vocabulary in
+            let spoken = SpokenVocabulary(vocabulary)
+            return {
+                for turn in turns {
+                    // With a glossary larger than the shortlist, verification
+                    // calls apply and promptAssessment for every source turn.
+                    let hint = spoken.verificationVocabulary(in: [turn], maxTerms: 1)
+                    XCTAssertFalse(hint.isEmpty)
+                    _ = TranscriptOrthography.glossaryRanges(in: turn, vocabulary: vocabulary,
+                                                            range: NSRange(turn.startIndex..., in: turn))
+                    _ = TranscriptOrthography.normalize(turn, vocabulary: vocabulary)
+                }
+                // Exercise the standalone entry points and the default
+                // phonetic shortlist on representative inputs as well.
+                let canonical = spoken.apply(to: turns[0])
+                _ = spoken.promptAssessment(canonical: canonical)
+                _ = spoken.verificationVocabulary(in: ["Проверили Твагисе"])
+            }
+        }
+    }
+
+    func testDictionaryScalingConsensusAndRepairs() {
+        let pairs = zip(Self.turns(containing: "команда 2ГИС"), Self.turns(containing: "команда 2ГИС'а"))
+        // Allow for slower Debug hosts even when the scaling ratio is stable.
+        assertDictionaryScaling("consensus and repairs", limit: 10.0) { vocabulary in
+            {
+                for (index, pair) in pairs.enumerated() {
+                    let (original, candidate) = pair
+                    _ = RecognitionConsensus.resolveLocalDisagreements(original: original, corroboration: candidate,
+                                                                      vocabulary: vocabulary)
+                    _ = RecognitionConsensus.hasRepairableDisagreement(original: original, corroboration: candidate,
+                                                                      vocabulary: vocabulary)
+                    _ = RecognitionConsensus.revisedText(original: original, candidate: candidate,
+                                                        corroboration: candidate, vocabulary: vocabulary)
+                    if index == 0 {
+                        // revisedText also runs this repair on every valid candidate.
+                        _ = RussianRecognition.generalDictionaryRepair(original: original, candidate: candidate,
+                                                                       hypothesis: candidate, vocabulary: vocabulary)
+                    }
+                    _ = RussianRecognition.revisedText(original: original, candidate: candidate, corroboration: candidate,
+                                                      hypothesis: candidate, vocabulary: vocabulary, usesCyrillicHints: false,
+                                                      dictionaryCorroboration: candidate)
+                }
+            }
+        }
+    }
+
+    func testSegmentScalingRecognitionContext() {
+        let vocabulary = "Контур, 2ГИС, Сбер, PostgreSQL, Kubernetes, Grafana"
+        let spoken = SpokenVocabulary(vocabulary)
+        let original = "В Конторе мы обсуждали этот проект сегодня."
+        let candidate = "В Контуре мы обсуждали этот проект сегодня."
+        let ordinaryTurns = ["Сегодня мы передали результаты проверки в общий отдел.",
+                             "После созвона мы обновим список вопросов для команды.",
+                             "К пятнице нужно собрать замечания по новой версии.",
+                             "Мы работали с Контуром и сверяли данные вчера."]
+        let segments = (0..<1_600).map { index in
+            let start = Double(index) * 4.5
+            let turn = index.isMultiple(of: 80) ? original : ordinaryTurns[index % ordinaryTurns.count]
+            return TranscriptSegment(start: start, end: start + 4, speaker: "Участник \(index % 4 + 1)", text: turn)
+        }
+        assertScaling("recognition context", sizes: (400, 1_600), limit: 3.0) { count in
+            let batch = Array(segments.prefix(count))
+            return {
+                let context = RecognitionContext(segments: batch)
+                var revisions = 0
+                for (index, segment) in batch.enumerated() {
+                    _ = context.neighbors(around: segment)
+                    // Retry planning and revision are needed only on a subset of turns.
+                    guard index.isMultiple(of: 40) else { continue }
+                    let evidence = segment.text == original ? candidate : segment.text
+                    guard let retry = context.plan(for: segment, independent: evidence, vocabulary: vocabulary,
+                                                   spokenVocabulary: spoken, normalizedAcoustic: evidence) else { continue }
+                    let edited = RecognitionContext.revisedText(original: segment.text, candidate: evidence,
+                                                               corroboration: evidence, retry: retry, vocabulary: vocabulary)
+                    if segment.text == original && edited == candidate { revisions += 1 }
+                }
+                XCTAssertEqual(revisions, count / 80)
+            }
+        }
+    }
+
+    private func assertDictionaryScaling(_ name: String, limit: Double, makeWork: (String) -> () -> Void) {
+        XCTAssertEqual(Set(Self.terms).count, 200)
+        assertScaling(name, sizes: (50, 200), limit: limit) { count in
+            makeWork(Self.terms.prefix(count).joined(separator: ", "))
+        }
+    }
+
+    private func assertScaling(_ name: String, sizes: (small: Int, large: Int), limit: Double,
+                               makeWork: (Int) -> () -> Void) {
+        let small = measureCPU(makeWork(sizes.small))
+        let large = measureCPU(makeWork(sizes.large))
+        // The floor protects against an unusually cheap small run. A 4x
+        // linear workload grows about 4x, while a quadratic one grows 16x.
+        let ratio = large / max(small, 0.001)
+        let ratioLimit = 9.0
+        let result = String(format: "%@: %d = %.6f s, %d = %.6f s, ratio = %.3fx (limits: %.2f s, %.1fx)",
+                            name, sizes.small, small, sizes.large, large, ratio, limit, ratioLimit)
+        print("Recognition scaling CPU: " + result)
+        XCTAssertLessThan(large, limit, result)
+        XCTAssertLessThanOrEqual(ratio, ratioLimit, result)
+    }
+
+    private func measureCPU(_ work: () -> Void) -> Double {
+        work()
+        let start = processCPUTime()
+        work()
+        return processCPUTime() - start
+    }
+
+    private func processCPUTime() -> Double {
+        var usage = rusage()
+        XCTAssertEqual(getrusage(RUSAGE_SELF, &usage), 0)
+        return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec)
+            + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
+    }
+}

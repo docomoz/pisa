@@ -43,11 +43,11 @@ class PretestRunnerTests(unittest.TestCase):
     def test_default_plan_covers_every_required_suite(self):
         plan = pretest.default_checks()
         self.assertEqual([check.id for check in plan], [
-            "diff-check", "design-system", "versioning", "pretest-runner", "website", "swift-core",
+            "diff-check", "design-system", "recognition-perf", "versioning", "pretest-runner", "website", "swift-core",
             "native-quit-shortcut", "native-status-menu", "native-interface-controls",
         ])
         self.assertEqual(next(c.command for c in plan if c.id == "swift-core"), ("swift", "test"))
-        self.assertEqual(sum(check.portable for check in plan), 5)
+        self.assertEqual(sum(check.portable for check in plan), 6)
         self.assertTrue(all(check.macos and check.gui for check in plan if check.native))
 
     def test_runs_sequentially_from_repo_and_writes_reviewable_reports(self):
@@ -265,6 +265,34 @@ class ChangedChecksTests(unittest.TestCase):
                 self.assertEqual(scope, "targeted")
                 self.assertNotIn("swift-core", checks)
                 self.assertIn(expected, checks.values())
+
+    def test_recognition_core_changes_run_scaling_and_static_checks(self):
+        for name in ("SpokenVocabulary", "RussianRecognition", "RecognitionContext", "AbbreviationFamilies"):
+            path = f"Sources/PisaCore/{name}.swift"
+            with self.subTest(path=path):
+                scope, checks = self.select((path, 3, 2))
+                self.assertEqual(scope, "targeted")
+                self.assertEqual(checks["recognition-perf"][1:], ("scripts/check-recognition-perf.py", path))
+                self.assertIn("RecognitionScalingPerformanceTests", checks["swift-core-focused"][-1])
+                self.assertIn(f"{name}Tests", checks["swift-core-focused"][-1])
+
+    def test_transcriber_change_runs_recognition_checker(self):
+        path = "Sources/Pisa/Transcriber.swift"
+        _, checks = self.select((path, 3, 2))
+        self.assertEqual(checks["recognition-perf"][1:], ("scripts/check-recognition-perf.py", path))
+
+    def test_unrelated_core_changes_exclude_recognition_checks(self):
+        for filename in ("Models", "VoiceSampleSelection", "LibrarySearchIndex", "MCPClientConfiguration", "Launcher"):
+            with self.subTest(filename=filename):
+                _, checks = self.select((f"Sources/PisaCore/{filename}.swift", 1, 1))
+                self.assertNotIn("recognition-perf", checks)
+                self.assertNotIn("RecognitionScalingPerformanceTests", checks.get("swift-core-focused", ("",))[-1])
+
+    def test_checker_change_runs_full_scan_and_checker_tests(self):
+        _, checks = self.select(("scripts/check-recognition-perf.py", 1, 1),
+                                ("Sources/PisaCore/RecognitionContext.swift", 1, 1))
+        self.assertEqual(checks["recognition-perf"][1:], ("scripts/check-recognition-perf.py",))
+        self.assertIn("pretest-runner", checks)
 
     def test_large_isolated_ui_change_stays_targeted(self):
         scope, checks = self.select(("Sources/Pisa/AboutWindow.swift", 250, 200))

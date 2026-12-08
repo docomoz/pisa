@@ -17,6 +17,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Callable, Sequence
 import uuid
@@ -27,13 +28,21 @@ EXIT_CODES = {"PASS": 0, "FAIL": 1, "BLOCKED": 2}
 GENERATED_ROOTS = {"build", ".build", "DerivedData"}
 GENERATED_NAMES = {"__pycache__", ".pytest_cache", "node_modules"}
 SOURCE_DIRECTORIES = {"Sources", "Tests", "scripts", ".github", ".agents", "docs", "website"}
+RECOGNITION_PERF_PREFIXES = ("Recognition", "Russian", "Transcript", "SpokenVocabulary", "TechnologyVocabulary")
+RECOGNITION_PERF_FILES = {
+    "AbbreviationFamilies.swift", "BackchannelLanguage.swift", "ParakeetRecognitionPolicy.swift",
+    "VocabularyDictionary.swift", "SpeechChunking.swift", "SpeechCoverage.swift",
+    "SpeakerClustering.swift", "SpeakerTurnPartition.swift",
+}
+RECOGNITION_CHECKER = "scripts/check-recognition-perf.py"
+RECOGNITION_SCALING_SUITE = "RecognitionScalingPerformanceTests"
 CORE_PATHS = ("Sources/PisaCore/", "Sources/PisaMCP/", "Tests/PisaCoreTests/")
 BUILD_FILES = {"Package.swift", "project.yml", "Pisa.xcodeproj/project.pbxproj",
                "dependencies.resolved.json", ".gitmodules"}
 CHECK_PATHS = {
     "design-system": ("Sources/Pisa/",),
     "versioning": ("scripts/versioning/", "Tests/Versioning/", ".gitattributes"),
-    "pretest-runner": ("scripts/pretest.py", ".github/workflows/pretest.yml", "Tests/Pretest/"),
+    "pretest-runner": ("scripts/pretest.py", ".github/workflows/pretest.yml", "Tests/Pretest/", RECOGNITION_CHECKER),
     "website": ("website/", "docs/migration.md"),
 }
 CORE_TEST_ALIASES = {
@@ -75,6 +84,16 @@ class Execution:
     unavailable: bool = False
 
 
+def is_recognition_core_file(name: str) -> bool:
+    return name.endswith(".swift") and (name in RECOGNITION_PERF_FILES or name.startswith(RECOGNITION_PERF_PREFIXES))
+
+
+def is_recognition_source(path: str) -> bool:
+    return path == "Sources/Pisa/Transcriber.swift" or (
+        path.startswith("Sources/PisaCore/") and is_recognition_core_file(Path(path).name)
+    )
+
+
 def default_checks() -> tuple[Check, ...]:
     python = sys.executable
     native = (
@@ -90,6 +109,7 @@ def default_checks() -> tuple[Check, ...]:
         Check("diff-check", ("git", "diff", "--check", "HEAD"), tools=("git",)),
         Check("design-system", (python, "scripts/check-design-system.py"),
               files=("scripts/check-design-system.py",)),
+        Check("recognition-perf", (python, RECOGNITION_CHECKER), files=(RECOGNITION_CHECKER,)),
         Check("versioning", (python, "-B", "-m", "unittest", "discover", "-s", "Tests/Versioning", "-v"),
               files=("Tests/Versioning/test_git_versioning.py",), tools=("git",)),
         Check("pretest-runner", (python, "-B", "-m", "unittest", "discover", "-s", "Tests/Pretest", "-v"),
@@ -136,6 +156,10 @@ def changed_checks(repo: Path, base: str, plan: Sequence[Check]) -> tuple[str, t
                              and path.endswith(".swift") and (repo / path).is_file())
             if sources:
                 checks.append(replace(check, command=check.command + tuple(sources)))
+        elif check.id == "recognition-perf" and RECOGNITION_CHECKER not in changes:
+            sources = sorted(path for path in changes if is_recognition_source(path) and (repo / path).is_file())
+            if sources:
+                checks.append(replace(check, command=check.command + tuple(sources)))
         elif set(check.files).intersection(changes) or any(
                 path.startswith(CHECK_PATHS.get(check.id, ())) for path in changes):
             checks.append(check)
@@ -149,6 +173,8 @@ def focused_core_check(repo: Path, changes: dict[str, int], check: Check) -> Che
         if path.startswith(CORE_PATHS[:2]):
             name = Path(path).name
             matching_names.add(CORE_TEST_ALIASES.get(name, Path(path).stem + "Tests.swift"))
+            if path.startswith("Sources/PisaCore/") and is_recognition_core_file(name):
+                matching_names.add(RECOGNITION_SCALING_SUITE + ".swift")
     if any(path.startswith("Sources/PisaMCP/") for path in changes):
         matching_names.add("MCPTransportTests.swift")
     suites = set()
@@ -159,6 +185,47 @@ def focused_core_check(repo: Path, changes: dict[str, int], check: Check) -> Che
         pattern = r"^(PisaCoreTests\.)?(" + "|".join(re.escape(suite) for suite in sorted(suites)) + ")/"
         return replace(check, id="swift-core-focused", command=("swift", "test", "--filter", pattern))
     return replace(check, id="swift-core-build", command=("swift", "build", "--build-tests"))
+
+
+def check_staged_recognition(repo: Path) -> int:
+    """Check the index used by git commit, including partial commits."""
+    def git_paths(command: str, *args: str) -> set[str]:
+        output = subprocess.check_output(["git", command, "-z", *args], cwd=repo)
+        return {os.fsdecode(path) for path in output.split(b"\0") if path}
+
+    staged = git_paths("diff", "--cached", "--no-renames", "--name-only")
+    sources = sorted(path for path in staged if is_recognition_source(path))
+    scaling_test = "Tests/PisaCoreTests/" + RECOGNITION_SCALING_SUITE + ".swift"
+    run_scaling = any(path.startswith("Sources/PisaCore/") for path in sources) or scaling_test in staged
+    run_checker = bool(sources) or RECOGNITION_CHECKER in staged
+    if not (run_scaling or run_checker):
+        return 0
+
+    inputs = ("Package.swift", "Sources/PisaCore", "Sources/PisaMCP", "Tests/PisaCoreTests",
+              "Sources/Pisa/Transcriber.swift", "scripts/pretest.py", RECOGNITION_CHECKER)
+    indexed = git_paths("ls-files", *inputs)
+
+    def verify(root: Path) -> int:
+        if run_checker:
+            files = [] if RECOGNITION_CHECKER in staged else [path for path in sources if path in indexed]
+            if files or RECOGNITION_CHECKER in staged:
+                status = subprocess.call([sys.executable, RECOGNITION_CHECKER, *files], cwd=root)
+                if status:
+                    return status
+        if run_scaling:
+            return subprocess.call(["swift", "test", "--filter", RECOGNITION_SCALING_SUITE], cwd=root)
+        return 0
+
+    # Reuse the local SwiftPM build when it represents the index. Otherwise
+    # export only the package and checker inputs, leaving local edits intact.
+    dirty = git_paths("diff", "--no-renames", "--name-only", "--", *inputs)
+    untracked = git_paths("ls-files", "--others", "--", *inputs)
+    if not (dirty or untracked):
+        return verify(repo)
+    with tempfile.TemporaryDirectory(prefix="pisa-recognition-") as directory:
+        subprocess.run(["git", "checkout-index", "-z", "--stdin", "--prefix=" + directory + "/"],
+                       cwd=repo, input=b"".join(os.fsencode(path) + b"\0" for path in sorted(indexed)), check=True)
+        return verify(Path(directory))
 
 
 def detect_capabilities(repo: Path) -> Capabilities:
@@ -443,6 +510,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--portable", action="store_true", help="Run only portable checks; does not certify native UI or Swift.")
     mode.add_argument("--changed-from", metavar="COMMIT", help="Select checks for changes from this commit to HEAD.")
+    mode.add_argument("--staged-recognition", action="store_true", help="Check staged recognition changes before Git commits.")
     parser.add_argument("--list", action="store_true", help="List the selected checks without running them or writing reports.")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "build/pretest", help="Parent directory for unique run reports.")
     parser.add_argument("--timeout", type=float, default=600, help="Maximum seconds per check (default: 600).")
@@ -452,6 +520,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.changed_from is not None and not (
             len(args.changed_from) == 40 and all(char in "0123456789abcdef" for char in args.changed_from)):
         parser.error("--changed-from requires a full Git commit SHA")
+    if args.staged_recognition:
+        return check_staged_recognition(ROOT)
     if args.list:
         scope, selected = select_checks(ROOT, default_checks(), args.portable, args.changed_from)
         print("Scope: " + ("portable (Swift and native UI excluded)" if args.portable else scope))
