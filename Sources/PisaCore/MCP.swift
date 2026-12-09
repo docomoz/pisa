@@ -219,6 +219,7 @@ public final class MCPHandler: @unchecked Sendable {
         ["id": meeting.id.uuidString, "title": meeting.title,
          "date": timestampFormatter.string(from: meeting.date), "source": meeting.source,
          "duration": meeting.duration, "status": TranscriptEvidence.ProcessingStatus(meeting).rawValue, "speakers": meeting.speakers,
+         "notes": meeting.notes,
          "folder_id": meeting.folderID.map { $0.uuidString as Any } ?? NSNull(),
          "quality": TranscriptEvidence.meeting(meeting, library: library)]
     }

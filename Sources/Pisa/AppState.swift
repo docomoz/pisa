@@ -188,6 +188,8 @@ final class AppState: ObservableObject {
     private var detector = CallDetector()
     private var activeMeeting: Meeting?
     private var recordingTitleDraft: String?
+    private var recordingNotesDraft: String?
+    private var recordingNotesSaveTask: Task<Void, Never>?
     var recordingMeetingID: UUID? { recording ? activeMeeting?.id : nil }
     var savingMeetingID: UUID? { recording ? nil : activeMeeting?.id }
     var canStartLiveTranscription: Bool { !demo && memoryPolicy.allowsBackgroundTranscription && recordingMeetingID != nil && processingID == nil && modelReady }
@@ -421,6 +423,79 @@ final class AppState: ObservableObject {
         guard recordingMeetingID == meeting.id else { return }
         recordingTitleDraft = title == meeting.headingTitle ? nil : title
     }
+    func currentRecordingElapsedSeconds(for meeting: Meeting, now: Date = Date()) -> TimeInterval {
+        guard recordingMeetingID == meeting.id, let started = recordingStarted else { return 0 }
+        return max(0, now.timeIntervalSince(started))
+    }
+    func stageRecordingNotes(_ notes: String, for meeting: Meeting) {
+        guard recording, recordingMeetingID == meeting.id else { return }
+        recordingNotesDraft = notes
+        if let index = meetings.firstIndex(where: { $0.id == meeting.id }), meetings[index].notes != notes {
+            meetings[index].notes = notes
+            searchIndex.upsert(meetings[index])
+            if !search.isEmpty { refreshSearch() }
+        }
+        if activeMeeting?.id == meeting.id, activeMeeting?.notes != notes {
+            activeMeeting?.notes = notes
+        }
+        recordingNotesSaveTask?.cancel()
+        let id = meeting.id
+        recordingNotesSaveTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self?.commitRecordingNotesIfNeeded(for: id)
+        }
+    }
+    private func commitRecordingNotesIfNeeded(for id: UUID) {
+        guard recordingMeetingID == id, let draft = recordingNotesDraft else { return }
+        do {
+            var latest = try library.read(id)
+            if latest.notes != draft {
+                latest.notes = draft
+                try library.save(latest)
+            }
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+    private func applyingRecordingNotesDraft(to meeting: Meeting) -> Meeting {
+        var updated = meeting
+        if recordingMeetingID == updated.id, let draft = recordingNotesDraft {
+            updated.notes = draft
+        }
+        return updated
+    }
+    func updateNotes(_ notes: String, for meeting: Meeting) {
+        if recording, recordingMeetingID == meeting.id {
+            stageRecordingNotes(notes, for: meeting)
+            recordingNotesSaveTask?.cancel()
+            recordingNotesSaveTask = nil
+            commitRecordingNotesIfNeeded(for: meeting.id)
+            return
+        }
+        let cleaned = MeetingNotes.normalized(notes)
+        if demo {
+            var latest = meetings.first(where: { $0.id == meeting.id }) ?? meeting
+            guard latest.notes != cleaned else { return }
+            latest.notes = cleaned
+            upsert(latest)
+            return
+        }
+        var latest = (try? library.read(meeting.id)) ?? meetings.first(where: { $0.id == meeting.id }) ?? meeting
+        guard latest.notes != cleaned else { return }
+        latest.notes = cleaned
+        do {
+            try library.save(latest)
+            upsert(latest)
+            if latest.status == .ready { exportIfConfigured(latest) }
+        } catch {
+            message = error.localizedDescription
+        }
+    }
     func rename(_ m: Meeting, to title: String, resetIfEmpty: Bool = false) {
         guard canRename(m), var latest = meetings.first(where: { $0.id == m.id }) else { return }
         let isRecording = recordingMeetingID == m.id
@@ -430,6 +505,7 @@ final class AppState: ObservableObject {
             cancelTitleGeneration(for: latest.id)
         }
         if isRecording {
+            latest = applyingRecordingNotesDraft(to: latest)
             do { try library.save(latest); upsert(latest) }
             catch { message = error.localizedDescription }
         } else {
@@ -1085,6 +1161,7 @@ final class AppState: ObservableObject {
                         let offsets = Dictionary(uniqueKeysWithValues: tracks.map { ($0.url.lastPathComponent, $0.offset) })
                         if var latest = try? self.library.read(recordingID), latest.audioOffsets != offsets {
                             latest.audioOffsets = offsets
+                            latest = self.applyingRecordingNotesDraft(to: latest)
                             do { try self.library.save(latest); self.upsert(latest) }
                             catch { self.message = error.localizedDescription }
                         }
@@ -1110,6 +1187,9 @@ final class AppState: ObservableObject {
     func beginRecordingSession(_ meeting: Meeting, automatic: Bool) {
         audioPrewarmTask?.cancel()
         audioPrewarmTask = nil
+        recordingNotesSaveTask?.cancel()
+        recordingNotesSaveTask = nil
+        recordingNotesDraft = nil
         invalidateAudioStatus(for: meeting.id)
         activeMeeting = meeting; recording = true; recordingStarted = Date()
         automaticallyStarted = automatic; recordingStartedAutomatically = automatic
@@ -1123,6 +1203,24 @@ final class AppState: ObservableObject {
         let id = m.id
         // Stopping from the menu bar or call detector can leave the title field focused.
         if let title = recordingTitleDraft { rename(m, to: title) }
+        recordingNotesSaveTask?.cancel()
+        recordingNotesSaveTask = nil
+        if let notesDraft = recordingNotesDraft {
+            let normalizedNotes = MeetingNotes.normalized(notesDraft)
+            var latest = (try? library.read(id)) ?? meetings.first(where: { $0.id == id }) ?? m
+            if latest.notes != normalizedNotes {
+                latest.notes = normalizedNotes
+                try? library.save(latest)
+            }
+            if let index = meetings.firstIndex(where: { $0.id == id }) {
+                meetings[index].notes = normalizedNotes
+                searchIndex.upsert(meetings[index])
+            }
+            if activeMeeting?.id == id {
+                activeMeeting?.notes = normalizedNotes
+            }
+            recordingNotesDraft = nil
+        }
         meterTask?.cancel(); meterTask = nil
         offsetTask?.cancel(); offsetTask = nil
         recording = false; starting = true; defer { starting = false; scheduleNextTitleGeneration() }
@@ -1569,6 +1667,7 @@ final class AppState: ObservableObject {
                 Self.transcriptionLog.error("Transcription interrupted (\(mode, privacy: .public)): \(failure.domain, privacy: .public) \(failure.code, privacy: .public)")
             }
             if var latest = (try? library.read(id)) ?? meetings.first(where: { $0.id == id }) {
+                latest = applyingRecordingNotesDraft(to: latest)
                 latest.status = .failed
                 latest.error = cancelled ? TranscriptionStatus.stoppedMessage : error.localizedDescription
                 try? library.save(latest)
@@ -1593,6 +1692,7 @@ final class AppState: ObservableObject {
         try await withLiveMeetingAccess {
             var latest = try library.read(id)
             try update(&latest)
+            latest = applyingRecordingNotesDraft(to: latest)
             try library.save(latest) // Cursor and text are saved together before the schedule advances.
             upsert(latest)
             return latest
@@ -1633,7 +1733,7 @@ final class AppState: ObservableObject {
     }
     private func startLiveTranscription(for saved: Meeting, model: URL? = nil) {
         guard let model = model ?? modelURL() else { return }
-        var meeting = saved
+        var meeting = applyingRecordingNotesDraft(to: saved)
         meeting.status = .processing
         meeting.error = nil
         meeting.interruptedBatchProgress = nil
@@ -2934,8 +3034,10 @@ final class AppState: ObservableObject {
         }
     }
     private func upsert(_ m: Meeting) {
-        if let index = meetings.firstIndex(where: { $0.id == m.id }) { meetings[index] = m } else { meetings.insert(m, at: 0) }
-        searchIndex.upsert(m)
+        let meeting = applyingRecordingNotesDraft(to: m)
+        if let index = meetings.firstIndex(where: { $0.id == meeting.id }) { meetings[index] = meeting } else { meetings.insert(meeting, at: 0) }
+        if activeMeeting?.id == meeting.id { activeMeeting = meeting }
+        searchIndex.upsert(meeting)
         if !search.isEmpty { refreshSearch() }
     }
     func modelURL() -> URL? {
