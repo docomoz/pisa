@@ -29,10 +29,7 @@ private struct MainGlobalShortcuts: NSViewRepresentable {
                       window.attachedSheet == nil, let state = self.state else { return event }
                 let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 if flags == .command && event.keyCode == 3 {
-                    guard let meeting = state.selected, state.canModify(meeting), !meeting.segments.isEmpty,
-                          MeetingPresentation(meeting: meeting, recordingID: state.recordingMeetingID,
-                                              savingID: state.savingMeetingID, processingID: state.processingID,
-                                              isQueued: state.isQueued(meeting.id), isLivePaused: state.livePaused).showsTranscriptTools else { return event }
+                    guard state.canSearchSelectedMeeting else { return event }
                     state.focusTranscriptSearchTrigger &+= 1
                     return nil
                 }
@@ -127,7 +124,10 @@ struct MainView: View {
                     } else {
                         welcome
                     }
-                    if showsInstallUpdate { footer }
+                    if showsInstallUpdate {
+                        footer
+                            .background(TabOrderRegion(order: tabOrder, role: .region(5)))
+                    }
                 }
                 .background(TabOrderRegion(order: tabOrder, role: .region(2)))
             }.background(Color.paper)
@@ -489,6 +489,7 @@ struct MeetingView: View {
     @State private var transcriptMatchIndex: Int?
     @State private var transcriptMatchesOnly = false
     @State private var transcriptScrollTrigger = 0
+    @State private var immediateTranscriptScroll = false
     @State private var selectedSpeaker: String?
     @State private var showsSavedAudio = false
     @State private var playbackSync = TranscriptPlaybackSync([])
@@ -519,6 +520,8 @@ struct MeetingView: View {
     @State private var notesInsertTimecodeRequest: NotesEditorInsertRequest?
     @State private var currentAudioPlaybackTime: TimeInterval = 0
     @State private var pendingNoteJumpSegmentID: UUID?
+    @State private var showsNotesSearch = false
+    @State private var savedNotesScrollLine: [UUID: Int] = [:]
     // Keep at least this much space for the transcript and the gap beside it.
     private static let transcriptWidthWithDetails: CGFloat = 529
     private static let detailsColumnWidth: CGFloat = 244
@@ -555,7 +558,10 @@ struct MeetingView: View {
     private var showsAutomaticPlayer: Bool { presentation.showsAutomaticPlayer }
     private var showsTranscriptStatus: Bool { presentation.showsTranscriptStatus }
     private var hasNotes: Bool { MeetingNotes.hasContent(meeting.notes) }
-    private var showsNotesTabs: Bool { showsTranscriptTools && (hasNotes || isEditingNotes) }
+    private var showsNotesTabs: Bool { !isRecording && !isSaving && (hasNotes || isEditingNotes) }
+    private var canEditMeetingNotes: Bool {
+        !state.demo && !isRecording && !isSaving && !state.purgingMeetingIDs.contains(meeting.id)
+    }
     private var recordingNotesBinding: Binding<String> {
         Binding(
             get: { meeting.notes },
@@ -566,7 +572,9 @@ struct MeetingView: View {
         !state.isReprocessing && (meeting.liveCommittedUntil != nil || meeting.source == state.source)
     }
     private var transcriptQuery: String {
-        showsTranscriptTools ? transcriptSearch.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        let allowsNotesSearch = showsNotesTabs && readyTab == .notes
+        return (showsTranscriptTools || allowsNotesSearch)
+            ? transcriptSearch.trimmingCharacters(in: .whitespacesAndNewlines) : ""
     }
     private var isFilteringSpeakers: Bool { showsTranscriptTools && selectedSpeaker != nil }
     private var missingSpeakerFilter: String? {
@@ -646,6 +654,11 @@ struct MeetingView: View {
             visibleAudioSources: visibleAudioSources,
             canPlaySegments: !audioSources.isEmpty
         )
+        .onAppear {
+            if !showsTranscriptTools && hasNotes && state.sourceReveal?.meetingID != meeting.id {
+                readyTab = .notes
+            }
+        }
         .onChange(of: canToggleAudio) { _, enabled in
             if !enabled { showsSavedAudio = false }
         }
@@ -654,14 +667,20 @@ struct MeetingView: View {
         }
         .onChange(of: showsTranscriptTools) { _, visible in
             if !visible {
-                transcriptSearch = ""
                 returnedVoiceSegment = nil
                 selectedSpeaker = nil
                 showsMeetingDetails = false
-                isEditingNotes = false
-                notesEditorFocused = false
-                readyTab = .transcript
                 pendingNoteJumpSegmentID = nil
+                if readyTab != .notes {
+                    transcriptSearch = ""
+                    showsNotesSearch = false
+                    if isEditingNotes {
+                        commitNotesEditing()
+                    } else {
+                        isEditingNotes = false
+                        notesEditorFocused = false
+                    }
+                }
             }
         }
         .onChange(of: meeting.id) { oldID, _ in
@@ -670,17 +689,29 @@ struct MeetingView: View {
             }
             isEditingNotes = false
             notesEditorFocused = false
-            readyTab = .transcript
+            showsNotesSearch = false
+            let targetHasNotes = MeetingNotes.hasContent(meeting.notes)
+            let preferNotesFromSearch = state.transcriptSearchRequest?.meetingID == meeting.id &&
+                state.transcriptSearchRequest?.preferNotesTab == true
+            readyTab = ((!showsTranscriptTools && targetHasNotes) || (preferNotesFromSearch && targetHasNotes)) ? .notes : .transcript
             recordingTab = .notes
             notesDraft = meeting.notes
             pendingNoteJumpSegmentID = nil
             currentAudioPlaybackTime = 0
+        }
+        .onChange(of: state.reprocessTarget?.id) { _, targetID in
+            if targetID == meeting.id, isEditingNotes {
+                commitNotesEditing()
+            }
         }
         .onChange(of: isRecording) { wasRecording, nowRecording in
             if !wasRecording && nowRecording {
                 recordingTab = .notes
             } else if wasRecording && !nowRecording {
                 notesEditorFocused = false
+                if MeetingNotes.hasContent(meeting.notes) {
+                    readyTab = .notes
+                }
             }
         }
         .onChange(of: meeting.notes, initial: true) { _, value in
@@ -689,33 +720,37 @@ struct MeetingView: View {
         .onChange(of: state.sourceReveal, initial: true) { _, reveal in
             guard let reveal, reveal.meetingID == meeting.id else { return }
             if isEditingNotes {
-                state.updateNotes(notesDraft, for: meeting)
+                guard state.updateNotes(notesDraft, for: meeting) else { return }
                 isEditingNotes = false
                 notesEditorFocused = false
             }
             readyTab = .transcript
         }
         .onChange(of: state.focusTranscriptSearchTrigger) { _, _ in
-            guard NSApp.keyWindow?.attachedSheet == nil,
-                  showsTranscriptTools, !meeting.segments.isEmpty else { return }
-            if readyTab != .transcript {
+            guard NSApp.keyWindow?.attachedSheet == nil, !isRecording, !isSaving else { return }
+            let hasSearchableNotes = MeetingNotes.hasContent(meeting.notes) || MeetingNotes.hasContent(notesDraft)
+            let shouldSearchNotes = (showsNotesTabs && readyTab == .notes)
+                || ((!showsTranscriptTools || meeting.segments.isEmpty) && hasSearchableNotes)
+            if shouldSearchNotes {
                 if isEditingNotes {
-                    state.updateNotes(notesDraft, for: meeting)
-                    isEditingNotes = false
-                    notesEditorFocused = false
+                    commitNotesEditing()
+                    guard !isEditingNotes else { return }
                 }
-                readyTab = .transcript
+                guard MeetingNotes.hasContent(meeting.notes) || MeetingNotes.hasContent(notesDraft) else { return }
+                readyTab = .notes
+                showsNotesSearch = true
                 DispatchQueue.main.async {
                     transcriptSearchFocused = true
                     DispatchQueue.main.async {
                         (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil)
                     }
                 }
-            } else {
-                transcriptSearchFocused = true
-                DispatchQueue.main.async {
-                    (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil)
-                }
+                return
+            }
+            guard showsTranscriptTools, !meeting.segments.isEmpty else { return }
+            transcriptSearchFocused = true
+            DispatchQueue.main.async {
+                (NSApp.keyWindow?.firstResponder as? NSTextView)?.selectAll(nil)
             }
         }
         .onDisappear {
@@ -731,18 +766,45 @@ struct MeetingView: View {
         .onChange(of: missingSpeakerFilter) { _, missing in
             if missing != nil { selectedSpeaker = nil }
         }
+        .onChange(of: transcriptSearch) { oldValue, newValue in
+            if !oldValue.isEmpty && newValue.isEmpty && showsNotesSearch && !transcriptSearchFocused {
+                showsNotesSearch = false
+            }
+        }
+        .onChange(of: transcriptSearchFocused) { wasFocused, isFocused in
+            if wasFocused && !isFocused && transcriptSearch.isEmpty && showsNotesSearch {
+                showsNotesSearch = false
+            }
+        }
         .onReceive(state.voiceMeetingEvents, perform: handleVoiceMeetingEvent)
         .onExitCommand {
             showsMeetingDetails = false
             titleFocused = false
             transcriptSearchFocused = false
+            if readyTab == .notes && showsNotesSearch && transcriptSearch.isEmpty {
+                showsNotesSearch = false
+            }
             if isEditingNotes {
                 commitNotesEditing()
             } else {
                 notesEditorFocused = false
+                NSApp.keyWindow?.makeFirstResponder(nil)
             }
-            NSApp.keyWindow?.makeFirstResponder(nil)
         }
+        .background(
+            MeetingNotesShortcutMonitor(
+                isEnabled: (isRecording && recordingTab == .notes)
+                    || (showsNotesTabs && readyTab == .notes && isEditingNotes),
+                onInsertTimecode: {
+                    if isRecording {
+                        insertRecordingTimecode()
+                    } else if presentation.allowsSavedAudio {
+                        insertReadyTimecode()
+                    }
+                }
+            )
+            .allowsHitTesting(false)
+        )
         .sheet(isPresented: $confirmDeleteAudio) {
             ConfirmationSheet(
                 title: "Удалить аудио этой встречи?",
@@ -792,6 +854,25 @@ struct MeetingView: View {
                     screenText("·")
                     audioStatus(hasAudio: hasAudio, canToggleAudio: canToggleAudio)
                 }
+                if !isRecording && !isSaving && !showsTranscriptTools && !hasNotes && !isEditingNotes && !state.demo && meeting.deletedAt == nil {
+                    screenText("·")
+                    Button {
+                        startNotesEditing()
+                    } label: {
+                        Label {
+                            screenText("Добавить заметку")
+                        } icon: {
+                            Image(systemName: "square.and.pencil")
+                                .textStyle(PisaDesign.Typography.footnote)
+                        }
+                        .padding(.vertical, PisaDesign.Spacing.compact)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(AccentIconStyle())
+                    .controlKeyboardFocus()
+                    .fixedSize()
+                    .measuredForInterfaceTest(.metaAddMeetingNoteButton)
+                }
                 Spacer(minLength: PisaDesign.Spacing.none)
                 if state.demo { screenButton("Закрыть пример") { state.showDemo() }.actionButton(size: .small) }
             }
@@ -837,7 +918,7 @@ struct MeetingView: View {
                             .scrollEdgeFade(.paper, topElement: .detailsTopFade, bottomElement: .detailsBottomFade)
                             .measuredForInterfaceTest(.detailsScroll)
                             .frame(width: detailsWidth)
-                            .background(TabOrderRegion(order: tabOrder, role: .region(3)))
+                            .background(TabOrderRegion(order: tabOrder, role: .region(4)))
                             .overlay(alignment: .leading) {
                                 Rectangle().fill(PisaDesign.Colors.separator).frame(width: 1)
                                     .allowsHitTesting(false)
@@ -853,6 +934,7 @@ struct MeetingView: View {
                     if visible { showsMeetingDetails = false }
                 }
             }
+            .background(TabOrderRegion(order: tabOrder, role: .region(3)))
             .padding(.top, !isRecording && showsTranscriptStatus ? PisaDesign.Spacing.inline : PisaDesign.Spacing.content)
         }
         .padding(.top, PisaDesign.Spacing.related)
@@ -957,7 +1039,8 @@ struct MeetingView: View {
                         text: recordingNotesBinding,
                         placeholder: "Короткие тезисы и решения по ходу встречи",
                         isFocused: $notesEditorFocused,
-                        insertTimecodeRequest: notesInsertTimecodeRequest,
+                        pendingInsertion: $notesInsertTimecodeRequest,
+                        externalInsertionRevision: state.externalNoteInsertionRevision,
                         onInsertTimecodeShortcut: insertRecordingTimecode,
                         onEscape: resignNotesEditorFocus
                     )
@@ -995,13 +1078,20 @@ struct MeetingView: View {
                 if showsAutomaticPlayer && !audioSources.isEmpty {
                     savedAudioPlayer(sources: audioSources)
                 }
+                if !showsTranscriptTools && showsNotesTabs {
+                    HStack(spacing: PisaDesign.Spacing.inline) {
+                        notesTabToolbarContent(showsDetailsButton: false)
+                    }
+                    .padding(.top, showsAutomaticPlayer && !audioSources.isEmpty ? PisaDesign.Spacing.related : PisaDesign.Spacing.none)
+                    .padding(.bottom, PisaDesign.Spacing.inline)
+                }
                 if showsNotesTabs && readyTab == .notes {
                     if isEditingNotes {
                         NotesTextEditor(
                             text: $notesDraft,
                             placeholder: "Короткие тезисы и решения по ходу встречи",
                             isFocused: $notesEditorFocused,
-                            insertTimecodeRequest: notesInsertTimecodeRequest,
+                            pendingInsertion: $notesInsertTimecodeRequest,
                             onInsertTimecodeShortcut: insertReadyTimecode,
                             onEscape: commitNotesEditing
                         )
@@ -1011,8 +1101,12 @@ struct MeetingView: View {
                         .measuredForInterfaceTest(.meetingNotesEditor)
                         .padding(.bottom, PisaDesign.Spacing.section)
                     } else {
-                        NotesReaderView(notes: meeting.notes) { seconds in
-                            jumpToNoteTimecode(seconds)
+                        NotesReaderView(
+                            notes: meeting.notes,
+                            searchQuery: query,
+                            savedScrollLine: savedNotesScrollLine[meeting.id]
+                        ) { seconds, lineIndex in
+                            jumpToNoteTimecode(seconds, fromLine: lineIndex)
                         }
                     }
                 } else {
@@ -1026,6 +1120,22 @@ struct MeetingView: View {
         .onChange(of: state.transcriptSearchRequest, initial: true) { _, request in
             guard let request, request.meetingID == meeting.id, !hasEditedTranscriptSearch else { return }
             returnedVoiceSegment = nil
+            if request.preferNotesTab && MeetingNotes.hasContent(meeting.notes) {
+                if isEditingNotes {
+                    commitNotesEditing()
+                }
+                if !isEditingNotes {
+                    readyTab = .notes
+                    showsNotesSearch = true
+                }
+            } else if showsTranscriptTools {
+                if isEditingNotes {
+                    commitNotesEditing()
+                }
+                if !isEditingNotes {
+                    readyTab = .transcript
+                }
+            }
             if transcriptSearch == request.query {
                 transcriptMatchIndex = transcriptMatches.nextIndex(after: nil)
                 requestTranscriptSearchScroll()
@@ -1079,7 +1189,10 @@ struct MeetingView: View {
                         }
                         if hasAudio {
                             let title = savedAudioTranscriptionTitle
-                            screenButton(title) { state.enqueue(meeting.id) }
+                            screenButton(title) {
+                                if isEditingNotes { commitNotesEditing() }
+                                state.enqueue(meeting.id)
+                            }
                                 .actionButton(.primary).controlSize(.large)
                                 .disabled(state.modelSetup.busy)
                                 .measuredForInterfaceTest(.savedAudioTranscriptionAction(title))
@@ -1139,13 +1252,24 @@ struct MeetingView: View {
                         await Task.yield()
                         guard !Task.isCancelled else { return }
                         if let returnedVoiceSegment {
+                            immediateTranscriptScroll = false
                             var transaction = Transaction(animation: nil)
                             transaction.disablesAnimations = true
                             withTransaction(transaction) { proxy.scrollTo(returnedVoiceSegment, anchor: .center) }
                             return
                         }
-                        guard !transcriptQuery.isEmpty, let target = activeTranscriptMatch else { return }
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { proxy.scrollTo(target, anchor: .center) }
+                        guard !transcriptQuery.isEmpty, let target = activeTranscriptMatch else {
+                            immediateTranscriptScroll = false
+                            return
+                        }
+                        if immediateTranscriptScroll || reduceMotion {
+                            immediateTranscriptScroll = false
+                            var transaction = Transaction(animation: nil)
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) { proxy.scrollTo(target, anchor: .center) }
+                        } else {
+                            withAnimation(.easeInOut(duration: 0.22)) { proxy.scrollTo(target, anchor: .center) }
+                        }
                     }
                 }
                 .transition(.opacity)
@@ -1249,6 +1373,7 @@ struct MeetingView: View {
             if tab == .draft {
                 resignNotesEditorFocus()
             }
+            notesInsertTimecodeRequest = nil
             recordingTab = tab
         } label: {
             screenText(label)
@@ -1265,10 +1390,16 @@ struct MeetingView: View {
     }
 
     private var readyTabPicker: some View {
-        HStack(spacing: PisaDesign.Spacing.none) {
-            readyTabButton("Расшифровка", tab: .transcript)
+        let query = transcriptQuery
+        let transcriptCount = (!query.isEmpty && readyTab == .notes) ? transcriptMatches.count : 0
+        let noteCount = (!query.isEmpty && readyTab == .transcript)
+            ? MeetingNotes.occurrenceCount(in: meeting.notes, query: query) : 0
+        let transcriptTitle = transcriptCount > 0 ? "Расшифровка · \(transcriptCount)" : "Расшифровка"
+        let notesTitle = noteCount > 0 ? "Заметки · \(noteCount)" : "Заметки"
+        return HStack(spacing: PisaDesign.Spacing.none) {
+            readyTabButton(transcriptTitle, tab: .transcript)
                 .measuredForInterfaceTest(.readyTranscriptTab)
-            readyTabButton("Заметки", tab: .notes)
+            readyTabButton(notesTitle, tab: .notes)
                 .measuredForInterfaceTest(.readyNotesTab)
         }
         .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
@@ -1279,7 +1410,8 @@ struct MeetingView: View {
         return Button {
             guard !selected else { return }
             if tab == .transcript && isEditingNotes {
-                state.updateNotes(notesDraft, for: meeting)
+                guard state.updateNotes(notesDraft, for: meeting) else { return }
+                notesInsertTimecodeRequest = nil
                 isEditingNotes = false
                 resignNotesEditorFocus()
             }
@@ -1287,6 +1419,7 @@ struct MeetingView: View {
         } label: {
             screenText(label)
                 .textStyle(PisaDesign.Typography.captionMedium)
+                .monospacedDigit()
                 .fixedSize()
                 .padding(.horizontal, PisaDesign.Spacing.related)
                 .frame(minHeight: PisaDesign.Metrics.regularHeight)
@@ -1300,13 +1433,16 @@ struct MeetingView: View {
 
     private func startNotesEditing() {
         notesDraft = meeting.notes
+        showsNotesSearch = false
+        savedNotesScrollLine[meeting.id] = nil
         readyTab = .notes
         isEditingNotes = true
         notesEditorFocused = true
     }
 
     private func commitNotesEditing() {
-        state.updateNotes(notesDraft, for: meeting)
+        guard state.updateNotes(notesDraft, for: meeting) else { return }
+        notesInsertTimecodeRequest = nil
         isEditingNotes = false
         resignNotesEditorFocus()
         if !MeetingNotes.hasContent(notesDraft) {
@@ -1331,16 +1467,9 @@ struct MeetingView: View {
         notesInsertTimecodeRequest = NotesEditorInsertRequest(timecode: stamp)
     }
 
-    private func jumpToNoteTimecode(_ seconds: TimeInterval) {
+    private func jumpToNoteTimecode(_ seconds: TimeInterval, fromLine lineIndex: Int) {
+        state.sourceReveal = nil
         let currentMeeting = state.meetings.first(where: { $0.id == meeting.id }) ?? meeting
-        let target = MeetingNotes.resolveTarget(for: seconds, in: currentMeeting.segments)
-        if !transcriptSearch.isEmpty { transcriptSearch = "" }
-        if selectedSpeaker != nil { selectedSpeaker = nil }
-        returnedVoiceSegment = nil
-        readyTab = .transcript
-        guard let target else { return }
-        pendingNoteJumpSegmentID = target.segmentID
-        activePlaybackSegmentID = target.segmentID
         let currentPresentation = MeetingPresentation(
             meeting: currentMeeting,
             recordingID: state.recordingMeetingID,
@@ -1351,10 +1480,34 @@ struct MeetingView: View {
         )
         let currentAudioSources = currentPresentation.allowsSavedAudio && !state.demo
             ? state.playbackSources(for: currentMeeting) : []
+        if currentMeeting.segments.isEmpty {
+            if currentPresentation.allowsSavedAudio && !currentAudioSources.isEmpty {
+                showsSavedAudio = true
+                audioPlaybackRequest = .seekAndPlay(segmentID: nil, time: max(0, seconds - 4.0))
+            }
+            return
+        }
+        guard let target = MeetingNotes.resolveTarget(for: seconds, in: currentMeeting.segments) else { return }
+        savedNotesScrollLine[currentMeeting.id] = lineIndex
+        if let speaker = selectedSpeaker,
+           currentMeeting.segments.first(where: { $0.id == target.segmentID })?.speaker != speaker {
+            selectedSpeaker = nil
+        }
+        let query = transcriptSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        if transcriptMatchesOnly && !query.isEmpty {
+            let matching = TranscriptSearchNavigation(segments: currentMeeting.segments, query: query).segmentIDs
+            if !matching.contains(target.segmentID) {
+                transcriptMatchesOnly = false
+            }
+        }
+        returnedVoiceSegment = nil
+        readyTab = .transcript
+        pendingNoteJumpSegmentID = target.segmentID
+        activePlaybackSegmentID = target.segmentID
         if currentPresentation.allowsSavedAudio && !currentAudioSources.isEmpty {
             followsPlayback = true
             showsSavedAudio = true
-            audioPlaybackRequest = .segment(id: target.segmentID, time: target.seekTime)
+            audioPlaybackRequest = .seekAndPlay(segmentID: target.segmentID, time: target.seekTime)
         }
     }
 
@@ -1397,39 +1550,7 @@ struct MeetingView: View {
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     } else {
                         HStack(spacing: PisaDesign.Spacing.inline) {
-                            readyTabPicker
-                            Spacer(minLength: PisaDesign.Spacing.none)
-                            if isEditingNotes {
-                                if presentation.allowsSavedAudio {
-                                    let stamp = timecode(currentAudioPlaybackTime)
-                                    screenButton("+ \(stamp)") {
-                                        notesInsertTimecodeRequest = NotesEditorInsertRequest(timecode: stamp)
-                                    }
-                                    .actionButton(size: .regular)
-                                    .monospacedDigit()
-                                    .fixedSize()
-                                    .screenHelp("Вставить текущий таймкод записи (⌘D)")
-                                    .accessibilityLabel(typographicText("Вставить таймкод \(stamp)"))
-                                    .measuredForInterfaceTest(.noteInsertTimecodeButton)
-                                }
-                                screenButton("Готово") {
-                                    commitNotesEditing()
-                                }
-                                .actionButton(.primary, size: .regular)
-                                .fixedSize()
-                                .measuredForInterfaceTest(.doneMeetingNotesButton)
-                            } else {
-                                Button {
-                                    startNotesEditing()
-                                } label: {
-                                    screenLabel("Изменить", systemImage: "pencil")
-                                }
-                                .actionButton(size: .regular)
-                                .fixedSize()
-                                .disabled(!state.canModify(meeting))
-                                .measuredForInterfaceTest(.editMeetingNotesButton)
-                            }
-                            if showsDetailsButton { detailsButton }
+                            notesTabToolbarContent(showsDetailsButton: showsDetailsButton)
                         }
                     }
                 } else if !meeting.segments.isEmpty || showsDetailsButton {
@@ -1463,6 +1584,69 @@ struct MeetingView: View {
             }
             .padding(.bottom, PisaDesign.Spacing.inline)
         }
+    }
+
+    @ViewBuilder
+    private func notesTabToolbarContent(showsDetailsButton: Bool) -> some View {
+        readyTabPicker
+        if !isEditingNotes && (showsNotesSearch || !transcriptSearch.isEmpty) {
+            SearchField(title: "Поиск внутри записи", text: transcriptSearchInput,
+                        isFocused: $transcriptSearchFocused,
+                        onClear: {
+                            showsNotesSearch = false
+                            transcriptSearchFocused = false
+                        })
+                .measuredForInterfaceTest(.transcriptSearch)
+            if transcriptSearch.isEmpty && showsNotesSearch {
+                Button {
+                    transcriptSearch = ""
+                    showsNotesSearch = false
+                    transcriptSearchFocused = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(PisaDesign.Typography.Icon.medium)
+                        .frame(width: PisaDesign.Metrics.smallHeight, height: PisaDesign.Metrics.smallHeight)
+                        .contentShape(Rectangle())
+                }
+                .shapeAwarePlainButton()
+                .controlKeyboardFocus()
+                .accessibilityLabel(screenText("Закрыть поиск"))
+                .screenHelp("Закрыть поиск")
+            }
+        } else {
+            Spacer(minLength: PisaDesign.Spacing.none)
+        }
+        if isEditingNotes {
+            if presentation.allowsSavedAudio {
+                let stamp = timecode(currentAudioPlaybackTime)
+                screenButton("+ \(stamp)") {
+                    notesInsertTimecodeRequest = NotesEditorInsertRequest(timecode: stamp)
+                }
+                .actionButton(size: .regular)
+                .monospacedDigit()
+                .fixedSize()
+                .screenHelp("Вставить текущий таймкод записи (⌘D)")
+                .accessibilityLabel(typographicText("Вставить таймкод \(stamp)"))
+                .measuredForInterfaceTest(.noteInsertTimecodeButton)
+            }
+            screenButton("Готово") {
+                commitNotesEditing()
+            }
+            .actionButton(.primary, size: .regular)
+            .fixedSize()
+            .measuredForInterfaceTest(.doneMeetingNotesButton)
+        } else {
+            Button {
+                startNotesEditing()
+            } label: {
+                screenLabel("Изменить", systemImage: "pencil")
+            }
+            .actionButton(size: .regular)
+            .fixedSize()
+            .disabled(!canEditMeetingNotes)
+            .measuredForInterfaceTest(.editMeetingNotesButton)
+        }
+        if showsDetailsButton { detailsButton }
     }
 
     private var transcriptSearchNavigation: some View {
@@ -1526,6 +1710,7 @@ struct MeetingView: View {
         let selected = transcriptMatchesOnly == matchesOnly
         return Button {
             guard !selected else { return }
+            immediateTranscriptScroll = true
             transcriptMatchesOnly = matchesOnly
             requestTranscriptSearchScroll(explicit: true)
         } label: {
@@ -1533,7 +1718,7 @@ struct MeetingView: View {
                 .textStyle(PisaDesign.Typography.captionMedium)
                 .fixedSize()
                 .padding(.horizontal, PisaDesign.Spacing.related)
-                .frame(minHeight: PisaDesign.Metrics.regularHeight)
+                .frame(minHeight: PisaDesign.Metrics.smallHeight)
                 .foregroundStyle(Color.ink)
                 .contentShape(Rectangle())
         }
@@ -1619,7 +1804,10 @@ struct MeetingView: View {
             .measuredForInterfaceTest(.transcriptionStatusHeading)
             Spacer(minLength: PisaDesign.Spacing.none)
             if meeting.status == .failed && meeting.deletedAt == nil && hasAudio && !isQueued {
-                screenButton("Продолжить расшифровку") { state.enqueue(meeting.id) }.actionButton(.primary)
+                screenButton("Продолжить расшифровку") {
+                    if isEditingNotes { commitNotesEditing() }
+                    state.enqueue(meeting.id)
+                }.actionButton(.primary)
                     .disabled(!state.canModify(meeting) || state.modelSetup.busy)
                     .measuredForInterfaceTest(.transcriptionStatusAction)
             }
@@ -2533,12 +2721,49 @@ private struct NotesEditorInsertRequest: Equatable {
     let timecode: String
 }
 
+private struct MeetingNotesShortcutMonitor: NSViewRepresentable {
+    let isEnabled: Bool
+    let onInsertTimecode: () -> Void
+
+    func makeNSView(context: Context) -> MonitorView { MonitorView() }
+    func updateNSView(_ view: MonitorView, context: Context) {
+        view.isEnabled = isEnabled
+        view.onInsertTimecode = onInsertTimecode
+    }
+
+    final class MonitorView: NSView {
+        var isEnabled = false
+        var onInsertTimecode: (() -> Void)?
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, self.isEnabled, let window = self.window,
+                      event.window === window, window.attachedSheet == nil else { return event }
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                let key = event.charactersIgnoringModifiers?.lowercased()
+                guard flags == .command, key == "d" || (key == "в" && event.keyCode == 2) else { return event }
+                self.onInsertTimecode?()
+                return nil
+            }
+        }
+
+        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    }
+}
+
 private struct NotesTextEditor: NSViewRepresentable {
     @Environment(\.appTextScale) private var scale
     @Binding var text: String
     let placeholder: String
     var isFocused: Binding<Bool>?
-    var insertTimecodeRequest: NotesEditorInsertRequest?
+    @Binding var pendingInsertion: NotesEditorInsertRequest?
+    var externalInsertionRevision: Int = 0
     var onInsertTimecodeShortcut: (() -> Void)?
     var onEscape: (() -> Void)?
 
@@ -2578,6 +2803,7 @@ private struct NotesTextEditor: NSViewRepresentable {
 
         let coordinator = context.coordinator
         coordinator.textView = textView
+        coordinator.lastExternalInsertionRevision = externalInsertionRevision
         textView.onFocusChange = { [weak coordinator] focused in
             coordinator?.handleFocusChange(focused)
         }
@@ -2612,24 +2838,48 @@ private struct NotesTextEditor: NSViewRepresentable {
             textView.setAccessibilityLabel(typographicText(placeholder))
         }
 
+        let hasExternalInsertion = coordinator.lastExternalInsertionRevision != externalInsertionRevision
+        if hasExternalInsertion {
+            coordinator.lastExternalInsertionRevision = externalInsertionRevision
+        }
         if !textView.hasMarkedText(), !coordinator.pendingMarkedSync, textView.string != text {
             let previousSelection = textView.selectedRange()
             textView.string = text
             coordinator.applyTextAttributesIfNeeded(to: textView)
             let newLength = (text as NSString).length
-            let loc = min(previousSelection.location, newLength)
-            textView.setSelectedRange(NSRange(location: loc, length: 0))
-            if text.isEmpty { coordinator.hasUserSelection = false }
+            let loc: Int
+            if hasExternalInsertion {
+                loc = newLength
+                coordinator.hasUserSelection = true
+                textView.hasTouchedCaret = true
+            } else {
+                loc = min(previousSelection.location, newLength)
+            }
+            let targetRange = NSRange(location: loc, length: 0)
+            textView.setSelectedRange(targetRange)
+            coordinator.lastSelectedRange = targetRange
+            if hasExternalInsertion {
+                textView.scrollRangeToVisible(targetRange)
+            }
+            if text.isEmpty {
+                coordinator.hasUserSelection = false
+                textView.hasTouchedCaret = false
+            }
             textView.needsDisplay = true
         } else if styleChanged {
             coordinator.applyTextAttributesIfNeeded(to: textView)
         }
 
-        if let request = insertTimecodeRequest, request.id != coordinator.lastInsertRequestID {
+        if let request = pendingInsertion, request.id != coordinator.lastInsertRequestID {
             coordinator.lastInsertRequestID = request.id
+            let timecode = request.timecode
+            let binding = _pendingInsertion
             DispatchQueue.main.async { [weak coordinator, weak textView] in
+                if binding.wrappedValue?.id == request.id {
+                    binding.wrappedValue = nil
+                }
                 guard let coordinator, let textView else { return }
-                coordinator.insertTimecode(request.timecode, into: textView)
+                coordinator.insertTimecode(timecode, into: textView)
             }
         }
 
@@ -2648,6 +2898,7 @@ private struct NotesTextEditor: NSViewRepresentable {
                 }
                 window.makeFirstResponder(textView)
                 coordinator.hasUserSelection = true
+                textView.hasTouchedCaret = true
             } else if !requestedFocus && window.firstResponder === textView {
                 window.makeFirstResponder(nil)
             }
@@ -2667,6 +2918,7 @@ private struct NotesTextEditor: NSViewRepresentable {
         var hasUserSelection = false
         var lastSelectedRange = NSRange(location: 0, length: 0)
         var lastInsertRequestID: UUID?
+        var lastExternalInsertionRevision = 0
 
         init(editor: NotesTextEditor) {
             self.editor = editor
@@ -2712,6 +2964,7 @@ private struct NotesTextEditor: NSViewRepresentable {
         func handleFocusChange(_ focused: Bool) {
             if focused {
                 hasUserSelection = true
+                textView?.hasTouchedCaret = true
                 if let textView { lastSelectedRange = textView.selectedRange() }
             }
             requestedFocus = focused
@@ -2723,6 +2976,7 @@ private struct NotesTextEditor: NSViewRepresentable {
         func textDidBeginEditing(_ notification: Notification) {
             hasUserSelection = true
             if let textView = notification.object as? NotesTextView {
+                textView.hasTouchedCaret = true
                 lastSelectedRange = textView.selectedRange()
             }
         }
@@ -2731,12 +2985,14 @@ private struct NotesTextEditor: NSViewRepresentable {
             guard let textView = notification.object as? NotesTextView,
                   textView.window?.firstResponder === textView else { return }
             hasUserSelection = true
+            textView.hasTouchedCaret = true
             lastSelectedRange = textView.selectedRange()
         }
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NotesTextView else { return }
             textView.needsDisplay = true
+            textView.hasTouchedCaret = true
             lastSelectedRange = textView.selectedRange()
             if textView.hasMarkedText() {
                 pendingMarkedSync = true
@@ -2756,45 +3012,9 @@ private struct NotesTextEditor: NSViewRepresentable {
         }
 
         func insertTimecode(_ formatted: String, into textView: NotesTextView) {
-            let nsText = textView.string as NSString
-            let tag = "[\(formatted)] "
-            let targetRange: NSRange
-            let prefix: String
-
-            if hasUserSelection {
-                let raw = lastSelectedRange
-                let loc = min(raw.location, nsText.length)
-                let len = min(raw.length, nsText.length - loc)
-                targetRange = NSRange(location: loc, length: len)
-                if loc > 0 {
-                    let prevRange = nsText.rangeOfComposedCharacterSequence(at: loc - 1)
-                    let prev = nsText.substring(with: prevRange)
-                    prefix = (prev == " " || prev == "\n" || prev == "\t") ? "" : "\n"
-                } else {
-                    prefix = ""
-                }
-            } else {
-                targetRange = NSRange(location: nsText.length, length: 0)
-                if nsText.length == 0 {
-                    prefix = ""
-                } else if textView.string.hasSuffix("\n\n") {
-                    prefix = ""
-                } else if textView.string.hasSuffix("\n") {
-                    prefix = "\n"
-                } else {
-                    prefix = "\n\n"
-                }
-            }
-
-            let insertion = prefix + tag
-            if let window = textView.window, window.firstResponder !== textView {
-                window.makeFirstResponder(textView)
-            }
-            textView.setSelectedRange(targetRange)
-            textView.insertText(insertion, replacementRange: targetRange)
+            textView.insertTimecode(formatted)
             hasUserSelection = true
             lastSelectedRange = textView.selectedRange()
-            textView.scrollRangeToVisible(lastSelectedRange)
         }
     }
 }
@@ -2802,10 +3022,29 @@ private struct NotesTextEditor: NSViewRepresentable {
 private final class NotesTextView: NSTextView {
     var placeholderText = ""
     var placeholderAttributes: [NSAttributedString.Key: Any] = [:]
+    var hasTouchedCaret = false
     var onFocusChange: ((Bool) -> Void)?
     var onInsertTimecodeShortcut: (() -> Void)?
     var onEscape: (() -> Void)?
     var onAppearanceChange: (() -> Void)?
+
+    func insertTimecode(_ formatted: String) {
+        let range = (hasTouchedCaret || window?.firstResponder === self)
+            ? selectedRange()
+            : NSRange(location: (string as NSString).length, length: 0)
+        if let window, window.firstResponder !== self {
+            window.makeFirstResponder(self)
+        }
+        let edit = MeetingNotes.timecodeInsertionEdit(in: string, selectedRange: range, formattedTimecode: formatted)
+        if shouldChangeText(in: edit.replacementRange, replacementString: edit.replacementString) {
+            replaceCharacters(in: edit.replacementRange, with: edit.replacementString)
+            didChangeText()
+            let newSelection = NSRange(location: edit.newCursorLocation, length: 0)
+            setSelectedRange(newSelection)
+            hasTouchedCaret = true
+            scrollRangeToVisible(newSelection)
+        }
+    }
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
@@ -2834,7 +3073,8 @@ private final class NotesTextView: NSTextView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if window?.firstResponder === self {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "d" {
+            let key = event.charactersIgnoringModifiers?.lowercased()
+            if flags == .command, key == "d" || (key == "в" && event.keyCode == 2) {
                 onInsertTimecodeShortcut?()
                 return true
             }
@@ -2844,7 +3084,8 @@ private final class NotesTextView: NSTextView {
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "d" {
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if flags == .command, key == "d" || (key == "в" && event.keyCode == 2) {
             onInsertTimecodeShortcut?()
             return
         }
@@ -2876,8 +3117,11 @@ private final class NotesTextView: NSTextView {
             super.cancelOperation(sender)
             return
         }
-        onEscape?()
-        window?.makeFirstResponder(nil)
+        if let onEscape {
+            onEscape()
+        } else {
+            window?.makeFirstResponder(nil)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -2900,8 +3144,11 @@ private final class NotesTextView: NSTextView {
 }
 
 private struct NotesReaderView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let notes: String
-    let onJump: (TimeInterval) -> Void
+    var searchQuery: String = ""
+    var savedScrollLine: Int? = nil
+    let onJump: (TimeInterval, Int) -> Void
 
     private enum InlinePiece {
         case word(String)
@@ -2910,34 +3157,56 @@ private struct NotesReaderView: View {
 
     var body: some View {
         let lines = notes.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        ScrollView {
-            VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    if line.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Color.clear.frame(height: PisaDesign.Spacing.inline)
-                            .accessibilityHidden(true)
-                    } else {
-                        noteLineView(line)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { lineIndex, line in
+                        if line.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Color.clear.frame(height: PisaDesign.Spacing.inline)
+                                .accessibilityHidden(true)
+                                .id(lineIndex)
+                        } else {
+                            noteLineView(line, lineIndex: lineIndex)
+                                .id(lineIndex)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, PisaDesign.Spacing.content)
+                .padding(.bottom, PisaDesign.Spacing.section)
+                .padding(.trailing, PisaDesign.Spacing.related)
+            }
+            .scrollEdgeFade(.paper)
+            .onAppear {
+                if !searchQuery.isEmpty, let firstMatch = MeetingNotes.matchingLineIndices(in: notes, query: searchQuery).first {
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(firstMatch, anchor: .center)
+                    }
+                } else if let savedScrollLine, lines.indices.contains(savedScrollLine) {
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(savedScrollLine, anchor: .center)
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, PisaDesign.Spacing.content)
-            .padding(.bottom, PisaDesign.Spacing.section)
-            .padding(.trailing, PisaDesign.Spacing.related)
+            .onChange(of: searchQuery) { _, query in
+                guard !query.isEmpty,
+                      let firstMatch = MeetingNotes.matchingLineIndices(in: notes, query: query).first else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    proxy.scrollTo(firstMatch, anchor: .center)
+                }
+            }
         }
-        .scrollEdgeFade(.paper)
     }
 
     @ViewBuilder
-    private func noteLineView(_ line: String) -> some View {
+    private func noteLineView(_ line: String, lineIndex: Int) -> some View {
         let tokens = MeetingNotes.tokenize(line)
         let hasTimecodes = tokens.contains {
             if case .timecode = $0 { return true }
             return false
         }
         if !hasTimecodes {
-            screenText(line)
+            highlightedText(line)
                 .textStyle(PisaDesign.Typography.body)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -2951,11 +3220,11 @@ private struct NotesReaderView: View {
             }
             let bodyText = String(trailing.drop { $0 == " " || $0 == "\t" })
             if bodyText.isEmpty {
-                NoteTimecodeButton(display: display) { onJump(seconds) }
+                NoteTimecodeButton(display: display) { onJump(seconds, lineIndex) }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.inline) {
-                    NoteTimecodeButton(display: display) { onJump(seconds) }
-                    screenText(bodyText)
+                    NoteTimecodeButton(display: display) { onJump(seconds, lineIndex) }
+                    highlightedText(bodyText)
                         .textStyle(PisaDesign.Typography.body)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2968,10 +3237,10 @@ private struct NotesReaderView: View {
                 ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
                     switch piece {
                     case .word(let word):
-                        screenText(word)
+                        highlightedText(word)
                             .textStyle(PisaDesign.Typography.body)
                     case .timecode(let display, let seconds):
-                        NoteTimecodeButton(display: display) { onJump(seconds) }
+                        NoteTimecodeButton(display: display) { onJump(seconds, lineIndex) }
                     }
                 }
             }
@@ -2979,12 +3248,16 @@ private struct NotesReaderView: View {
         }
     }
 
+    private func highlightedText(_ value: String) -> Text {
+        searchQuery.isEmpty ? screenText(value) : screenText(value, highlighting: searchQuery)
+    }
+
     private func inlinePieces(from tokens: [MeetingNoteToken]) -> [InlinePiece] {
         var pieces: [InlinePiece] = []
         for token in tokens {
             switch token {
             case .text(let value):
-                for word in value.split(whereSeparator: \.isWhitespace) {
+                for word in value.split(whereSeparator: { $0 == " " || $0 == "\t" }) {
                     pieces.append(.word(String(word)))
                 }
             case .timecode(let display, let seconds):

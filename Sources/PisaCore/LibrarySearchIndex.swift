@@ -3,13 +3,25 @@ import Foundation
 /// A serial, in-memory index. The original text is retained for the final
 /// locale-aware comparison; folded byte trigrams only narrow the candidates.
 public final class LibrarySearchIndex {
-    public struct Results: Sendable {
+    public struct Results: Equatable, Sendable {
         public let meetingIDs: Set<UUID>
         public let snippets: [UUID: TranscriptSearchNavigation.Snippet]
+        public let noteSnippets: [UUID: TranscriptSearchNavigation.Snippet]
+
+        public init(
+            meetingIDs: Set<UUID> = [],
+            snippets: [UUID: TranscriptSearchNavigation.Snippet] = [:],
+            noteSnippets: [UUID: TranscriptSearchNavigation.Snippet] = [:]
+        ) {
+            self.meetingIDs = meetingIDs
+            self.snippets = snippets
+            self.noteSnippets = noteSnippets
+        }
     }
 
     private struct Entry {
         let text: String
+        let notes: String
         let segments: [TranscriptSegment]
         let grams: Set<UInt32>
     }
@@ -63,7 +75,7 @@ public final class LibrarySearchIndex {
             guard !token.isCancelled else { return }
             let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !query.isEmpty else {
-                self.deliver(Results(meetingIDs: [], snippets: [:]), token: token, completion: completion)
+                self.deliver(Results(), token: token, completion: completion)
                 return
             }
             let queryGrams = Self.grams(query)
@@ -78,16 +90,19 @@ public final class LibrarySearchIndex {
             }
             var matches: Set<UUID> = []
             var snippets: [UUID: TranscriptSearchNavigation.Snippet] = [:]
+            var noteSnippets: [UUID: TranscriptSearchNavigation.Snippet] = [:]
             for id in candidates {
                 guard !token.isCancelled else { return }
                 guard let entry = self.entries[id] else { continue }
                 let snippet = TranscriptSearchNavigation.snippet(in: entry.segments, query: query)
-                if snippet != nil || entry.text.localizedCaseInsensitiveContains(query) {
+                let noteSnippet = MeetingNotes.searchSnippet(in: entry.notes, query: query)
+                if snippet != nil || noteSnippet != nil || entry.text.localizedCaseInsensitiveContains(query) {
                     matches.insert(id)
-                    snippets[id] = snippet
+                    if let snippet { snippets[id] = snippet }
+                    if let noteSnippet { noteSnippets[id] = noteSnippet }
                 }
             }
-            self.deliver(Results(meetingIDs: matches, snippets: snippets), token: token, completion: completion)
+            self.deliver(Results(meetingIDs: matches, snippets: snippets, noteSnippets: noteSnippets), token: token, completion: completion)
         }
     }
 
@@ -110,7 +125,7 @@ public final class LibrarySearchIndex {
         let isFilterable = Self.canFilter(text)
         if !isFilterable { unfiltered.insert(meeting.id) }
         let grams = isFilterable ? Self.grams(text) : []
-        entries[meeting.id] = Entry(text: text, segments: meeting.segments, grams: grams)
+        entries[meeting.id] = Entry(text: text, notes: meeting.notes, segments: meeting.segments, grams: grams)
         for gram in grams { postings[gram, default: []].insert(meeting.id) }
     }
 

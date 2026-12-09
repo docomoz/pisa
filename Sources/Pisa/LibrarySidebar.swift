@@ -349,16 +349,45 @@ struct LibrarySidebar: View {
             }
             guard let previousKey = coordinator.lastFilterKey, previousKey != filterKey else { return }
             guard coordinator.lastRevealToken == revealToken else { return }
+            coordinator.resetGeneration &+= 1
+            let generation = coordinator.resetGeneration
             DispatchQueue.main.async { [weak nsView] in
-                guard let scrollView = nsView?.enclosingScrollView,
-                      let document = scrollView.documentView else { return }
-                let clip = scrollView.contentView
-                let topY = document.isFlipped
+                guard coordinator.resetGeneration == generation,
+                      let settledY = Self.scrollToTop(nsView) else { return }
+                // Re-verify once after LazyVStack materializes newly visible top rows and pinned headers,
+                // without overriding a larger manual scroll that started afterward.
+                DispatchQueue.main.async { [weak nsView] in
+                    guard coordinator.resetGeneration == generation else { return }
+                    _ = Self.scrollToTop(nsView, onlyIfNear: settledY)
+                }
+            }
+        }
+
+        private static func scrollToTop(_ nsView: NSView?, onlyIfNear expectedY: CGFloat? = nil) -> CGFloat? {
+            guard let scrollView = nsView?.enclosingScrollView,
+                  let document = scrollView.documentView else { return nil }
+            scrollView.layoutSubtreeIfNeeded()
+            let clip = scrollView.contentView
+            func computeTopY() -> CGFloat {
+                document.isFlipped
                     ? document.frame.minY - scrollView.contentInsets.top
                     : max(document.frame.minY, document.frame.maxY - clip.bounds.height + scrollView.contentInsets.top)
+            }
+            var topY = computeTopY()
+            if let expectedY {
+                guard abs(clip.bounds.minY - expectedY) <= 80, abs(clip.bounds.minY - topY) > 0.5 else {
+                    return clip.bounds.minY
+                }
+            }
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: topY))
+            scrollView.reflectScrolledClipView(clip)
+            scrollView.layoutSubtreeIfNeeded()
+            topY = computeTopY()
+            if abs(clip.bounds.minY - topY) > 0.5 {
                 clip.scroll(to: CGPoint(x: clip.bounds.minX, y: topY))
                 scrollView.reflectScrolledClipView(clip)
             }
+            return clip.bounds.minY
         }
 
         func makeCoordinator() -> Coordinator { Coordinator() }
@@ -366,6 +395,7 @@ struct LibrarySidebar: View {
         final class Coordinator {
             var lastFilterKey: Key?
             var lastRevealToken: UUID?
+            var resetGeneration = 0
         }
     }
 
@@ -437,7 +467,7 @@ struct LibrarySidebar: View {
             }
             recordingMetadata(meeting, showsDate: !isAutomatic, dateSection: dateSection)
                 .textStyle(PisaDesign.Typography.micro).foregroundStyle(Color.mutedInk).lineLimit(1)
-            if !state.search.isEmpty, let snippet = state.searchSnippets[meeting.id] {
+            if !state.search.isEmpty, let snippet = state.searchSnippets[meeting.id] ?? state.noteSearchSnippets[meeting.id] {
                 screenText(snippet.text, highlighting: state.search)
                     .textStyle(PisaDesign.Typography.micro)
                     .foregroundStyle(Color.mutedInk)
@@ -471,12 +501,21 @@ struct LibrarySidebar: View {
     @ViewBuilder
     private func recordingMetadata(_ meeting: Meeting, showsDate: Bool, dateSection: SidebarDateSection?) -> some View {
         let folder = state.folders.first(where: { $0.id == meeting.folderID })
+        let hasNotes = MeetingNotes.hasContent(meeting.notes)
         let metadata = HStack(spacing: PisaDesign.Spacing.none) {
             recordingTiming(meeting, showsDate: showsDate, dateSection: dateSection).layoutPriority(1)
             if let folder {
                 recordingFolder(folder, meetingID: meeting.id)
             }
-            Spacer(minLength: PisaDesign.Spacing.none)
+            Spacer(minLength: hasNotes ? PisaDesign.Spacing.inline : PisaDesign.Spacing.none)
+            if hasNotes {
+                Image(systemName: "note.text")
+                    .textStyle(PisaDesign.Typography.micro)
+                    .foregroundStyle(Color.mutedInk)
+                    .fixedSize()
+                    .accessibilityLabel(screenText("Есть заметки"))
+                    .measuredForInterfaceTest(.sidebarNoteIndicator(meeting.id))
+            }
         }
         .measuredForInterfaceTest(.sidebarRecordingMetadata(meeting.id))
         if let status = transcriptionLabel(for: meeting) {

@@ -6,6 +6,7 @@ struct SavedAudioPlayer: View {
     enum Request: Equatable {
         case toggle
         case segment(id: UUID, time: TimeInterval)
+        case seekAndPlay(segmentID: UUID?, time: TimeInterval)
     }
 
     private struct PrepareKey: Equatable {
@@ -311,7 +312,12 @@ struct SavedAudioPlayer: View {
         guard let request else { return }
         if playbackUnavailable {
             self.request = nil
-            if case .segment = request { state.message = "Аудио этой встречи недоступно" }
+            switch request {
+            case .segment, .seekAndPlay:
+                state.message = "Аудио этой встречи недоступно"
+            case .toggle:
+                break
+            }
             return
         }
         guard let item, player.currentItem === item else { return }
@@ -332,6 +338,14 @@ struct SavedAudioPlayer: View {
                 startPlayback()
                 Analytics.feature(.segmentPlayed)
             }
+        case .seekAndPlay(let id, let time):
+            guard time.isFinite, time < duration else {
+                state.message = "Аудио этого фрагмента недоступно"
+                return
+            }
+            seek(to: time)
+            if let id { activeSegmentID = id }
+            startPlayback()
         }
     }
 
@@ -443,9 +457,12 @@ struct SavedAudioPlayer: View {
         position = 0
         pendingSeek = nil
         hasPlaybackPosition = false
-        if case .segment(let id, _) = request {
+        switch request {
+        case .segment(let id, _):
             activeSegmentID = id
-        } else {
+        case .seekAndPlay(let id, _):
+            activeSegmentID = id
+        case .toggle, .none:
             activeSegmentID = nil
         }
         dragPosition = nil

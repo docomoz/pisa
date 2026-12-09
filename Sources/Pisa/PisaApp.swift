@@ -68,9 +68,7 @@ struct PisaApp: App {
             CommandGroup(after: .textEditing) {
                 screenButton("Найти в записи") { state.focusTranscriptSearchTrigger &+= 1 }
                     .keyboardShortcut("f", modifiers: .command)
-                    .disabled(!isMainWindowKey || state.selected.map {
-                        $0.status == .ready && !$0.segments.isEmpty && state.canModify($0)
-                    } != true)
+                    .disabled(!isMainWindowKey || !state.canSearchSelectedMeeting)
                 screenButton("Найти в библиотеке") { state.focusLibrarySearchTrigger &+= 1 }
                     .keyboardShortcut("f", modifiers: [.command, .shift])
                     .disabled(!isMainWindowKey)

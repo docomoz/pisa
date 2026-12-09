@@ -2362,18 +2362,20 @@ private final class LayoutSuite {
                 let morningScenes = EmptyStateSceneCatalog.candidates(for: .recordingDraft, hour: 8)
 
                 scenario = "empty scenes \(suffix) recording"
-                if frames([.recordingDraftTab], in: host) != nil {
-                    try host.clickElement(.recordingDraftTab)
-                }
+                check(host.frames[.recordingNotesTab] != nil && host.frames[.meetingNotesEditor] != nil,
+                      "active recording opens on notes tab by default")
+                try host.clickElement(.recordingDraftTab)
+                check(host.wait { host.frames[.meetingNotesEditor] == nil && host.frames[.emptySceneHeading] != nil },
+                      "switching to draft tab reveals the empty draft scene")
                 let first = checkEmptyScene(in: host, candidates: morningScenes, appearance: appearance)
                 check(!host.helps.isEmpty, "screenHelp entries are recorded in the empty-scene window")
                 check(host.frames[.waveform] == nil, "the live recording does not have a saved player")
                 if let measured = frames([.recordingHeaderSeparator, .meetingStatus, .emptySceneArea], in: host) {
                     let (separator, status, area) = (measured[0], measured[1], measured[2])
                     equal(status.minY - separator.maxY, PisaDesign.Spacing.related,
-                          "the recording status sits one gap below the separator")
+                          "live status sits one related gap below the recording separator")
                     equal(area.minY - status.maxY, PisaDesign.Spacing.related,
-                          "the empty area starts one gap below the recording status")
+                          "the empty area starts one related gap below the live status")
                 }
                 try saveScreenshot("empty-recording-\(suffix)", in: host)
                 try checkFixedEmptySceneLayout(in: host, state: state, key: .meeting(recording.id),
@@ -2431,9 +2433,11 @@ private final class LayoutSuite {
                 state.recording = true
                 state.select(recording.id)
                 state.livePaused = true
-                if frames([.recordingDraftTab], in: host) != nil {
-                    try host.clickElement(.recordingDraftTab)
-                }
+                check(host.wait { host.frames[.recordingNotesTab] != nil && host.frames[.meetingNotesEditor] != nil },
+                      "returning to active recording opens on notes tab by default")
+                try host.clickElement(.recordingDraftTab)
+                check(host.wait { host.frames[.meetingNotesEditor] == nil && host.frames[.emptySceneHeading] != nil },
+                      "switching back to draft tab reveals the paused empty scene")
                 if let clickedRecording {
                     checkEmptyScene(in: host, candidates: [clickedRecording], appearance: appearance, checkLowerBand: false)
                 }
@@ -3743,7 +3747,7 @@ private final class LayoutSuite {
                 guard let firstFrame = host.frames[.sidebarRecording(firstID)] else { return false }
                 return firstFrame.minY >= scrollFrame.minY - 0.5 && firstFrame.minY <= scrollFrame.minY + 80
             }, "\(scope): switching filter resets the recordings scroll to the top")
-            check(host.frames[.sidebarTopFade] == nil, "\(scope): top scroll fade stays hidden at the top")
+            check(host.wait { host.frames[.sidebarTopFade] == nil }, "\(scope): top scroll fade stays hidden at the top")
         }
 
         assertScrolledDown(firstAll.id, scope: "all recordings")
@@ -4695,8 +4699,7 @@ private final class LayoutSuite {
                 check(editor.string == sampleNote && !editor.string.contains("\t"),
                       "Tab into NotesTextView does not insert a literal tab at \(percent)%")
                 host.tab()
-                check(!host.isTextEditorFocused(for: .meetingNotesEditor) && !host.windowIsFirstResponder,
-                      "Tab moves focus out of NotesTextView at \(percent)%")
+                try host.requireFocus(.sidebarAllRecordings, line: #line)
                 check(editor.string == sampleNote && !editor.string.contains("\t"),
                       "Tab out of NotesTextView does not insert a literal tab at \(percent)%")
                 host.tab(backwards: true)
@@ -4758,6 +4761,22 @@ private final class LayoutSuite {
                 host.textEditor(for: .meetingNotesEditor)?.string == savedDraft
             }
             check(restoredNotesTab, "returning to Notes tab restores the staged recording notes at \(percent)%")
+            let restoredNotesString = host.textEditor(for: .meetingNotesEditor)?.string ?? ""
+            let restoredTimecodeCount = MeetingNotes.tokenize(restoredNotesString).filter {
+                if case .timecode = $0 { return true }
+                return false
+            }.count
+            check(restoredTimecodeCount == 1,
+                  "switching Notes -> Draft -> Notes does not re-insert pending timecode at \(percent)% (count=\(restoredTimecodeCount))")
+            if scale == 1.0 {
+                recState.appendRecordingNoteTimecode(at: 42)
+                let appendedMark = try await wait(in: host) {
+                    let stored = recState.meetings.first(where: { $0.id == recMeeting.id })?.notes ?? ""
+                    let live = host.textEditor(for: .meetingNotesEditor)?.string ?? ""
+                    return stored.hasSuffix("[00:42] ") && live == stored
+                }
+                check(appendedMark, "appendRecordingNoteTimecode(at: 42) appends [00:42]  to active recording notes and live editor")
+            }
         }
 
         // 2. Ready meeting without notes: tabs hidden, "Добавить заметку" opens editor.
@@ -4912,6 +4931,259 @@ private final class LayoutSuite {
             readyHost.frames[.transcriptPlaybackHighlight(noAudioSeg1.id)] != nil
         }
         check(jumpedNoAudio, "clicking 00:02 without audio switches to Transcript and highlights target segment")
+
+        // 5. Post-stop .processing notes access, focus/undo preservation across .processing -> .ready, and Trash non-resurrection.
+        scenario = "meeting notes post-stop processing and trash safety"
+        let procRoot = root.appendingPathComponent("post-stop-processing")
+        try FileManager.default.createDirectory(at: procRoot, withIntermediateDirectories: true)
+        let procState = AppState(
+            rootURL: procRoot,
+            launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
+            memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+        )
+        procState.modelSetup.phase = .ready
+        let procAudio = "notes-processing-fixture.caf"
+        try writeSyntheticAudio(to: procState.library.audioURL(procAudio), durationSeconds: 30)
+
+        var procEmpty = Meeting(title: "Встреча сразу после стопа", source: "Zoom")
+        procEmpty.status = .processing
+        procEmpty.duration = 25
+        procEmpty.audioFiles = [procAudio]
+        procEmpty.notes = ""
+        procState.update(procEmpty)
+        procState.processingID = procEmpty.id
+        procState.phase = "Распознаю речь"
+        procState.progress = 0.4
+        procState.select(procEmpty.id)
+
+        let procEmptyHost = LayoutHost(MainView().environmentObject(procState), size: CGSize(width: 1200, height: 800), scale: 1.0)
+        if frames([.metaAddMeetingNoteButton, .meetingStatus], in: procEmptyHost) != nil {
+            check(procEmptyHost.frames[.readyNotesTab] == nil && procEmptyHost.frames[.readyTranscriptTab] == nil,
+                  "processing meeting without notes shows metaAddMeetingNoteButton and keeps tab switcher hidden")
+        } else {
+            check(false, "processing meeting without notes shows metaAddMeetingNoteButton and meetingStatus")
+        }
+        procEmptyHost.close()
+
+        var procNoted = Meeting(title: "Итоги созвона в обработке", source: "Zoom")
+        procNoted.status = .processing
+        procNoted.duration = 30
+        procNoted.audioFiles = [procAudio]
+        procNoted.notes = "[00:05] Сразу после звонка"
+        procState.update(procNoted)
+        procState.processingID = procNoted.id
+        procState.phase = "Распознаю речь"
+        procState.progress = 0.55
+        procState.select(procNoted.id)
+
+        let procHost = LayoutHost(MainView().environmentObject(procState), size: CGSize(width: 1200, height: 800), scale: 1.0)
+        defer { procHost.close() }
+        let procNotesShown = try await wait(in: procHost) {
+            procHost.frames[.readyNotesTab] != nil &&
+            procHost.frames[.meetingStatus] != nil &&
+            procHost.frames[.editMeetingNotesButton] != nil &&
+            procHost.frames[.noteTimecodeLink("00:05")] != nil &&
+            procHost.frames[.meetingNotesEditor] == nil
+        }
+        check(procNotesShown, "processing meeting with notes opens directly on Notes tab with processing status above")
+        try saveScreenshot("07-post-stop-processing-notes", in: procHost)
+
+        try procHost.clickElement(.editMeetingNotesButton)
+        let procEditOpened = try await wait(in: procHost) {
+            procHost.frames[.meetingNotesEditor] != nil
+        }
+        check(procEditOpened, "Edit notes button opens editor while meeting is still processing")
+        let procEditor = try procHost.focusTextEditor(for: .meetingNotesEditor)
+        let endRange = NSRange(location: (procEditor.string as NSString).length, length: 0)
+        let typedSuffix = "\nДописано в обработке"
+        if procEditor.shouldChangeText(in: endRange, replacementString: typedSuffix) {
+            procEditor.replaceCharacters(in: endRange, with: typedSuffix)
+            procEditor.didChangeText()
+        }
+        procHost.settle()
+        check(procEditor.string.contains("Дописано в обработке") && procHost.isTextEditorFocused(for: .meetingNotesEditor),
+              "editor holds typed draft and focus during processing")
+
+        procNoted.status = .ready
+        procNoted.segments = [
+            TranscriptSegment(start: 2.0, end: 8.0, speaker: "Я", text: "Расшифровка завершилась во время редактирования заметок.")
+        ]
+        procState.processingID = nil
+        procState.phase = ""
+        procState.update(procNoted)
+        let transitionedToReady = try await wait(in: procHost) {
+            procHost.frames[.firstMeetingAction] != nil &&
+            procHost.frames[.meetingNotesEditor] != nil
+        }
+        check(transitionedToReady, "meeting transitions from .processing to .ready while keeping notes editor open")
+        check(procHost.isTextEditorFocused(for: .meetingNotesEditor),
+              "NotesTextView keeps firstResponder when meeting transitions .processing -> .ready")
+        let editorAfterReady = procHost.textEditor(for: .meetingNotesEditor)
+        check(editorAfterReady?.string.contains("Дописано в обработке") == true,
+              "typed notes draft survives .processing -> .ready transition")
+        check(editorAfterReady?.undoManager?.canUndo == true,
+              "NotesTextView UndoManager remains intact across .processing -> .ready")
+        editorAfterReady?.undoManager?.undo()
+        procHost.settle()
+        check(editorAfterReady?.string == "[00:05] Сразу после звонка",
+              "UndoManager restores pre-edit notes after .processing -> .ready transition")
+
+        // Trash safety: deletePermanently while editing must not resurrect JSON on onDisappear.
+        var trashedMeeting = Meeting(title: "Удаляемая встреча с заметкой", source: "Zoom")
+        trashedMeeting.status = .ready
+        trashedMeeting.deletedAt = Date()
+        trashedMeeting.notes = "Заметка в корзине"
+        procState.update(trashedMeeting)
+        let trashedURL = procState.library.meetingsDirectory.appendingPathComponent(trashedMeeting.id.uuidString + ".json")
+        check(FileManager.default.fileExists(atPath: trashedURL.path), "trashed meeting JSON exists before permanent delete")
+        procState.openFolder(trash: true)
+        procState.select(trashedMeeting.id)
+
+        let trashHost = LayoutHost(MainView().environmentObject(procState), size: CGSize(width: 1200, height: 800), scale: 1.0)
+        _ = try await wait(in: trashHost) { trashHost.frames[.readyNotesTab] != nil }
+        try trashHost.clickElement(.readyNotesTab)
+        _ = try await wait(in: trashHost) { trashHost.frames[.editMeetingNotesButton] != nil }
+        try trashHost.clickElement(.editMeetingNotesButton)
+        _ = try await wait(in: trashHost) { trashHost.frames[.meetingNotesEditor] != nil }
+        if let trashEditor = trashHost.textEditor(for: .meetingNotesEditor) {
+            _ = try? trashHost.focusTextEditor(for: .meetingNotesEditor)
+            trashEditor.insertText(" + правка", replacementRange: trashEditor.selectedRange())
+            trashHost.settle()
+        }
+        await procState.deletePermanently(trashedMeeting)
+        trashHost.settle()
+        trashHost.close()
+        check(!FileManager.default.fileExists(atPath: trashedURL.path),
+              "closing notes editor after deletePermanently does not resurrect trashed meeting JSON")
+
+        // 6. SeekAndPlay within a long segment, sidebar note indicator, and coordinated search.
+        scenario = "meeting notes seekAndPlay, sidebar indicator, and coordinated search"
+        let v11Root = root.appendingPathComponent("v11-search-and-seek")
+        try FileManager.default.createDirectory(at: v11Root, withIntermediateDirectories: true)
+        let v11State = AppState(
+            rootURL: v11Root,
+            launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
+            memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+        )
+        v11State.modelSetup.phase = .ready
+        v11State.savedAudioPlayer.isMuted = true
+        defer { v11State.stopPlayback() }
+
+        let longAudio = "notes-long-segment-fixture.caf"
+        try writeSyntheticAudio(to: v11State.library.audioURL(longAudio), durationSeconds: 60)
+        var longMeeting = Meeting(title: "Разбор длинной реплики", source: "Zoom")
+        longMeeting.status = .ready
+        longMeeting.duration = 60
+        longMeeting.audioFiles = [longAudio]
+        var longSeg = TranscriptSegment(
+            start: 10.0,
+            end: 50.0,
+            speaker: "Я",
+            text: "Длинная реплика с одним общим сегментом, в которой обсуждаем векторный поиск."
+        )
+        longSeg.audioFile = longAudio
+        longMeeting.segments = [longSeg]
+        longMeeting.notes = "[00:14] Первый момент в реплике\n\n[00:40] Второй момент в реплике\n\nУтвердить квоту и векторный индекс"
+
+        var plainMeeting = Meeting(title: "Встреча без заметок", source: "Zoom")
+        plainMeeting.status = .ready
+        plainMeeting.duration = 10
+        plainMeeting.notes = ""
+        plainMeeting.segments = [
+            TranscriptSegment(start: 1.0, end: 5.0, speaker: "Даша", text: "Короткий статус без заметок.")
+        ]
+
+        var transcriptMatchMeeting = Meeting(title: "Финансовый статус", source: "Zoom")
+        transcriptMatchMeeting.status = .ready
+        transcriptMatchMeeting.duration = 10
+        transcriptMatchMeeting.notes = ""
+        transcriptMatchMeeting.segments = [
+            TranscriptSegment(start: 1.0, end: 5.0, speaker: "Даша", text: "Здесь тоже обсудили квоту на расшифровку.")
+        ]
+
+        v11State.update(plainMeeting)
+        v11State.update(transcriptMatchMeeting)
+        v11State.update(longMeeting)
+        v11State.select(longMeeting.id)
+
+        let v11Host = LayoutHost(MainView().environmentObject(v11State), size: CGSize(width: 1200, height: 800),
+                                 scale: 1.0, acceptsInactiveClicks: true)
+        defer { v11Host.close() }
+
+        let sidebarIndicatorsReady = try await wait(in: v11Host) {
+            v11Host.frames[.sidebarNoteIndicator(longMeeting.id)] != nil &&
+            v11Host.frames[.readyNotesTab] != nil
+        }
+        check(sidebarIndicatorsReady, "sidebar shows note indicator for meeting with notes")
+        check(v11Host.frames[.sidebarNoteIndicator(plainMeeting.id)] == nil,
+              "sidebar hides note indicator for meeting without notes")
+
+        // Two jumps inside the same long segment: second jump keeps playback running via seekAndPlay.
+        try v11Host.clickElement(.readyNotesTab)
+        _ = try await wait(in: v11Host) {
+            v11Host.frames[.noteTimecodeLink("00:14")] != nil &&
+            v11Host.frames[.noteTimecodeLink("00:40")] != nil
+        }
+        try v11Host.clickElement(.noteTimecodeLink("00:14"))
+        let firstLongJump = try await wait(in: v11Host) {
+            v11Host.frames[.transcriptScroll] != nil &&
+            v11Host.frames[.transcriptPlaybackHighlight(longSeg.id)] != nil &&
+            v11State.savedAudioPlayer.timeControlStatus == .playing
+        }
+        check(firstLongJump, "first note jump (00:14) inside long segment starts playback")
+
+        try v11Host.clickElement(.readyNotesTab)
+        _ = try await wait(in: v11Host) { v11Host.frames[.noteTimecodeLink("00:40")] != nil }
+        try v11Host.clickElement(.noteTimecodeLink("00:40"))
+        let secondLongJump = try await wait(in: v11Host) {
+            v11Host.frames[.transcriptScroll] != nil &&
+            v11Host.frames[.transcriptPlaybackHighlight(longSeg.id)] != nil &&
+            v11State.savedAudioPlayer.timeControlStatus == .playing &&
+            v11State.savedAudioPlayer.currentTime().seconds >= 30
+        }
+        check(secondLongJump, "second note jump (00:40) in same long segment seeks and keeps playing (never pauses)")
+        v11State.stopPlayback()
+
+        // Sidebar search matching only notes opens Notes tab with search and "Заметка:" snippet.
+        v11State.search = "квоту"
+        let noteSearchIndexed = try await wait(in: v11Host) {
+            v11Host.frames[.sidebarSearchSnippet(longMeeting.id)] != nil &&
+            v11Host.frames[.sidebarSearchSnippet(transcriptMatchMeeting.id)] != nil &&
+            v11State.noteSearchSnippets[longMeeting.id]?.text.hasPrefix("Заметка:") == true
+        }
+        check(noteSearchIndexed, "sidebar search shows Заметка: snippet when query matches only notes")
+        check(v11Host.frames[.sidebarNoteIndicator(longMeeting.id)] != nil &&
+              v11Host.frames[.sidebarNoteIndicator(transcriptMatchMeeting.id)] == nil,
+              "sidebar note indicator distinguishes meetings with and without notes in search results")
+
+        v11State.selectLibraryResult(longMeeting.id)
+        let openedNotesSearch = try await wait(in: v11Host) {
+            v11Host.frames[.readyNotesTab] != nil &&
+            v11Host.frames[.editMeetingNotesButton] != nil &&
+            v11Host.frames[.transcriptSearch] != nil &&
+            v11Host.frames[.meetingNotesEditor] == nil
+        }
+        check(openedNotesSearch, "selectLibraryResult opens Notes tab with active search when only notes matched")
+        try saveScreenshot("08-notes-search-and-sidebar-icon", in: v11Host)
+
+        // Neighbor tab match counter when query matches both transcript and notes.
+        v11State.search = "векторный"
+        let bothMatched = try await wait(in: v11Host) {
+            v11State.searchSnippets[longMeeting.id] != nil &&
+            v11State.noteSearchSnippets[longMeeting.id] != nil
+        }
+        check(bothMatched, "query matching both transcript and notes populates both snippet maps")
+        v11State.selectLibraryResult(longMeeting.id)
+        let transcriptCountShown = try await wait(in: v11Host) {
+            v11Host.hasAccessibleButton(titled: "Заметки · 1")
+        }
+        check(transcriptCountShown, "inactive Notes tab shows match count badge while Transcript tab is active")
+        try v11Host.clickElement(.readyNotesTab)
+        let notesCountShown = try await wait(in: v11Host) {
+            v11Host.frames[.editMeetingNotesButton] != nil &&
+            v11Host.hasAccessibleButton(titled: "Расшифровка · 1")
+        }
+        check(notesCountShown, "inactive Transcript tab shows match count badge while Notes tab is active")
     }
 
     func checkAppearance(state: AppState) throws {
@@ -8809,7 +9081,8 @@ private final class LayoutHost {
             return nil
         }
         for _ in 0..<32 {
-            if let responder = window.firstResponder as? NSView, !(responder is NSTextView) {
+            if WindowTabOrder.disabledForTesting,
+               let responder = window.firstResponder as? NSView, !(responder is NSTextView) {
                 // SwiftUI focus proxies need the inactive fixture's window traversal.
                 if backwards { window.selectKeyView(preceding: responder) }
                 else { window.selectKeyView(following: responder) }
@@ -9484,6 +9757,13 @@ private final class LayoutHost {
         let normalizedHelp = help.replacingOccurrences(of: "\u{00A0}", with: " ")
         return accessibilityButtonMatches(in: view) { axTitle, axLabel, axHelp in
             (axTitle == normalizedLabel || axLabel == normalizedLabel) && axHelp == normalizedHelp
+        }
+    }
+
+    func hasAccessibleButton(titled title: String) -> Bool {
+        let normalizedTitle = title.replacingOccurrences(of: "\u{00A0}", with: " ")
+        return accessibilityButtonMatches(in: view) { axTitle, axLabel, _ in
+            axTitle == normalizedTitle || axLabel == normalizedTitle
         }
     }
 
