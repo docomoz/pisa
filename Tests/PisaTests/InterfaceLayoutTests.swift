@@ -3167,8 +3167,14 @@ private final class LayoutSuite {
                     host.settle()
                 }
             }
-            guard let measured = frames([.sidebarRecording(id), element], in: host) else { return }
-            check(measured[0].insetBy(dx: -0.5, dy: -0.5).contains(measured[1]), "full status fits inside the recording row")
+            guard let measured = frames([.sidebarRecording(id), .sidebarRecordingMetadata(id), element], in: host) else { return }
+            let row = measured[0], meta = measured[1], status = measured[2]
+            check(row.insetBy(dx: -0.5, dy: -0.5).contains(status), "full status fits inside the recording row")
+            check(row.insetBy(dx: -0.5, dy: -0.5).contains(meta), "metadata row fits inside the recording row")
+            check(abs(status.minX - meta.minX) <= 1, "transcription status is left-aligned below metadata")
+            let gap = status.minY - meta.maxY
+            check(status.minY >= meta.maxY && gap >= PisaDesign.Spacing.compact - 1.5 && gap <= PisaDesign.Spacing.compact + 4,
+                  "transcription status sits on its own line below metadata (gap \(gap) pt)")
         }
         checkStatus(saved, "Ещё не расшифрована")
         checkStatus(queued, "В очереди")

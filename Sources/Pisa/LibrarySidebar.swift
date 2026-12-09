@@ -478,43 +478,29 @@ struct LibrarySidebar: View {
             }
             Spacer(minLength: PisaDesign.Spacing.none)
         }
+        .measuredForInterfaceTest(.sidebarRecordingMetadata(meeting.id))
         if let status = transcriptionLabel(for: meeting) {
-            let label = screenText(status).textStyle(PisaDesign.Typography.microMedium)
-                .monospacedDigit().fixedSize()
-                .measuredForInterfaceTest(.sidebarTranscriptionStatus(meeting.id, status))
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: PisaDesign.Spacing.inline) {
-                    metadata
-                    label
-                }
-                HStack(spacing: PisaDesign.Spacing.none) {
-                    recordingTiming(meeting, showsDate: showsDate, compactDate: true, dateSection: dateSection).fixedSize()
-                    if let folder {
-                        recordingFolder(folder, meetingID: meeting.id, iconOnly: true)
-                    }
-                    Spacer(minLength: PisaDesign.Spacing.inline)
-                    label
-                }
-                VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-                    metadata
-                    label
-                }
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
+                metadata
+                screenText(status).textStyle(PisaDesign.Typography.microMedium)
+                    .monospacedDigit().fixedSize()
+                    .measuredForInterfaceTest(.sidebarTranscriptionStatus(meeting.id, status))
             }
         } else {
             metadata
         }
     }
 
-    private func recordingTiming(_ meeting: Meeting, showsDate: Bool, compactDate: Bool = false,
+    private func recordingTiming(_ meeting: Meeting, showsDate: Bool,
                                  dateSection: SidebarDateSection? = nil) -> some View {
         HStack(spacing: PisaDesign.Spacing.inline) {
             if showsDate {
                 if let dateSection {
                     screenText(SidebarDateGrouping.rowDateLabel(for: meeting, in: dateSection, now: dateReference,
-                                                                calendar: .current, compact: compactDate))
+                                                                calendar: .current))
                         .layoutPriority(1)
                 } else {
-                    recordingDate(meeting.date, prefersCompact: compactDate).layoutPriority(1)
+                    recordingDate(meeting.date).layoutPriority(1)
                 }
                 screenText("·").fixedSize()
             }
@@ -583,17 +569,15 @@ struct LibrarySidebar: View {
         .fixedSize()
     }
 
-    private func recordingFolder(_ folder: MeetingFolder, meetingID: UUID, iconOnly: Bool = false) -> some View {
+    private func recordingFolder(_ folder: MeetingFolder, meetingID: UUID) -> some View {
         let icon = FolderIcon.image(folder.iconName, size: PisaDesign.Typography.micro.size * textScale)
             .imageScale(.small)
         return ViewThatFits(in: .horizontal) {
-            if !iconOnly {
-                HStack(spacing: PisaDesign.Spacing.inline) {
-                    screenText("·")
-                    icon
-                    screenText(folder.name)
-                }.padding(.leading, PisaDesign.Spacing.inline)
-            }
+            HStack(spacing: PisaDesign.Spacing.inline) {
+                screenText("·")
+                icon
+                screenText(folder.name)
+            }.padding(.leading, PisaDesign.Spacing.inline)
             HStack(spacing: PisaDesign.Spacing.inline) {
                 screenText("·")
                 icon.accessibilityLabel(screenText(folder.name))
