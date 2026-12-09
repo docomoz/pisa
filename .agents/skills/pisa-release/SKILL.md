@@ -1,0 +1,68 @@
+---
+name: pisa-release
+description: Use when the user asks to cut or publish a Pisa release (e.g., "давай выпустим релиз", "давай выпустим релиз Pisa", "выпустим версию X.Y.Z"). Covers version selection, pre-release checks, Developer ID signing and Apple notarization, Sparkle appcast/Homebrew generation, verification, GitHub Release, Homebrew tap update, and website deployment.
+---
+
+# Выпуск релиза Pisa
+
+Запуск: `$pisa-release` или запрос на выпуск новой версии (например, «давай выпустим релиз Pisa», «выпустим версию X.Y.Z»).
+Справочные детали и первичная настройка окружения описаны в `docs/releasing.md` и `website/deploy/README.md`.
+
+## 1. Определение проекта и версии
+
+1. Если проект не указан явно, определи его по текущей рабочей директории (`Pisa`) или уточни у пользователя.
+2. Проверь текущую версию и номер сборки в `Resources/Info.plist` (`CFBundleShortVersionString`, `CFBundleVersion`) и коммиты с последнего тега (`git describe --tags --abbrev=0`).
+3. Если целевая версия не названа явно и есть выбор (patch vs minor/major) либо в репозитории есть активные незамёрженные ветки/треды, коротко уточни целевую версию и состав релиза до начала сборки.
+
+## 2. Подготовка `main` и версии
+
+1. Убедись, что `origin/main` синхронизирован, рабочий каталог чист и все нужные изменения уже в `main`.
+2. Если требуется поднять `major` или `minor` (например, `1.0.0` или `1.1.0`), обнови `CFBundleShortVersionString` в `Resources/Info.plist`, проиндексируй файл и закоммить в `main` — установленный хук `scripts/versioning/bump.py` сохранит новый `major.minor` и сам увеличит `CFBundleVersion`.
+
+## 3. Сборка, подпись и нотаризация (на Mac)
+
+1. Требования на Mac:
+   - локальный `.signing.env` в корне репозитория (`PISA_SIGNING_IDENTITY="Developer ID Application: Maksim Berezkin (7588L9L5P4)"`, `PISA_NOTARY_PROFILE="pisa-notary"`);
+   - сертификат `Developer ID Application` в `login` Keychain;
+   - закрытый ключ Sparkle в связке ключей (`--account pisya`).
+2. По правилу `AGENTS.md` сначала проверь наличие готовой подтверждённой сборки целевого коммита с тем же снимком исходников, зависимостей и ресурсов и успешным полным Pretest; если такой сборки нет, запусти:
+   ```sh
+   ./scripts/build.sh --notarize
+   ```
+   Скрипт выполнит полный Pretest, соберёт релиз, подпишет его Developer ID, отправит на нотаризацию Apple и выполнит `xcrun stapler` и проверку `spctl` для `Pisa.app` и `.dmg`.
+3. Если агент запущен на Linux-сервере без доступа к macOS/Keychain, подготовь коммит версии, заметки к релизу и необходимые правки в репозитории, а команды сборки, нотаризации и публикации выдай готовым блоком для выполнения на Mac.
+
+## 4. Release notes и артефакты релиза
+
+1. Подготовь понятные пользовательские release notes на русском языке по реальным коммитам в `main` с последнего тега (не включай функции из отдельных веток вроде `beta`, которых нет в `main`).
+2. Собери пакет артефактов для публикации:
+   ```sh
+   ./scripts/prepare-release.sh build/Pisa-<VERSION>-arm64.dmg <notes.md>
+   ```
+   Скрипт проверит подпись `Developer ID Application`, Hardened Runtime, `xcrun stapler validate` и `spctl` для `Pisa.app` и `.dmg`, а также сгенерирует `pisa-updates.xml`, legacy-фиды (`pisa-appcast.xml`, `appcast.xml`), формулу Homebrew `pisa.rb` и `SHA256SUMS` в `build/release-v<VERSION>/`.
+
+## 5. Обязательная проверка перед публикацией
+
+1. Проверь `spctl --assess` и `xcrun stapler validate` для итоговых `.dmg` и `Pisa.app`, первый запуск `Pisa.app` из смонтированного DMG без снятия карантина через `xattr`, а также базовый сценарий записи, распознавания и MCP.
+2. При смене подписи или мажорной версии обязательно проверь живое обновление через Sparkle поверх предыдущей установленной версии.
+
+## 6. Публикация (только после подтверждения пользователя)
+
+1. Создай черновик GitHub Release на точном коммите сборки со всеми файлами из `build/release-v<VERSION>/`, кроме `pisa.rb`:
+   ```sh
+   gh release create v<VERSION> --draft --target <COMMIT> --title "Pisa <VERSION>" \
+     --notes-file <notes.md> \
+     build/release-v<VERSION>/Pisa-<VERSION>-arm64.dmg \
+     build/release-v<VERSION>/pisa-updates.xml \
+     build/release-v<VERSION>/pisa-appcast.xml \
+     build/release-v<VERSION>/appcast.xml \
+     build/release-v<VERSION>/SHA256SUMS
+   ```
+   После проверки черновика опубликуй релиз и отметь его как **Latest**.
+2. Обнови `docomoz/homebrew-tap`: скопируй `build/release-v<VERSION>/pisa.rb` в `Casks/pisa.rb`, проверь формулу командой `brew audit --cask --strict --online docomoz/tap/pisa` и отправь изменения в tap.
+3. Если в релиз входят изменения сайта (`website/`), прогони `npm --prefix website test`, собери архив `node website/scripts/package-vps.mjs /tmp/pisa-site.tar.gz` и выкати его на VPS `getpisa.app` по инструкции `website/deploy/README.md`.
+
+## 7. Границы
+
+- Не пушь временные ветки `bb/thr_*` в публичный репозиторий; коммить и пушь в `origin/main` с последующей синхронизацией worktree.
+- Не публикуй GitHub Release, не обновляй Homebrew tap и не выкатывай сайт до завершения сборки, всех проверок и подтверждения пользователя.

@@ -8,7 +8,7 @@ document.querySelectorAll('.code').forEach(block => {
   copy.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(command.textContent);
-      if (/^(xattr|brew) /.test(command.textContent)) window.pisaTrack?.('copy_install_command');
+      if (/^brew /.test(command.textContent)) window.pisaTrack?.('copy_install_command');
       copy.textContent = 'Скопировано';
       if (status) status.textContent = isPrompt ? 'Промпт скопирован' : 'Команда скопирована';
       window.clearTimeout(resetTimer);
