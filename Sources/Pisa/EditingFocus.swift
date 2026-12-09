@@ -19,8 +19,7 @@ struct ClickToUnfocus: NSViewRepresentable {
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
                 guard let window = self?.window, event.window === window else { return event }
                 if event.type == .keyDown {
-                    if event.keyCode == 53, let textView = window.firstResponder as? NSTextView {
-                        if !textView.isFieldEditor { return event }
+                    if event.keyCode == 53, window.firstResponder is NSTextView {
                         if self?.onEscape?() != true { window.makeFirstResponder(nil) }
                         return nil
                     }

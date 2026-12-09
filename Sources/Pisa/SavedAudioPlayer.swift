@@ -6,7 +6,6 @@ struct SavedAudioPlayer: View {
     enum Request: Equatable {
         case toggle
         case segment(id: UUID, time: TimeInterval)
-        case seekAndPlay(segmentID: UUID?, time: TimeInterval)
     }
 
     private struct PrepareKey: Equatable {
@@ -26,33 +25,6 @@ struct SavedAudioPlayer: View {
     @Binding var isPlaying: Bool
     @Binding var followsTranscript: Bool
     let resumeFollowing: () -> Void
-    @Binding var currentTime: TimeInterval
-
-    init(
-        meetingID: UUID,
-        sources: [RecordingAudioSource],
-        isInline: Bool = false,
-        transcript: TranscriptPlaybackSync,
-        searchMatches: Set<UUID>,
-        request: Binding<Request?>,
-        activeSegmentID: Binding<UUID?>,
-        isPlaying: Binding<Bool>,
-        followsTranscript: Binding<Bool>,
-        resumeFollowing: @escaping () -> Void,
-        currentTime: Binding<TimeInterval> = .constant(0)
-    ) {
-        self.meetingID = meetingID
-        self.sources = sources
-        self.isInline = isInline
-        self.transcript = transcript
-        self.searchMatches = searchMatches
-        self._request = request
-        self._activeSegmentID = activeSegmentID
-        self._isPlaying = isPlaying
-        self._followsTranscript = followsTranscript
-        self.resumeFollowing = resumeFollowing
-        self._currentTime = currentTime
-    }
 
     @State private var item: AVPlayerItem?
     @State private var duration: TimeInterval = 0
@@ -120,14 +92,7 @@ struct SavedAudioPlayer: View {
         }
         .task(id: PrepareKey(meetingID: meetingID, sources: sources)) { await prepare() }
         .onChange(of: request, initial: true) { _, _ in handleRequest() }
-        .onChange(of: currentSegmentID) { _, id in
-            if item != nil || id != nil {
-                activeSegmentID = id
-            }
-        }
-        .onChange(of: shownPosition, initial: true) { _, value in
-            if currentTime != value { currentTime = value }
-        }
+        .onChange(of: currentSegmentID, initial: true) { _, id in activeSegmentID = id }
         .onDisappear { reset() }
         .onReceive(player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)) { _ in
             let status = player.timeControlStatus
@@ -312,12 +277,7 @@ struct SavedAudioPlayer: View {
         guard let request else { return }
         if playbackUnavailable {
             self.request = nil
-            switch request {
-            case .segment, .seekAndPlay:
-                state.message = "Аудио этой встречи недоступно"
-            case .toggle:
-                break
-            }
+            if case .segment = request { state.message = "Аудио этой встречи недоступно" }
             return
         }
         guard let item, player.currentItem === item else { return }
@@ -338,14 +298,6 @@ struct SavedAudioPlayer: View {
                 startPlayback()
                 Analytics.feature(.segmentPlayed)
             }
-        case .seekAndPlay(let id, let time):
-            guard time.isFinite, time < duration else {
-                state.message = "Аудио этого фрагмента недоступно"
-                return
-            }
-            seek(to: time)
-            if let id { activeSegmentID = id }
-            startPlayback()
         }
     }
 
@@ -457,16 +409,8 @@ struct SavedAudioPlayer: View {
         position = 0
         pendingSeek = nil
         hasPlaybackPosition = false
-        switch request {
-        case .segment(let id, _):
-            activeSegmentID = id
-        case .seekAndPlay(let id, _):
-            activeSegmentID = id
-        case .toggle, .none:
-            activeSegmentID = nil
-        }
+        activeSegmentID = nil
         dragPosition = nil
-        currentTime = 0
         hoverFraction = nil
         isPlaying = false
         playbackSpeed = .normal

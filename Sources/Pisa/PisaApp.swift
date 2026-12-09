@@ -68,7 +68,9 @@ struct PisaApp: App {
             CommandGroup(after: .textEditing) {
                 screenButton("Найти в записи") { state.focusTranscriptSearchTrigger &+= 1 }
                     .keyboardShortcut("f", modifiers: .command)
-                    .disabled(!isMainWindowKey || !state.canSearchSelectedMeeting)
+                    .disabled(!isMainWindowKey || state.selected.map {
+                        $0.status == .ready && !$0.segments.isEmpty && state.canModify($0)
+                    } != true)
                 screenButton("Найти в библиотеке") { state.focusLibrarySearchTrigger &+= 1 }
                     .keyboardShortcut("f", modifiers: [.command, .shift])
                     .disabled(!isMainWindowKey)
@@ -140,15 +142,12 @@ struct RecordingElapsed: View {
     @Environment(\.appTextScale) private var textScale
     let started: Date
     var fixedWidth: Bool = true
-    var style: PisaDesign.Typography.Style? = nil
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { clock in
-            screenText(recordingTimecode(clock.date.timeIntervalSince(started)))
-                .textStyle(style ?? PisaDesign.Typography.elapsed)
-                .monospacedDigit()
+            screenText(recordingTimecode(clock.date.timeIntervalSince(started))).textStyle(PisaDesign.Typography.elapsed)
         }.frame(
             width: fixedWidth ? PisaDesign.Metrics.elapsedWidth * max(1, textScale) : nil,
-            height: style == nil ? PisaDesign.Metrics.elapsedHeight * max(1, textScale) : nil,
+            height: PisaDesign.Metrics.elapsedHeight * max(1, textScale),
             alignment: .leading
         )
     }

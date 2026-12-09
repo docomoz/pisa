@@ -1160,7 +1160,6 @@ enum InterfaceLayoutTests {
         "transcription-progress",
         "empty-scenes",
         "transcript-playback",
-        "meeting-notes",
         "sidebar-trash",
         "drag-and-drop",
         "large-sidebar",
@@ -1262,7 +1261,6 @@ enum InterfaceLayoutTests {
             let runAbout = runAll || tokens.contains("about")
             let runMainWindow = runAll || tokens.contains("welcome") || tokens.contains("main-window")
             let runTranscriptPlayback = runAll || tokens.contains("transcript-playback")
-            let runMeetingNotes = runAll || tokens.contains("meeting-notes")
             let runSidebarTrash = runAll || tokens.contains("sidebar-trash")
             let runLargeSidebar = runAll || tokens.contains("large-sidebar")
             let runFolderMenu = runAll || runMainWindow || tokens.contains("folder-menu")
@@ -1422,7 +1420,7 @@ enum InterfaceLayoutTests {
                 }
             }
 
-            if runTranscriptPlayback || runMeetingNotes || runModelSettings {
+            if runTranscriptPlayback || runModelSettings {
                 var result: Int32 = 1
                 var finished = false
                 // Keep the focus probes outside a MainActor task. The model actions
@@ -1435,9 +1433,6 @@ enum InterfaceLayoutTests {
                     do {
                         if runTranscriptPlayback {
                             try await suite.checkTranscriptPlayback(state: AppState(rootURL: root.appendingPathComponent("transcript-playback")))
-                        }
-                        if runMeetingNotes {
-                            try await suite.checkMeetingNotes(root: root.appendingPathComponent("meeting-notes"))
                         }
                         if runModelSettings {
                             let modelState = AppState(rootURL: root.appendingPathComponent("model-settings"),
@@ -2362,20 +2357,11 @@ private final class LayoutSuite {
                 let morningScenes = EmptyStateSceneCatalog.candidates(for: .recordingDraft, hour: 8)
 
                 scenario = "empty scenes \(suffix) recording"
-                check(host.frames[.recordingNotesTab] != nil && host.frames[.meetingNotesEditor] != nil,
-                      "active recording opens on notes tab by default")
-                try host.clickElement(.recordingDraftTab)
-                check(host.wait { host.frames[.meetingNotesEditor] == nil && host.frames[.emptySceneHeading] != nil },
-                      "switching to draft tab reveals the empty draft scene")
                 let first = checkEmptyScene(in: host, candidates: morningScenes, appearance: appearance)
                 check(!host.helps.isEmpty, "screenHelp entries are recorded in the empty-scene window")
                 check(host.frames[.waveform] == nil, "the live recording does not have a saved player")
-                if let measured = frames([.recordingHeaderSeparator, .meetingStatus, .emptySceneArea], in: host) {
-                    let (separator, status, area) = (measured[0], measured[1], measured[2])
-                    equal(status.minY - separator.maxY, PisaDesign.Spacing.related,
-                          "live status sits one related gap below the recording separator")
-                    equal(area.minY - status.maxY, PisaDesign.Spacing.related,
-                          "the empty area starts one related gap below the live status")
+                if let measured = frames([.recordingHeaderSeparator, .emptySceneArea], in: host) {
+                    equal(measured[1].minY, measured[0].maxY, "the empty area starts directly below the recording separator")
                 }
                 try saveScreenshot("empty-recording-\(suffix)", in: host)
                 try checkFixedEmptySceneLayout(in: host, state: state, key: .meeting(recording.id),
@@ -2433,11 +2419,6 @@ private final class LayoutSuite {
                 state.recording = true
                 state.select(recording.id)
                 state.livePaused = true
-                check(host.wait { host.frames[.recordingNotesTab] != nil && host.frames[.meetingNotesEditor] != nil },
-                      "returning to active recording opens on notes tab by default")
-                try host.clickElement(.recordingDraftTab)
-                check(host.wait { host.frames[.meetingNotesEditor] == nil && host.frames[.emptySceneHeading] != nil },
-                      "switching back to draft tab reveals the paused empty scene")
                 if let clickedRecording {
                     checkEmptyScene(in: host, candidates: [clickedRecording], appearance: appearance, checkLowerBand: false)
                 }
@@ -2824,37 +2805,16 @@ private final class LayoutSuite {
             defer { host.close() }
             host.settle()
 
-            var initialSeparatorMinY: CGFloat?
             if let title = checkMeetingHeader(in: host, titleGap: 16),
-               let notesInit = frames([.recordingNotesTab, .recordingDraftTab, .meetingNotesEditor, .recordingHeaderSeparator, .meetingContent], in: host) {
-                let (notesTab, draftTab, _, separator, content) = (notesInit[0], notesInit[1], notesInit[2], notesInit[3], notesInit[4])
-                initialSeparatorMinY = separator.minY
-                equal(separator.height, 1, "recording header separator is 1 pt tall on default notes tab")
-                equal(separator.minX, title.minX, "recording header separator aligns with the title left edge on notes tab")
-                equal(separator.maxX, content.maxX, "recording header separator reaches the content right edge on notes tab")
-                equal(separator.minY - max(notesTab.maxY, draftTab.maxY), PisaDesign.Spacing.related,
-                      "recording header separator sits one related gap below the recording tab toolbar")
-                check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
-                      "recording header separator is visible on the default notes tab")
-            }
-
-            try host.clickElement(.recordingDraftTab)
-            check(host.wait { host.frames[.meetingNotesEditor] == nil }, "clicking Draft tab leaves the notes editor")
-
-            if let title = checkMeetingHeader(in: host, titleGap: 16),
-               let measured = frames([.recordingDraftTab, .recordingHeaderSeparator, .meetingContent], in: host) {
-                let (draftTab, separator, content) = (measured[0], measured[1], measured[2])
-                if let initialSeparatorMinY {
-                    equal(separator.minY, initialSeparatorMinY,
-                          "recording header separator does not jump when switching from Notes to Draft")
-                }
+               let measured = frames([.recordingHeaderSeparator, .meetingContent], in: host) {
+                let (separator, content) = (measured[0], measured[1])
                 equal(separator.height, 1, "recording header separator is 1 pt tall")
                 equal(separator.minX, title.minX, "recording header separator aligns with the title left edge")
                 equal(separator.maxX, content.maxX, "recording header separator reaches the content right edge")
-                equal(separator.minY - draftTab.maxY, PisaDesign.Spacing.related,
-                      "recording header separator sits one related gap below the recording tabs")
+                equal(separator.minY - title.maxY, PisaDesign.Spacing.content,
+                      "recording header separator sits one content gap below the title")
                 check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
-                      "recording header separator is visible below the recording tabs")
+                      "recording header separator is visible below the title")
             }
             try saveScreenshot("recording-header-idle-\(Int(size.width))-\(Int(scale * 100))", in: host)
 
@@ -2866,22 +2826,16 @@ private final class LayoutSuite {
             state.livePaused = false
             host.settle()
 
-            if let title = checkMeetingHeader(in: host, titleGap: 16),
-               let measured = frames([.recordingDraftTab, .recordingHeaderSeparator, .meetingStatus, .meetingContent], in: host) {
-                let (draftTab, separator, status, content) = (measured[0], measured[1], measured[2], measured[3])
-                if let initialSeparatorMinY {
-                    equal(separator.minY, initialSeparatorMinY,
-                          "recording header separator stays stationary while waiting")
-                }
+            if let title = checkMeetingHeader(in: host, titleGap: 8),
+               let measured = frames([.meetingStatus, .recordingHeaderSeparator, .meetingContent], in: host) {
+                let (status, separator, content) = (measured[0], measured[1], measured[2])
                 equal(separator.height, 1, "recording header separator keeps 1 pt height while waiting")
                 equal(separator.minX, title.minX, "recording header separator aligns with the title left edge while waiting")
                 equal(separator.maxX, content.maxX, "recording header separator reaches the content right edge while waiting")
-                equal(separator.minY - draftTab.maxY, PisaDesign.Spacing.related,
-                      "recording header separator sits one related gap below recording tabs while waiting")
-                equal(status.minY - separator.maxY, PisaDesign.Spacing.related,
-                      "live status sits one related gap below recording header separator while waiting")
+                equal(separator.minY - status.maxY, PisaDesign.Spacing.related,
+                      "recording header separator sits one related gap below live status")
                 check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
-                      "recording header separator is visible above live status")
+                      "recording header separator is visible below live status")
             }
             try saveScreenshot("recording-header-waiting-\(Int(size.width))-\(Int(scale * 100))", in: host)
 
@@ -2889,14 +2843,10 @@ private final class LayoutSuite {
             state.livePaused = true
             host.settle()
 
-            if let measured = frames([.recordingHeaderSeparator, .meetingStatus], in: host) {
-                let (separator, status) = (measured[0], measured[1])
-                if let initialSeparatorMinY {
-                    equal(separator.minY, initialSeparatorMinY,
-                          "recording header separator stays stationary while paused")
-                }
-                equal(status.minY - separator.maxY, PisaDesign.Spacing.related,
-                      "paused status sits one related gap below recording header separator")
+            if let measured = frames([.meetingStatus, .recordingHeaderSeparator], in: host) {
+                let (status, separator) = (measured[0], measured[1])
+                equal(separator.minY - status.maxY, PisaDesign.Spacing.related,
+                      "recording header separator sits one related gap below paused status")
                 check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
                       "recording header separator is visible while transcription is paused")
             }
@@ -2906,14 +2856,10 @@ private final class LayoutSuite {
             state.processingID = other.id
             host.settle()
 
-            if let measured = frames([.recordingHeaderSeparator, .meetingStatus], in: host) {
-                let (separator, status) = (measured[0], measured[1])
-                if let initialSeparatorMinY {
-                    equal(separator.minY, initialSeparatorMinY,
-                          "recording header separator stays stationary while another meeting processes")
-                }
-                equal(status.minY - separator.maxY, PisaDesign.Spacing.related,
-                      "paused status sits one related gap below recording header separator while another meeting processes")
+            if let measured = frames([.meetingStatus, .recordingHeaderSeparator], in: host) {
+                let (status, separator) = (measured[0], measured[1])
+                equal(separator.minY - status.maxY, PisaDesign.Spacing.related,
+                      "recording header separator sits one related gap below paused status while another meeting processes")
                 check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
                       "recording header separator is visible while transcription is paused and another meeting processes")
             }
@@ -2933,20 +2879,16 @@ private final class LayoutSuite {
             state.update(meeting)
             host.settle()
 
-            if let measured = frames([.recordingHeaderSeparator, .meetingStatus, .transcriptScroll], in: host) {
-                let (separator, status, scroll) = (measured[0], measured[1], measured[2])
-                if let initialSeparatorMinY {
-                    equal(separator.minY, initialSeparatorMinY,
-                          "recording header separator stays stationary with live segments")
-                }
-                equal(status.minY - separator.maxY, PisaDesign.Spacing.related,
-                      "live status sits one related gap below recording header separator with segments")
-                equal(scroll.minY - status.maxY, PisaDesign.Spacing.related,
-                      "transcript scroll starts one related gap below live status")
+            if let measured = frames([.meetingStatus, .recordingHeaderSeparator, .transcriptScroll], in: host) {
+                let (status, separator, scroll) = (measured[0], measured[1], measured[2])
+                equal(separator.minY - status.maxY, PisaDesign.Spacing.related,
+                      "recording header separator sits one related gap below live status with segments")
+                equal(scroll.minY, separator.maxY,
+                      "transcript scroll starts directly below the recording header separator")
                 check(host.frames[.transcriptTopFade] == nil,
                       "top fade stays hidden before scrolling during recording")
                 check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
-                      "recording header separator is visible above live status and transcript")
+                      "recording header separator is visible above live transcript")
                 try saveScreenshot("recording-header-live-\(Int(size.width))-\(Int(scale * 100))", in: host)
                 if let firstSegment = meeting.segments.first,
                    let segFrame = host.frames[.transcriptSegment(firstSegment.id)] {
@@ -2957,8 +2899,8 @@ private final class LayoutSuite {
 
                 check(host.scroll(containing: scroll.center, by: 140), "live transcript scrolls during recording")
                 if let fade = frames([.transcriptTopFade], in: host)?.first {
-                    equal(fade.minY, scroll.minY,
-                          "transcript top fade sits at the top edge of the transcript scroll")
+                    equal(fade.minY, separator.maxY,
+                          "transcript top fade sits directly below the recording header separator")
                     check(host.hasHorizontalRule(in: separator.insetBy(dx: 0, dy: -2)),
                           "scrolled transcript top fade keeps the recording header separator visible")
                 }
@@ -3787,7 +3729,7 @@ private final class LayoutSuite {
                 guard let firstFrame = host.frames[.sidebarRecording(firstID)] else { return false }
                 return firstFrame.minY >= scrollFrame.minY - 0.5 && firstFrame.minY <= scrollFrame.minY + 80
             }, "\(scope): switching filter resets the recordings scroll to the top")
-            check(host.wait { host.frames[.sidebarTopFade] == nil }, "\(scope): top scroll fade stays hidden at the top")
+            check(host.frames[.sidebarTopFade] == nil, "\(scope): top scroll fade stays hidden at the top")
         }
 
         assertScrolledDown(firstAll.id, scope: "all recordings")
@@ -4617,805 +4559,6 @@ private final class LayoutSuite {
                 }
             }
         }
-    }
-
-    func checkMeetingNotes(root: URL) async throws {
-        func wait(in host: LayoutHost, seconds: TimeInterval = 5, for condition: () -> Bool) async throws -> Bool {
-            let deadline = ContinuousClock.now + .seconds(seconds)
-            repeat {
-                host.settle()
-                if condition() { return true }
-                try await Task.sleep(for: .milliseconds(20))
-            } while ContinuousClock.now < deadline
-            return false
-        }
-
-        // 1. Active recording: notes tab default, focus fill, stationary placeholder/text, timecode insert, Tab/Shift+Tab, draft switch.
-        for (scale, screenshotName) in [(CGFloat(1.0), "01-recording-notes"), (CGFloat(1.2), "01b-recording-notes-scale12")] {
-            let percent = Int((scale * 100).rounded())
-            scenario = "meeting notes recording, \(percent)%"
-            let recRoot = root.appendingPathComponent("recording-\(percent)")
-            try FileManager.default.createDirectory(at: recRoot, withIntermediateDirectories: true)
-            let recState = AppState(
-                rootURL: recRoot,
-                launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
-                memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
-            )
-            recState.modelSetup.phase = .ready
-            var recMeeting = Meeting(title: "Еженедельная синхронизация", source: "Системный звук")
-            recMeeting.audioFiles = ["\(recMeeting.id.uuidString)-mic.caf", "\(recMeeting.id.uuidString)-remote.caf"]
-            try recState.library.save(recMeeting)
-            recState.beginRecordingSession(recMeeting, automatic: false)
-            recState.recordingStarted = Date().addingTimeInterval(-12)
-
-            let host = LayoutHost(MainView().environmentObject(recState), size: CGSize(width: 1200, height: 800), scale: scale)
-            defer { host.close() }
-
-            guard let recMeasured = frames([.recordingNotesTab, .recordingDraftTab, .meetingNotesEditor, .recordingStatusCard, .recordingHeaderSeparator], in: host) else {
-                continue
-            }
-            check(host.frames[.meetingStatus] == nil && host.frames[.transcriptScroll] == nil,
-                  "active recording opens on notes tab by default at \(percent)%")
-            check(host.frames[.noteInsertTimecodeButton] == nil,
-                  "recording toolbar hides manual + MM:SS timecode button during active recording at \(percent)%")
-            equal(recMeasured[0].height, PisaDesign.Metrics.regularHeight,
-                  "recording tab switcher matches regularHeight at \(percent)%")
-            equal(recMeasured[0].minY, recMeasured[1].minY,
-                  "recording tab buttons align vertically at \(percent)%")
-            let editorFrame = recMeasured[2]
-            let expandedCardFrame = recMeasured[3]
-            check(expandedCardFrame.height >= 140,
-                  "recording status card starts expanded on empty notes at \(percent)% (height=\(expandedCardFrame.height))")
-            check(expandedCardFrame.minY >= editorFrame.maxY,
-                  "recording status card sits below notes editor at \(percent)%")
-
-            if scale == 1.0 {
-                try saveScreenshot("01a-recording-notes-empty-live-off", in: host)
-                recMeeting.status = .processing
-                recState.processingID = recMeeting.id
-                recState.liveStatus = "Готовлю черновик"
-                recState.update(recMeeting)
-                _ = try await wait(in: host) {
-                    guard let liveCard = host.frames[.recordingStatusCard] else { return false }
-                    return liveCard.height >= 140
-                }
-                try saveScreenshot("01c-recording-notes-empty-live-on", in: host)
-                recState.processingID = nil
-                recState.liveStatus = ""
-                recMeeting.status = .recorded
-                recState.update(recMeeting)
-                host.settle()
-            }
-
-            host.blur()
-            let neutral = host.snapshotBitmap()
-            for element in [InterfaceLayoutElement.recordingNotesTab, .recordingDraftTab] {
-                check(host.focusKeyView(for: element), "\(element) receives keyboard focus at \(percent)%")
-                try host.requireFocusFill(element, from: neutral)
-            }
-            host.blur()
-
-            guard let editor = host.textEditor(for: .meetingNotesEditor) else {
-                check(false, "NotesTextView is present in recording notes editor at \(percent)%")
-                continue
-            }
-
-            let textLeadingOffset = NotesEditorLayoutMetrics.leadingInset(scale: scale, showsAnchorGutter: true)
-            let gutterCrop = CGRect(
-                x: editorFrame.minX + NotesEditorLayoutMetrics.gutterLeadingInset,
-                y: editorFrame.minY + 4,
-                width: NotesEditorLayoutMetrics.gutterWidth(scale: scale),
-                height: min(36 * scale, max(16, editorFrame.height - 8))
-            )
-            let inkCrop = CGRect(
-                x: editorFrame.minX + textLeadingOffset + 2,
-                y: editorFrame.minY + 4,
-                width: min(80 * scale, max(20, editorFrame.width - textLeadingOffset - NotesEditorLayoutMetrics.trailingInset - 4)),
-                height: min(36 * scale, max(16, editorFrame.height - 8))
-            )
-
-            equal(editor.textContainerOrigin.x, textLeadingOffset,
-                  "NotesTextView places textContainerOrigin after left gutter at \(percent)%")
-            let expectedContainerWidth = max(40, editor.bounds.width - textLeadingOffset - NotesEditorLayoutMetrics.trailingInset)
-            equal(editor.textContainer?.containerSize.width ?? 0, expectedContainerWidth,
-                  "NotesTextView keeps standard trailing margin without symmetric gutter waste at \(percent)%")
-
-            // Empty state renders subtle recording timecode in gutter and keeps placeholder stationary.
-            host.blur()
-            check(host.textInk(in: gutterCrop) != nil,
-                  "empty recording notes gutter shows subtle timecode at \(percent)%")
-            let blurredPlaceholder = host.textInk(in: inkCrop)
-            _ = try host.focusTextEditor(for: .meetingNotesEditor)
-            let focusedPlaceholder = host.textInk(in: inkCrop)
-            host.blur()
-            let restoredPlaceholder = host.textInk(in: inkCrop)
-            if let blurredPlaceholder, let focusedPlaceholder, let restoredPlaceholder {
-                check(
-                    abs(focusedPlaceholder.origin.x - blurredPlaceholder.origin.x) <= blurredPlaceholder.tolerance &&
-                    abs(focusedPlaceholder.origin.y - blurredPlaceholder.origin.y) <= blurredPlaceholder.tolerance,
-                    "notes placeholder stays stationary on focus at \(percent)% (dx=\(focusedPlaceholder.origin.x - blurredPlaceholder.origin.x), dy=\(focusedPlaceholder.origin.y - blurredPlaceholder.origin.y))"
-                )
-                check(
-                    abs(restoredPlaceholder.origin.x - blurredPlaceholder.origin.x) <= blurredPlaceholder.tolerance &&
-                    abs(restoredPlaceholder.origin.y - blurredPlaceholder.origin.y) <= blurredPlaceholder.tolerance,
-                    "notes placeholder restores position after blur at \(percent)%"
-                )
-            } else {
-                check(false, "notes placeholder ink is readable across blur/focus/blur at \(percent)%")
-            }
-
-            // Typed text focus/blur stability (with auto-anchor gutter visible).
-            let sampleNote = "Тезис по архитектуре"
-            _ = try host.focusTextEditor(for: .meetingNotesEditor)
-            editor.insertText(sampleNote, replacementRange: editor.selectedRange())
-            let anchorCreated = try await wait(in: host) {
-                !(recState.meetings.first(where: { $0.id == recMeeting.id })?.noteAnchors.isEmpty ?? true)
-            }
-            check(anchorCreated, "typing first note line populates automatic anchor in AppState at \(percent)%")
-            check(host.textInk(in: gutterCrop) != nil,
-                  "auto-anchor gutter renders timestamp ink next to typed line at \(percent)%")
-            host.blur()
-            let blurredText = host.textInk(in: inkCrop)
-            _ = try host.focusTextEditor(for: .meetingNotesEditor)
-            let focusedText = host.textInk(in: inkCrop)
-            host.blur()
-            let restoredText = host.textInk(in: inkCrop)
-            if let blurredText, let focusedText, let restoredText {
-                check(
-                    abs(focusedText.origin.x - blurredText.origin.x) <= blurredText.tolerance &&
-                    abs(focusedText.origin.y - blurredText.origin.y) <= blurredText.tolerance,
-                    "notes text stays stationary on focus with gutter at \(percent)% (dx=\(focusedText.origin.x - blurredText.origin.x), dy=\(focusedText.origin.y - blurredText.origin.y))"
-                )
-                check(
-                    abs(restoredText.origin.x - blurredText.origin.x) <= blurredText.tolerance &&
-                    abs(restoredText.origin.y - blurredText.origin.y) <= blurredText.tolerance,
-                    "notes text restores position after blur with gutter at \(percent)%"
-                )
-            } else {
-                check(false, "notes text ink is readable across blur/focus/blur at \(percent)%")
-            }
-
-            // Tab / Shift+Tab follow WindowTabOrder across toolbar and NotesTextView without inserting a tab character.
-            if !WindowTabOrder.disabledForTesting {
-                check(host.focusKeyView(for: .recordingNotesTab), "Notes tab receives keyboard focus at \(percent)%")
-                try host.assertTabSequence([.recordingDraftTab, .meetingNotesEditor])
-                check(editor.string == sampleNote && !editor.string.contains("\t"),
-                      "Tab into NotesTextView does not insert a literal tab at \(percent)%")
-                host.tab()
-                try host.requireFocus(.sidebarAllRecordings, line: #line)
-                check(editor.string == sampleNote && !editor.string.contains("\t"),
-                      "Tab out of NotesTextView does not insert a literal tab at \(percent)%")
-                host.tab(backwards: true)
-                try host.requireFocus(.meetingNotesEditor, line: #line)
-                try host.assertTabSequence([.recordingDraftTab, .recordingNotesTab], backwards: true)
-                check(editor.string == sampleNote && !editor.string.contains("\t"),
-                      "Shift+Tab out of NotesTextView does not insert a literal tab at \(percent)%")
-            } else {
-                host.prepareKeyViewLoop()
-                _ = try host.focusTextEditor(for: .meetingNotesEditor)
-                host.tab()
-                check(!host.isTextEditorFocused(for: .meetingNotesEditor) && !host.windowIsFirstResponder,
-                      "Tab moves focus out of NotesTextView at \(percent)%")
-                check(editor.string == sampleNote && !editor.string.contains("\t"),
-                      "Tab does not insert a literal tab into NotesTextView at \(percent)%")
-            }
-
-            // ⌘D power-user shortcut inserts timecode and stages notes in AppState.
-            _ = try host.focusTextEditor(for: .meetingNotesEditor)
-            host.pressKey("d", keyCode: 2, modifiers: .command, throughApplication: true)
-            let inserted = try await wait(in: host) {
-                let current = recState.meetings.first(where: { $0.id == recMeeting.id })?.notes ?? ""
-                let hasTimecode = MeetingNotes.tokenize(editor.string).contains {
-                    if case .timecode = $0 { return true }
-                    return false
-                }
-                return hasTimecode && current == editor.string && current.contains(sampleNote)
-            }
-            check(inserted, "⌘D inserts timecode into editor and stages draft in AppState at \(percent)%")
-            if let layoutManager = editor.layoutManager, let container = editor.textContainer,
-               let newlineRange = editor.string.range(of: "\n") {
-                layoutManager.ensureLayout(for: container)
-                let line1Glyph = layoutManager.glyphIndexForCharacter(at: 0)
-                let line2Char = editor.string.utf16.distance(from: editor.string.startIndex, to: newlineRange.upperBound)
-                let line2Glyph = layoutManager.glyphIndexForCharacter(at: line2Char)
-                let loc1 = layoutManager.location(forGlyphAt: line1Glyph)
-                let loc2 = layoutManager.location(forGlyphAt: line2Glyph)
-                equal(loc1.x, loc2.x,
-                      "first and second lines in NotesTextView share exact left x origin at \(percent)%")
-            } else {
-                check(false, "NotesTextView rendered two lines for alignment check at \(percent)%")
-            }
-            let savedDraft = editor.string
-            host.blur()
-            try saveScreenshot(screenshotName, in: host)
-
-            // Switch to "Черновик" and back to "Заметки", preserving draft.
-            try host.clickElement(.recordingDraftTab)
-            let showedDraft = try await wait(in: host) {
-                host.frames[.meetingNotesEditor] == nil && host.frames[.recordingHeaderSeparator] != nil
-            }
-            check(showedDraft, "switching to Draft tab shows the recording draft view at \(percent)%")
-            if scale == 1.0 {
-                try saveScreenshot("02-recording-draft", in: host)
-            }
-            try host.clickElement(.recordingNotesTab)
-            let restoredNotesTab = try await wait(in: host) {
-                host.frames[.meetingNotesEditor] != nil &&
-                host.textEditor(for: .meetingNotesEditor)?.string == savedDraft
-            }
-            check(restoredNotesTab, "returning to Notes tab restores the staged recording notes at \(percent)%")
-            let restoredNotesString = host.textEditor(for: .meetingNotesEditor)?.string ?? ""
-            let restoredTimecodeCount = MeetingNotes.tokenize(restoredNotesString).filter {
-                if case .timecode = $0 { return true }
-                return false
-            }.count
-            check(restoredTimecodeCount == 1,
-                  "switching Notes -> Draft -> Notes does not re-insert pending timecode at \(percent)% (count=\(restoredTimecodeCount))")
-            if scale == 1.0 {
-                recState.appendRecordingNoteTimecode(at: 42)
-                let appendedMark = try await wait(in: host) {
-                    let meeting = recState.meetings.first(where: { $0.id == recMeeting.id })
-                    let stored = meeting?.notes ?? ""
-                    let live = host.textEditor(for: .meetingNotesEditor)?.string ?? ""
-                    return stored.hasSuffix("[00:42] ") && live == stored && !(meeting?.noteAnchors.isEmpty ?? true)
-                }
-                check(appendedMark, "appendRecordingNoteTimecode(at: 42) appends [00:42]  and reconciles anchors")
-            }
-
-            // Typing 4+ lines collapses the status card and expands the notes editor downwards without shifting its top edge.
-            if let liveEditor = try? host.focusTextEditor(for: .meetingNotesEditor) {
-                let endRange = NSRange(location: (liveEditor.string as NSString).length, length: 0)
-                let extraLines = "\nВторой тезис по срокам\nТретий тезис по ресурсам\nЧетвёртый тезис по рискам\nПятый тезис по бюджету"
-                if liveEditor.shouldChangeText(in: endRange, replacementString: extraLines) {
-                    liveEditor.replaceCharacters(in: endRange, with: extraLines)
-                    liveEditor.didChangeText()
-                }
-                let collapsed = try await wait(in: host) {
-                    guard let card = host.frames[.recordingStatusCard],
-                          let grownEditor = host.frames[.meetingNotesEditor] else { return false }
-                    let anchors = recState.meetings.first(where: { $0.id == recMeeting.id })?.noteAnchors ?? []
-                    return card.height <= 56 && grownEditor.height > editorFrame.height + 60 && anchors.count >= 4
-                }
-                check(collapsed, "typing 4+ lines collapses recordingStatusCard and expands editor at \(percent)%")
-                if let card = host.frames[.recordingStatusCard],
-                   let grownEditor = host.frames[.meetingNotesEditor] {
-                    check(card.height <= 56, "collapsed recordingStatusCard height <= 56 at \(percent)% (height=\(card.height))")
-                    check(abs(grownEditor.minY - editorFrame.minY) <= 1.0,
-                          "notes editor top edge stays stationary on collapse at \(percent)%")
-                    check(grownEditor.height > editorFrame.height + 60,
-                          "notes editor grows significantly when card collapses at \(percent)%")
-                    check(card.minY >= grownEditor.maxY,
-                          "collapsed status card remains below notes editor at \(percent)%")
-                }
-                if scale == 1.0 {
-                    host.blur()
-                    try saveScreenshot("01d-recording-notes-compact", in: host)
-                }
-            } else {
-                check(false, "could refocus recording notes editor for collapse check at \(percent)%")
-            }
-        }
-
-        // 2. Ready meeting without notes: tabs hidden, "Добавить заметку" opens editor.
-        scenario = "meeting notes ready empty"
-        let emptyRoot = root.appendingPathComponent("ready-empty")
-        try FileManager.default.createDirectory(at: emptyRoot, withIntermediateDirectories: true)
-        let emptyState = AppState(
-            rootURL: emptyRoot,
-            launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
-            memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
-        )
-        emptyState.modelSetup.phase = .ready
-        let emptyAudio = "notes-empty-fixture.caf"
-        try writeSyntheticAudio(to: emptyState.library.audioURL(emptyAudio), durationSeconds: 18)
-        var emptyMeeting = Meeting(title: "Встреча без заметок", source: "Zoom")
-        emptyMeeting.status = .ready
-        emptyMeeting.duration = 18
-        emptyMeeting.audioFiles = [emptyAudio]
-        emptyMeeting.notes = ""
-        emptyMeeting.segments = [
-            TranscriptSegment(start: 1, end: 5, speaker: "Я", text: "Давайте сверим статус по задачам на неделю."),
-            TranscriptSegment(start: 7, end: 12, speaker: "Даша", text: "Основные сценарии уже готовы к проверке."),
-        ]
-        emptyState.update(emptyMeeting)
-        emptyState.select(emptyMeeting.id)
-
-        let emptyHost = LayoutHost(MainView().environmentObject(emptyState), size: CGSize(width: 1200, height: 800), scale: 1.0)
-        defer { emptyHost.close() }
-        guard frames([.transcriptSearch, .addMeetingNoteButton], in: emptyHost) != nil else { return }
-        check(emptyHost.frames[.readyNotesTab] == nil && emptyHost.frames[.readyTranscriptTab] == nil &&
-              emptyHost.frames[.noteTimecodeLink("00:02")] == nil,
-              "negative control: ready meeting without notes hides the Transcript | Notes tab switcher and timecode links")
-        try saveScreenshot("03-ready-empty-no-notes", in: emptyHost)
-
-        try emptyHost.clickElement(.addMeetingNoteButton)
-        let openedEdit = try await wait(in: emptyHost) {
-            emptyHost.frames[.meetingNotesEditor] != nil &&
-            emptyHost.frames[.doneMeetingNotesButton] != nil &&
-            emptyHost.frames[.readyNotesTab] != nil
-        }
-        check(openedEdit, "clicking Add Note switches to Notes tab in edit mode")
-        if !WindowTabOrder.disabledForTesting {
-            check(emptyHost.focusKeyView(for: .readyTranscriptTab), "ready Transcript tab receives keyboard focus")
-            try emptyHost.assertTabSequence([.readyNotesTab, .noteInsertTimecodeButton, .doneMeetingNotesButton, .meetingNotesEditor, .firstMeetingAction])
-            try emptyHost.assertTabSequence([.meetingNotesEditor, .doneMeetingNotesButton, .noteInsertTimecodeButton, .readyNotesTab, .readyTranscriptTab], backwards: true)
-            check(!(emptyHost.textEditor(for: .meetingNotesEditor)?.string.contains("\t") ?? false),
-                  "Tab and Shift+Tab in ready notes editor do not insert literal tabs")
-        }
-        emptyHost.blur()
-        try saveScreenshot("04-ready-notes-edit", in: emptyHost)
-
-        // 3. Ready meeting with notes and clickable timecode jump.
-        scenario = "meeting notes ready read and jump"
-        let readyRoot = root.appendingPathComponent("ready-jump")
-        try FileManager.default.createDirectory(at: readyRoot, withIntermediateDirectories: true)
-        let readyState = AppState(
-            rootURL: readyRoot,
-            launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
-            memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
-        )
-        readyState.modelSetup.phase = .ready
-        readyState.savedAudioPlayer.isMuted = true
-        defer { readyState.stopPlayback() }
-
-        let jumpAudio = "notes-jump-fixture.caf"
-        try writeSyntheticAudio(to: readyState.library.audioURL(jumpAudio), durationSeconds: 30)
-        var notedMeeting = Meeting(title: "Планирование релиза Q1", source: "Zoom")
-        notedMeeting.status = .ready
-        notedMeeting.duration = 30
-        notedMeeting.audioFiles = [jumpAudio]
-        var seg1 = TranscriptSegment(start: 1.0, end: 6.0, speaker: "Я", text: "Давайте зафиксируем ключевые приоритеты на первый квартал.")
-        seg1.audioFile = jumpAudio
-        var seg2 = TranscriptSegment(start: 15.5, end: 21.0, speaker: "Даша", text: "Конверсия сейчас держится около 75%, нужно проверить воронку после релиза.")
-        seg2.audioFile = jumpAudio
-        var seg3 = TranscriptSegment(start: 22.0, end: 27.0, speaker: "Я", text: "Отлично, добавим это в план проверки на следующую неделю.")
-        seg3.audioFile = jumpAudio
-        notedMeeting.segments = [seg1, seg2, seg3]
-        notedMeeting.notes = "[00:02] Важный тезис по релизу Q1\n\n[00:19] Проверить конверсию 75%"
-        readyState.update(notedMeeting)
-        readyState.select(notedMeeting.id)
-
-        let readyHost = LayoutHost(MainView().environmentObject(readyState), size: CGSize(width: 1200, height: 800),
-                                   scale: 1.0, acceptsInactiveClicks: true)
-        defer { readyHost.close() }
-
-        guard let readyHeader = frames([.readyTranscriptTab, .readyNotesTab, .transcriptSearch, .firstMeetingAction], in: readyHost) else { return }
-        equal(readyHeader[0].height, PisaDesign.Metrics.regularHeight, "ready tab switcher matches regularHeight")
-        equal(readyHeader[0].minY, readyHeader[2].minY, "ready tab switcher aligns top edge with transcript search")
-        equal(readyHeader[0].maxY, readyHeader[2].maxY, "ready tab switcher aligns bottom edge with transcript search")
-        equal(readyHeader[0].minY, readyHeader[3].minY, "ready tab switcher aligns top edge with first details action")
-        try readyHost.clickElement(.readyNotesTab)
-        let readVisible = try await wait(in: readyHost) {
-            readyHost.frames[.editMeetingNotesButton] != nil &&
-            readyHost.frames[.noteTimecodeLink("00:02")] != nil &&
-            readyHost.frames[.noteTimecodeLink("00:19")] != nil &&
-            readyHost.frames[.meetingNotesEditor] == nil
-        }
-        check(readVisible, "Notes tab opens in read mode with Edit button and clickable timecode links")
-
-        readyHost.blur()
-        let neutralRead = readyHost.snapshotBitmap()
-        check(readyHost.focusKeyView(for: .noteTimecodeLink("00:19")), "timecode link receives keyboard focus")
-        try readyHost.requireFocusFill(.noteTimecodeLink("00:19"), from: neutralRead)
-        check(readyHost.focusKeyView(for: .editMeetingNotesButton), "Edit notes button receives keyboard focus")
-        try readyHost.requireFocusFill(.editMeetingNotesButton, from: neutralRead)
-        readyHost.blur()
-        try saveScreenshot("05-ready-notes-read", in: readyHost)
-
-        // Negative control: disabled Edit button in demo mode does not enter edit mode.
-        let linkFrameBeforeDemo = readyHost.frames[.noteTimecodeLink("00:19")]
-        readyState.demo = true
-        readyHost.settle()
-        try readyHost.clickElement(.editMeetingNotesButton)
-        check(readyHost.frames[.meetingNotesEditor] == nil,
-              "negative control: disabled Edit button in demo mode does not open notes editor")
-        readyState.demo = false
-        _ = try await wait(in: readyHost) {
-            readyHost.frames[.noteTimecodeLink("00:19")] == linkFrameBeforeDemo
-        }
-
-        try readyHost.clickElement(.noteTimecodeLink("00:19"))
-        let jumped = try await wait(in: readyHost) {
-            readyHost.frames[.meetingNotesEditor] == nil &&
-            readyHost.frames[.transcriptScroll] != nil &&
-            readyHost.frames[.waveform] != nil &&
-            readyHost.frames[.transcriptPlaybackHighlight(seg2.id)] != nil &&
-            readyState.savedAudioPlayer.timeControlStatus == .playing
-        }
-        check(jumped, "clicking 00:19 switches to Transcript, reveals waveform player, highlights target segment, and starts playback")
-        try saveScreenshot("06-ready-after-timecode-jump", in: readyHost)
-
-        // 4. Ready meeting without audio: clicking timecode still switches to Transcript and highlights target segment.
-        readyState.stopPlayback()
-        var noAudioMeeting = Meeting(title: "Запись без аудио", source: "Zoom")
-        noAudioMeeting.status = .ready
-        noAudioMeeting.duration = 20
-        noAudioMeeting.audioFiles = []
-        let noAudioSeg1 = TranscriptSegment(start: 1.0, end: 5.0, speaker: "Я", text: "Первая реплика без аудио.")
-        let noAudioSeg2 = TranscriptSegment(start: 10.0, end: 15.0, speaker: "Даша", text: "Вторая реплика без аудио.")
-        noAudioMeeting.segments = [noAudioSeg1, noAudioSeg2]
-        noAudioMeeting.notes = "[00:02] Проверить без аудио"
-        readyState.update(noAudioMeeting)
-        readyState.select(noAudioMeeting.id)
-        _ = try await wait(in: readyHost) { readyHost.frames[.readyNotesTab] != nil }
-        try readyHost.clickElement(.readyNotesTab)
-        _ = try await wait(in: readyHost) { readyHost.frames[.noteTimecodeLink("00:02")] != nil }
-        try readyHost.clickElement(.noteTimecodeLink("00:02"))
-        let jumpedNoAudio = try await wait(in: readyHost) {
-            readyHost.frames[.meetingNotesEditor] == nil &&
-            readyHost.frames[.transcriptScroll] != nil &&
-            readyHost.frames[.waveform] == nil &&
-            readyHost.frames[.transcriptPlaybackHighlight(noAudioSeg1.id)] != nil
-        }
-        check(jumpedNoAudio, "clicking 00:02 without audio switches to Transcript and highlights target segment")
-
-        // 5. Post-stop .processing notes access, focus/undo preservation across .processing -> .ready, and Trash non-resurrection.
-        scenario = "meeting notes post-stop processing and trash safety"
-        let procRoot = root.appendingPathComponent("post-stop-processing")
-        try FileManager.default.createDirectory(at: procRoot, withIntermediateDirectories: true)
-        let procState = AppState(
-            rootURL: procRoot,
-            launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
-            memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
-        )
-        procState.modelSetup.phase = .ready
-        let procAudio = "notes-processing-fixture.caf"
-        try writeSyntheticAudio(to: procState.library.audioURL(procAudio), durationSeconds: 30)
-
-        var procEmpty = Meeting(title: "Встреча сразу после стопа", source: "Zoom")
-        procEmpty.status = .processing
-        procEmpty.duration = 25
-        procEmpty.audioFiles = [procAudio]
-        procEmpty.notes = ""
-        procState.update(procEmpty)
-        procState.processingID = procEmpty.id
-        procState.phase = "Распознаю речь"
-        procState.progress = 0.4
-        procState.select(procEmpty.id)
-
-        let procEmptyHost = LayoutHost(MainView().environmentObject(procState), size: CGSize(width: 1200, height: 800), scale: 1.0)
-        if frames([.metaAddMeetingNoteButton, .meetingStatus], in: procEmptyHost) != nil {
-            check(procEmptyHost.frames[.readyNotesTab] == nil && procEmptyHost.frames[.readyTranscriptTab] == nil,
-                  "processing meeting without notes shows metaAddMeetingNoteButton and keeps tab switcher hidden")
-        } else {
-            check(false, "processing meeting without notes shows metaAddMeetingNoteButton and meetingStatus")
-        }
-        procEmptyHost.close()
-
-        var procAuto = Meeting(title: "Автопереход на расшифровку", source: "Zoom")
-        procAuto.status = .processing
-        procAuto.duration = 20
-        procAuto.audioFiles = [procAudio]
-        procAuto.notes = "Заметка в режиме чтения"
-        procAuto.noteAnchors = [MeetingNoteAnchor(lineIndex: 0, start: 4, end: 4)]
-        procState.update(procAuto)
-        procState.processingID = procAuto.id
-        procState.phase = "Распознаю речь"
-        procState.progress = 0.6
-        procState.select(procAuto.id)
-
-        let procAutoHost = LayoutHost(MainView().environmentObject(procState), size: CGSize(width: 1200, height: 800), scale: 1.0)
-        let procAutoNotesShown = try await wait(in: procAutoHost) {
-            procAutoHost.frames[.readyNotesTab] != nil &&
-            procAutoHost.frames[.editMeetingNotesButton] != nil &&
-            procAutoHost.frames[.noteTimecodeLink("00:04")] != nil
-        }
-        check(procAutoNotesShown, "processing meeting with notes opens Notes tab before transcript is ready")
-        procAuto.status = .ready
-        procAuto.segments = [
-            TranscriptSegment(start: 1.0, end: 6.0, speaker: "Я", text: "Готовая расшифровка открывается первой.")
-        ]
-        procState.processingID = nil
-        procState.phase = ""
-        procState.update(procAuto)
-        let switchedToTranscript = try await wait(in: procAutoHost) {
-            procAutoHost.frames[.transcriptScroll] != nil &&
-            procAutoHost.frames[.editMeetingNotesButton] == nil &&
-            procAutoHost.frames[.transcriptNoteBadge(procAuto.segments[0].id)] != nil
-        }
-        check(switchedToTranscript, "transition .processing -> .ready automatically switches from Notes read mode to Transcript")
-        procAutoHost.close()
-
-        var procNoted = Meeting(title: "Итоги созвона в обработке", source: "Zoom")
-        procNoted.status = .processing
-        procNoted.duration = 30
-        procNoted.audioFiles = [procAudio]
-        procNoted.notes = "[00:05] Сразу после звонка"
-        procState.update(procNoted)
-        procState.processingID = procNoted.id
-        procState.phase = "Распознаю речь"
-        procState.progress = 0.55
-        procState.select(procNoted.id)
-
-        let procHost = LayoutHost(MainView().environmentObject(procState), size: CGSize(width: 1200, height: 800), scale: 1.0)
-        defer { procHost.close() }
-        let procNotesShown = try await wait(in: procHost) {
-            procHost.frames[.readyNotesTab] != nil &&
-            procHost.frames[.meetingStatus] != nil &&
-            procHost.frames[.editMeetingNotesButton] != nil &&
-            procHost.frames[.noteTimecodeLink("00:05")] != nil &&
-            procHost.frames[.meetingNotesEditor] == nil
-        }
-        check(procNotesShown, "processing meeting with notes opens directly on Notes tab with processing status above")
-        try saveScreenshot("07-post-stop-processing-notes", in: procHost)
-
-        try procHost.clickElement(.editMeetingNotesButton)
-        let procEditOpened = try await wait(in: procHost) {
-            procHost.frames[.meetingNotesEditor] != nil
-        }
-        check(procEditOpened, "Edit notes button opens editor while meeting is still processing")
-        let procEditor = try procHost.focusTextEditor(for: .meetingNotesEditor)
-        let endRange = NSRange(location: (procEditor.string as NSString).length, length: 0)
-        let typedSuffix = "\nДописано в обработке"
-        if procEditor.shouldChangeText(in: endRange, replacementString: typedSuffix) {
-            procEditor.replaceCharacters(in: endRange, with: typedSuffix)
-            procEditor.didChangeText()
-        }
-        procHost.settle()
-        check(procEditor.string.contains("Дописано в обработке") && procHost.isTextEditorFocused(for: .meetingNotesEditor),
-              "editor holds typed draft and focus during processing")
-
-        procNoted.status = .ready
-        procNoted.segments = [
-            TranscriptSegment(start: 2.0, end: 8.0, speaker: "Я", text: "Расшифровка завершилась во время редактирования заметок.")
-        ]
-        procState.processingID = nil
-        procState.phase = ""
-        procState.update(procNoted)
-        let transitionedToReady = try await wait(in: procHost) {
-            procHost.frames[.firstMeetingAction] != nil &&
-            procHost.frames[.meetingNotesEditor] != nil &&
-            procHost.frames[.readyTranscriptDot] != nil
-        }
-        check(transitionedToReady, "meeting transitions from .processing to .ready while keeping notes editor open and showing ready dot on Transcript tab")
-        check(procHost.isTextEditorFocused(for: .meetingNotesEditor),
-              "NotesTextView keeps firstResponder when meeting transitions .processing -> .ready")
-        let editorAfterReady = procHost.textEditor(for: .meetingNotesEditor)
-        check(editorAfterReady?.string.contains("Дописано в обработке") == true,
-              "typed notes draft survives .processing -> .ready transition")
-        check(editorAfterReady?.undoManager?.canUndo == true,
-              "NotesTextView UndoManager remains intact across .processing -> .ready")
-        editorAfterReady?.undoManager?.undo()
-        procHost.settle()
-        check(editorAfterReady?.string == "[00:05] Сразу после звонка",
-              "UndoManager restores pre-edit notes after .processing -> .ready transition")
-        try procHost.clickElement(.readyTranscriptTab)
-        let clearedReadyDot = try await wait(in: procHost) {
-            procHost.frames[.transcriptScroll] != nil &&
-            procHost.frames[.readyTranscriptDot] == nil
-        }
-        check(clearedReadyDot, "switching to Transcript tab clears ready dot indicator")
-
-        // Trash safety: deletePermanently while editing must not resurrect JSON on onDisappear.
-        var trashedMeeting = Meeting(title: "Удаляемая встреча с заметкой", source: "Zoom")
-        trashedMeeting.status = .ready
-        trashedMeeting.deletedAt = Date()
-        trashedMeeting.notes = "Заметка в корзине"
-        procState.update(trashedMeeting)
-        let trashedURL = procState.library.meetingsDirectory.appendingPathComponent(trashedMeeting.id.uuidString + ".json")
-        check(FileManager.default.fileExists(atPath: trashedURL.path), "trashed meeting JSON exists before permanent delete")
-        procState.openFolder(trash: true)
-        procState.select(trashedMeeting.id)
-
-        let trashHost = LayoutHost(MainView().environmentObject(procState), size: CGSize(width: 1200, height: 800), scale: 1.0)
-        _ = try await wait(in: trashHost) { trashHost.frames[.readyNotesTab] != nil }
-        try trashHost.clickElement(.readyNotesTab)
-        _ = try await wait(in: trashHost) { trashHost.frames[.editMeetingNotesButton] != nil }
-        try trashHost.clickElement(.editMeetingNotesButton)
-        _ = try await wait(in: trashHost) { trashHost.frames[.meetingNotesEditor] != nil }
-        if let trashEditor = trashHost.textEditor(for: .meetingNotesEditor) {
-            _ = try? trashHost.focusTextEditor(for: .meetingNotesEditor)
-            trashEditor.insertText(" + правка", replacementRange: trashEditor.selectedRange())
-            trashHost.settle()
-        }
-        await procState.deletePermanently(trashedMeeting)
-        trashHost.settle()
-        trashHost.close()
-        check(!FileManager.default.fileExists(atPath: trashedURL.path),
-              "closing notes editor after deletePermanently does not resurrect trashed meeting JSON")
-
-        // 6. SeekAndPlay within a long segment, sidebar note indicator, and coordinated search.
-        scenario = "meeting notes seekAndPlay, sidebar indicator, and coordinated search"
-        let v11Root = root.appendingPathComponent("v11-search-and-seek")
-        try FileManager.default.createDirectory(at: v11Root, withIntermediateDirectories: true)
-        let v11State = AppState(
-            rootURL: v11Root,
-            launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
-            memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
-        )
-        v11State.modelSetup.phase = .ready
-        v11State.savedAudioPlayer.isMuted = true
-        defer { v11State.stopPlayback() }
-
-        let longAudio = "notes-long-segment-fixture.caf"
-        try writeSyntheticAudio(to: v11State.library.audioURL(longAudio), durationSeconds: 60)
-        var longMeeting = Meeting(title: "Разбор длинной реплики", source: "Zoom")
-        longMeeting.status = .ready
-        longMeeting.duration = 60
-        longMeeting.audioFiles = [longAudio]
-        var longSeg = TranscriptSegment(
-            start: 10.0,
-            end: 50.0,
-            speaker: "Я",
-            text: "Длинная реплика с одним общим сегментом, в которой обсуждаем векторный поиск."
-        )
-        longSeg.audioFile = longAudio
-        longMeeting.segments = [longSeg]
-        longMeeting.notes = "[00:14] Первый момент в реплике\n\n[00:40] Второй момент в реплике\n\nУтвердить квоту и векторный индекс"
-
-        var plainMeeting = Meeting(title: "Встреча без заметок", source: "Zoom")
-        plainMeeting.status = .ready
-        plainMeeting.duration = 10
-        plainMeeting.notes = ""
-        plainMeeting.segments = [
-            TranscriptSegment(start: 1.0, end: 5.0, speaker: "Даша", text: "Короткий статус без заметок.")
-        ]
-
-        var transcriptMatchMeeting = Meeting(title: "Финансовый статус", source: "Zoom")
-        transcriptMatchMeeting.status = .ready
-        transcriptMatchMeeting.duration = 10
-        transcriptMatchMeeting.notes = ""
-        transcriptMatchMeeting.segments = [
-            TranscriptSegment(start: 1.0, end: 5.0, speaker: "Даша", text: "Здесь тоже обсудили квоту на расшифровку.")
-        ]
-
-        v11State.update(plainMeeting)
-        v11State.update(transcriptMatchMeeting)
-        v11State.update(longMeeting)
-        v11State.select(longMeeting.id)
-
-        let v11Host = LayoutHost(MainView().environmentObject(v11State), size: CGSize(width: 1200, height: 800),
-                                 scale: 1.0, acceptsInactiveClicks: true)
-        defer { v11Host.close() }
-
-        let sidebarIndicatorsReady = try await wait(in: v11Host) {
-            v11Host.frames[.sidebarNoteIndicator(longMeeting.id)] != nil &&
-            v11Host.frames[.readyNotesTab] != nil
-        }
-        check(sidebarIndicatorsReady, "sidebar shows note indicator for meeting with notes")
-        check(v11Host.frames[.sidebarNoteIndicator(plainMeeting.id)] == nil,
-              "sidebar hides note indicator for meeting without notes")
-
-        // Two jumps inside the same long segment: second jump keeps playback running via seekAndPlay.
-        try v11Host.clickElement(.readyNotesTab)
-        _ = try await wait(in: v11Host) {
-            v11Host.frames[.noteTimecodeLink("00:14")] != nil &&
-            v11Host.frames[.noteTimecodeLink("00:40")] != nil
-        }
-        try v11Host.clickElement(.noteTimecodeLink("00:14"))
-        let firstLongJump = try await wait(in: v11Host) {
-            v11Host.frames[.transcriptScroll] != nil &&
-            v11Host.frames[.transcriptPlaybackHighlight(longSeg.id)] != nil &&
-            v11State.savedAudioPlayer.timeControlStatus == .playing
-        }
-        check(firstLongJump, "first note jump (00:14) inside long segment starts playback")
-
-        try v11Host.clickElement(.readyNotesTab)
-        _ = try await wait(in: v11Host) { v11Host.frames[.noteTimecodeLink("00:40")] != nil }
-        try v11Host.clickElement(.noteTimecodeLink("00:40"))
-        let secondLongJump = try await wait(in: v11Host) {
-            v11Host.frames[.transcriptScroll] != nil &&
-            v11Host.frames[.transcriptPlaybackHighlight(longSeg.id)] != nil &&
-            v11State.savedAudioPlayer.timeControlStatus == .playing &&
-            v11State.savedAudioPlayer.currentTime().seconds >= 30
-        }
-        check(secondLongJump, "second note jump (00:40) in same long segment seeks and keeps playing (never pauses)")
-        v11State.stopPlayback()
-
-        // Sidebar search matching only notes opens Notes tab with search and "Заметка:" snippet.
-        v11State.search = "квоту"
-        let noteSearchIndexed = try await wait(in: v11Host) {
-            v11Host.frames[.sidebarSearchSnippet(longMeeting.id)] != nil &&
-            v11Host.frames[.sidebarSearchSnippet(transcriptMatchMeeting.id)] != nil &&
-            v11State.noteSearchSnippets[longMeeting.id]?.text.hasPrefix("Заметка:") == true
-        }
-        check(noteSearchIndexed, "sidebar search shows Заметка: snippet when query matches only notes")
-        check(v11Host.frames[.sidebarNoteIndicator(longMeeting.id)] != nil &&
-              v11Host.frames[.sidebarNoteIndicator(transcriptMatchMeeting.id)] == nil,
-              "sidebar note indicator distinguishes meetings with and without notes in search results")
-
-        v11State.selectLibraryResult(longMeeting.id)
-        let openedNotesSearch = try await wait(in: v11Host) {
-            v11Host.frames[.readyNotesTab] != nil &&
-            v11Host.frames[.editMeetingNotesButton] != nil &&
-            v11Host.frames[.transcriptSearch] != nil &&
-            v11Host.frames[.meetingNotesEditor] == nil
-        }
-        check(openedNotesSearch, "selectLibraryResult opens Notes tab with active search when only notes matched")
-        try saveScreenshot("08-notes-search-and-sidebar-icon", in: v11Host)
-
-        // Neighbor tab match counter when query matches both transcript and notes.
-        v11State.search = "векторный"
-        let bothMatched = try await wait(in: v11Host) {
-            v11State.searchSnippets[longMeeting.id] != nil &&
-            v11State.noteSearchSnippets[longMeeting.id] != nil
-        }
-        check(bothMatched, "query matching both transcript and notes populates both snippet maps")
-        v11State.selectLibraryResult(longMeeting.id)
-        let transcriptCountShown = try await wait(in: v11Host) {
-            v11Host.hasAccessibleButton(titled: "Заметки · 1")
-        }
-        check(transcriptCountShown, "inactive Notes tab shows match count badge while Transcript tab is active")
-        try v11Host.clickElement(.readyNotesTab)
-        let notesCountShown = try await wait(in: v11Host) {
-            v11Host.frames[.editMeetingNotesButton] != nil &&
-            v11Host.hasAccessibleButton(titled: "Расшифровка · 1")
-        }
-        check(notesCountShown, "inactive Transcript tab shows match count badge while Notes tab is active")
-
-        // 7. Auto-anchors in NotesReaderView, bidirectional "Заметка" pill, and range highlight in Transcript.
-        scenario = "meeting notes auto-anchors and bidirectional links"
-        let anchorRoot = root.appendingPathComponent("ready-auto-anchors")
-        try FileManager.default.createDirectory(at: anchorRoot, withIntermediateDirectories: true)
-        let anchorState = AppState(
-            rootURL: anchorRoot,
-            launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
-            memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
-        )
-        anchorState.modelSetup.phase = .ready
-        anchorState.savedAudioPlayer.isMuted = true
-        defer { anchorState.stopPlayback() }
-
-        let anchorAudio = "notes-auto-anchor-fixture.caf"
-        try writeSyntheticAudio(to: anchorState.library.audioURL(anchorAudio), durationSeconds: 80)
-        var anchorMeeting = Meeting(title: "Разбор автоякорей", source: "Zoom")
-        anchorMeeting.status = .ready
-        anchorMeeting.duration = 80
-        anchorMeeting.audioFiles = [anchorAudio]
-        var aSeg1 = TranscriptSegment(start: 10.0, end: 18.0, speaker: "Я", text: "Обсудили архитектуру автоякорей.")
-        aSeg1.audioFile = anchorAudio
-        var aSeg2 = TranscriptSegment(start: 20.0, end: 28.0, speaker: "Даша", text: "Добавим диапазон подсветки при переходе.")
-        aSeg2.audioFile = anchorAudio
-        var aSeg3 = TranscriptSegment(start: 60.0, end: 70.0, speaker: "Я", text: "И обратную ссылку из расшифровки в заметки.")
-        aSeg3.audioFile = anchorAudio
-        anchorMeeting.segments = [aSeg1, aSeg2, aSeg3]
-        anchorMeeting.notes = "Диапазон реакции по архитектуре\n\nОбратная ссылка в заметку"
-        anchorMeeting.noteAnchors = [
-            MeetingNoteAnchor(lineIndex: 0, start: 22.0, end: 24.0),
-            MeetingNoteAnchor(lineIndex: 2, start: 62.0, end: 68.0)
-        ]
-        anchorState.update(anchorMeeting)
-        anchorState.select(anchorMeeting.id)
-
-        let anchorHost = LayoutHost(MainView().environmentObject(anchorState), size: CGSize(width: 1200, height: 800),
-                                    scale: 1.0, acceptsInactiveClicks: true)
-        defer { anchorHost.close() }
-
-        let anchorTranscriptReady = try await wait(in: anchorHost) {
-            anchorHost.frames[.transcriptScroll] != nil &&
-            anchorHost.frames[.transcriptNoteBadge(aSeg1.id)] != nil &&
-            anchorHost.frames[.transcriptNoteBadge(aSeg3.id)] != nil
-        }
-        check(anchorTranscriptReady, "ready meeting opens on Transcript first and displays Заметка badges on anchored segments")
-        check(anchorHost.frames[.transcriptNoteBadge(aSeg2.id)] == nil,
-              "segment without leading anchor omits Заметка badge")
-
-        try anchorHost.clickElement(.transcriptNoteBadge(aSeg3.id))
-        let openedAnchorNotes = try await wait(in: anchorHost) {
-            anchorHost.frames[.noteTimecodeLink("00:22")] != nil &&
-            anchorHost.frames[.noteTimecodeLink("01:02–01:08")] != nil &&
-            anchorHost.frames[.transcriptScroll] == nil
-        }
-        check(openedAnchorNotes, "clicking Заметка badge switches to NotesReaderView with formatted auto-anchor links")
-        try saveScreenshot("09-ready-auto-anchors-notes", in: anchorHost)
-
-        try anchorHost.clickElement(.noteTimecodeLink("00:22"))
-        let jumpedRange = try await wait(in: anchorHost) {
-            anchorHost.frames[.transcriptScroll] != nil &&
-            anchorHost.frames[.transcriptNoteHighlight(aSeg1.id)] != nil &&
-            anchorHost.frames[.transcriptNoteHighlight(aSeg2.id)] != nil &&
-            anchorHost.frames[.transcriptNoteHighlight(aSeg3.id)] == nil &&
-            anchorState.savedAudioPlayer.timeControlStatus == .playing
-        }
-        check(jumpedRange, "clicking auto-anchor jumps to Transcript, highlights matched segment range, and starts playback")
-        try saveScreenshot("10-ready-auto-anchor-range-highlight", in: anchorHost)
-
-        try anchorHost.clickElement(.transcriptNoteBadge(aSeg1.id))
-        let returnedFromBadge = try await wait(in: anchorHost) {
-            anchorHost.frames[.noteTimecodeLink("00:22")] != nil &&
-            anchorHost.frames[.transcriptScroll] == nil
-        }
-        check(returnedFromBadge, "clicking Заметка badge from highlighted segment returns to Notes")
     }
 
     func checkAppearance(state: AppState) throws {
@@ -9313,8 +8456,7 @@ private final class LayoutHost {
             return nil
         }
         for _ in 0..<32 {
-            if WindowTabOrder.disabledForTesting,
-               let responder = window.firstResponder as? NSView, !(responder is NSTextView) {
+            if let responder = window.firstResponder as? NSView, !(responder is NSTextView) {
                 // SwiftUI focus proxies need the inactive fixture's window traversal.
                 if backwards { window.selectKeyView(preceding: responder) }
                 else { window.selectKeyView(following: responder) }
@@ -9423,27 +8565,6 @@ private final class LayoutHost {
         }, in: view) as? NSTextView
     }
 
-    func isTextEditorFocused(for element: InterfaceLayoutElement) -> Bool {
-        guard let editor = textEditor(for: element) else { return false }
-        return window.firstResponder === editor
-    }
-
-    func prepareKeyViewLoop() {
-        window.autorecalculatesKeyViewLoop = true
-        window.recalculateKeyViewLoop()
-        settle()
-    }
-
-    func returnFocusFromControl(backwards: Bool) {
-        if let responder = window.firstResponder as? NSView, !(responder is NSTextView) {
-            if backwards { window.selectKeyView(preceding: responder) }
-            else { window.selectKeyView(following: responder) }
-            settle()
-        } else {
-            tab(backwards: backwards)
-        }
-    }
-
     func focusTextEditor(for element: InterfaceLayoutElement) throws -> NSTextView {
         guard let editor = textEditor(for: element),
               window.makeFirstResponder(editor), window.firstResponder === editor else {
@@ -9502,7 +8623,7 @@ private final class LayoutHost {
             switch expected {
             case .dictionaryEntry, .dictionarySearch, .dictionaryEdit, .savedVoiceSearch, .savedVoiceName, .savedVoiceTransferSearch:
                 matches = control is NSTextField && frame.contains(rect.center)
-            case .dictionaryListEditor, .meetingNotesEditor:
+            case .dictionaryListEditor:
                 matches = edit?.isEditable == true && edit?.isFieldEditor == false && frame.intersects(rect)
             case .settingsTab, .dictionaryTerm:
                 // The focus proxy may also overlap the measured caption or carry a second measurement ID.
@@ -9989,13 +9110,6 @@ private final class LayoutHost {
         let normalizedHelp = help.replacingOccurrences(of: "\u{00A0}", with: " ")
         return accessibilityButtonMatches(in: view) { axTitle, axLabel, axHelp in
             (axTitle == normalizedLabel || axLabel == normalizedLabel) && axHelp == normalizedHelp
-        }
-    }
-
-    func hasAccessibleButton(titled title: String) -> Bool {
-        let normalizedTitle = title.replacingOccurrences(of: "\u{00A0}", with: " ")
-        return accessibilityButtonMatches(in: view) { axTitle, axLabel, _ in
-            axTitle == normalizedTitle || axLabel == normalizedTitle
         }
     }
 

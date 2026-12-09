@@ -9,7 +9,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private let loginAction = NSMenuItem(title: LaunchAtLogin.title, action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
     private let loginControl = PersistentMenuToggle(title: LaunchAtLogin.title)
     private let recordAction = NSMenuItem(title: "Начать запись", action: #selector(toggleRecording), keyEquivalent: "")
-    private let noteMarkAction = NSMenuItem(title: "", action: #selector(addRecordingNoteMark), keyEquivalent: "")
     private let automaticAction = NSMenuItem(title: "Автоматическая запись", action: #selector(toggleAutomatic), keyEquivalent: "")
     private let automaticControl = PersistentMenuToggle(title: "Автоматическая запись")
     private let state: AppState
@@ -17,7 +16,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     private var timer: Timer?
     private var subscriptions = Set<AnyCancellable>()
     private var keyboardMonitor: Any?
-    private var frozenMenuMarkSeconds: TimeInterval = 0
     private var checkboxes: [(item: NSMenuItem, control: PersistentMenuToggle)] {
         [(loginAction, loginControl), (automaticAction, automaticControl)]
     }
@@ -39,8 +37,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         menu.addItem(loginAction)
         menu.addItem(.separator())
         menu.addItem(recordAction)
-        noteMarkAction.isHidden = true
-        menu.addItem(noteMarkAction)
         menu.addItem(automaticAction)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Завершить Pisa", action: #selector(quit), keyEquivalent: "q")
@@ -76,14 +72,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         for (_, control) in checkboxes { control.menuHighlighted = false }
         state.launchAtLogin.refresh()
         updateMenu()
-        if let elapsed = state.activeRecordingElapsedSeconds() {
-            frozenMenuMarkSeconds = elapsed
-            noteMarkAction.title = "Поставить метку \(timecode(frozenMenuMarkSeconds))"
-            noteMarkAction.isHidden = false
-            noteMarkAction.isEnabled = !state.demo
-        } else {
-            noteMarkAction.isHidden = true
-        }
         keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self,
                   event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
@@ -112,8 +100,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
             ? (state.recordingStarted == nil ? "Подготовка…" : "Сохраняю…")
             : (state.recording ? "Остановить запись" : "Начать запись")
         recordAction.isEnabled = state.canToggleManualRecording
-        noteMarkAction.isHidden = !state.recording
-        if !state.recording { noteMarkAction.isEnabled = false }
         automaticControl.state = state.preferences.automaticRecording ? .on : .off
         automaticControl.needsDisplay = true
     }
@@ -121,9 +107,6 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func toggleRecording() {
         state.toggleManualRecording()
-    }
-    @objc private func addRecordingNoteMark() {
-        state.appendRecordingNoteTimecode(at: frozenMenuMarkSeconds)
     }
     @objc private func toggleAutomatic() {
         state.setAutomatic(!state.preferences.automaticRecording)

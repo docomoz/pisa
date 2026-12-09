@@ -574,9 +574,7 @@ public enum MarkdownExporter {
         }
         text += "---\n\n# \(title)\n\n"
         text += "Источник: \(meeting.source) · Длительность: \(timecode(meeting.duration))\n\n"
-        if MeetingNotes.hasContent(meeting.notes) {
-            text += "## Заметки\n\n\(MeetingNotes.renderMarkdown(notes: meeting.notes, anchors: meeting.noteAnchors))\n\n"
-        }
+        if !meeting.notes.isEmpty { text += "## Заметки\n\n\(meeting.notes)\n\n" }
         text += "## Расшифровка\n\n"
         for s in meeting.segments { text += "**\(timecode(s.start)) · \(s.speaker)**\n\n\(typographicText(s.text))\n\n" }
         return text

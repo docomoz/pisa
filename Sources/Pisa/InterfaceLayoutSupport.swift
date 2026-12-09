@@ -28,7 +28,6 @@ enum InterfaceLayoutElement: Hashable {
     case sidebarRecordingFolder(UUID)
     case sidebarRecordingMetadata(UUID)
     case sidebarRecordingElapsed(UUID)
-    case sidebarNoteIndicator(UUID)
     case sidebarFolders, sidebarAllRecordings, sidebarTrash, sidebarTrashLabel, sidebarTrashProgressCount, sidebarTrashPurgeProgress, sidebarTrashPurgeStatus, sidebarSectionHeading, sidebarOtherFoldersHeading
     case sidebarFolder(UUID), sidebarUnfiled, sidebarDropHighlight(RecordingDropDestination)
     case sidebarDateSectionHeading(String), sidebarDateSectionToggle(String)
@@ -65,9 +64,6 @@ enum InterfaceLayoutElement: Hashable {
     case voiceDone, voiceApply, voiceExpand(String)
     case voiceList, voiceSelectedSample(UUID), voiceGroupHeading(String), voiceEntryHint, voiceScopeNote, voiceDraftWarning, voiceDiscardDraft
     case aboutBrandMark, aboutHeading, aboutTagline, aboutVersionPill, aboutSeparator, aboutFooter, aboutAuthorCard
-    case recordingNotesTab, recordingDraftTab, noteInsertTimecodeButton, meetingNotesEditor, recordingStatusCard
-    case readyTranscriptTab, readyTranscriptDot, readyNotesTab, editMeetingNotesButton, doneMeetingNotesButton, addMeetingNoteButton, metaAddMeetingNoteButton, noteTimecodeLink(String)
-    case transcriptNoteBadge(UUID), transcriptNoteHighlight(UUID)
 }
 
 #if PISA_TESTS

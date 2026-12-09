@@ -73,7 +73,6 @@ if (( list_scenarios )); then
     "transcription-progress" \
     "empty-scenes" \
     "transcript-playback" \
-    "meeting-notes" \
     "sidebar-trash" \
     "drag-and-drop" \
     "large-sidebar" \

@@ -475,7 +475,7 @@ struct LibrarySidebar: View {
             }
             recordingMetadata(meeting, showsDate: !isAutomatic, dateSection: dateSection)
                 .textStyle(PisaDesign.Typography.micro).foregroundStyle(Color.mutedInk).lineLimit(1)
-            if !state.search.isEmpty, let snippet = state.searchSnippets[meeting.id] ?? state.noteSearchSnippets[meeting.id] {
+            if !state.search.isEmpty, let snippet = state.searchSnippets[meeting.id] {
                 screenText(snippet.text, highlighting: state.search)
                     .textStyle(PisaDesign.Typography.micro)
                     .foregroundStyle(Color.mutedInk)
@@ -514,21 +514,12 @@ struct LibrarySidebar: View {
     @ViewBuilder
     private func recordingMetadata(_ meeting: Meeting, showsDate: Bool, dateSection: SidebarDateSection?) -> some View {
         let folder = state.folders.first(where: { $0.id == meeting.folderID })
-        let hasNotes = MeetingNotes.hasContent(meeting.notes)
         let metadata = HStack(spacing: PisaDesign.Spacing.none) {
             recordingTiming(meeting, showsDate: showsDate, dateSection: dateSection).layoutPriority(1)
             if let folder {
                 recordingFolder(folder, meetingID: meeting.id)
             }
-            Spacer(minLength: hasNotes ? PisaDesign.Spacing.inline : PisaDesign.Spacing.none)
-            if hasNotes {
-                Image(systemName: "note.text")
-                    .textStyle(PisaDesign.Typography.micro)
-                    .foregroundStyle(Color.mutedInk)
-                    .fixedSize()
-                    .accessibilityLabel(screenText("Есть заметки"))
-                    .measuredForInterfaceTest(.sidebarNoteIndicator(meeting.id))
-            }
+            Spacer(minLength: PisaDesign.Spacing.none)
         }
         .measuredForInterfaceTest(.sidebarRecordingMetadata(meeting.id))
         if let status = transcriptionLabel(for: meeting) {
