@@ -1899,7 +1899,7 @@ private struct EmptySceneLayout: Layout {
         let gap = PisaDesign.Spacing.content
         let textHeight = subviews[1].sizeThatFits(textProposal).height
         let aspect = EmptyStateIllustrationView.aspectRatio
-        let availableHeight = max(0, bounds.height - textHeight - gap)
+        let availableHeight = max(0, bounds.height - textHeight - gap - 2 * PisaDesign.Spacing.inline)
         let imageWidth = min(EmptyStateIllustrationView.maxWidth, bounds.width, availableHeight * aspect)
         let imageHeight = imageWidth / aspect
         let top = bounds.midY - (imageHeight + gap + textHeight) / 2

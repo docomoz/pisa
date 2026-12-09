@@ -104,8 +104,8 @@ let inDir = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let outDir = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
 try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
-let targetWidth = 960
-let targetHeight = 540
+let targetWidth = 1280
+let targetHeight = 720
 
 for spec in sceneSpecs {
     let srcURL = inDir.appendingPathComponent("\(spec.name).\(spec.ext)")

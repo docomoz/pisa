@@ -4,7 +4,7 @@ import AppKit
 /// A template illustration with local Metal distortion and Canvas details.
 struct EmptyStateIllustrationView: View {
     private static let calmSpeedScale: Double = 0.5
-    static let maxWidth: CGFloat = 368
+    static let maxWidth: CGFloat = 552
     static let aspectRatio: CGFloat = 16.0 / 9.0
     private static let defaultOpacity: Double = 0.85
     private static let artwork = NSCache<NSString, Artwork>()
@@ -175,7 +175,7 @@ private struct GentleSwayShaderModifier: ViewModifier {
                     .float4(z2.ampX, z2.ampY, z2.speed, z2.phase),
                     .float3(z2.pinAxis, z2.pinA, z2.pinB)
                 ),
-                maxSampleOffset: CGSize(width: 14, height: 14)
+                maxSampleOffset: CGSize(width: 22, height: 22)
             )
         } else {
             content

@@ -2325,8 +2325,8 @@ private final class LayoutSuite {
         for scene in EmptyStateScene.allCases {
             let url = bundle.url(forResource: scene.resourceName, withExtension: "png", subdirectory: "EmptyScenes")
             let image = url.flatMap { try? Data(contentsOf: $0) }.flatMap { NSBitmapImageRep(data: $0) }
-            check(image?.pixelsWide == 960 && image?.pixelsHigh == 540 && image?.hasAlpha == true,
-                  "the bundle contains a 960×540 alpha image for \(scene)")
+            check(image?.pixelsWide == 1280 && image?.pixelsHigh == 720 && image?.hasAlpha == true,
+                  "the bundle contains a 1280×720 alpha image for \(scene)")
         }
         try checkEmptyScenePhases()
 
@@ -2362,11 +2362,18 @@ private final class LayoutSuite {
                 let morningScenes = EmptyStateSceneCatalog.candidates(for: .recordingDraft, hour: 8)
 
                 scenario = "empty scenes \(suffix) recording"
+                if frames([.recordingDraftTab], in: host) != nil {
+                    try host.clickElement(.recordingDraftTab)
+                }
                 let first = checkEmptyScene(in: host, candidates: morningScenes, appearance: appearance)
                 check(!host.helps.isEmpty, "screenHelp entries are recorded in the empty-scene window")
                 check(host.frames[.waveform] == nil, "the live recording does not have a saved player")
-                if let measured = frames([.recordingHeaderSeparator, .emptySceneArea], in: host) {
-                    equal(measured[1].minY, measured[0].maxY, "the empty area starts directly below the recording separator")
+                if let measured = frames([.recordingHeaderSeparator, .meetingStatus, .emptySceneArea], in: host) {
+                    let (separator, status, area) = (measured[0], measured[1], measured[2])
+                    equal(status.minY - separator.maxY, PisaDesign.Spacing.related,
+                          "the recording status sits one gap below the separator")
+                    equal(area.minY - status.maxY, PisaDesign.Spacing.related,
+                          "the empty area starts one gap below the recording status")
                 }
                 try saveScreenshot("empty-recording-\(suffix)", in: host)
                 try checkFixedEmptySceneLayout(in: host, state: state, key: .meeting(recording.id),
@@ -2424,6 +2431,9 @@ private final class LayoutSuite {
                 state.recording = true
                 state.select(recording.id)
                 state.livePaused = true
+                if frames([.recordingDraftTab], in: host) != nil {
+                    try host.clickElement(.recordingDraftTab)
+                }
                 if let clickedRecording {
                     checkEmptyScene(in: host, candidates: [clickedRecording], appearance: appearance, checkLowerBand: false)
                 }
@@ -2531,7 +2541,8 @@ private final class LayoutSuite {
             guard let measured = frames([.emptyScene(scene), .emptySceneHeading, .emptySceneBox], in: host) else { continue }
             let (art, heading, box) = (measured[0], measured[1], measured[2])
             check(art == box, "the artwork marker fills the illustration box for \(scene)")
-            equal(box.height, box.width * 9 / 16, "the shared box preserves its aspect ratio for \(scene)")
+            equal(box.height, box.width / EmptyStateIllustrationView.aspectRatio,
+                  "the shared box preserves its aspect ratio for \(scene)")
             headings.append(heading)
             boxes.append(box)
             print("EMPTY_SCENE_FIXED \(scenario) \(scene.rawValue) heading=\(heading) box=\(box)")
@@ -2626,7 +2637,8 @@ private final class LayoutSuite {
 
     private func checkEmptyScenePhases() throws {
         scenario = "empty-scene animation phases"
-        let size = CGSize(width: 368, height: 207)
+        let width = EmptyStateIllustrationView.maxWidth
+        let size = CGSize(width: width, height: width / EmptyStateIllustrationView.aspectRatio)
         let seed = EmptyStateIllustrationView(scene: .cafeRain)
         let early = LayoutHost(seed.environment(\.emptySceneTimeForTest, 0), size: size, scale: 1)
         defer { early.close() }
@@ -2648,9 +2660,13 @@ private final class LayoutSuite {
             }
         }
 
-        check(changes(in: CGRect(x: 125, y: 30, width: 140, height: 112), threshold: 0.02) > 10,
+        func region(x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) -> CGRect {
+            CGRect(x: x * size.width, y: y * size.height, width: width * size.width, height: height * size.height)
+        }
+
+        check(changes(in: region(x: 0.34, y: 0.145, width: 0.38, height: 0.54), threshold: 0.02) > 10,
               "the rain and steam change between offscreen animation phases")
-        check(changes(in: CGRect(x: 151, y: 146, width: 98, height: 22), threshold: 0.02) == 0,
+        check(changes(in: region(x: 0.41, y: 0.705, width: 0.267, height: 0.106), threshold: 0.02) == 0,
               "the table stays fixed between animation phases")
         try saveScreenshot("empty-scene-phase-0", in: early)
         try saveScreenshot("empty-scene-phase-2", in: late)
@@ -2708,10 +2724,17 @@ private final class LayoutSuite {
         let marker = InterfaceLayoutElement.emptyScene(scene)
         guard let measured = frames([marker, .emptySceneHeading, .emptySceneArea, .emptySceneBox], in: host) else { return nil }
         let (art, heading, area, box) = (measured[0], measured[1], measured[2], measured[3])
-        equal(art.height, art.width * 9 / 16, "the scene preserves its aspect ratio")
-        check(art.width <= 368.5, "the artwork fits within its approved width (actual \(art.width) pt)")
+        let aspect = EmptyStateIllustrationView.aspectRatio
+        let gap = PisaDesign.Spacing.content
+        let inset = PisaDesign.Spacing.inline
+        let availableHeight = max(0, area.height - heading.height - gap - 2 * inset)
+        equal(art.height, art.width / aspect, "the scene preserves its aspect ratio")
+        equal(box.width, min(EmptyStateIllustrationView.maxWidth, area.width, availableHeight * aspect),
+              "the illustration uses the available width up to its approved limit")
+        check(box.minY - area.minY >= inset - 0.5 && area.maxY - heading.maxY >= inset - 0.5,
+              "the illustration and heading keep comfortable margins even in the compact player")
         equal(box.union(heading).midY, area.midY, "the illustration box and heading center within the empty area")
-        equal(heading.minY - box.maxY, PisaDesign.Spacing.content, "the illustration box and heading have one content gap")
+        equal(heading.minY - box.maxY, gap, "the illustration box and heading have one content gap")
         check(!host.hasKeyView(for: marker, entirelyWithin: true), "decorative artwork does not accept keyboard focus")
         let sceneHelps = host.screenHelps(overlapping: box)
         check(sceneHelps.isEmpty, "the empty scene illustration does not attach a tooltip (found: \(sceneHelps))")
@@ -2728,7 +2751,7 @@ private final class LayoutSuite {
                 let gap = titleInk.minY - ink.maxY
                 print("EMPTY_SCENE_BALANCE \(scenario) \(scene) top=\(top) bottom=\(bottom) horizontal=\(ink.midX - area.midX) art=\(art) heading=\(heading) area=\(area)")
                 equal(area.maxY, host.bounds.maxY, "the empty area extends to the bottom of the window")
-                check(abs(ink.midX - area.midX) <= 10 && abs(heading.midX - area.midX) <= 1,
+                check(abs(ink.midX - area.midX) <= art.width * 0.0272 && abs(heading.midX - area.midX) <= 1,
                       "the visible scene and heading center horizontally")
                 check(top >= 0 && bottom >= 0 && gap >= 10, "there is a visible gap between the artwork and heading")
             } else {
