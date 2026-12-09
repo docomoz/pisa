@@ -73,6 +73,18 @@ struct InterfaceFrames: PreferenceKey {
     }
 }
 
+struct InterfaceHelpEntry: Equatable {
+    let text: String
+    let frame: CGRect
+}
+
+struct InterfaceHelps: PreferenceKey {
+    static var defaultValue: [InterfaceHelpEntry] { [] }
+    static func reduce(value: inout [InterfaceHelpEntry], nextValue: () -> [InterfaceHelpEntry]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
 final class InterfaceSheetFrameReporter: Equatable {
     let report: ([InterfaceLayoutElement: CGRect]) -> Void
 
@@ -100,6 +112,10 @@ extension EnvironmentValues {
 extension View {
     func measuredForInterfaceTest(_ element: InterfaceLayoutElement) -> some View {
         modifier(InterfaceMeasurement(element: element))
+    }
+
+    func recordScreenHelpForInterfaceTest(_ text: String) -> some View {
+        modifier(InterfaceHelpMeasurement(text: text))
     }
 
     func reportInterfaceSheetFrames() -> some View {
@@ -142,6 +158,24 @@ private struct InterfaceMeasurement: ViewModifier {
         }
     }
 }
+
+private struct InterfaceHelpMeasurement: ViewModifier {
+    @Environment(\.measuresInterfaceLayout) private var enabled
+    let text: String
+
+    func body(content: Content) -> some View {
+        content.background {
+            if enabled {
+                GeometryReader { geometry in
+                    Color.clear.preference(key: InterfaceHelps.self,
+                                           value: [InterfaceHelpEntry(text: text, frame: geometry.frame(in: .named("interface-layout-test")))])
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+    }
+}
 #else
 extension EnvironmentValues {
     var websiteScreenshotParticipantOrder: [String]? { nil }
@@ -150,6 +184,10 @@ extension EnvironmentValues {
 
 extension View {
     func measuredForInterfaceTest(_ element: InterfaceLayoutElement) -> Self {
+        self
+    }
+
+    func recordScreenHelpForInterfaceTest(_ text: String) -> Self {
         self
     }
 

@@ -1479,7 +1479,6 @@ private struct IllustratedEmptyState<Content: View>: View {
                                 .frame(width: art.size.width, height: art.size.height * ink.height)
                                 .contentShape(Rectangle())
                                 .onTapGesture(perform: changeScene)
-                                .screenHelp("Сменить иллюстрацию")
                                 .position(x: art.size.width / 2, y: art.size.height / 2)
                         }
                     }

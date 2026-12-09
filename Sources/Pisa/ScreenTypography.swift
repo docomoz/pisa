@@ -93,5 +93,12 @@ private struct FocusFillToggle: View {
     }
 }
 extension View {
-    func screenHelp(_ value: String) -> some View { help(typographicText(value)) }
+    func screenHelp(_ value: String) -> some View {
+        let text = typographicText(value)
+#if PISA_TESTS
+        return help(text).recordScreenHelpForInterfaceTest(text)
+#else
+        return help(text)
+#endif
+    }
 }

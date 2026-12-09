@@ -2358,6 +2358,7 @@ private final class LayoutSuite {
 
                 scenario = "empty scenes \(suffix) recording"
                 let first = checkEmptyScene(in: host, candidates: morningScenes, appearance: appearance)
+                check(!host.helps.isEmpty, "screenHelp entries are recorded in the empty-scene window")
                 check(host.frames[.waveform] == nil, "the live recording does not have a saved player")
                 if let measured = frames([.recordingHeaderSeparator, .emptySceneArea], in: host) {
                     equal(measured[1].minY, measured[0].maxY, "the empty area starts directly below the recording separator")
@@ -2707,6 +2708,8 @@ private final class LayoutSuite {
         equal(box.union(heading).midY, area.midY, "the illustration box and heading center within the empty area")
         equal(heading.minY - box.maxY, PisaDesign.Spacing.content, "the illustration box and heading have one content gap")
         check(!host.hasKeyView(for: marker, entirelyWithin: true), "decorative artwork does not accept keyboard focus")
+        let sceneHelps = host.screenHelps(overlapping: box)
+        check(sceneHelps.isEmpty, "the empty scene illustration does not attach a tooltip (found: \(sceneHelps))")
 
         if let bitmap = host.snapshotBitmap() {
             if checkLowerBand {
@@ -8098,6 +8101,7 @@ private final class LayoutHost {
     private let view: NSHostingView<AnyView>
     private(set) var frames: [InterfaceLayoutElement: CGRect] = [:]
     private(set) var sheetFrames: [InterfaceLayoutElement: CGRect] = [:]
+    private(set) var helps: [InterfaceHelpEntry] = []
     var bounds: CGRect { view.bounds }
     var effectiveAppearance: NSAppearance { window.effectiveAppearance }
     var hasSheet: Bool { window.attachedSheet != nil }
@@ -8143,6 +8147,7 @@ private final class LayoutHost {
             .environment(\.locale, Locale(identifier: "ru_RU"))
             .background(Color.paper)
             .onPreferenceChange(InterfaceFrames.self) { [weak self] in self?.frames = $0 }
+            .onPreferenceChange(InterfaceHelps.self) { [weak self] in self?.helps = $0 }
         let themed = if let appearance {
             AnyView(measured.preferredColorScheme(appearance.colorScheme))
         } else {
@@ -8220,6 +8225,15 @@ private final class LayoutHost {
             targetWindow.sendEvent(down)
             targetWindow.sendEvent(up)
         }
+    }
+
+    func screenHelps(overlapping rect: CGRect) -> [String] {
+        var seen: [String] = []
+        for entry in helps where !entry.frame.isEmpty && entry.frame.intersects(rect) {
+            let normalized = entry.text.replacingOccurrences(of: "\u{00A0}", with: " ")
+            if !seen.contains(normalized) { seen.append(normalized) }
+        }
+        return seen
     }
 
     func click(_ point: CGPoint, throughApplication: Bool = false) {
