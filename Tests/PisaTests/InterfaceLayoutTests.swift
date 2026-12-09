@@ -4910,16 +4910,20 @@ private final class LayoutSuite {
 
         scenario = "MCP access, \(Int(scale * 100))%"
         state.preferences.mcpEnabled = false
+        state.setMCPAgentStatusForTest(.requiresApproval)
+        defer { state.setMCPAgentStatusForTest(nil) }
         host.settle()
         _ = host.scrollToBottom()
         guard let offMeasured = frames([.settingsCheckbox(.mcpAccess), .mcpAccessNotice, .settingsMCPDisclosure], in: host) else { return }
         let (toggle, notice) = (offMeasured[0], offMeasured[1])
         equal(notice.minY - toggle.maxY, 8, "MCP data access notice has an 8-point gap below the checkbox")
         equal(notice.minX, toggle.minX, "MCP data access notice and checkbox share a left edge")
-        check(host.frames[.mcpCopyConfiguration] == nil && host.frames[.mcpCopyFeedback] == nil,
-              "MCP configuration and copy action stay hidden when access is off")
+        check(host.frames[.mcpCopyConfiguration] == nil && host.frames[.mcpCopyFeedback] == nil &&
+              host.frames[.mcpApprovalNotice] == nil && host.frames[.mcpOpenLoginItems] == nil,
+              "MCP configuration, copy action and approval prompt stay hidden when access is off")
         try saveScreenshot("mcp-off-\(Int(scale * 100))", in: host)
 
+        state.setMCPAgentStatusForTest(nil)
         if scale == 1 {
             host.click(toggle.center)
             let enabledViaToggle = try state.library.preferences().mcpEnabled
@@ -4938,7 +4942,29 @@ private final class LayoutSuite {
             host.click(copy.center)
             check(host.wait { host.frames[.mcpCopyFeedback] != nil },
                   "clicking Copy configuration shows copy confirmation")
+        }
 
+        state.setMCPAgentStatusForTest(.requiresApproval)
+        _ = host.scrollToBottom()
+        guard let approvalMeasured = frames([.settingsCheckbox(.mcpAccess), .mcpApprovalNotice, .mcpOpenLoginItems, .mcpCopyConfiguration], in: host) else { return }
+        let (approvalNotice, openLoginItems, copyWithApproval) = (approvalMeasured[1], approvalMeasured[2], approvalMeasured[3])
+        equal(approvalNotice.minX, approvalMeasured[0].minX, "MCP approval notice aligns with the MCP toggle")
+        equal(openLoginItems.minX, approvalNotice.minX, "Open Login Items button aligns with the approval notice")
+        equal(openLoginItems.minY - approvalNotice.maxY, PisaDesign.Spacing.inline, "Open Login Items button sits inline below the approval notice")
+        check(openLoginItems.maxY <= copyWithApproval.minY, "Open Login Items button sits above the configuration block")
+        check(host.bounds.contains(approvalNotice) && host.bounds.contains(openLoginItems), "MCP approval notice and button fit in the window")
+        if scale == 1 {
+            let openCountBefore = state.openMCPLoginItemsCountForTest
+            host.click(openLoginItems.center)
+            check(state.openMCPLoginItemsCountForTest == openCountBefore + 1,
+                  "clicking Open Login Items forwards to MCPBackgroundService")
+        }
+        try saveScreenshot("mcp-requires-approval-\(Int(scale * 100))", in: host)
+        state.setMCPAgentStatusForTest(nil)
+        check(host.wait { host.frames[.mcpOpenLoginItems] == nil && host.frames[.mcpApprovalNotice] == nil },
+              "clearing requiresApproval hides the Login Items prompt")
+
+        if scale == 1 {
             if let refreshedToggle = frames([.settingsCheckbox(.mcpAccess)], in: host)?.first {
                 host.click(refreshedToggle.center)
                 let disabled = try !state.library.preferences().mcpEnabled
@@ -6376,6 +6402,7 @@ private final class LayoutSuite {
         defer {
             try? state.setExportFolder(nil)
             state.preferences.mcpEnabled = previousMCP
+            state.setMCPAgentStatusForTest(nil)
         }
 
         for scale: CGFloat in [1, 1.2] {
@@ -6428,6 +6455,28 @@ private final class LayoutSuite {
                  .exportChooseFolder, .settingsCheckbox(.autoExport), .settingsVersionButton],
                 backwards: true
             )
+
+            state.setMCPAgentStatusForTest(.requiresApproval)
+            check(host.wait { host.frames[.mcpOpenLoginItems] != nil },
+                  "Open Login Items button becomes visible when background service requires approval")
+            _ = host.scrollToBottom()
+            host.blur()
+            try host.assertTabSequence(
+                settingsSidebarFocusOrder + [
+                    .settingsCheckbox(.autoExport), .exportChooseFolder, .settingsCheckbox(.mcpAccess),
+                    .settingsMCPDisclosure, .mcpOpenLoginItems
+                ]
+            )
+            try host.requireScrolledFocusFill(.mcpOpenLoginItems)
+            try host.assertTabSequence([.mcpCopyConfiguration, first])
+            try host.assertTabSequence(
+                [.mcpCopyConfiguration, .mcpOpenLoginItems, .settingsMCPDisclosure, .settingsCheckbox(.mcpAccess),
+                 .exportChooseFolder, .settingsCheckbox(.autoExport), .settingsVersionButton],
+                backwards: true
+            )
+            state.setMCPAgentStatusForTest(nil)
+            check(host.wait { host.frames[.mcpOpenLoginItems] == nil },
+                  "Open Login Items button hides after approval state clears")
         }
     }
 

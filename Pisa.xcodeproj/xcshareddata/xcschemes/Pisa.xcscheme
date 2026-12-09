@@ -35,6 +35,20 @@
                ReferencedContainer = "container:Pisa.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "8C4881E38D96FD26384AD3DD"
+               BuildableName = "PisaMCPAgent"
+               BlueprintName = "PisaMCPAgent"
+               ReferencedContainer = "container:Pisa.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

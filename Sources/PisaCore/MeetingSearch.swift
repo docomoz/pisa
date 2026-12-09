@@ -1,5 +1,25 @@
 import Foundation
 
+protocol SearchableSegmentData {
+    var speaker: String { get }
+    var text: String { get }
+}
+
+protocol SearchableMeetingData {
+    associatedtype Segment: SearchableSegmentData
+    var id: UUID { get }
+    var date: Date { get }
+    var folderID: UUID? { get }
+    var isTrashed: Bool { get }
+    var searchableSegments: [Segment] { get }
+}
+
+extension TranscriptSegment: SearchableSegmentData {}
+extension Meeting: SearchableMeetingData {
+    var isTrashed: Bool { deletedAt != nil }
+    var searchableSegments: [TranscriptSegment] { segments }
+}
+
 public struct MeetingSearchFilters: Sendable {
     private let dateFrom: Date?
     private let dateTo: Date?
@@ -23,15 +43,23 @@ public struct MeetingSearchFilters: Sendable {
     }
 
     public func matches(_ meeting: Meeting) -> Bool {
-        matchesMeeting(meeting) && (speaker == nil || meeting.segments.contains { matchesSpeaker($0.speaker) })
+        matchesAny(meeting)
     }
 
-    fileprivate func matchesMeeting(_ meeting: Meeting) -> Bool {
+    public func matches(_ meeting: MCPSnapshotMeeting) -> Bool {
+        matchesAny(meeting)
+    }
+
+    private func matchesAny<M: SearchableMeetingData>(_ meeting: M) -> Bool {
+        matchesMeeting(meeting) && (speaker == nil || meeting.searchableSegments.contains { matchesSpeaker($0.speaker) })
+    }
+
+    fileprivate func matchesMeeting<M: SearchableMeetingData>(_ meeting: M) -> Bool {
         if let dateFrom, meeting.date < dateFrom { return false }
         if let dateTo, meeting.date >= dateTo { return false }
         if let folderID, meeting.folderID != folderID { return false }
         if let meetingID, meeting.id != meetingID { return false }
-        return meeting.deletedAt == nil
+        return !meeting.isTrashed
     }
 
     fileprivate func matchesSpeaker(_ name: String) -> Bool {
@@ -57,6 +85,13 @@ public enum MeetingSearch {
         public let contextAfter: Range<Int>
     }
 
+    public struct SnapshotHit: Sendable {
+        public let meeting: MCPSnapshotMeeting
+        public let segmentIndex: Int
+        public let contextBefore: Range<Int>
+        public let contextAfter: Range<Int>
+    }
+
     /// Return matching segments with adjacent indexes in transcript order.
     public static func fragments(
         in meetings: [Meeting],
@@ -65,14 +100,41 @@ public enum MeetingSearch {
         filters: MeetingSearchFilters = .init(),
         contextCount: Int = 1
     ) -> [Hit] {
+        searchFragments(in: meetings, query: query, mode: mode, filters: filters, contextCount: contextCount) {
+            Hit(meeting: $0, segmentIndex: $1, contextBefore: $2, contextAfter: $3)
+        }
+    }
+
+    /// Return matching segments with adjacent indexes in transcript order for sanitized snapshots.
+    public static func fragments(
+        in meetings: [MCPSnapshotMeeting],
+        query: String,
+        mode: Mode = .allWords,
+        filters: MeetingSearchFilters = .init(),
+        contextCount: Int = 1
+    ) -> [SnapshotHit] {
+        searchFragments(in: meetings, query: query, mode: mode, filters: filters, contextCount: contextCount) {
+            SnapshotHit(meeting: $0, segmentIndex: $1, contextBefore: $2, contextAfter: $3)
+        }
+    }
+
+    private static func searchFragments<M: SearchableMeetingData, ResultHit>(
+        in meetings: [M],
+        query: String,
+        mode: Mode,
+        filters: MeetingSearchFilters,
+        contextCount: Int,
+        makeHit: (M, Int, Range<Int>, Range<Int>) -> ResultHit
+    ) -> [ResultHit] {
         let queryWords = words(in: query)
         guard !queryWords.isEmpty else { return [] }
         let requiredWords = Set(queryWords)
         let contextCount = min(max(contextCount, 0), 3)
-        var matches: [(hit: Hit, phrase: Bool)] = []
+        var matches: [(meeting: M, segmentIndex: Int, hit: ResultHit, phrase: Bool)] = []
 
         for meeting in meetings where filters.matchesMeeting(meeting) {
-            for (index, segment) in meeting.segments.enumerated() where filters.matchesSpeaker(segment.speaker) {
+            let segments = meeting.searchableSegments
+            for (index, segment) in segments.enumerated() where filters.matchesSpeaker(segment.speaker) {
                 let segmentWords = words(in: segment.text)
                 guard requiredWords.isSubset(of: Set(segmentWords)) else { continue }
                 let phrase = queryWords.count == 1 || segmentWords.indices.contains {
@@ -81,18 +143,16 @@ public enum MeetingSearch {
                 guard mode == .allWords || phrase else { continue }
 
                 let before = max(0, index - contextCount)..<index
-                let after = (index + 1)..<min(meeting.segments.count, index + 1 + contextCount)
-                matches.append((Hit(meeting: meeting, segmentIndex: index, contextBefore: before, contextAfter: after), phrase))
+                let after = (index + 1)..<min(segments.count, index + 1 + contextCount)
+                matches.append((meeting, index, makeHit(meeting, index, before, after), phrase))
             }
         }
 
         return matches.sorted { lhs, rhs in
             if lhs.phrase != rhs.phrase { return lhs.phrase }
-            let left = lhs.hit
-            let right = rhs.hit
-            if left.meeting.date != right.meeting.date { return left.meeting.date > right.meeting.date }
-            if left.meeting.id != right.meeting.id { return left.meeting.id.uuidString < right.meeting.id.uuidString }
-            return left.segmentIndex < right.segmentIndex
+            if lhs.meeting.date != rhs.meeting.date { return lhs.meeting.date > rhs.meeting.date }
+            if lhs.meeting.id != rhs.meeting.id { return lhs.meeting.id.uuidString < rhs.meeting.id.uuidString }
+            return lhs.segmentIndex < rhs.segmentIndex
         }.map(\.hit)
     }
 

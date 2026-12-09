@@ -767,6 +767,24 @@ struct SettingsView: View {
             }
 
             if state.preferences.mcpEnabled {
+                if state.mcpAgentStatus == .requiresApproval {
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                        SupportingText(
+                            "Разрешите фоновую службу Pisa в настройках macOS: Основные → Объекты входа",
+                            style: PisaDesign.Typography.caption
+                        )
+                        .measuredForInterfaceTest(.mcpApprovalNotice)
+
+                        screenButton("Открыть «Объекты входа»") {
+                            state.openMCPLoginItemsSettings()
+                        }
+                        .actionButton(size: .small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .measuredForInterfaceTest(.mcpOpenLoginItems)
+                        .accessibilityIdentifier("mcp-open-login-items")
+                    }
+                }
+
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                     SupportingText("Добавьте локальный сервер в настройки клиента (TOML)", style: PisaDesign.Typography.caption)
                     screenText(verbatim: configuration)
@@ -806,6 +824,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .onAppear { state.refreshMCPAgentStatus() }
     }
 
     private func copyMCPConfiguration(_ configuration: String) {

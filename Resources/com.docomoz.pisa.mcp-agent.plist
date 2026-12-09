@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.docomoz.pisa.mcp-agent</string>
+  <key>BundleProgram</key>
+  <string>Contents/Helpers/pisa-mcp-agent</string>
+  <key>MachServices</key>
+  <dict>
+    <key>7588L9L5P4.com.docomoz.pisa.mcp</key>
+    <true/>
+  </dict>
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    <string>com.docomoz.pisa</string>
+  </array>
+  <key>ProcessType</key>
+  <string>Adaptive</string>
+</dict>
+</plist>

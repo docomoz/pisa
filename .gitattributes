@@ -1,1 +1,3 @@
 Resources/Info.plist merge=pisa-plist
+Resources/PisaMCPAgent-Info.plist merge=pisa-plist
+Resources/PisaMCP-Info.plist merge=pisa-plist

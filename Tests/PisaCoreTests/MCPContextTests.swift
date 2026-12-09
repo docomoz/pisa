@@ -7,8 +7,15 @@ final class MCPContextTests: XCTestCase {
 
     override func setUpWithError() throws {
         library = try MeetingLibrary(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        try enableMCP()
         handler = MCPHandler(library: library)
         _ = handler.handle(["jsonrpc": "2.0", "id": 1, "method": "initialize"])
+    }
+
+    private func enableMCP() throws {
+        var prefs = Preferences()
+        prefs.mcpEnabled = true
+        try library.savePreferences(prefs)
     }
 
     override func tearDownWithError() throws {
@@ -555,5 +562,48 @@ final class MCPContextTests: XCTestCase {
         }
         XCTAssertTrue(failures.isEmpty, failures.joined(separator: "; "))
         XCTAssertEqual(handler.cacheStats.misses, 30)
+    }
+
+    func testPreferencesDefaultDisablesMCPAndRequiresOptInMigrationFromVersion1() throws {
+        let fresh = Preferences()
+        XCTAssertFalse(fresh.mcpEnabled)
+        XCTAssertEqual(fresh.mcpAccessVersion, Preferences.currentMCPAccessVersion)
+        XCTAssertEqual(Preferences.currentMCPAccessVersion, 2)
+
+        let freshLibrary = try MeetingLibrary(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: freshLibrary.root) }
+        let loadedDefault = try freshLibrary.preferences()
+        XCTAssertFalse(loadedDefault.mcpEnabled)
+        XCTAssertEqual(loadedDefault.mcpAccessVersion, 2)
+
+        let freshHandler = MCPHandler(library: freshLibrary)
+        _ = freshHandler.handle(["jsonrpc": "2.0", "id": 1, "method": "initialize"])
+        let disabledList = try XCTUnwrap(freshHandler.handle(["jsonrpc": "2.0", "id": 2, "method": "tools/list"]))
+        XCTAssertEqual((disabledList["error"] as? [String: Any])?["code"] as? Int, -32001)
+
+        // Legacy v1 preferences with mcpEnabled = true must reset mcpEnabled to false for one-time opt-in.
+        let legacyEnabledNoVersion = try JSONDecoder().decode(Preferences.self, from: Data(#"{"mcpEnabled":true}"#.utf8))
+        XCTAssertFalse(legacyEnabledNoVersion.mcpEnabled)
+        XCTAssertEqual(legacyEnabledNoVersion.mcpAccessVersion, 1)
+
+        let legacyDisabledNoVersion = try JSONDecoder().decode(Preferences.self, from: Data(#"{"mcpEnabled":false}"#.utf8))
+        XCTAssertFalse(legacyDisabledNoVersion.mcpEnabled)
+        XCTAssertEqual(legacyDisabledNoVersion.mcpAccessVersion, 1)
+
+        let legacyVersion1Enabled = try JSONDecoder().decode(Preferences.self, from: Data(#"{"mcpEnabled":true,"mcpAccessVersion":1}"#.utf8))
+        XCTAssertFalse(legacyVersion1Enabled.mcpEnabled)
+        XCTAssertEqual(legacyVersion1Enabled.mcpAccessVersion, 1)
+
+        // Explicit v2 opt-in and opt-out persist across save/reload.
+        var optedIn = Preferences()
+        optedIn.mcpEnabled = true
+        let encodedOptIn = try JSONEncoder().encode(optedIn)
+        let decodedOptIn = try JSONDecoder().decode(Preferences.self, from: encodedOptIn)
+        XCTAssertTrue(decodedOptIn.mcpEnabled)
+        XCTAssertEqual(decodedOptIn.mcpAccessVersion, 2)
+
+        let v2Disabled = try JSONDecoder().decode(Preferences.self, from: Data(#"{"mcpEnabled":false,"mcpAccessVersion":2}"#.utf8))
+        XCTAssertFalse(v2Disabled.mcpEnabled)
+        XCTAssertEqual(v2Disabled.mcpAccessVersion, 2)
     }
 }

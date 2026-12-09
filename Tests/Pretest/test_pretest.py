@@ -259,6 +259,8 @@ class ChangedChecksTests(unittest.TestCase):
             ("Sources/PisaCore/Models.swift", ("swift", "build", "--build-tests")),
             ("Sources/PisaMCP/Launcher.swift",
              ("swift", "test", "--filter", r"^(PisaCoreTests\.)?(MCPTransportTests)/")),
+            ("Sources/PisaMCPAgent/main.swift",
+             ("swift", "test", "--filter", r"^(PisaCoreTests\.)?(MCPTransportTests)/")),
         ]:
             with self.subTest(path=path):
                 scope, checks = self.select((path, 1, 1))
@@ -311,6 +313,9 @@ class ChangedChecksTests(unittest.TestCase):
         for path, suite in [
             ("Sources/PisaCore/LibrarySearchIndex.swift", "MeetingSearchTests"),
             ("Sources/PisaCore/MCPClientConfiguration.swift", "MCPContextTests"),
+            ("Sources/PisaCore/MCP.swift", "MCPContextTests"),
+            ("Sources/PisaCore/MCPSnapshot.swift", "MCPSnapshotTests"),
+            ("Sources/PisaCore/MCPXPC.swift", "MCPTransportTests"),
         ]:
             with self.subTest(path=path):
                 scope, checks = self.select((path, 2, 1))

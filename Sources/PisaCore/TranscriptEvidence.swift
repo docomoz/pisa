@@ -2,16 +2,20 @@ import Foundation
 
 /// Evidence from the saved meeting and its current audio inventory, for MCP readers.
 public enum TranscriptEvidence {
-    enum ProcessingStatus: String {
+    public enum ProcessingStatus: String, Codable, Equatable, Sendable {
         case recorded, processing, ready, stopped, interrupted, failed
 
-        init(_ meeting: Meeting) {
-            switch meeting.status {
+        public init(_ meeting: Meeting) {
+            self.init(status: meeting.status, error: meeting.error)
+        }
+
+        public init(status: MeetingStatus, error: String?) {
+            switch status {
             case .recorded: self = .recorded
             case .processing: self = .processing
             case .ready: self = .ready
             case .failed:
-                switch meeting.error {
+                switch error {
                 case TranscriptionStatus.stoppedMessage, TranscriptionStatus.legacyStoppedMessage:
                     self = .stopped
                 case TranscriptionStatus.interruptedMessage:
@@ -23,26 +27,7 @@ public enum TranscriptEvidence {
         }
     }
 
-    public static func meeting(_ meeting: Meeting, library: MeetingLibrary) -> [String: Any] {
-        let unidentifiedCount = meeting.segments.count { speakerIdentification($0.speaker) == "unidentified" }
-        let audio = meetingAudio(meeting, library: library)
-        var evidence = base(meeting, audio: audio, hasText: meeting.segments.contains { hasText($0.text) },
-                            hasUnidentifiedSpeaker: unidentifiedCount > 0)
-        evidence["segment_count"] = meeting.segments.count
-        evidence["unidentified_speaker_segment_count"] = unidentifiedCount
-        return evidence
-    }
-
-    public static func segment(_ segment: TranscriptSegment, meeting: Meeting, library: MeetingLibrary) -> [String: Any] {
-        let identification = speakerIdentification(segment.speaker)
-        let audio = segmentAudio(segment, meeting: meeting, library: library)
-        var evidence = base(meeting, audio: audio, hasText: hasText(segment.text),
-                            hasUnidentifiedSpeaker: identification == "unidentified")
-        evidence["speaker_identification"] = identification
-        return evidence
-    }
-
-    private enum AudioAvailability: String {
+    public enum AudioAvailability: String, Codable, Equatable, Sendable {
         case available, missing, partial, none
 
         var warning: String? {
@@ -55,22 +40,159 @@ public enum TranscriptEvidence {
         }
     }
 
-    private static func base(_ meeting: Meeting, audio: AudioAvailability, hasText: Bool,
-                             hasUnidentifiedSpeaker: Bool) -> [String: Any] {
-        let checkpoint = meeting.liveCommittedUntil.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
-        let processingStatus = ProcessingStatus(meeting)
+    public static func computeAudioAvailability(
+        for meeting: Meeting,
+        library: MeetingLibrary
+    ) -> (meeting: AudioAvailability, segments: [UUID: AudioAvailability]) {
+        let uniqueNames = Set(meeting.audioFiles)
+        var availabilityByName: [String: Bool] = [:]
+        availabilityByName.reserveCapacity(uniqueNames.count)
+        for name in uniqueNames {
+            availabilityByName[name] = audioFileAvailable(name, library: library)
+        }
+        let meetingAvailability: AudioAvailability
+        if uniqueNames.isEmpty {
+            meetingAvailability = .none
+        } else {
+            let availableCount = uniqueNames.count { availabilityByName[$0] == true }
+            if availableCount == 0 {
+                meetingAvailability = .missing
+            } else {
+                meetingAvailability = availableCount == uniqueNames.count ? .available : .partial
+            }
+        }
+        let first = meeting.audioFiles.first
+        let micTrack = meeting.audioFiles.first { $0.contains("-mic.") }
+        let remoteTrack = meeting.audioFiles.first { $0.contains("-remote.") }
+        var segmentsAvailability: [UUID: AudioAvailability] = [:]
+        segmentsAvailability.reserveCapacity(meeting.segments.count)
+        for segment in meeting.segments {
+            let availability: AudioAvailability
+            if let first {
+                let inferred = segment.speaker == "Я" ? micTrack : remoteTrack
+                let name = segment.audioFile ?? inferred ?? first
+                availability = (availabilityByName[name] == true) ? .available : .missing
+            } else {
+                availability = .none
+            }
+            segmentsAvailability[segment.id] = availability
+        }
+        return (meeting: meetingAvailability, segments: segmentsAvailability)
+    }
+
+    public static func meeting(_ meeting: Meeting, library: MeetingLibrary) -> [String: Any] {
+        let unidentifiedCount = meeting.segments.count { speakerIdentification($0.speaker) == "unidentified" }
+        let audio = meetingAudio(meeting, library: library)
+        var evidence = base(
+            processingStatus: ProcessingStatus(meeting),
+            liveCommittedUntil: meeting.liveCommittedUntil,
+            audio: audio,
+            hasText: meeting.segments.contains { hasText($0.text) },
+            hasUnidentifiedSpeaker: unidentifiedCount > 0
+        )
+        evidence["segment_count"] = meeting.segments.count
+        evidence["unidentified_speaker_segment_count"] = unidentifiedCount
+        return evidence
+    }
+
+    public static func meeting(_ meeting: MCPSnapshotMeeting) -> [String: Any] {
+        Self.meeting(
+            status: meeting.status,
+            processingStatus: meeting.processingStatus,
+            duration: meeting.duration,
+            liveCommittedUntil: meeting.liveCommittedUntil,
+            segments: meeting.segments,
+            audioAvailability: meeting.audioAvailability
+        )
+    }
+
+    public static func meeting(
+        status: MeetingStatus,
+        processingStatus: ProcessingStatus,
+        duration: Double,
+        liveCommittedUntil: Double?,
+        segments: [MCPSnapshotSegment],
+        audioAvailability: AudioAvailability
+    ) -> [String: Any] {
+        _ = status
+        _ = duration
+        let unidentifiedCount = segments.count { speakerIdentification($0.speaker) == "unidentified" }
+        var evidence = base(
+            processingStatus: processingStatus,
+            liveCommittedUntil: liveCommittedUntil,
+            audio: audioAvailability,
+            hasText: segments.contains { hasText($0.text) },
+            hasUnidentifiedSpeaker: unidentifiedCount > 0
+        )
+        evidence["segment_count"] = segments.count
+        evidence["unidentified_speaker_segment_count"] = unidentifiedCount
+        return evidence
+    }
+
+    public static func segment(_ segment: TranscriptSegment, meeting: Meeting, library: MeetingLibrary) -> [String: Any] {
+        let identification = speakerIdentification(segment.speaker)
+        let audio = segmentAudio(segment, meeting: meeting, library: library)
+        var evidence = base(
+            processingStatus: ProcessingStatus(meeting),
+            liveCommittedUntil: meeting.liveCommittedUntil,
+            audio: audio,
+            hasText: hasText(segment.text),
+            hasUnidentifiedSpeaker: identification == "unidentified"
+        )
+        evidence["speaker_identification"] = identification
+        return evidence
+    }
+
+    public static func segment(_ segment: MCPSnapshotSegment, in meeting: MCPSnapshotMeeting) -> [String: Any] {
+        Self.segment(
+            segment,
+            processingStatus: meeting.processingStatus,
+            duration: meeting.duration,
+            liveCommittedUntil: meeting.liveCommittedUntil,
+            audioAvailability: segment.audioAvailability
+        )
+    }
+
+    public static func segment(
+        _ segment: MCPSnapshotSegment,
+        processingStatus: ProcessingStatus,
+        duration: Double,
+        liveCommittedUntil: Double?,
+        audioAvailability: AudioAvailability
+    ) -> [String: Any] {
+        _ = duration
+        let identification = speakerIdentification(segment.speaker)
+        var evidence = base(
+            processingStatus: processingStatus,
+            liveCommittedUntil: liveCommittedUntil,
+            audio: audioAvailability,
+            hasText: hasText(segment.text),
+            hasUnidentifiedSpeaker: identification == "unidentified"
+        )
+        evidence["speaker_identification"] = identification
+        return evidence
+    }
+
+    private static func base(
+        processingStatus: ProcessingStatus,
+        liveCommittedUntil: Double?,
+        audio: AudioAvailability,
+        hasText: Bool,
+        hasUnidentifiedSpeaker: Bool
+    ) -> [String: Any] {
+        let checkpoint = liveCommittedUntil.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         let state: String
         var warnings = ["recording_coverage_not_measured"]
         switch processingStatus {
         case .recorded: state = "pending"
-        case .processing: state = meeting.liveCommittedUntil == nil ? "processing" : "draft"
-        case .ready: state = meeting.liveCommittedUntil == nil ? "final" : "draft"
+        case .processing: state = liveCommittedUntil == nil ? "processing" : "draft"
+        case .ready: state = liveCommittedUntil == nil ? "final" : "draft"
         case .stopped, .interrupted, .failed:
             state = (checkpoint ?? 0) > 0 ? "partial" : processingStatus.rawValue
             warnings.append("processing_\(processingStatus.rawValue)")
         }
 
-        if meeting.liveCommittedUntil != nil && checkpoint == nil { warnings.append("invalid_live_checkpoint") }
+        if liveCommittedUntil != nil && checkpoint == nil { warnings.append("invalid_live_checkpoint") }
         if !hasText { warnings.append("no_transcript_text") }
         if hasUnidentifiedSpeaker { warnings.append("unidentified_speaker") }
         if let warning = audio.warning { warnings.append(warning) }

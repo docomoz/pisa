@@ -17,7 +17,9 @@ enum Analytics {
     private static var retryDelay: UInt64 = 60
     private static let session = URLSession(configuration: .ephemeral)
     private static var mcpSpool: MCPAnalyticsSpool?
+    private static var mcpSpoolUsesSnapshotState = false
     private static var mcpTimer: Timer?
+    static var onAnalyticsEnabledChanged: ((Bool) -> Void)?
 
     static var isEnabled: Bool {
         defaults.object(forKey: enabledKey) as? Bool ?? true
@@ -31,6 +33,7 @@ enum Analytics {
 #endif
     }
     private static var allowed: Bool { !isPreview && isEnabled }
+    static var isAllowed: Bool { allowed }
 
     static func setEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: enabledKey)
@@ -48,16 +51,19 @@ enum Analytics {
             mcpTimer?.invalidate()
             mcpTimer = nil
             try? mcpSpool?.setEnabled(false)
+            onAnalyticsEnabledChanged?(false)
         } else if !isPreview {
+            onAnalyticsEnabledChanged?(true)
             startMCPPolling()
             appActivated()
             flush()
         }
     }
 
-    static func startMCPTracking(root: URL) {
-        guard !isPreview, mcpSpool == nil else { return }
-        mcpSpool = MCPAnalyticsSpool(root: root)
+    static func startMCPTracking(root: URL?, useSnapshotState: Bool = true) {
+        guard !isPreview, mcpSpool == nil, let root else { return }
+        mcpSpoolUsesSnapshotState = useSnapshotState
+        mcpSpool = MCPAnalyticsSpool(root: root, useSnapshotState: useSnapshotState)
         if allowed {
             startMCPPolling()
         } else {
@@ -67,7 +73,9 @@ enum Analytics {
 
     private static func startMCPPolling() {
         guard !isPreview, allowed, let spool = mcpSpool else { return }
-        do { try spool.setEnabled(true) } catch { return }
+        if !mcpSpoolUsesSnapshotState {
+            do { try spool.setEnabled(true) } catch { return }
+        }
         collectMCPEvents()
         guard mcpTimer == nil else { return }
         mcpTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in

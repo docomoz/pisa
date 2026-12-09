@@ -196,7 +196,7 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
     }
     func connect(_ state: AppState, openMain: @escaping () -> Void) {
         self.state = state
-        Analytics.startMCPTracking(root: state.library.root)
+        Analytics.startMCPTracking(root: MCPServiceConstants.defaultAppGroupMCPRoot(), useSnapshotState: true)
         self.openMain = openMain
         connectSettings(state)
         state.onFocusMainWindow = { [weak self] in
@@ -240,9 +240,11 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationDidBecomeActive(_ notification: Notification) {
         Analytics.appActivated()
+        state?.refreshMCPAgentStatus()
     }
     func applicationWillTerminate(_ notification: Notification) {
         dockIconController?.invalidate()
+        state?.flushMCPSnapshot()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

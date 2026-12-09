@@ -89,7 +89,7 @@ final class LibrarySchemaResilienceTests: XCTestCase {
         let emptyPreferences = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
         XCTAssertEqual(emptyPreferences.schemaVersion, 1)
         XCTAssertFalse(emptyPreferences.automaticRecording)
-        XCTAssertTrue(emptyPreferences.mcpEnabled)
+        XCTAssertFalse(emptyPreferences.mcpEnabled)
         XCTAssertTrue(emptyPreferences.keepAudio)
         XCTAssertEqual(emptyPreferences.vocabulary, "")
         XCTAssertTrue(emptyPreferences.usesQuietProcessing)
@@ -276,6 +276,10 @@ final class LibrarySchemaResilienceTests: XCTestCase {
         XCTAssertEqual(Set(report.skippedFiles), Set(["broken.json", "empty.json", "missing-id.json"]))
         XCTAssertEqual(try library.all().map(\.id), [third.id, first.id])
 
+        var mcpPrefs = Preferences()
+        mcpPrefs.mcpEnabled = true
+        try library.savePreferences(mcpPrefs)
+
         let handler = MCPHandler(library: library)
         _ = handler.handle(["jsonrpc": "2.0", "id": 1, "method": "initialize"])
 
@@ -327,6 +331,10 @@ final class LibrarySchemaResilienceTests: XCTestCase {
 
         XCTAssertThrowsError(try library.loadAll())
         XCTAssertThrowsError(try library.all())
+
+        var mcpPrefs = Preferences()
+        mcpPrefs.mcpEnabled = true
+        try library.savePreferences(mcpPrefs)
 
         let handler = MCPHandler(library: library)
         _ = handler.handle(["jsonrpc": "2.0", "id": 1, "method": "initialize"])

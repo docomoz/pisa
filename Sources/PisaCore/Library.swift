@@ -1,5 +1,14 @@
 import Foundation
 
+public enum MeetingLibraryMutation: Sendable {
+    case meetingSaved(Meeting)
+    case meetingDeleted(UUID)
+    case meetingsUpdated([Meeting])
+    case foldersSaved([MeetingFolder])
+    case preferencesSaved(Preferences)
+    case audioRemoved(Meeting)
+}
+
 public final class MeetingLibrary: @unchecked Sendable {
     private final class WeakLockBox {
         weak var lock: NSRecursiveLock?
@@ -32,6 +41,8 @@ public final class MeetingLibrary: @unchecked Sendable {
 
     public let root: URL
     private let ioLock: NSRecursiveLock
+    private let observerLock = NSLock()
+    private var mutationObserver: (@Sendable (MeetingLibraryMutation) -> Void)?
     public var audioDirectory: URL { root.appendingPathComponent("Audio", isDirectory: true) }
     public var meetingsDirectory: URL { root.appendingPathComponent("Meetings", isDirectory: true) }
     public init(root: URL) throws {
@@ -40,6 +51,19 @@ public final class MeetingLibrary: @unchecked Sendable {
         for dir in [root, audioDirectory, meetingsDirectory] {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         }
+    }
+
+    public func setMutationObserver(_ observer: (@Sendable (MeetingLibraryMutation) -> Void)?) {
+        observerLock.lock()
+        mutationObserver = observer
+        observerLock.unlock()
+    }
+
+    private func notifyMutation(_ mutation: MeetingLibraryMutation) {
+        observerLock.lock()
+        let observer = mutationObserver
+        observerLock.unlock()
+        observer?(mutation)
     }
 
     private func withIOLock<T>(_ body: () throws -> T) rethrows -> T {
@@ -88,10 +112,15 @@ public final class MeetingLibrary: @unchecked Sendable {
             try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: meetingsDirectory.appendingPathComponent(id.uuidString + ".json")))
         }
     }
+    private func writeMeeting(_ meeting: Meeting) throws {
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(meeting).write(to: meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+    }
+
     public func save(_ meeting: Meeting) throws {
         try withIOLock {
-            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(meeting).write(to: meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+            try writeMeeting(meeting)
+            notifyMutation(.meetingSaved(meeting))
         }
     }
     @discardableResult
@@ -107,9 +136,24 @@ public final class MeetingLibrary: @unchecked Sendable {
                   latest.applyGeneratedTitle(title) else {
                 return nil
             }
-            try save(latest)
+            try writeMeeting(latest)
+            notifyMutation(.meetingSaved(latest))
             return latest
         }
+    }
+    private func updateMeetingWithoutNotification(
+        _ id: UUID,
+        mutate: (inout Meeting) -> Bool
+    ) throws -> Meeting? {
+        var latest: Meeting
+        do {
+            latest = try read(id)
+        } catch where Self.fileIsMissing(error) {
+            return nil
+        }
+        guard mutate(&latest) else { return nil }
+        try writeMeeting(latest)
+        return latest
     }
     @discardableResult
     public func updateMeetingIfPresent(
@@ -117,30 +161,31 @@ public final class MeetingLibrary: @unchecked Sendable {
         mutate: (inout Meeting) -> Bool
     ) throws -> Meeting? {
         try withIOLock {
-            var latest: Meeting
-            do {
-                latest = try read(id)
-            } catch where Self.fileIsMissing(error) {
-                return nil
-            }
-            guard mutate(&latest) else { return nil }
-            try save(latest)
+            guard let latest = try updateMeetingWithoutNotification(id, mutate: mutate) else { return nil }
+            notifyMutation(.meetingSaved(latest))
             return latest
         }
     }
     @discardableResult
     public func clearFolder(_ folderID: UUID, for meetingIDs: [UUID]) throws -> [Meeting] {
-        var updated: [Meeting] = []
-        for id in meetingIDs {
-            if let meeting = try updateMeetingIfPresent(id, mutate: { latest in
-                guard latest.folderID == folderID else { return false }
-                latest.folderID = nil
-                return true
-            }) {
-                updated.append(meeting)
+        try withIOLock {
+            var updated: [Meeting] = []
+            defer {
+                if !updated.isEmpty {
+                    notifyMutation(.meetingsUpdated(updated))
+                }
             }
+            for id in meetingIDs {
+                if let meeting = try updateMeetingWithoutNotification(id, mutate: { latest in
+                    guard latest.folderID == folderID else { return false }
+                    latest.folderID = nil
+                    return true
+                }) {
+                    updated.append(meeting)
+                }
+            }
+            return updated
         }
-        return updated
     }
     @discardableResult
     public func updateSegmentSpeakers(
@@ -191,8 +236,13 @@ public final class MeetingLibrary: @unchecked Sendable {
         for name in meeting.audioFiles {
             if FileManager.default.fileExists(atPath: try audioURL(name).path) { return }
         }
-        let path = meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json")
-        if FileManager.default.fileExists(atPath: path.path) { try FileManager.default.removeItem(at: path) }
+        try withIOLock {
+            let path = meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json")
+            if FileManager.default.fileExists(atPath: path.path) {
+                try FileManager.default.removeItem(at: path)
+                notifyMutation(.meetingDeleted(meeting.id))
+            }
+        }
         discardCachedWaveform(meeting.id)
     }
     /// Only trashed meetings may be purged; shared audio remains available to other meetings.
@@ -219,6 +269,7 @@ public final class MeetingLibrary: @unchecked Sendable {
         discardCachedWaveform(id)
         try withIOLock {
             try FileManager.default.removeItem(at: meetingsDirectory.appendingPathComponent(id.uuidString + ".json"))
+            notifyMutation(.meetingDeleted(id))
         }
     }
     public func folders() throws -> [MeetingFolder] {
@@ -227,7 +278,10 @@ public final class MeetingLibrary: @unchecked Sendable {
         return try JSONDecoder().decode(LossyDecodableArray<MeetingFolder>.self, from: Data(contentsOf: url)).elements
     }
     public func saveFolders(_ folders: [MeetingFolder]) throws {
-        try JSONEncoder().encode(folders).write(to: root.appendingPathComponent("folders.json"), options: .atomic)
+        try withIOLock {
+            try JSONEncoder().encode(folders).write(to: root.appendingPathComponent("folders.json"), options: .atomic)
+            notifyMutation(.foldersSaved(folders))
+        }
     }
     public func preferences() throws -> Preferences {
         let path = root.appendingPathComponent("preferences.json")
@@ -235,7 +289,10 @@ public final class MeetingLibrary: @unchecked Sendable {
         return try JSONDecoder().decode(Preferences.self, from: Data(contentsOf: path))
     }
     public func savePreferences(_ preferences: Preferences) throws {
-        try JSONEncoder().encode(preferences).write(to: root.appendingPathComponent("preferences.json"), options: .atomic)
+        try withIOLock {
+            try JSONEncoder().encode(preferences).write(to: root.appendingPathComponent("preferences.json"), options: .atomic)
+            notifyMutation(.preferencesSaved(preferences))
+        }
     }
     public func voices() throws -> [VoiceProfile] {
         let url = root.appendingPathComponent("voices.json")
@@ -505,14 +562,19 @@ extension MeetingLibrary {
         let updated: Meeting = try withIOLock {
             let latestOnDisk = try read(meeting.id)
             var next = latestOnDisk
+            var didWrite = false
             if !removed.isEmpty {
                 next.audioFiles.removeAll { removed.contains($0) }
                 for name in removed { next.audioOffsets[name] = nil }
                 removedOriginal = removed.contains { !$0.contains(".clean.") }
                 if removedOriginal { next.interruptedBatchProgress = nil }
                 if next != latestOnDisk {
-                    try save(next)
+                    try writeMeeting(next)
+                    didWrite = true
                 }
+            }
+            if didWrite {
+                notifyMutation(.audioRemoved(next))
             }
             return next
         }

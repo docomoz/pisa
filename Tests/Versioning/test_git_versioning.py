@@ -188,5 +188,35 @@ class GitVersioningTest(unittest.TestCase):
         self.git('commit', '-qm', 'branch C 0.10.0')
         self.assertEqual(self.version(), ('1.0.2', '669'))
 
+    def test_helper_plists_stay_synchronized_across_bumps(self):
+        helper_files = ('Resources/PisaMCP-Info.plist', 'Resources/PisaMCPAgent-Info.plist')
+        for rel in helper_files:
+            (self.repo / rel).write_bytes(plistlib.dumps({
+                'CFBundleIdentifier': '$(PRODUCT_BUNDLE_IDENTIFIER)',
+                'CFBundleName': pathlib.Path(rel).stem,
+                'CFBundleShortVersionString': '0.4.5',
+                'CFBundleVersion': '45',
+            }))
+        self.git('add', *helper_files)
+        self.git('commit', '-qm', 'add helper plists')
+        self.assertEqual(self.version(), ('0.4.6', '46'))
+        for rel in helper_files:
+            committed = plistlib.loads(subprocess.run(
+                ['git', 'show', f'HEAD:{rel}'], cwd=self.repo, check=True, capture_output=True
+            ).stdout)
+            self.assertEqual((committed['CFBundleShortVersionString'], committed['CFBundleVersion']), ('0.4.6', '46'))
+            worktree = plistlib.loads((self.repo / rel).read_bytes())
+            self.assertEqual((worktree['CFBundleShortVersionString'], worktree['CFBundleVersion']), ('0.4.6', '46'))
+
+        self.write_plist('1.2.0', 46)
+        self.git('add', 'Resources/Info.plist')
+        self.git('commit', '-qm', 'minor bump')
+        self.assertEqual(self.version(), ('1.2.0', '47'))
+        for rel in helper_files:
+            committed = plistlib.loads(subprocess.run(
+                ['git', 'show', f'HEAD:{rel}'], cwd=self.repo, check=True, capture_output=True
+            ).stdout)
+            self.assertEqual((committed['CFBundleShortVersionString'], committed['CFBundleVersion']), ('1.2.0', '47'))
+
 if __name__ == '__main__':
     unittest.main()

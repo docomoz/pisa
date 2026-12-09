@@ -8,6 +8,10 @@ import sys
 from pathlib import Path
 
 FILE = 'Resources/Info.plist'
+HELPER_PLISTS = (
+    'Resources/PisaMCPAgent-Info.plist',
+    'Resources/PisaMCP-Info.plist',
+)
 
 def git(*args, input=None, check=True):
     return subprocess.run(['git', *args], input=input, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=check).stdout
@@ -61,6 +65,16 @@ def main():
     obj = git('hash-object', '-w', '--stdin', input=new_index).decode().strip()
     git('update-index', '--cacheinfo', '100644', obj, FILE)
     path.write_bytes(new_worktree)
+    for helper in HELPER_PLISTS:
+        staged_helper = subprocess.run(['git', 'show', ':' + helper], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        if staged_helper.returncode == 0:
+            new_helper_index = replace(staged_helper.stdout, new_version, str(build))
+            helper_obj = git('hash-object', '-w', '--stdin', input=new_helper_index).decode().strip()
+            git('update-index', '--cacheinfo', '100644', helper_obj, helper)
+        helper_path = Path(helper)
+        if helper_path.is_file():
+            helper_worktree = helper_path.read_bytes()
+            helper_path.write_bytes(replace(helper_worktree, new_version, str(build)))
     print(f'Pisa version: {new_version} ({build})', file=sys.stderr)
 
 if __name__ == '__main__':

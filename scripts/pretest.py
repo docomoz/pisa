@@ -36,7 +36,7 @@ RECOGNITION_PERF_FILES = {
 }
 RECOGNITION_CHECKER = "scripts/check-recognition-perf.py"
 RECOGNITION_SCALING_SUITE = "RecognitionScalingPerformanceTests"
-CORE_PATHS = ("Sources/PisaCore/", "Sources/PisaMCP/", "Tests/PisaCoreTests/")
+CORE_PATHS = ("Sources/PisaCore/", "Sources/PisaMCP/", "Sources/PisaMCPAgent/", "Tests/PisaCoreTests/")
 BUILD_FILES = {"Package.swift", "project.yml", "Pisa.xcodeproj/project.pbxproj",
                "dependencies.resolved.json", ".gitmodules"}
 CHECK_PATHS = {
@@ -54,6 +54,9 @@ CORE_TEST_ALIASES = {
     "MeetingSearch.swift": "MeetingSearchTests.swift",
     "VoiceNameDraft.swift": "InterfacePresentationRegressionTests.swift",
     "MCPClientConfiguration.swift": "MCPContextTests.swift",
+    "MCP.swift": "MCPContextTests.swift",
+    "MCPSnapshot.swift": "MCPSnapshotTests.swift",
+    "MCPXPC.swift": "MCPTransportTests.swift",
 }
 
 
@@ -170,12 +173,12 @@ def focused_core_check(repo: Path, changes: dict[str, int], check: Check) -> Che
     test_root = repo / "Tests/PisaCoreTests"
     matching_names = set()
     for path in changes:
-        if path.startswith(CORE_PATHS[:2]):
+        if path.startswith(CORE_PATHS[:-1]):
             name = Path(path).name
             matching_names.add(CORE_TEST_ALIASES.get(name, Path(path).stem + "Tests.swift"))
             if path.startswith("Sources/PisaCore/") and is_recognition_core_file(name):
                 matching_names.add(RECOGNITION_SCALING_SUITE + ".swift")
-    if any(path.startswith("Sources/PisaMCP/") for path in changes):
+    if any(path.startswith(("Sources/PisaMCP/", "Sources/PisaMCPAgent/")) for path in changes):
         matching_names.add("MCPTransportTests.swift")
     suites = set()
     for test in test_root.glob("*.swift"):
@@ -201,7 +204,7 @@ def check_staged_recognition(repo: Path) -> int:
     if not (run_scaling or run_checker):
         return 0
 
-    inputs = ("Package.swift", "Sources/PisaCore", "Sources/PisaMCP", "Tests/PisaCoreTests",
+    inputs = ("Package.swift", "Sources/PisaCore", "Sources/PisaMCP", "Sources/PisaMCPAgent", "Tests/PisaCoreTests",
               "Sources/Pisa/Transcriber.swift", "scripts/pretest.py", RECOGNITION_CHECKER)
     indexed = git_paths("ls-files", *inputs)
 

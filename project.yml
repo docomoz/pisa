@@ -173,14 +173,32 @@ targets:
         PRODUCT_NAME: pisa-mcp
         PRODUCT_BUNDLE_IDENTIFIER: com.docomoz.pisa.mcp
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: XCODE_BUILD
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        INFOPLIST_FILE: Resources/PisaMCP-Info.plist
+  PisaMCPAgent:
+    type: tool
+    platform: macOS
+    sources:
+      - Sources/PisaMCPAgent
+      - path: Sources/PisaCore
+        excludes: [Resources]
+    settings:
+      base:
+        PRODUCT_NAME: pisa-mcp-agent
+        PRODUCT_BUNDLE_IDENTIFIER: com.docomoz.pisa.mcp-agent
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: XCODE_BUILD
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+        INFOPLIST_FILE: Resources/PisaMCPAgent-Info.plist
 schemes:
   Pisa:
     build:
       targets:
         Pisa: all
         PisaMCP: all
+        PisaMCPAgent: all
   PisaTests:
     build:
       targets:
         PisaTests: all
         PisaMCP: all
+        PisaMCPAgent: all

@@ -121,8 +121,10 @@ xcodegen generate
 build_and_sign_tests() {
   xcodebuild -project Pisa.xcodeproj -scheme PisaTests -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
   local tests_bundle="$PWD/build/Build/Products/Release/PisaTests.app"
-  mkdir -p "$tests_bundle/Contents/Helpers"
+  mkdir -p "$tests_bundle/Contents/Helpers" "$tests_bundle/Contents/Library/LaunchAgents"
   cp build/Build/Products/Release/pisa-mcp "$tests_bundle/Contents/Helpers/pisa-mcp"
+  cp build/Build/Products/Release/pisa-mcp-agent "$tests_bundle/Contents/Helpers/pisa-mcp-agent"
+  cp Resources/com.docomoz.pisa.mcp-agent.plist "$tests_bundle/Contents/Library/LaunchAgents/"
 
   local sparkle="$tests_bundle/Contents/Frameworks/Sparkle.framework/Versions/B"
   codesign --force --sign - "$sparkle/XPCServices/Installer.xpc"
@@ -135,6 +137,7 @@ build_and_sign_tests() {
     codesign --force --sign - "$library"
   done
   codesign --force --sign - "$tests_bundle/Contents/Helpers/pisa-mcp"
+  codesign --force --sign - "$tests_bundle/Contents/Helpers/pisa-mcp-agent"
   codesign --force --sign - "$tests_bundle"
   codesign --verify --deep --strict "$tests_bundle"
 }

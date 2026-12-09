@@ -6,6 +6,9 @@ final class MCPAnalyticsTests: XCTestCase {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let library = try MeetingLibrary(root: root)
+        var initialPrefs = Preferences()
+        initialPrefs.mcpEnabled = true
+        try library.savePreferences(initialPrefs)
         var calls: [MCPToolCall] = []
         let handler = MCPHandler(library: library, onToolSuccess: { calls.append($0) })
         _ = handler.handle(["jsonrpc": "2.0", "id": 1, "method": "initialize"])

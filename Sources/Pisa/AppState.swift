@@ -118,6 +118,13 @@ final class AppState: ObservableObject {
     }
     private var voiceAssignmentRequests: [UUID: UUID] = [:]
     let library: MeetingLibrary
+    @Published var mcpAgentStatus: MCPAgentStatus = .disabled
+    private var preferencesLoaded = false
+    private let mcpSync: MCPSnapshotSyncController?
+    private let mcpBackgroundService = MCPBackgroundService()
+    private var effectiveMCPEnabled: Bool {
+        preferencesLoaded && preferences.mcpEnabled && preferences.mcpAccessVersion >= Preferences.currentMCPAccessVersion
+    }
     struct SourceReveal: Equatable {
         let meetingID: UUID
         let segmentID: UUID
@@ -687,6 +694,11 @@ final class AppState: ObservableObject {
 #if PISA_TESTS
     var mcpPathOverride: String?
     var mcpPath: String { mcpPathOverride ?? Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/pisa-mcp").path }
+    var openMCPLoginItemsCountForTest: Int { mcpBackgroundService.openLoginItemsCountForTest }
+    func setMCPAgentStatusForTest(_ status: MCPAgentStatus?) {
+        mcpBackgroundService.statusOverrideForTest = status
+        mcpBackgroundService.sync(enabled: effectiveMCPEnabled)
+    }
     var captureForTest: AudioCapture { capture }
     var startupCaptureFailureForTest: String? { startupCaptureFailure }
     var titleGeneratorOverride: ((UUID, [TranscriptSegment]) async throws -> String?)?
@@ -724,6 +736,15 @@ final class AppState: ObservableObject {
         self.launchAtLogin = launchAtLogin ?? LaunchAtLogin()
         let root = rootURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa", isDirectory: true)
         do { library = try MeetingLibrary(root: root) } catch { fatalError("Не удалось открыть библиотеку: \(error.localizedDescription)") }
+#if !PISA_TESTS
+        if let mcpRoot = MCPServiceConstants.defaultAppGroupMCPRoot() {
+            mcpSync = MCPSnapshotSyncController(library: library, store: MCPSnapshotStore(root: mcpRoot))
+        } else {
+            mcpSync = nil
+        }
+#else
+        mcpSync = nil
+#endif
         var loadPermissionError: String?
         var loadFallbackError: String?
         func recordInitError(_ error: Error, prefix: String? = nil) {
@@ -737,8 +758,10 @@ final class AppState: ObservableObject {
 
         do {
             preferences = try library.preferences()
+            preferencesLoaded = true
             refreshExportFolderAccess()
         } catch {
+            preferencesLoaded = false
             recordInitError(error)
         }
 
@@ -773,6 +796,17 @@ final class AppState: ObservableObject {
             do { try library.save(meetings[index]) }
             catch { recordInitError(error) }
         }
+#if !PISA_TESTS
+        Analytics.onAnalyticsEnabledChanged = { [weak self] enabled in
+            self?.mcpSync?.setAnalyticsEnabled(enabled)
+        }
+#endif
+        mcpBackgroundService.onStatusChange = { [weak self] status in
+            self?.mcpAgentStatus = status
+        }
+        let initialMCPEnabled = effectiveMCPEnabled
+        mcpSync?.reconcile(library: library, mcpEnabled: initialMCPEnabled, analyticsEnabled: Analytics.isAllowed)
+        syncMCPBackgroundService(enabled: initialMCPEnabled)
         replaceSearchIndex()
         selection = filtered.first?.id
         prewarmAudioStatus(for: selected)
@@ -921,8 +955,45 @@ final class AppState: ObservableObject {
         catch { message = error.localizedDescription }
     }
     func saveMCPSetting() {
-        do { try library.savePreferences(preferences); Analytics.setting(.mcp, enabled: preferences.mcpEnabled) }
-        catch { message = error.localizedDescription }
+        preferences.mcpAccessVersion = Preferences.currentMCPAccessVersion
+        let enabled = preferences.mcpEnabled
+        if !enabled {
+            mcpSync?.setEnabled(false)
+            do {
+                try library.savePreferences(preferences)
+                preferencesLoaded = true
+                Analytics.setting(.mcp, enabled: false)
+            } catch {
+                message = error.localizedDescription
+            }
+            syncMCPBackgroundService(enabled: false)
+        } else {
+            do {
+                try library.savePreferences(preferences)
+                preferencesLoaded = true
+                Analytics.setting(.mcp, enabled: true)
+                mcpSync?.setEnabled(true, analyticsEnabled: Analytics.isAllowed)
+                syncMCPBackgroundService(enabled: true)
+            } catch {
+                message = error.localizedDescription
+            }
+        }
+    }
+
+    func refreshMCPAgentStatus() {
+        mcpBackgroundService.refreshStatus(enabled: effectiveMCPEnabled)
+    }
+
+    func openMCPLoginItemsSettings() {
+        mcpBackgroundService.openLoginItemsSettings()
+    }
+
+    func flushMCPSnapshot() {
+        mcpSync?.flush()
+    }
+
+    private func syncMCPBackgroundService(enabled: Bool) {
+        mcpBackgroundService.sync(enabled: enabled)
     }
     func canUseTurboTranscription(_ id: UUID) -> Bool {
         guard !demo, memoryPolicy.allowsTurboTranscription, !preferences.usesQuietProcessing, activeMeeting?.id != id else { return false }

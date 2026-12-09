@@ -473,9 +473,11 @@ public struct SystemMemoryPolicy: Sendable, Equatable {
 }
 public struct Preferences: Codable, Sendable {
     public static let currentSchemaVersion = 1
+    public static let currentMCPAccessVersion = 2
     public var schemaVersion: Int = Preferences.currentSchemaVersion
     public var automaticRecording = false
-    public var mcpEnabled = true
+    public var mcpEnabled = false
+    public var mcpAccessVersion: Int = Preferences.currentMCPAccessVersion
     public var exportBookmark: Data?
     public var exportDisplayPath: String?
     public var modelBookmark: Data?
@@ -498,7 +500,7 @@ public struct Preferences: Codable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case schemaVersion, automaticRecording, mcpEnabled
+        case schemaVersion, automaticRecording, mcpEnabled, mcpAccessVersion
         case exportBookmark, exportDisplayPath, modelBookmark, modelDisplayPath
         case parakeetModelBookmark, parakeetModelDisplayPath, vocabulary
         case storedVocabularyVariants, keepAudio, quietProcessing, backgroundTranscription
@@ -508,7 +510,16 @@ public struct Preferences: Codable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.schemaVersion = (try? container.decodeIfPresent(Int.self, forKey: .schemaVersion)) ?? Self.currentSchemaVersion
         self.automaticRecording = try container.decodeIfPresent(Bool.self, forKey: .automaticRecording) ?? false
-        self.mcpEnabled = try container.decodeIfPresent(Bool.self, forKey: .mcpEnabled) ?? true
+        let version = try container.decodeIfPresent(Int.self, forKey: .mcpAccessVersion) ?? 1
+        let storedEnabled = try container.decodeIfPresent(Bool.self, forKey: .mcpEnabled) ?? false
+        if version < Self.currentMCPAccessVersion {
+            // Require explicit one-time opt-in for the new App Group + XPC transport.
+            self.mcpEnabled = false
+            self.mcpAccessVersion = version
+        } else {
+            self.mcpEnabled = storedEnabled
+            self.mcpAccessVersion = version
+        }
         self.exportBookmark = (try? container.decodeIfPresent(Data.self, forKey: .exportBookmark)) ?? nil
         self.exportDisplayPath = (try? container.decodeIfPresent(String.self, forKey: .exportDisplayPath)) ?? nil
         self.modelBookmark = (try? container.decodeIfPresent(Data.self, forKey: .modelBookmark)) ?? nil
@@ -527,6 +538,7 @@ public struct Preferences: Codable, Sendable {
         try container.encode(max(schemaVersion, Self.currentSchemaVersion), forKey: .schemaVersion)
         try container.encode(automaticRecording, forKey: .automaticRecording)
         try container.encode(mcpEnabled, forKey: .mcpEnabled)
+        try container.encode(mcpAccessVersion, forKey: .mcpAccessVersion)
         try container.encodeIfPresent(exportBookmark, forKey: .exportBookmark)
         try container.encodeIfPresent(exportDisplayPath, forKey: .exportDisplayPath)
         try container.encodeIfPresent(modelBookmark, forKey: .modelBookmark)

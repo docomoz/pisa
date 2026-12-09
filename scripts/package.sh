@@ -26,14 +26,45 @@ while (( $# > 0 )); do
 done
 
 app_bundle="$PWD/build/Build/Products/Release/Pisa.app"
-mkdir -p "$app_bundle/Contents/Helpers" "$app_bundle/Contents/Resources/Licenses"
+mkdir -p "$app_bundle/Contents/Helpers" "$app_bundle/Contents/Library/LaunchAgents" "$app_bundle/Contents/Resources/Licenses"
 cp build/Build/Products/Release/pisa-mcp "$app_bundle/Contents/Helpers/"
+cp build/Build/Products/Release/pisa-mcp-agent "$app_bundle/Contents/Helpers/"
+cp Resources/com.docomoz.pisa.mcp-agent.plist "$app_bundle/Contents/Library/LaunchAgents/"
 python3 - <<'PY'
 from pathlib import Path
 import plistlib
+import re
 import shutil
 
 contents = Path('build/Build/Products/Release/Pisa.app/Contents')
+
+with (contents / 'Info.plist').open('rb') as source:
+    app_info = plistlib.load(source)
+app_version = (str(app_info['CFBundleShortVersionString']), str(app_info['CFBundleVersion']))
+for helper_plist, helper_name, expected_bundle_id in (
+    (Path('Resources/PisaMCP-Info.plist'), 'pisa-mcp', 'com.docomoz.pisa.mcp'),
+    (Path('Resources/PisaMCPAgent-Info.plist'), 'pisa-mcp-agent', 'com.docomoz.pisa.mcp-agent'),
+):
+    with helper_plist.open('rb') as source:
+        helper_info = plistlib.load(source)
+    helper_version = (str(helper_info['CFBundleShortVersionString']), str(helper_info['CFBundleVersion']))
+    if helper_version != app_version:
+        raise SystemExit(f'{helper_plist} version {helper_version} does not match Pisa.app {app_version}')
+    raw = (contents / 'Helpers' / helper_name).read_bytes()
+    embedded = None
+    for match in re.finditer(rb'<\?xml[^>]*>\s*<!DOCTYPE plist[\s\S]*?</plist>', raw):
+        try:
+            candidate = plistlib.loads(match.group(0))
+        except plistlib.InvalidFileException:
+            continue
+        if isinstance(candidate, dict) and candidate.get('CFBundleIdentifier') == expected_bundle_id:
+            embedded = candidate
+            break
+    if embedded is None:
+        raise SystemExit(f'Missing embedded Info.plist in {helper_name}')
+    embedded_version = (str(embedded.get('CFBundleShortVersionString')), str(embedded.get('CFBundleVersion')))
+    if embedded_version != app_version:
+        raise SystemExit(f'Embedded Info.plist version in {helper_name} ({embedded_version}) does not match Pisa.app {app_version}')
 
 # Sparkle loads its own localization table. Adapt the Russian update prompts
 # to Pisa before signing the embedded framework.
@@ -115,6 +146,7 @@ for library in "$app_bundle"/Contents/Frameworks/*.dylib(N); do
     codesign --force "${sign_args[@]}" "$library"
 done
 codesign --force "${sign_args[@]}" "$app_bundle/Contents/Helpers/pisa-mcp"
+codesign --force "${sign_args[@]}" --entitlements Resources/PisaMCPAgent.entitlements "$app_bundle/Contents/Helpers/pisa-mcp-agent"
 codesign --force "${sign_args[@]}" --entitlements Resources/Pisa.entitlements "$app_bundle"
 codesign --verify --deep --strict "$app_bundle"
 

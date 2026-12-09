@@ -272,6 +272,10 @@ final class ModelsResilienceTests: XCTestCase {
         XCTAssertEqual(try library.all().map(\.id), [active.id])
         XCTAssertEqual(Set(try library.all(includeDeleted: true).map(\.id)), Set([active.id, trashed.id]))
 
+        var mcpPrefs = Preferences()
+        mcpPrefs.mcpEnabled = true
+        try library.savePreferences(mcpPrefs)
+
         let handler = MCPHandler(library: library)
         _ = handler.handle(["jsonrpc": "2.0", "id": 1, "method": "initialize"])
 
