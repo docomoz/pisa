@@ -4651,22 +4651,45 @@ private final class LayoutSuite {
             let host = LayoutHost(MainView().environmentObject(recState), size: CGSize(width: 1200, height: 800), scale: scale)
             defer { host.close() }
 
-            guard let recMeasured = frames([.recordingNotesTab, .recordingDraftTab, .noteInsertTimecodeButton, .meetingNotesEditor, .recordingHeaderSeparator], in: host) else {
+            guard let recMeasured = frames([.recordingNotesTab, .recordingDraftTab, .meetingNotesEditor, .recordingStatusCard, .recordingHeaderSeparator], in: host) else {
                 continue
             }
             check(host.frames[.meetingStatus] == nil && host.frames[.transcriptScroll] == nil,
                   "active recording opens on notes tab by default at \(percent)%")
+            check(host.frames[.noteInsertTimecodeButton] == nil,
+                  "recording toolbar hides manual + MM:SS timecode button during active recording at \(percent)%")
             equal(recMeasured[0].height, PisaDesign.Metrics.regularHeight,
                   "recording tab switcher matches regularHeight at \(percent)%")
-            equal(recMeasured[2].height, PisaDesign.Metrics.regularHeight,
-                  "recording timecode insert button matches regularHeight at \(percent)%")
-            equal(recMeasured[0].minY, recMeasured[2].minY,
-                  "recording tab switcher and insert button align vertically at \(percent)%")
-            let editorFrame = recMeasured[3]
+            equal(recMeasured[0].minY, recMeasured[1].minY,
+                  "recording tab buttons align vertically at \(percent)%")
+            let editorFrame = recMeasured[2]
+            let expandedCardFrame = recMeasured[3]
+            check(expandedCardFrame.height >= 140,
+                  "recording status card starts expanded on empty notes at \(percent)% (height=\(expandedCardFrame.height))")
+            check(expandedCardFrame.minY >= editorFrame.maxY,
+                  "recording status card sits below notes editor at \(percent)%")
+
+            if scale == 1.0 {
+                try saveScreenshot("01a-recording-notes-empty-live-off", in: host)
+                recMeeting.status = .processing
+                recState.processingID = recMeeting.id
+                recState.liveStatus = "Готовлю черновик"
+                recState.update(recMeeting)
+                _ = try await wait(in: host) {
+                    guard let liveCard = host.frames[.recordingStatusCard] else { return false }
+                    return liveCard.height >= 140
+                }
+                try saveScreenshot("01c-recording-notes-empty-live-on", in: host)
+                recState.processingID = nil
+                recState.liveStatus = ""
+                recMeeting.status = .recorded
+                recState.update(recMeeting)
+                host.settle()
+            }
 
             host.blur()
             let neutral = host.snapshotBitmap()
-            for element in [InterfaceLayoutElement.recordingNotesTab, .recordingDraftTab, .noteInsertTimecodeButton] {
+            for element in [InterfaceLayoutElement.recordingNotesTab, .recordingDraftTab] {
                 check(host.focusKeyView(for: element), "\(element) receives keyboard focus at \(percent)%")
                 try host.requireFocusFill(element, from: neutral)
             }
@@ -4677,15 +4700,30 @@ private final class LayoutSuite {
                 continue
             }
 
-            let inkCrop = CGRect(
-                x: editorFrame.minX + PisaDesign.Spacing.related + 2,
+            let textLeadingOffset = NotesEditorLayoutMetrics.leadingInset(scale: scale, showsAnchorGutter: true)
+            let gutterCrop = CGRect(
+                x: editorFrame.minX + NotesEditorLayoutMetrics.gutterLeadingInset,
                 y: editorFrame.minY + 4,
-                width: min(60 * scale, max(20, editorFrame.width - 2 * PisaDesign.Spacing.related - 4)),
+                width: NotesEditorLayoutMetrics.gutterWidth(scale: scale),
+                height: min(36 * scale, max(16, editorFrame.height - 8))
+            )
+            let inkCrop = CGRect(
+                x: editorFrame.minX + textLeadingOffset + 2,
+                y: editorFrame.minY + 4,
+                width: min(80 * scale, max(20, editorFrame.width - textLeadingOffset - NotesEditorLayoutMetrics.trailingInset - 4)),
                 height: min(36 * scale, max(16, editorFrame.height - 8))
             )
 
-            // Placeholder focus/blur stability.
+            equal(editor.textContainerOrigin.x, textLeadingOffset,
+                  "NotesTextView places textContainerOrigin after left gutter at \(percent)%")
+            let expectedContainerWidth = max(40, editor.bounds.width - textLeadingOffset - NotesEditorLayoutMetrics.trailingInset)
+            equal(editor.textContainer?.containerSize.width ?? 0, expectedContainerWidth,
+                  "NotesTextView keeps standard trailing margin without symmetric gutter waste at \(percent)%")
+
+            // Empty state renders subtle recording timecode in gutter and keeps placeholder stationary.
             host.blur()
+            check(host.textInk(in: gutterCrop) != nil,
+                  "empty recording notes gutter shows subtle timecode at \(percent)%")
             let blurredPlaceholder = host.textInk(in: inkCrop)
             _ = try host.focusTextEditor(for: .meetingNotesEditor)
             let focusedPlaceholder = host.textInk(in: inkCrop)
@@ -4706,11 +4744,16 @@ private final class LayoutSuite {
                 check(false, "notes placeholder ink is readable across blur/focus/blur at \(percent)%")
             }
 
-            // Typed text focus/blur stability.
+            // Typed text focus/blur stability (with auto-anchor gutter visible).
             let sampleNote = "Тезис по архитектуре"
             _ = try host.focusTextEditor(for: .meetingNotesEditor)
             editor.insertText(sampleNote, replacementRange: editor.selectedRange())
-            host.settle()
+            let anchorCreated = try await wait(in: host) {
+                !(recState.meetings.first(where: { $0.id == recMeeting.id })?.noteAnchors.isEmpty ?? true)
+            }
+            check(anchorCreated, "typing first note line populates automatic anchor in AppState at \(percent)%")
+            check(host.textInk(in: gutterCrop) != nil,
+                  "auto-anchor gutter renders timestamp ink next to typed line at \(percent)%")
             host.blur()
             let blurredText = host.textInk(in: inkCrop)
             _ = try host.focusTextEditor(for: .meetingNotesEditor)
@@ -4721,12 +4764,12 @@ private final class LayoutSuite {
                 check(
                     abs(focusedText.origin.x - blurredText.origin.x) <= blurredText.tolerance &&
                     abs(focusedText.origin.y - blurredText.origin.y) <= blurredText.tolerance,
-                    "notes text stays stationary on focus at \(percent)% (dx=\(focusedText.origin.x - blurredText.origin.x), dy=\(focusedText.origin.y - blurredText.origin.y))"
+                    "notes text stays stationary on focus with gutter at \(percent)% (dx=\(focusedText.origin.x - blurredText.origin.x), dy=\(focusedText.origin.y - blurredText.origin.y))"
                 )
                 check(
                     abs(restoredText.origin.x - blurredText.origin.x) <= blurredText.tolerance &&
                     abs(restoredText.origin.y - blurredText.origin.y) <= blurredText.tolerance,
-                    "notes text restores position after blur at \(percent)%"
+                    "notes text restores position after blur with gutter at \(percent)%"
                 )
             } else {
                 check(false, "notes text ink is readable across blur/focus/blur at \(percent)%")
@@ -4735,7 +4778,7 @@ private final class LayoutSuite {
             // Tab / Shift+Tab follow WindowTabOrder across toolbar and NotesTextView without inserting a tab character.
             if !WindowTabOrder.disabledForTesting {
                 check(host.focusKeyView(for: .recordingNotesTab), "Notes tab receives keyboard focus at \(percent)%")
-                try host.assertTabSequence([.recordingDraftTab, .noteInsertTimecodeButton, .meetingNotesEditor])
+                try host.assertTabSequence([.recordingDraftTab, .meetingNotesEditor])
                 check(editor.string == sampleNote && !editor.string.contains("\t"),
                       "Tab into NotesTextView does not insert a literal tab at \(percent)%")
                 host.tab()
@@ -4744,7 +4787,7 @@ private final class LayoutSuite {
                       "Tab out of NotesTextView does not insert a literal tab at \(percent)%")
                 host.tab(backwards: true)
                 try host.requireFocus(.meetingNotesEditor, line: #line)
-                try host.assertTabSequence([.noteInsertTimecodeButton, .recordingDraftTab, .recordingNotesTab], backwards: true)
+                try host.assertTabSequence([.recordingDraftTab, .recordingNotesTab], backwards: true)
                 check(editor.string == sampleNote && !editor.string.contains("\t"),
                       "Shift+Tab out of NotesTextView does not insert a literal tab at \(percent)%")
             } else {
@@ -4757,9 +4800,9 @@ private final class LayoutSuite {
                       "Tab does not insert a literal tab into NotesTextView at \(percent)%")
             }
 
-            // Click "+ MM:SS" inserts timecode and stages notes in AppState.
+            // ⌘D power-user shortcut inserts timecode and stages notes in AppState.
             _ = try host.focusTextEditor(for: .meetingNotesEditor)
-            try host.clickElement(.noteInsertTimecodeButton)
+            host.pressKey("d", keyCode: 2, modifiers: .command, throughApplication: true)
             let inserted = try await wait(in: host) {
                 let current = recState.meetings.first(where: { $0.id == recMeeting.id })?.notes ?? ""
                 let hasTimecode = MeetingNotes.tokenize(editor.string).contains {
@@ -4768,7 +4811,7 @@ private final class LayoutSuite {
                 }
                 return hasTimecode && current == editor.string && current.contains(sampleNote)
             }
-            check(inserted, "clicking + MM:SS inserts timecode into editor and stages draft in AppState at \(percent)%")
+            check(inserted, "⌘D inserts timecode into editor and stages draft in AppState at \(percent)%")
             if let layoutManager = editor.layoutManager, let container = editor.textContainer,
                let newlineRange = editor.string.range(of: "\n") {
                 layoutManager.ensureLayout(for: container)
@@ -4811,11 +4854,45 @@ private final class LayoutSuite {
             if scale == 1.0 {
                 recState.appendRecordingNoteTimecode(at: 42)
                 let appendedMark = try await wait(in: host) {
-                    let stored = recState.meetings.first(where: { $0.id == recMeeting.id })?.notes ?? ""
+                    let meeting = recState.meetings.first(where: { $0.id == recMeeting.id })
+                    let stored = meeting?.notes ?? ""
                     let live = host.textEditor(for: .meetingNotesEditor)?.string ?? ""
-                    return stored.hasSuffix("[00:42] ") && live == stored
+                    return stored.hasSuffix("[00:42] ") && live == stored && !(meeting?.noteAnchors.isEmpty ?? true)
                 }
-                check(appendedMark, "appendRecordingNoteTimecode(at: 42) appends [00:42]  to active recording notes and live editor")
+                check(appendedMark, "appendRecordingNoteTimecode(at: 42) appends [00:42]  and reconciles anchors")
+            }
+
+            // Typing 4+ lines collapses the status card and expands the notes editor downwards without shifting its top edge.
+            if let liveEditor = try? host.focusTextEditor(for: .meetingNotesEditor) {
+                let endRange = NSRange(location: (liveEditor.string as NSString).length, length: 0)
+                let extraLines = "\nВторой тезис по срокам\nТретий тезис по ресурсам\nЧетвёртый тезис по рискам\nПятый тезис по бюджету"
+                if liveEditor.shouldChangeText(in: endRange, replacementString: extraLines) {
+                    liveEditor.replaceCharacters(in: endRange, with: extraLines)
+                    liveEditor.didChangeText()
+                }
+                let collapsed = try await wait(in: host) {
+                    guard let card = host.frames[.recordingStatusCard],
+                          let grownEditor = host.frames[.meetingNotesEditor] else { return false }
+                    let anchors = recState.meetings.first(where: { $0.id == recMeeting.id })?.noteAnchors ?? []
+                    return card.height <= 56 && grownEditor.height > editorFrame.height + 60 && anchors.count >= 4
+                }
+                check(collapsed, "typing 4+ lines collapses recordingStatusCard and expands editor at \(percent)%")
+                if let card = host.frames[.recordingStatusCard],
+                   let grownEditor = host.frames[.meetingNotesEditor] {
+                    check(card.height <= 56, "collapsed recordingStatusCard height <= 56 at \(percent)% (height=\(card.height))")
+                    check(abs(grownEditor.minY - editorFrame.minY) <= 1.0,
+                          "notes editor top edge stays stationary on collapse at \(percent)%")
+                    check(grownEditor.height > editorFrame.height + 60,
+                          "notes editor grows significantly when card collapses at \(percent)%")
+                    check(card.minY >= grownEditor.maxY,
+                          "collapsed status card remains below notes editor at \(percent)%")
+                }
+                if scale == 1.0 {
+                    host.blur()
+                    try saveScreenshot("01d-recording-notes-compact", in: host)
+                }
+            } else {
+                check(false, "could refocus recording notes editor for collapse check at \(percent)%")
             }
         }
 
@@ -5005,6 +5082,40 @@ private final class LayoutSuite {
         }
         procEmptyHost.close()
 
+        var procAuto = Meeting(title: "Автопереход на расшифровку", source: "Zoom")
+        procAuto.status = .processing
+        procAuto.duration = 20
+        procAuto.audioFiles = [procAudio]
+        procAuto.notes = "Заметка в режиме чтения"
+        procAuto.noteAnchors = [MeetingNoteAnchor(lineIndex: 0, start: 4, end: 4)]
+        procState.update(procAuto)
+        procState.processingID = procAuto.id
+        procState.phase = "Распознаю речь"
+        procState.progress = 0.6
+        procState.select(procAuto.id)
+
+        let procAutoHost = LayoutHost(MainView().environmentObject(procState), size: CGSize(width: 1200, height: 800), scale: 1.0)
+        let procAutoNotesShown = try await wait(in: procAutoHost) {
+            procAutoHost.frames[.readyNotesTab] != nil &&
+            procAutoHost.frames[.editMeetingNotesButton] != nil &&
+            procAutoHost.frames[.noteTimecodeLink("00:04")] != nil
+        }
+        check(procAutoNotesShown, "processing meeting with notes opens Notes tab before transcript is ready")
+        procAuto.status = .ready
+        procAuto.segments = [
+            TranscriptSegment(start: 1.0, end: 6.0, speaker: "Я", text: "Готовая расшифровка открывается первой.")
+        ]
+        procState.processingID = nil
+        procState.phase = ""
+        procState.update(procAuto)
+        let switchedToTranscript = try await wait(in: procAutoHost) {
+            procAutoHost.frames[.transcriptScroll] != nil &&
+            procAutoHost.frames[.editMeetingNotesButton] == nil &&
+            procAutoHost.frames[.transcriptNoteBadge(procAuto.segments[0].id)] != nil
+        }
+        check(switchedToTranscript, "transition .processing -> .ready automatically switches from Notes read mode to Transcript")
+        procAutoHost.close()
+
         var procNoted = Meeting(title: "Итоги созвона в обработке", source: "Zoom")
         procNoted.status = .processing
         procNoted.duration = 30
@@ -5053,9 +5164,10 @@ private final class LayoutSuite {
         procState.update(procNoted)
         let transitionedToReady = try await wait(in: procHost) {
             procHost.frames[.firstMeetingAction] != nil &&
-            procHost.frames[.meetingNotesEditor] != nil
+            procHost.frames[.meetingNotesEditor] != nil &&
+            procHost.frames[.readyTranscriptDot] != nil
         }
-        check(transitionedToReady, "meeting transitions from .processing to .ready while keeping notes editor open")
+        check(transitionedToReady, "meeting transitions from .processing to .ready while keeping notes editor open and showing ready dot on Transcript tab")
         check(procHost.isTextEditorFocused(for: .meetingNotesEditor),
               "NotesTextView keeps firstResponder when meeting transitions .processing -> .ready")
         let editorAfterReady = procHost.textEditor(for: .meetingNotesEditor)
@@ -5067,6 +5179,12 @@ private final class LayoutSuite {
         procHost.settle()
         check(editorAfterReady?.string == "[00:05] Сразу после звонка",
               "UndoManager restores pre-edit notes after .processing -> .ready transition")
+        try procHost.clickElement(.readyTranscriptTab)
+        let clearedReadyDot = try await wait(in: procHost) {
+            procHost.frames[.transcriptScroll] != nil &&
+            procHost.frames[.readyTranscriptDot] == nil
+        }
+        check(clearedReadyDot, "switching to Transcript tab clears ready dot indicator")
 
         // Trash safety: deletePermanently while editing must not resurrect JSON on onDisappear.
         var trashedMeeting = Meeting(title: "Удаляемая встреча с заметкой", source: "Zoom")
@@ -5224,6 +5342,80 @@ private final class LayoutSuite {
             v11Host.hasAccessibleButton(titled: "Расшифровка · 1")
         }
         check(notesCountShown, "inactive Transcript tab shows match count badge while Notes tab is active")
+
+        // 7. Auto-anchors in NotesReaderView, bidirectional "Заметка" pill, and range highlight in Transcript.
+        scenario = "meeting notes auto-anchors and bidirectional links"
+        let anchorRoot = root.appendingPathComponent("ready-auto-anchors")
+        try FileManager.default.createDirectory(at: anchorRoot, withIntermediateDirectories: true)
+        let anchorState = AppState(
+            rootURL: anchorRoot,
+            launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
+            memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+        )
+        anchorState.modelSetup.phase = .ready
+        anchorState.savedAudioPlayer.isMuted = true
+        defer { anchorState.stopPlayback() }
+
+        let anchorAudio = "notes-auto-anchor-fixture.caf"
+        try writeSyntheticAudio(to: anchorState.library.audioURL(anchorAudio), durationSeconds: 80)
+        var anchorMeeting = Meeting(title: "Разбор автоякорей", source: "Zoom")
+        anchorMeeting.status = .ready
+        anchorMeeting.duration = 80
+        anchorMeeting.audioFiles = [anchorAudio]
+        var aSeg1 = TranscriptSegment(start: 10.0, end: 18.0, speaker: "Я", text: "Обсудили архитектуру автоякорей.")
+        aSeg1.audioFile = anchorAudio
+        var aSeg2 = TranscriptSegment(start: 20.0, end: 28.0, speaker: "Даша", text: "Добавим диапазон подсветки при переходе.")
+        aSeg2.audioFile = anchorAudio
+        var aSeg3 = TranscriptSegment(start: 60.0, end: 70.0, speaker: "Я", text: "И обратную ссылку из расшифровки в заметки.")
+        aSeg3.audioFile = anchorAudio
+        anchorMeeting.segments = [aSeg1, aSeg2, aSeg3]
+        anchorMeeting.notes = "Диапазон реакции по архитектуре\n\nОбратная ссылка в заметку"
+        anchorMeeting.noteAnchors = [
+            MeetingNoteAnchor(lineIndex: 0, start: 22.0, end: 24.0),
+            MeetingNoteAnchor(lineIndex: 2, start: 62.0, end: 68.0)
+        ]
+        anchorState.update(anchorMeeting)
+        anchorState.select(anchorMeeting.id)
+
+        let anchorHost = LayoutHost(MainView().environmentObject(anchorState), size: CGSize(width: 1200, height: 800),
+                                    scale: 1.0, acceptsInactiveClicks: true)
+        defer { anchorHost.close() }
+
+        let anchorTranscriptReady = try await wait(in: anchorHost) {
+            anchorHost.frames[.transcriptScroll] != nil &&
+            anchorHost.frames[.transcriptNoteBadge(aSeg1.id)] != nil &&
+            anchorHost.frames[.transcriptNoteBadge(aSeg3.id)] != nil
+        }
+        check(anchorTranscriptReady, "ready meeting opens on Transcript first and displays Заметка badges on anchored segments")
+        check(anchorHost.frames[.transcriptNoteBadge(aSeg2.id)] == nil,
+              "segment without leading anchor omits Заметка badge")
+
+        try anchorHost.clickElement(.transcriptNoteBadge(aSeg3.id))
+        let openedAnchorNotes = try await wait(in: anchorHost) {
+            anchorHost.frames[.noteTimecodeLink("00:22")] != nil &&
+            anchorHost.frames[.noteTimecodeLink("01:02–01:08")] != nil &&
+            anchorHost.frames[.transcriptScroll] == nil
+        }
+        check(openedAnchorNotes, "clicking Заметка badge switches to NotesReaderView with formatted auto-anchor links")
+        try saveScreenshot("09-ready-auto-anchors-notes", in: anchorHost)
+
+        try anchorHost.clickElement(.noteTimecodeLink("00:22"))
+        let jumpedRange = try await wait(in: anchorHost) {
+            anchorHost.frames[.transcriptScroll] != nil &&
+            anchorHost.frames[.transcriptNoteHighlight(aSeg1.id)] != nil &&
+            anchorHost.frames[.transcriptNoteHighlight(aSeg2.id)] != nil &&
+            anchorHost.frames[.transcriptNoteHighlight(aSeg3.id)] == nil &&
+            anchorState.savedAudioPlayer.timeControlStatus == .playing
+        }
+        check(jumpedRange, "clicking auto-anchor jumps to Transcript, highlights matched segment range, and starts playback")
+        try saveScreenshot("10-ready-auto-anchor-range-highlight", in: anchorHost)
+
+        try anchorHost.clickElement(.transcriptNoteBadge(aSeg1.id))
+        let returnedFromBadge = try await wait(in: anchorHost) {
+            anchorHost.frames[.noteTimecodeLink("00:22")] != nil &&
+            anchorHost.frames[.transcriptScroll] == nil
+        }
+        check(returnedFromBadge, "clicking Заметка badge from highlighted segment returns to Notes")
     }
 
     func checkAppearance(state: AppState) throws {

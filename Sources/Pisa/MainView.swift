@@ -520,6 +520,8 @@ struct MeetingView: View {
     @State private var notesInsertTimecodeRequest: NotesEditorInsertRequest?
     @State private var currentAudioPlaybackTime: TimeInterval = 0
     @State private var pendingNoteJumpSegmentID: UUID?
+    @State private var highlightedNoteSegmentIDs: Set<UUID> = []
+    @State private var transcriptReadyWhileEditingNotes = false
     @State private var showsNotesSearch = false
     @State private var savedNotesScrollLine: [UUID: Int] = [:]
     // Keep at least this much space for the transcript and the gap beside it.
@@ -655,7 +657,11 @@ struct MeetingView: View {
             canPlaySegments: !audioSources.isEmpty
         )
         .onAppear {
-            if !showsTranscriptTools && hasNotes && state.sourceReveal?.meetingID != meeting.id {
+            if showsTranscriptTools {
+                let preferNotesFromSearch = state.transcriptSearchRequest?.meetingID == meeting.id &&
+                    state.transcriptSearchRequest?.preferNotesTab == true
+                readyTab = (preferNotesFromSearch && hasNotes) ? .notes : .transcript
+            } else if hasNotes && state.sourceReveal?.meetingID != meeting.id {
                 readyTab = .notes
             }
         }
@@ -666,7 +672,15 @@ struct MeetingView: View {
             playbackSync = TranscriptPlaybackSync(segments)
         }
         .onChange(of: showsTranscriptTools) { _, visible in
-            if !visible {
+            if visible {
+                if isEditingNotes {
+                    transcriptReadyWhileEditingNotes = true
+                } else {
+                    readyTab = .transcript
+                    transcriptReadyWhileEditingNotes = false
+                }
+            } else {
+                transcriptReadyWhileEditingNotes = false
                 returnedVoiceSegment = nil
                 selectedSpeaker = nil
                 showsMeetingDetails = false
@@ -683,6 +697,11 @@ struct MeetingView: View {
                 }
             }
         }
+        .onChange(of: readyTab) { _, tab in
+            if tab == .transcript {
+                transcriptReadyWhileEditingNotes = false
+            }
+        }
         .onChange(of: meeting.id) { oldID, _ in
             if isEditingNotes, let previous = state.meetings.first(where: { $0.id == oldID }) {
                 state.updateNotes(notesDraft, for: previous)
@@ -690,6 +709,8 @@ struct MeetingView: View {
             isEditingNotes = false
             notesEditorFocused = false
             showsNotesSearch = false
+            transcriptReadyWhileEditingNotes = false
+            highlightedNoteSegmentIDs = []
             let targetHasNotes = MeetingNotes.hasContent(meeting.notes)
             let preferNotesFromSearch = state.transcriptSearchRequest?.meetingID == meeting.id &&
                 state.transcriptSearchRequest?.preferNotesTab == true
@@ -707,10 +728,14 @@ struct MeetingView: View {
         .onChange(of: isRecording) { wasRecording, nowRecording in
             if !wasRecording && nowRecording {
                 recordingTab = .notes
+                highlightedNoteSegmentIDs = []
+                transcriptReadyWhileEditingNotes = false
             } else if wasRecording && !nowRecording {
                 notesEditorFocused = false
-                if MeetingNotes.hasContent(meeting.notes) {
+                if !showsTranscriptTools && MeetingNotes.hasContent(meeting.notes) {
                     readyTab = .notes
+                } else if showsTranscriptTools {
+                    readyTab = .transcript
                 }
             }
         }
@@ -907,7 +932,8 @@ struct MeetingView: View {
                     }
                     HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
                         transcriptColumn(showsDetailsButton: !showsColumn, audioSources: visibleAudioSources,
-                                         hasAudio: hasAudio, canPlaySegments: canPlaySegments)
+                                         hasAudio: hasAudio, canPlaySegments: canPlaySegments,
+                                         availableHeight: geometry.size.height)
                         if showsColumn {
                             ScrollView(.vertical, showsIndicators: false) {
                                 meetingDetails(buttonSize: .regular)
@@ -1010,8 +1036,18 @@ struct MeetingView: View {
         audioPlaybackRequest = .segment(id: segment.id, time: segment.start)
     }
 
+    private static func recordingNotesEstimatedLineCount(_ notes: String) -> Int {
+        guard MeetingNotes.hasContent(notes) else { return 0 }
+        let lines = MeetingNotes.normalizedLineBreaks(notes)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+        return lines.reduce(0) { sum, line in
+            sum + max(1, Int(ceil(Double(line.count) / 56.0)))
+        }
+    }
+
     private func transcriptColumn(showsDetailsButton: Bool, audioSources: [RecordingAudioSource],
-                                  hasAudio: Bool, canPlaySegments: Bool) -> some View {
+                                  hasAudio: Bool, canPlaySegments: Bool,
+                                  availableHeight: CGFloat) -> some View {
         let interruptedProgress = hasAudio && !isQueued ? meeting.interruptedTranscriptionProgress : nil
         let query = transcriptQuery
         let activeMatch = query.isEmpty ? nil : activeTranscriptMatch
@@ -1035,19 +1071,37 @@ struct MeetingView: View {
                     .accessibilityHidden(true)
                     .measuredForInterfaceTest(.recordingHeaderSeparator)
                 if recordingTab == .notes {
-                    NotesTextEditor(
-                        text: recordingNotesBinding,
-                        placeholder: "Короткие тезисы и решения по ходу встречи",
-                        isFocused: $notesEditorFocused,
-                        pendingInsertion: $notesInsertTimecodeRequest,
-                        externalInsertionRevision: state.externalNoteInsertionRevision,
-                        onInsertTimecodeShortcut: insertRecordingTimecode,
-                        onEscape: resignNotesEditorFocus
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
-                    .background(TabOrderRegion(order: tabOrder, role: .tabExitsTextEditor))
-                    .measuredForInterfaceTest(.meetingNotesEditor)
+                    let chromeHeight = PisaDesign.Metrics.regularHeight + 2 * PisaDesign.Spacing.related + PisaDesign.Spacing.section + 1
+                    let bodyHeight = max(0, availableHeight - chromeHeight)
+                    let isCompactRecordingStatusCard = Self.recordingNotesEstimatedLineCount(meeting.notes) >= 4
+                    let expandedCardHeight = min(220, max(164, bodyHeight * 0.44))
+                    VStack(spacing: PisaDesign.Spacing.related) {
+                        NotesTextEditor(
+                            text: recordingNotesBinding,
+                            placeholder: "Запишите мысль — момент встречи привяжется сам",
+                            isFocused: $notesEditorFocused,
+                            pendingInsertion: $notesInsertTimecodeRequest,
+                            externalInsertionRevision: state.externalNoteInsertionRevision,
+                            autoAnchors: meeting.noteAnchors,
+                            showsAnchorGutter: true,
+                            recordingStarted: state.recordingStarted ?? meeting.date,
+                            onInsertTimecodeShortcut: insertRecordingTimecode,
+                            onEscape: resignNotesEditorFocus
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
+                        .background(TabOrderRegion(order: tabOrder, role: .tabExitsTextEditor))
+                        .measuredForInterfaceTest(.meetingNotesEditor)
+
+                        RecordingLiveStatusCard(
+                            monitor: state.recordingMonitor,
+                            started: state.recordingStarted ?? meeting.date,
+                            presentation: presentation,
+                            isCompact: isCompactRecordingStatusCard,
+                            expandedHeight: expandedCardHeight
+                        )
+                        .measuredForInterfaceTest(.recordingStatusCard)
+                    }
                     .padding(.top, PisaDesign.Spacing.related)
                     .padding(.bottom, PisaDesign.Spacing.section)
                 } else {
@@ -1103,11 +1157,16 @@ struct MeetingView: View {
                     } else {
                         NotesReaderView(
                             notes: meeting.notes,
+                            anchors: meeting.noteAnchors,
                             searchQuery: query,
-                            savedScrollLine: savedNotesScrollLine[meeting.id]
-                        ) { seconds, lineIndex in
-                            jumpToNoteTimecode(seconds, fromLine: lineIndex)
-                        }
+                            savedScrollLine: savedNotesScrollLine[meeting.id],
+                            onJump: { seconds, lineIndex in
+                                jumpToNoteTimecode(seconds, fromLine: lineIndex)
+                            },
+                            onJumpAnchor: { anchor, lineIndex in
+                                jumpToNoteAnchor(anchor, fromLine: lineIndex)
+                            }
+                        )
                     }
                 } else {
                     transcriptContent(segments: segments, query: query, activeMatch: activeMatch,
@@ -1202,12 +1261,25 @@ struct MeetingView: View {
                     .frame(maxWidth: .infinity)
                 }
             } else {
+                let anchoredSegmentLinks = (showsTranscriptTools && !meeting.noteAnchors.isEmpty)
+                    ? MeetingNotes.anchoredSegmentLinks(
+                        anchors: meeting.noteAnchors,
+                        notes: meeting.notes,
+                        segments: meeting.segments
+                    )
+                    : [:]
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
                             ForEach(segments) { segment in
-                                transcriptSegmentRow(segment, canPlay: canPlaySegments, isActiveMatch: activeMatch == segment.id, query: query)
-                                    .id(segment.id)
+                                transcriptSegmentRow(
+                                    segment,
+                                    canPlay: canPlaySegments,
+                                    isActiveMatch: activeMatch == segment.id,
+                                    noteLine: anchoredSegmentLinks[segment.id],
+                                    query: query
+                                )
+                                .id(segment.id)
                             }
                         }
                         .padding(.top, PisaDesign.Spacing.content)
@@ -1278,7 +1350,13 @@ struct MeetingView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: meeting.segments.isEmpty)
     }
 
-    private func transcriptSegmentRow(_ segment: TranscriptSegment, canPlay: Bool, isActiveMatch: Bool, query: String) -> some View {
+    private func transcriptSegmentRow(
+        _ segment: TranscriptSegment,
+        canPlay: Bool,
+        isActiveMatch: Bool,
+        noteLine: Int?,
+        query: String
+    ) -> some View {
         TranscriptSegmentRow(
             segment: segment,
             isRecording: isRecording,
@@ -1289,6 +1367,13 @@ struct MeetingView: View {
             canEdit: state.canModify(meeting),
             isActiveMatch: isActiveMatch,
             isSourceReveal: state.sourceReveal?.meetingID == meeting.id && state.sourceReveal?.segmentID == segment.id,
+            isHighlightedNoteSegment: highlightedNoteSegmentIDs.contains(segment.id),
+            onOpenNote: noteLine.map { line in
+                {
+                    savedNotesScrollLine[meeting.id] = line
+                    readyTab = .notes
+                }
+            },
             query: query,
             timecodeWidth: 56 * max(1, textScale),
             reduceMotion: reduceMotion,
@@ -1339,20 +1424,6 @@ struct MeetingView: View {
         HStack(spacing: PisaDesign.Spacing.related) {
             recordingTabPicker
             Spacer(minLength: PisaDesign.Spacing.none)
-            if recordingTab == .notes {
-                TimelineView(.periodic(from: state.recordingStarted ?? meeting.date, by: 1)) { timeline in
-                    let stamp = timecode(state.currentRecordingElapsedSeconds(for: meeting, now: timeline.date))
-                    screenButton("+ \(stamp)") {
-                        notesInsertTimecodeRequest = NotesEditorInsertRequest(timecode: stamp)
-                    }
-                    .actionButton(size: .regular)
-                    .monospacedDigit()
-                    .fixedSize()
-                    .screenHelp("Вставить текущий таймкод записи (⌘D)")
-                    .accessibilityLabel(typographicText("Вставить таймкод \(stamp)"))
-                    .measuredForInterfaceTest(.noteInsertTimecodeButton)
-                }
-            }
         }
     }
 
@@ -1396,8 +1467,9 @@ struct MeetingView: View {
             ? MeetingNotes.occurrenceCount(in: meeting.notes, query: query) : 0
         let transcriptTitle = transcriptCount > 0 ? "Расшифровка · \(transcriptCount)" : "Расшифровка"
         let notesTitle = noteCount > 0 ? "Заметки · \(noteCount)" : "Заметки"
+        let showsReadyDot = transcriptReadyWhileEditingNotes && readyTab == .notes
         return HStack(spacing: PisaDesign.Spacing.none) {
-            readyTabButton(transcriptTitle, tab: .transcript)
+            readyTabButton(transcriptTitle, tab: .transcript, showsBadgeDot: showsReadyDot)
                 .measuredForInterfaceTest(.readyTranscriptTab)
             readyTabButton(notesTitle, tab: .notes)
                 .measuredForInterfaceTest(.readyNotesTab)
@@ -1405,7 +1477,7 @@ struct MeetingView: View {
         .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
     }
 
-    private func readyTabButton(_ label: String, tab: ReadyContentTab) -> some View {
+    private func readyTabButton(_ label: String, tab: ReadyContentTab, showsBadgeDot: Bool = false) -> some View {
         let selected = readyTab == tab
         return Button {
             guard !selected else { return }
@@ -1417,14 +1489,23 @@ struct MeetingView: View {
             }
             readyTab = tab
         } label: {
-            screenText(label)
-                .textStyle(PisaDesign.Typography.captionMedium)
-                .monospacedDigit()
-                .fixedSize()
-                .padding(.horizontal, PisaDesign.Spacing.related)
-                .frame(minHeight: PisaDesign.Metrics.regularHeight)
-                .foregroundStyle(Color.ink)
-                .contentShape(Rectangle())
+            HStack(spacing: PisaDesign.Spacing.compact) {
+                screenText(label)
+                if showsBadgeDot {
+                    Circle()
+                        .fill(PisaDesign.Colors.brandAccent)
+                        .frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
+                        .measuredForInterfaceTest(.readyTranscriptDot)
+                }
+            }
+            .textStyle(PisaDesign.Typography.captionMedium)
+            .monospacedDigit()
+            .fixedSize()
+            .padding(.horizontal, PisaDesign.Spacing.related)
+            .frame(minHeight: PisaDesign.Metrics.regularHeight)
+            .foregroundStyle(Color.ink)
+            .contentShape(Rectangle())
         }
         .shapeAwarePlainButton()
         .plainSelection(selected, radius: PisaDesign.Metrics.cornerRadius)
@@ -1469,6 +1550,7 @@ struct MeetingView: View {
 
     private func jumpToNoteTimecode(_ seconds: TimeInterval, fromLine lineIndex: Int) {
         state.sourceReveal = nil
+        highlightedNoteSegmentIDs = []
         let currentMeeting = state.meetings.first(where: { $0.id == meeting.id }) ?? meeting
         let currentPresentation = MeetingPresentation(
             meeting: currentMeeting,
@@ -1497,6 +1579,58 @@ struct MeetingView: View {
         if transcriptMatchesOnly && !query.isEmpty {
             let matching = TranscriptSearchNavigation(segments: currentMeeting.segments, query: query).segmentIDs
             if !matching.contains(target.segmentID) {
+                transcriptMatchesOnly = false
+            }
+        }
+        returnedVoiceSegment = nil
+        readyTab = .transcript
+        pendingNoteJumpSegmentID = target.segmentID
+        activePlaybackSegmentID = target.segmentID
+        if currentPresentation.allowsSavedAudio && !currentAudioSources.isEmpty {
+            followsPlayback = true
+            showsSavedAudio = true
+            audioPlaybackRequest = .seekAndPlay(segmentID: target.segmentID, time: target.seekTime)
+        }
+    }
+
+    private func jumpToNoteAnchor(_ anchor: MeetingNoteAnchor, fromLine lineIndex: Int) {
+        state.sourceReveal = nil
+        let currentMeeting = state.meetings.first(where: { $0.id == meeting.id }) ?? meeting
+        let currentPresentation = MeetingPresentation(
+            meeting: currentMeeting,
+            recordingID: state.recordingMeetingID,
+            savingID: state.savingMeetingID,
+            processingID: state.processingID,
+            isQueued: state.isQueued(currentMeeting.id),
+            isLivePaused: state.livePaused
+        )
+        let currentAudioSources = currentPresentation.allowsSavedAudio && !state.demo
+            ? state.playbackSources(for: currentMeeting) : []
+        if currentMeeting.segments.isEmpty {
+            if currentPresentation.allowsSavedAudio && !currentAudioSources.isEmpty {
+                showsSavedAudio = true
+                audioPlaybackRequest = .seekAndPlay(
+                    segmentID: nil,
+                    time: max(0, anchor.start - MeetingNotes.anchorReactionLookback)
+                )
+            }
+            return
+        }
+        guard let target = MeetingNotes.resolveAnchorTarget(for: anchor, in: currentMeeting.segments) else { return }
+        savedNotesScrollLine[currentMeeting.id] = lineIndex
+        highlightedNoteSegmentIDs = Set(target.highlightedSegmentIDs)
+        if let speaker = selectedSpeaker {
+            let anyHidden = target.highlightedSegmentIDs.contains { id in
+                currentMeeting.segments.first(where: { $0.id == id })?.speaker != speaker
+            }
+            if anyHidden || currentMeeting.segments.first(where: { $0.id == target.segmentID })?.speaker != speaker {
+                selectedSpeaker = nil
+            }
+        }
+        let query = transcriptSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        if transcriptMatchesOnly && !query.isEmpty {
+            let matching = Set(TranscriptSearchNavigation(segments: currentMeeting.segments, query: query).segmentIDs)
+            if !matching.contains(target.segmentID) || !matching.isSuperset(of: target.highlightedSegmentIDs) {
                 transcriptMatchesOnly = false
             }
         }
@@ -2190,6 +2324,8 @@ private struct TranscriptSegmentRow: View {
     let canEdit: Bool
     let isActiveMatch: Bool
     let isSourceReveal: Bool
+    let isHighlightedNoteSegment: Bool
+    let onOpenNote: (() -> Void)?
     let query: String
     let timecodeWidth: CGFloat
     let reduceMotion: Bool
@@ -2197,6 +2333,7 @@ private struct TranscriptSegmentRow: View {
     let onEdit: () -> Void
     let onRename: () -> Void
     @State private var hovered = false
+    @State private var notePillHovered = false
 #if PISA_TESTS
     @Environment(\.hoveredTranscriptSegmentForTest) private var hoveredTranscriptSegmentForTest
 #endif
@@ -2246,7 +2383,30 @@ private struct TranscriptSegmentRow: View {
             }
             HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                    speakerName
+                    HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.inline) {
+                        speakerName
+                        if let onOpenNote {
+                            let pillShape = RoundedRectangle(cornerRadius: 6)
+                            Button(action: onOpenNote) {
+                                screenText("Заметка")
+                                    .textStyle(PisaDesign.Typography.captionMedium)
+                                    .foregroundStyle(PisaDesign.Colors.actionInk)
+                                    .padding(.horizontal, PisaDesign.Spacing.inline)
+                                    .padding(.vertical, PisaDesign.Spacing.hairline)
+                                    .background(
+                                        PisaDesign.Colors.actionInk.opacity(notePillHovered ? 0.18 : 0.10),
+                                        in: pillShape
+                                    )
+                                    .contentShape(pillShape)
+                            }
+                            .shapeAwarePlainButton(pillShape)
+                            .onHover { notePillHovered = $0 }
+                            .fixedSize()
+                            .screenHelp("Открыть связанную заметку")
+                            .accessibilityLabel(typographicText("Открыть связанную заметку"))
+                            .measuredForInterfaceTest(.transcriptNoteBadge(segment.id))
+                        }
+                    }
                     segmentBodyText
                 }
                 if showsTranscriptTools {
@@ -2278,9 +2438,15 @@ private struct TranscriptSegmentRow: View {
                     .fill(PisaDesign.Colors.actionInk.opacity(0.12))
                     .padding(-PisaDesign.Spacing.inline)
                     .allowsHitTesting(false)
+            } else if isHighlightedNoteSegment {
+                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                    .fill(PisaDesign.Colors.brandAccent.opacity(0.10))
+                    .padding(-PisaDesign.Spacing.inline)
+                    .allowsHitTesting(false)
+                    .measuredForInterfaceTest(.transcriptNoteHighlight(segment.id))
             }
             RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                .fill(PisaDesign.Colors.actionInk.opacity(isActive ? 0.10 : 0))
+                .fill(PisaDesign.Colors.actionInk.opacity(isActive && !isHighlightedNoteSegment && !isActiveMatch && !isSourceReveal ? 0.10 : 0))
                 .padding(-PisaDesign.Spacing.inline)
                 .allowsHitTesting(false)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isActive)
@@ -2716,6 +2882,168 @@ struct RecordingWaveformView: View {
     }
 }
 
+private struct RecordingStatusWaveform: View {
+    @ObservedObject var monitor: RecordingMonitor
+    let compact: Bool
+
+    var body: some View {
+        let _ = monitor.now
+        let minBarHeight: CGFloat = compact ? 3 : 5
+        let barWidth: CGFloat = compact ? 2.5 : 3
+        let samplesPerBar = 4
+
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            let barCount = compact
+                ? 16
+                : max(32, min(110, Int(floor((size.width - barWidth) / 9)) + 1))
+            let activeTailCount = compact ? 3 : max(6, barCount / 8)
+            let bars = sampledBars(count: barCount, samplesPerBar: samplesPerBar)
+            let step = barCount > 1 ? (size.width - barWidth) / CGFloat(barCount - 1) : 0
+            let radius = barWidth / 2
+            for index in 0 ..< barCount {
+                let level = CGFloat(bars[index])
+                let barHeight = max(minBarHeight, level * size.height)
+                let x = CGFloat(index) * step
+                let y = (size.height - barHeight) / 2
+                let rect = CGRect(x: x, y: y, width: barWidth, height: barHeight)
+                let isRecent = index >= barCount - activeTailCount
+                let color = isRecent ? PisaDesign.Colors.recording : PisaDesign.Colors.recording.opacity(0.35)
+                context.fill(Path(roundedRect: rect, cornerRadius: radius), with: .color(color))
+            }
+        }
+        .frame(width: compact ? 72 : nil, height: compact ? 16 : 32)
+        .frame(maxWidth: compact ? nil : .infinity)
+        .accessibilityHidden(true)
+    }
+
+    private func sampledBars(count: Int, samplesPerBar: Int) -> [Float] {
+        let mic = monitor.microphone.history
+        let sys = monitor.system.history
+        let available = min(mic.count, sys.count)
+        let window = count * samplesPerBar
+        let start = max(0, available - window)
+        var result = [Float](repeating: 0, count: count)
+        for barIndex in 0 ..< count {
+            let bucketStart = start + barIndex * samplesPerBar
+            let bucketEnd = min(available, bucketStart + samplesPerBar)
+            var peak: Float = 0
+            if bucketStart < bucketEnd {
+                for idx in bucketStart ..< bucketEnd {
+                    peak = max(peak, mic[idx], sys[idx])
+                }
+            }
+            result[barIndex] = min(1, max(0, peak))
+        }
+        return result
+    }
+}
+
+private struct RecordingLiveStatusCard: View {
+    @ObservedObject var monitor: RecordingMonitor
+    let started: Date
+    let presentation: MeetingPresentation
+    let isCompact: Bool
+    let expandedHeight: CGFloat
+
+    private var expandedExplanation: String {
+        if presentation.isTranscribing || presentation.isQueued {
+            return "Звук записывается. Черновик собирается во вкладке «Черновик», а итоговая расшифровка откроется после остановки."
+        }
+        if presentation.isLivePaused {
+            return "Звук записывается, черновик на паузе. Итоговая расшифровка откроется после остановки."
+        }
+        return "Звук записывается. Расшифровка начнётся сразу после остановки записи."
+    }
+
+    private var compactStatusLabel: String {
+        if presentation.isTranscribing || presentation.isQueued {
+            return "Черновик обновляется"
+        }
+        if presentation.isLivePaused {
+            return "Черновик на паузе"
+        }
+        return "Расшифровка после остановки"
+    }
+
+    var body: some View {
+        Group {
+            if isCompact {
+                let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                HStack(spacing: PisaDesign.Spacing.related) {
+                    HStack(spacing: PisaDesign.Spacing.inline) {
+                        Circle()
+                            .fill(PisaDesign.Colors.recording)
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                        screenText("Идёт запись")
+                            .textStyle(PisaDesign.Typography.detailStrong)
+                            .foregroundStyle(PisaDesign.Colors.ink)
+                            .fixedSize()
+                        RecordingElapsed(started: started, fixedWidth: false, style: PisaDesign.Typography.captionMedium)
+                            .foregroundStyle(PisaDesign.Colors.recording)
+                    }
+                    Spacer(minLength: PisaDesign.Spacing.related)
+                    RecordingStatusWaveform(monitor: monitor, compact: true)
+                    screenText(compactStatusLabel)
+                        .textStyle(PisaDesign.Typography.caption)
+                        .foregroundStyle(PisaDesign.Colors.mutedInk)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                .padding(.horizontal, PisaDesign.Spacing.content)
+                .padding(.vertical, PisaDesign.Spacing.inline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(PisaDesign.Colors.recording.opacity(0.05), in: shape)
+                .overlay {
+                    shape
+                        .strokeBorder(PisaDesign.Colors.recording.opacity(0.16), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .accessibilityElement(children: .combine)
+            } else {
+                let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.surfaceRadius)
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
+                    HStack(spacing: PisaDesign.Spacing.inline) {
+                        ZStack {
+                            Circle()
+                                .fill(PisaDesign.Colors.recording.opacity(0.16))
+                                .frame(width: 16, height: 16)
+                            Circle()
+                                .fill(PisaDesign.Colors.recording)
+                                .frame(width: 8, height: 8)
+                        }
+                        .accessibilityHidden(true)
+                        screenText("Идёт запись")
+                            .textStyle(PisaDesign.Typography.sectionTitle)
+                            .foregroundStyle(PisaDesign.Colors.ink)
+                        Spacer(minLength: PisaDesign.Spacing.inline)
+                        RecordingElapsed(started: started, fixedWidth: false, style: PisaDesign.Typography.detailStrong)
+                            .foregroundStyle(PisaDesign.Colors.recording)
+                    }
+                    RecordingStatusWaveform(monitor: monitor, compact: false)
+                    screenText(expandedExplanation)
+                        .textStyle(PisaDesign.Typography.detail)
+                        .foregroundStyle(PisaDesign.Colors.mutedInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, PisaDesign.Spacing.section)
+                .padding(.vertical, PisaDesign.Spacing.content)
+                .frame(maxWidth: .infinity, minHeight: expandedHeight, alignment: .leading)
+                .background(PisaDesign.Colors.recording.opacity(0.05), in: shape)
+                .overlay {
+                    shape
+                        .strokeBorder(PisaDesign.Colors.recording.opacity(0.16), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .clipped()
+        .transaction { $0.animation = nil }
+    }
+}
+
 private struct NotesEditorInsertRequest: Equatable {
     let id = UUID()
     let timecode: String
@@ -2757,6 +3085,27 @@ private struct MeetingNotesShortcutMonitor: NSViewRepresentable {
     }
 }
 
+enum NotesEditorLayoutMetrics {
+    static let gutterLeadingInset = PisaDesign.Spacing.content
+    static let gutterToTextGap = PisaDesign.Spacing.related
+    static let trailingInset = PisaDesign.Spacing.content
+    static let verticalInset = PisaDesign.Spacing.content
+
+    static func gutterWidth(scale: CGFloat) -> CGFloat {
+        ceil(76 * scale)
+    }
+
+    static func gutterTrailingX(scale: CGFloat) -> CGFloat {
+        gutterLeadingInset + gutterWidth(scale: scale)
+    }
+
+    static func leadingInset(scale: CGFloat, showsAnchorGutter: Bool) -> CGFloat {
+        showsAnchorGutter
+            ? (gutterLeadingInset + gutterWidth(scale: scale) + gutterToTextGap)
+            : PisaDesign.Spacing.content
+    }
+}
+
 private struct NotesTextEditor: NSViewRepresentable {
     @Environment(\.appTextScale) private var scale
     @Binding var text: String
@@ -2764,6 +3113,9 @@ private struct NotesTextEditor: NSViewRepresentable {
     var isFocused: Binding<Bool>?
     @Binding var pendingInsertion: NotesEditorInsertRequest?
     var externalInsertionRevision: Int = 0
+    var autoAnchors: [MeetingNoteAnchor] = []
+    var showsAnchorGutter: Bool = false
+    var recordingStarted: Date? = nil
     var onInsertTimecodeShortcut: (() -> Void)?
     var onEscape: (() -> Void)?
 
@@ -2795,10 +3147,13 @@ private struct NotesTextEditor: NSViewRepresentable {
         textView.autoresizingMask = [.width]
         textView.minSize = .zero
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        textView.textContainer?.widthTracksTextView = true
+        textView.textContainer?.widthTracksTextView = false
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.textContainer?.lineFragmentPadding = 0
-        textView.textContainerInset = NSSize(width: PisaDesign.Spacing.related, height: PisaDesign.Spacing.related)
+        textView.textContainerInset = NSSize(
+            width: NotesEditorLayoutMetrics.trailingInset,
+            height: NotesEditorLayoutMetrics.verticalInset
+        )
         textView.delegate = context.coordinator
 
         let coordinator = context.coordinator
@@ -2822,6 +3177,7 @@ private struct NotesTextEditor: NSViewRepresentable {
         coordinator.applyTypography(to: textView)
         textView.string = text
         coordinator.applyTextAttributesIfNeeded(to: textView)
+        textView.updateEmptyAnchorTimer()
         textView.setAccessibilityLabel(typographicText(placeholder))
         return scrollView
     }
@@ -2832,10 +3188,22 @@ private struct NotesTextEditor: NSViewRepresentable {
         guard let textView = scrollView.documentView as? NotesTextView else { return }
         coordinator.textView = textView
 
-        let styleChanged = coordinator.appliedScale != scale || coordinator.appliedPlaceholder != placeholder
+        let styleChanged = coordinator.appliedScale != scale
+            || coordinator.appliedPlaceholder != placeholder
+            || coordinator.appliedShowsAnchorGutter != showsAnchorGutter
         if styleChanged {
             coordinator.applyTypography(to: textView)
             textView.setAccessibilityLabel(typographicText(placeholder))
+        }
+
+        if textView.autoAnchors != autoAnchors
+            || textView.showsAnchorGutter != showsAnchorGutter
+            || textView.recordingStarted != recordingStarted {
+            textView.autoAnchors = autoAnchors
+            textView.showsAnchorGutter = showsAnchorGutter
+            textView.recordingStarted = recordingStarted
+            textView.updateEmptyAnchorTimer()
+            textView.setNeedsDisplay(textView.bounds)
         }
 
         let hasExternalInsertion = coordinator.lastExternalInsertionRevision != externalInsertionRevision
@@ -2865,7 +3233,8 @@ private struct NotesTextEditor: NSViewRepresentable {
                 coordinator.hasUserSelection = false
                 textView.hasTouchedCaret = false
             }
-            textView.needsDisplay = true
+            textView.updateEmptyAnchorTimer()
+            textView.setNeedsDisplay(textView.bounds)
         } else if styleChanged {
             coordinator.applyTextAttributesIfNeeded(to: textView)
         }
@@ -2914,6 +3283,7 @@ private struct NotesTextEditor: NSViewRepresentable {
         var requestedFocus: Bool?
         var appliedScale: CGFloat = 0
         var appliedPlaceholder: String?
+        var appliedShowsAnchorGutter: Bool?
         var pendingMarkedSync = false
         var hasUserSelection = false
         var lastSelectedRange = NSRange(location: 0, length: 0)
@@ -2926,6 +3296,7 @@ private struct NotesTextEditor: NSViewRepresentable {
 
         func applyTypography(to textView: NotesTextView) {
             let font = AppTypography.singleLineField(scale: editor.scale, compact: false, style: PisaDesign.Typography.body)
+            let anchorFont = AppTypography.noteAnchorGutter(scale: editor.scale)
             let paragraphStyle = NSMutableParagraphStyle()
             paragraphStyle.lineSpacing = PisaDesign.Typography.body.lineSpacing * editor.scale
             paragraphStyle.firstLineHeadIndent = 0
@@ -2933,9 +3304,22 @@ private struct NotesTextEditor: NSViewRepresentable {
             paragraphStyle.baseWritingDirection = .leftToRight
             let ink = PisaDesign.Colors.nativeInk
             let muted = PisaDesign.Colors.nativeMutedInk
+            let leadingInset = NotesEditorLayoutMetrics.leadingInset(
+                scale: editor.scale,
+                showsAnchorGutter: editor.showsAnchorGutter
+            )
 
+            textView.leadingInset = leadingInset
+            textView.trailingInset = NotesEditorLayoutMetrics.trailingInset
+            textView.verticalInset = NotesEditorLayoutMetrics.verticalInset
+            textView.gutterLeadingX = NotesEditorLayoutMetrics.gutterLeadingInset
+            textView.gutterTrailingX = NotesEditorLayoutMetrics.gutterTrailingX(scale: editor.scale)
             textView.textContainer?.lineFragmentPadding = 0
-            textView.textContainerInset = NSSize(width: PisaDesign.Spacing.related, height: PisaDesign.Spacing.related)
+            textView.textContainerInset = NSSize(
+                width: NotesEditorLayoutMetrics.trailingInset,
+                height: NotesEditorLayoutMetrics.verticalInset
+            )
+            textView.syncContainerWidth()
             textView.font = font
             textView.textColor = ink
             textView.insertionPointColor = ink
@@ -2951,9 +3335,18 @@ private struct NotesTextEditor: NSViewRepresentable {
                 .foregroundColor: muted,
                 .paragraphStyle: paragraphStyle,
             ]
+            textView.placeholderBaselineOffset = AppTypography.defaultBaselineOffset(for: font)
+            textView.anchorFont = anchorFont
+            textView.anchorBaselineOffset = AppTypography.defaultBaselineOffset(for: anchorFont)
+            textView.anchorColor = muted
+            textView.showsAnchorGutter = editor.showsAnchorGutter
+            textView.autoAnchors = editor.autoAnchors
+            textView.recordingStarted = editor.recordingStarted
             appliedScale = editor.scale
             appliedPlaceholder = editor.placeholder
-            textView.needsDisplay = true
+            appliedShowsAnchorGutter = editor.showsAnchorGutter
+            textView.updateEmptyAnchorTimer()
+            textView.setNeedsDisplay(textView.bounds)
         }
 
         func applyTextAttributesIfNeeded(to textView: NotesTextView) {
@@ -2991,7 +3384,8 @@ private struct NotesTextEditor: NSViewRepresentable {
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NotesTextView else { return }
-            textView.needsDisplay = true
+            textView.updateEmptyAnchorTimer()
+            textView.setNeedsDisplay(textView.bounds)
             textView.hasTouchedCaret = true
             lastSelectedRange = textView.selectedRange()
             if textView.hasMarkedText() {
@@ -3022,11 +3416,67 @@ private struct NotesTextEditor: NSViewRepresentable {
 private final class NotesTextView: NSTextView {
     var placeholderText = ""
     var placeholderAttributes: [NSAttributedString.Key: Any] = [:]
+    var autoAnchors: [MeetingNoteAnchor] = []
+    var showsAnchorGutter = false
+    var recordingStarted: Date?
+    var anchorFont: NSFont?
+    var anchorColor: NSColor = PisaDesign.Colors.nativeMutedInk
+    var leadingInset: CGFloat = NotesEditorLayoutMetrics.trailingInset
+    var trailingInset: CGFloat = NotesEditorLayoutMetrics.trailingInset
+    var verticalInset: CGFloat = NotesEditorLayoutMetrics.verticalInset
+    var gutterLeadingX: CGFloat = NotesEditorLayoutMetrics.gutterLeadingInset
+    var gutterTrailingX: CGFloat = NotesEditorLayoutMetrics.gutterTrailingX(scale: 1)
+    var placeholderBaselineOffset: CGFloat = 15
+    var anchorBaselineOffset: CGFloat = 11
     var hasTouchedCaret = false
     var onFocusChange: ((Bool) -> Void)?
     var onInsertTimecodeShortcut: (() -> Void)?
     var onEscape: (() -> Void)?
     var onAppearanceChange: (() -> Void)?
+    private var emptyAnchorTimer: Timer?
+
+    deinit {
+        emptyAnchorTimer?.invalidate()
+    }
+
+    override var textContainerOrigin: NSPoint {
+        NSPoint(x: leadingInset, y: verticalInset)
+    }
+
+    func syncContainerWidth() {
+        guard let textContainer, bounds.width > 0 else { return }
+        let targetWidth = max(40, bounds.width - leadingInset - trailingInset)
+        if abs(textContainer.containerSize.width - targetWidth) > 0.5 {
+            textContainer.containerSize = NSSize(width: targetWidth, height: CGFloat.greatestFiniteMagnitude)
+            setNeedsDisplay(bounds)
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        syncContainerWidth()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateEmptyAnchorTimer()
+    }
+
+    func updateEmptyAnchorTimer() {
+        let needsTimer = window != nil && showsAnchorGutter && recordingStarted != nil && string.isEmpty
+        if needsTimer {
+            guard emptyAnchorTimer == nil else { return }
+            emptyAnchorTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.showsAnchorGutter, self.string.isEmpty else { return }
+                    self.setNeedsDisplay(NSRect(x: 0, y: 0, width: self.leadingInset, height: self.bounds.height))
+                }
+            }
+        } else {
+            emptyAnchorTimer?.invalidate()
+            emptyAnchorTimer = nil
+        }
+    }
 
     func insertTimecode(_ formatted: String) {
         let range = (hasTouchedCaret || window?.firstResponder === self)
@@ -3125,30 +3575,162 @@ private final class NotesTextView: NSTextView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        // Restore graphics state because NSTextView.draw clips to the text container rect when non-empty.
+        NSGraphicsContext.saveGraphicsState()
         super.draw(dirtyRect)
-        guard string.isEmpty, !placeholderText.isEmpty else { return }
+        NSGraphicsContext.restoreGraphicsState()
+
+        if string.isEmpty {
+            if !placeholderText.isEmpty {
+                let origin = textContainerOrigin
+                let rect = NSRect(
+                    x: origin.x,
+                    y: origin.y,
+                    width: max(0, bounds.width - origin.x - trailingInset),
+                    height: max(0, bounds.height - origin.y - verticalInset)
+                )
+                (placeholderText as NSString).draw(
+                    with: rect,
+                    options: [.usesLineFragmentOrigin, .usesFontLeading],
+                    attributes: placeholderAttributes
+                )
+            }
+            drawEmptyAnchorPlaceholderIfNeeded(in: dirtyRect)
+            return
+        }
+        drawAutoAnchorsIfNeeded(in: dirtyRect)
+    }
+
+    private func drawEmptyAnchorPlaceholderIfNeeded(in dirtyRect: NSRect) {
+        guard showsAnchorGutter, string.isEmpty,
+              let resolvedFont = anchorFont ?? font else { return }
+        let gutterWidth = gutterTrailingX - gutterLeadingX
+        guard gutterWidth > 0 else { return }
+
         let origin = textContainerOrigin
-        let inset = textContainerInset
-        let rect = NSRect(
-            x: origin.x,
-            y: origin.y,
-            width: max(0, bounds.width - origin.x - inset.width),
-            height: max(0, bounds.height - origin.y - inset.height)
+        let lineHeight = ceil(resolvedFont.ascender - resolvedFont.descender + resolvedFont.leading)
+        let baselineY = origin.y + placeholderBaselineOffset
+        let drawY = baselineY - anchorBaselineOffset
+        let drawRect = NSRect(x: gutterLeadingX, y: drawY, width: gutterWidth, height: lineHeight + 2)
+        guard drawRect.intersects(dirtyRect) else { return }
+
+        let elapsed = recordingStarted.map { max(0, Date().timeIntervalSince($0)) } ?? 0
+        let label = MeetingNotes.formattedAnchorRange(start: elapsed, end: elapsed)
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = .right
+        paragraphStyle.lineBreakMode = .byTruncatingHead
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: resolvedFont,
+            .foregroundColor: anchorColor.withAlphaComponent(0.5),
+            .paragraphStyle: paragraphStyle,
+        ]
+        (label as NSString).draw(
+            with: drawRect,
+            options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+            attributes: attributes
         )
-        (placeholderText as NSString).draw(
-            with: rect,
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: placeholderAttributes
-        )
+    }
+
+    private func drawAutoAnchorsIfNeeded(in dirtyRect: NSRect) {
+        guard showsAnchorGutter, !autoAnchors.isEmpty, !string.isEmpty,
+              let resolvedFont = anchorFont ?? font else { return }
+        let nsText = string as NSString
+        let totalLength = nsText.length
+        guard totalLength > 0 else { return }
+
+        let origin = textContainerOrigin
+        let gutterWidth = gutterTrailingX - gutterLeadingX
+        guard gutterWidth > 0 else { return }
+
+        let baselineForCharacter: (Int) -> CGFloat?
+        if let tlm = textLayoutManager, let contentManager = tlm.textContentManager {
+            tlm.ensureLayout(for: tlm.documentRange)
+            baselineForCharacter = { charOffset in
+                guard let loc = contentManager.location(tlm.documentRange.location, offsetBy: charOffset),
+                      let frag = tlm.textLayoutFragment(for: loc),
+                      let firstLine = frag.textLineFragments.first else { return nil }
+                return origin.y + frag.layoutFragmentFrame.minY + firstLine.typographicBounds.minY + firstLine.glyphOrigin.y
+            }
+        } else if let layoutManager, let textContainer {
+            layoutManager.ensureLayout(for: textContainer)
+            let numberOfGlyphs = layoutManager.numberOfGlyphs
+            guard numberOfGlyphs > 0 else { return }
+            baselineForCharacter = { charOffset in
+                let glyphIndex = layoutManager.glyphIndexForCharacter(at: charOffset)
+                guard glyphIndex < numberOfGlyphs else { return nil }
+                let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil)
+                let glyphLocation = layoutManager.location(forGlyphAt: glyphIndex)
+                return origin.y + lineRect.minY + glyphLocation.y
+            }
+        } else {
+            return
+        }
+
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = .right
+        paragraphStyle.lineBreakMode = .byTruncatingHead
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: resolvedFont,
+            .foregroundColor: anchorColor,
+            .paragraphStyle: paragraphStyle,
+        ]
+
+        var lineRanges: [NSRange] = []
+        var lineStart = 0
+        var index = 0
+        while index < totalLength {
+            if nsText.character(at: index) == 0x000A {
+                var contentEnd = index
+                if contentEnd > lineStart && nsText.character(at: contentEnd - 1) == 0x000D {
+                    contentEnd -= 1
+                }
+                lineRanges.append(NSRange(location: lineStart, length: contentEnd - lineStart))
+                lineStart = index + 1
+            }
+            index += 1
+        }
+        var finalEnd = totalLength
+        if finalEnd > lineStart && nsText.character(at: finalEnd - 1) == 0x000D {
+            finalEnd -= 1
+        }
+        lineRanges.append(NSRange(location: lineStart, length: finalEnd - lineStart))
+
+        let lineHeight = ceil(resolvedFont.ascender - resolvedFont.descender + resolvedFont.leading)
+        for anchor in autoAnchors {
+            guard lineRanges.indices.contains(anchor.lineIndex) else { continue }
+            let lineRange = lineRanges[anchor.lineIndex]
+            guard lineRange.length > 0 else { continue }
+            let lineText = nsText.substring(with: lineRange)
+            guard !lineText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let hasManualTimecode = MeetingNotes.tokenize(lineText).contains {
+                if case .timecode = $0 { return true }
+                return false
+            }
+            guard !hasManualTimecode else { continue }
+
+            guard let baselineY = baselineForCharacter(lineRange.location) else { continue }
+            let drawY = baselineY - anchorBaselineOffset
+            let drawRect = NSRect(x: gutterLeadingX, y: drawY, width: gutterWidth, height: lineHeight + 2)
+            guard drawRect.intersects(dirtyRect) else { continue }
+            let label = MeetingNotes.formattedAnchorRange(start: anchor.start, end: anchor.end)
+            (label as NSString).draw(
+                with: drawRect,
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                attributes: attributes
+            )
+        }
     }
 }
 
 private struct NotesReaderView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appTextScale) private var textScale
     let notes: String
+    var anchors: [MeetingNoteAnchor] = []
     var searchQuery: String = ""
     var savedScrollLine: Int? = nil
     let onJump: (TimeInterval, Int) -> Void
+    var onJumpAnchor: ((MeetingNoteAnchor, Int) -> Void)? = nil
 
     private enum InlinePiece {
         case word(String)
@@ -3157,6 +3739,12 @@ private struct NotesReaderView: View {
 
     var body: some View {
         let lines = notes.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let validAnchors = MeetingNotes.normalizedAnchors(anchors, for: notes)
+        let anchorByLine = Dictionary(uniqueKeysWithValues: validAnchors.map { ($0.lineIndex, $0) })
+        let hasRangeAnchor = validAnchors.contains {
+            MeetingNotes.formattedAnchorRange(start: $0.start, end: $0.end).contains("–")
+        }
+        let anchorColumnWidth: CGFloat? = validAnchors.isEmpty ? nil : (hasRangeAnchor ? 92 : 52) * max(1, textScale)
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
@@ -3166,8 +3754,13 @@ private struct NotesReaderView: View {
                                 .accessibilityHidden(true)
                                 .id(lineIndex)
                         } else {
-                            noteLineView(line, lineIndex: lineIndex)
-                                .id(lineIndex)
+                            noteLineView(
+                                line,
+                                lineIndex: lineIndex,
+                                anchorByLine: anchorByLine,
+                                anchorColumnWidth: anchorColumnWidth
+                            )
+                            .id(lineIndex)
                         }
                     }
                 }
@@ -3199,17 +3792,37 @@ private struct NotesReaderView: View {
     }
 
     @ViewBuilder
-    private func noteLineView(_ line: String, lineIndex: Int) -> some View {
+    private func noteLineView(
+        _ line: String,
+        lineIndex: Int,
+        anchorByLine: [Int: MeetingNoteAnchor],
+        anchorColumnWidth: CGFloat?
+    ) -> some View {
         let tokens = MeetingNotes.tokenize(line)
         let hasTimecodes = tokens.contains {
             if case .timecode = $0 { return true }
             return false
         }
         if !hasTimecodes {
-            highlightedText(line)
-                .textStyle(PisaDesign.Typography.body)
+            if let anchor = anchorByLine[lineIndex], let onJumpAnchor {
+                let display = MeetingNotes.formattedAnchorRange(start: anchor.start, end: anchor.end)
+                HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.related) {
+                    NoteTimecodeButton(display: display, textScale: textScale) {
+                        onJumpAnchor(anchor, lineIndex)
+                    }
+                    .frame(minWidth: anchorColumnWidth, alignment: .leading)
+                    highlightedText(line)
+                        .textStyle(PisaDesign.Typography.body)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
+            } else {
+                highlightedText(line)
+                    .textStyle(PisaDesign.Typography.body)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         } else if case .timecode(let display, let seconds) = tokens.first,
                   !tokens.dropFirst().contains(where: {
                       if case .timecode = $0 { return true }
@@ -3220,10 +3833,10 @@ private struct NotesReaderView: View {
             }
             let bodyText = String(trailing.drop { $0 == " " || $0 == "\t" })
             if bodyText.isEmpty {
-                NoteTimecodeButton(display: display) { onJump(seconds, lineIndex) }
+                NoteTimecodeButton(display: display, textScale: textScale) { onJump(seconds, lineIndex) }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.inline) {
-                    NoteTimecodeButton(display: display) { onJump(seconds, lineIndex) }
+                    NoteTimecodeButton(display: display, textScale: textScale) { onJump(seconds, lineIndex) }
                     highlightedText(bodyText)
                         .textStyle(PisaDesign.Typography.body)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -3240,7 +3853,7 @@ private struct NotesReaderView: View {
                         highlightedText(word)
                             .textStyle(PisaDesign.Typography.body)
                     case .timecode(let display, let seconds):
-                        NoteTimecodeButton(display: display) { onJump(seconds, lineIndex) }
+                        NoteTimecodeButton(display: display, textScale: textScale) { onJump(seconds, lineIndex) }
                     }
                 }
             }
@@ -3270,6 +3883,7 @@ private struct NotesReaderView: View {
 
 private struct NoteTimecodeButton: View {
     let display: String
+    var textScale: CGFloat = 1
     let action: () -> Void
     @State private var hovered = false
     @Environment(\.controlFocused) private var focused

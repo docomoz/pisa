@@ -105,4 +105,15 @@ enum AppTypography {
     // AppKit owns the menu's size, matching the other system menus.
     static let menu = NSFont.menuFont(ofSize: 0)
     static let statusCounter = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+
+    static func noteAnchorGutter(scale: CGFloat) -> NSFont {
+        .monospacedDigitSystemFont(ofSize: 11.5 * scale, weight: .regular)
+    }
+
+    private static let baselineLayoutManager = NSLayoutManager()
+
+    @MainActor
+    static func defaultBaselineOffset(for font: NSFont) -> CGFloat {
+        baselineLayoutManager.defaultBaselineOffset(for: font)
+    }
 }

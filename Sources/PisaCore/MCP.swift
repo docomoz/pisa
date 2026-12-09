@@ -212,6 +212,11 @@ public final class MCPHandler: @unchecked Sendable {
             var meetingSummary = summary(meeting)
             if offset == 0 {
                 meetingSummary["notes"] = meeting.notes
+                if !meeting.noteAnchors.isEmpty {
+                    meetingSummary["note_anchors"] = meeting.noteAnchors.map {
+                        ["line_index": $0.lineIndex, "start": $0.start, "end": $0.end] as [String: Any]
+                    }
+                }
             }
             payload["meeting"] = meetingSummary
             payload["segments"] = indexes.map { segment(meeting, at: $0) }
