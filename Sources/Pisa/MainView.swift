@@ -1638,11 +1638,18 @@ private struct TranscriptSegmentRow: View {
                 let isPlaying = isActive && isPlayingSavedAudio
                 let label = isPlaying ? "Пауза" : "Воспроизвести с этой реплики"
                 Button(action: onPlay) {
-                    VStack(spacing: PisaDesign.Spacing.inline) {
+                    VStack(spacing: PisaDesign.Spacing.related) {
                         screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
                             .measuredForInterfaceTest(.transcriptTimecode(segment.id))
-                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                            .textStyle(PisaDesign.Typography.footnote)
+                        ZStack {
+                            screenText("Н")
+                                .textStyle(PisaDesign.Typography.body)
+                                .hidden()
+                                .accessibilityHidden(true)
+                            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                                .textStyle(PisaDesign.Typography.footnote)
+                                .measuredForInterfaceTest(.transcriptPlaybackIcon(segment.id))
+                        }
                     }
                     .frame(width: timecodeWidth, alignment: .leading)
                     .contentShape(Rectangle())

@@ -7463,6 +7463,19 @@ private final class LayoutSuite {
                     }
                     try saveScreenshot("voice-rename-transcript-hover-\(Int(segment.start))-\(percent)", in: host)
                 }
+                let iconFrame = host.frames[.transcriptPlaybackIcon(segment.id)]
+                let bodyFrame = host.frames[.transcriptBody(segment.id)]
+                let iconBounds = iconFrame.flatMap { host.renderedInkVerticalBounds(in: $0) }
+                let iconCenter = iconBounds.map { ($0.minY + $0.maxY) / 2 }
+                let textCenter = bodyFrame.flatMap { host.renderedFirstLineOpticalCenter(in: $0, scale: scale) }
+                if let iconFrame, let bodyFrame, let iconCenter, let textCenter {
+                    let diff = abs(iconCenter - textCenter)
+                    check(diff <= 1.0,
+                          "transcript playback icon aligns optically with first line of body for \(segment.speaker) (iconCenter=\(iconCenter), textCenter=\(textCenter), diff=\(diff), iconFrame=\(iconFrame), bodyFrame=\(bodyFrame))")
+                } else {
+                    check(false,
+                          "missing transcript playback icon/body bounds for \(segment.speaker) (iconCenter=\(String(describing: iconCenter)), textCenter=\(String(describing: textCenter)), iconFrame=\(String(describing: iconFrame)), bodyFrame=\(String(describing: bodyFrame)))")
+                }
             }
             hovered.segmentID = nil
             host.settle()
@@ -9153,6 +9166,40 @@ private final class LayoutHost {
             lhs.value != rhs.value ? lhs.value < rhs.value : lhs.key < rhs.key
         }) else { return nil }
         return CGFloat(mode.key) / sy
+    }
+
+    func renderedInkVerticalBounds(in region: CGRect) -> (minY: CGFloat, maxY: CGFloat)? {
+        guard let image = renderedHost() else { return nil }
+        let sx = CGFloat(image.pixelsWide) / view.bounds.width
+        let sy = CGFloat(image.pixelsHigh) / view.bounds.height
+        let left = max(0, Int(floor(region.minX * sx)))
+        let right = min(image.pixelsWide, Int(ceil(region.maxX * sx)))
+        let top = max(0, Int(floor(region.minY * sy)))
+        let bottom = min(image.pixelsHigh, Int(ceil(region.maxY * sy)))
+        guard left < right, top < bottom else { return nil }
+        var minY = bottom
+        var maxY = -1
+        for y in top..<bottom {
+            for x in left..<right {
+                guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      color.alphaComponent > 0.8,
+                      max(color.redComponent, color.greenComponent, color.blueComponent) < 0.74 else { continue }
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+            }
+        }
+        guard minY <= maxY else { return nil }
+        return (CGFloat(minY) / sy, CGFloat(maxY) / sy)
+    }
+
+    func renderedFirstLineOpticalCenter(in bodyRegion: CGRect, scale: CGFloat) -> CGFloat? {
+        let firstLine = CGRect(x: bodyRegion.minX,
+                               y: bodyRegion.minY,
+                               width: bodyRegion.width,
+                               height: min(bodyRegion.height, ceil(21 * scale)))
+        guard let capTop = renderedInkVerticalBounds(in: firstLine)?.minY,
+              let baseline = renderedInkBaseline(in: firstLine) else { return nil }
+        return (capTop + baseline) / 2
     }
 
     func savePNG(to url: URL) throws {
