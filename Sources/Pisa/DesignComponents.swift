@@ -110,6 +110,7 @@ struct SearchField: View {
     var isFocused: Binding<Bool>? = nil
     var onSubmit: (() -> Void)? = nil
     var onCommand: ((Selector) -> Bool)? = nil
+    var onClear: (() -> Void)? = nil
 
     private var resolvedStyle: PisaDesign.Typography.Style {
         fontStyle ?? (compact ? PisaDesign.Typography.footnote : PisaDesign.Typography.body)
@@ -128,7 +129,10 @@ struct SearchField: View {
                 onCommand: onCommand
             )
             if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                Button {
+                    text = ""
+                    onClear?()
+                } label: { Image(systemName: "xmark.circle.fill") }
                     .shapeAwarePlainButton(Circle()).screenHelp("Очистить поиск")
             }
         }.textStyle(resolvedStyle)

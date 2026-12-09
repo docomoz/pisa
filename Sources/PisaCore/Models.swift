@@ -1114,6 +1114,24 @@ public struct NoteTimestampTarget: Equatable, Sendable {
     }
 }
 
+public struct NoteTextInsertionEdit: Equatable, Sendable {
+    /// Диапазон в UTF-16 (`NSString`), который нужно заменить через `shouldChangeText` / `replaceCharacters`.
+    public let replacementRange: NSRange
+    /// Строка подстановки.
+    public let replacementString: String
+    /// Итоговый полный текст после подстановки.
+    public let resultingText: String
+    /// Новая позиция каретки (UTF-16 offset, `length == 0`) после вставки.
+    public let newCursorLocation: Int
+
+    public init(replacementRange: NSRange, replacementString: String, resultingText: String, newCursorLocation: Int) {
+        self.replacementRange = replacementRange
+        self.replacementString = replacementString
+        self.resultingText = resultingText
+        self.newCursorLocation = newCursorLocation
+    }
+}
+
 public enum MeetingNotes {
     private static let bracketedTimecodeRegex = try! NSRegularExpression(
         pattern: #"\[([0-9]{1,3}:[0-9]{2}(?::[0-9]{2})?)\]"#
@@ -1195,6 +1213,182 @@ public enum MeetingNotes {
         return tokens
     }
 
+    private static func isHorizontalWhitespace(_ ch: unichar) -> Bool {
+        ch == 0x0020 || ch == 0x0009
+    }
+
+    private static func isNewline(_ ch: unichar) -> Bool {
+        ch == 0x000A || ch == 0x000D
+    }
+
+    private static func isBoundaryWhitespace(_ ch: unichar) -> Bool {
+        isHorizontalWhitespace(ch) || isNewline(ch)
+    }
+
+    static func strippingLeadingTimecodes(from line: String) -> String {
+        var rest = line[...]
+        var strippedAny = false
+        while true {
+            while let first = rest.first, first == " " || first == "\t" {
+                rest = rest.dropFirst()
+            }
+            guard rest.first == "[", let closeIndex = rest.firstIndex(of: "]") else {
+                break
+            }
+            let bracketed = rest[rest.startIndex...closeIndex]
+            if parseTimecode(String(bracketed)) != nil {
+                rest = rest[rest.index(after: closeIndex)...]
+                strippedAny = true
+            } else {
+                break
+            }
+        }
+        guard strippedAny else {
+            return line.trimmingCharacters(in: .whitespaces)
+        }
+        return String(rest).trimmingCharacters(in: .whitespaces)
+    }
+
+    public static func timecodeInsertionEdit(
+        in text: String,
+        selectedRange: NSRange,
+        formattedTimecode: String
+    ) -> NoteTextInsertionEdit {
+        let nsText = text as NSString
+        let totalLength = nsText.length
+        let rawLocation = selectedRange.location == NSNotFound ? totalLength : selectedRange.location
+        let clampedLocation = min(max(0, rawLocation), totalLength)
+        let clampedLength = min(max(0, selectedRange.length), totalLength - clampedLocation)
+        let clampedRange = NSRange(location: clampedLocation, length: clampedLength)
+        let tag = "[\(formattedTimecode)]"
+
+        // Case 1: Non-empty selection — never delete selected text; insert before it (or before its word).
+        if clampedRange.length > 0 {
+            var insertLoc = clampedRange.location
+            if insertLoc > 0,
+               insertLoc < totalLength,
+               !isBoundaryWhitespace(nsText.character(at: insertLoc - 1)),
+               !isBoundaryWhitespace(nsText.character(at: insertLoc)) {
+                while insertLoc > 0 && !isBoundaryWhitespace(nsText.character(at: insertLoc - 1)) {
+                    insertLoc -= 1
+                }
+            }
+            let prefix = (insertLoc > 0 && !isBoundaryWhitespace(nsText.character(at: insertLoc - 1))) ? " " : ""
+            let replacementRange = NSRange(location: insertLoc, length: 0)
+            let replacementString = prefix + tag + " "
+            let resultingText = nsText.replacingCharacters(in: replacementRange, with: replacementString)
+            let newCursorLocation = insertLoc + (replacementString as NSString).length
+            return NoteTextInsertionEdit(
+                replacementRange: replacementRange,
+                replacementString: replacementString,
+                resultingText: resultingText,
+                newCursorLocation: newCursorLocation
+            )
+        }
+
+        // Case 2 & 3: Collapsed caret on an explicit line delimited by newline characters.
+        let loc = clampedRange.location
+        var lineStart = loc
+        while lineStart > 0 && !isNewline(nsText.character(at: lineStart - 1)) {
+            lineStart -= 1
+        }
+        var lineEnd = loc
+        while lineEnd < totalLength && !isNewline(nsText.character(at: lineEnd)) {
+            lineEnd += 1
+        }
+
+        let lineHasNonWhitespace = (lineStart..<lineEnd).contains { !isHorizontalWhitespace(nsText.character(at: $0)) }
+        if !lineHasNonWhitespace {
+            let replacementRange = NSRange(location: lineStart, length: lineEnd - lineStart)
+            let replacementString = "\(tag) "
+            let resultingText = nsText.replacingCharacters(in: replacementRange, with: replacementString)
+            let newCursorLocation = lineStart + (replacementString as NSString).length
+            return NoteTextInsertionEdit(
+                replacementRange: replacementRange,
+                replacementString: replacementString,
+                resultingText: resultingText,
+                newCursorLocation: newCursorLocation
+            )
+        }
+
+        let hasNonWhitespaceAfterLoc = (loc..<lineEnd).contains { !isHorizontalWhitespace(nsText.character(at: $0)) }
+        if !hasNonWhitespaceAfterLoc {
+            var contentEnd = loc
+            while contentEnd > lineStart && isHorizontalWhitespace(nsText.character(at: contentEnd - 1)) {
+                contentEnd -= 1
+            }
+            let replacementRange = NSRange(location: contentEnd, length: lineEnd - contentEnd)
+            let replacementString = "\n\(tag) "
+            let resultingText = nsText.replacingCharacters(in: replacementRange, with: replacementString)
+            let newCursorLocation = contentEnd + (replacementString as NSString).length
+            return NoteTextInsertionEdit(
+                replacementRange: replacementRange,
+                replacementString: replacementString,
+                resultingText: resultingText,
+                newCursorLocation: newCursorLocation
+            )
+        }
+
+        // Case 3a: Caret strictly inside a word -> move left to the beginning of the word.
+        if loc > lineStart,
+           !isHorizontalWhitespace(nsText.character(at: loc - 1)),
+           !isHorizontalWhitespace(nsText.character(at: loc)) {
+            var wordStart = loc
+            while wordStart > lineStart && !isHorizontalWhitespace(nsText.character(at: wordStart - 1)) {
+                wordStart -= 1
+            }
+            let needsLeadingSpace = wordStart > lineStart && !isHorizontalWhitespace(nsText.character(at: wordStart - 1))
+            let replacementRange = NSRange(location: wordStart, length: 0)
+            let replacementString = (needsLeadingSpace ? " " : "") + tag + " "
+            let resultingText = nsText.replacingCharacters(in: replacementRange, with: replacementString)
+            let newCursorLocation = wordStart + (replacementString as NSString).length
+            return NoteTextInsertionEdit(
+                replacementRange: replacementRange,
+                replacementString: replacementString,
+                resultingText: resultingText,
+                newCursorLocation: newCursorLocation
+            )
+        }
+
+        // Case 3b: Start of line before text or around whitespace between words -> collapse adjacent spaces.
+        var spaceStart = loc
+        while spaceStart > lineStart && isHorizontalWhitespace(nsText.character(at: spaceStart - 1)) {
+            spaceStart -= 1
+        }
+        var spaceEnd = loc
+        while spaceEnd < lineEnd && isHorizontalWhitespace(nsText.character(at: spaceEnd)) {
+            spaceEnd += 1
+        }
+        let leading = spaceStart > lineStart ? " " : ""
+        let replacementRange = NSRange(location: spaceStart, length: spaceEnd - spaceStart)
+        let replacementString = leading + tag + " "
+        let resultingText = nsText.replacingCharacters(in: replacementRange, with: replacementString)
+        let newCursorLocation = spaceStart + (replacementString as NSString).length
+        return NoteTextInsertionEdit(
+            replacementRange: replacementRange,
+            replacementString: replacementString,
+            resultingText: resultingText,
+            newCursorLocation: newCursorLocation
+        )
+    }
+
+    public static func occurrenceCount(in notes: String, query: String) -> Int {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return 0 }
+        let normalizedNotes = normalized(notes)
+        guard !normalizedNotes.isEmpty else { return 0 }
+        return transcriptSearchRanges(in: normalizedNotes, query: trimmed).count
+    }
+
+    public static func matchingLineIndices(in notes: String, query: String) -> [Int] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let normalizedNotes = normalized(notes)
+        guard !normalizedNotes.isEmpty else { return [] }
+        let lines = normalizedNotes.components(separatedBy: "\n")
+        return lines.indices.filter { !transcriptSearchRanges(in: lines[$0], query: trimmed).isEmpty }
+    }
+
     public static func resolveTarget(
         for seconds: TimeInterval,
         in segments: [TranscriptSegment]
@@ -1206,24 +1400,32 @@ public enum MeetingNotes {
             if $0.end != $1.end { return $0.end < $1.end }
             return $0.id.uuidString < $1.id.uuidString
         }
-        let target: TranscriptSegment
         if let covering = ordered.first(where: {
             $0.start <= effectiveSeconds && effectiveSeconds <= max($0.start, $0.end)
         }) {
-            target = covering
-        } else if let preceding = ordered.last(where: { $0.start <= effectiveSeconds + 4.0 }) {
-            target = preceding
-        } else {
-            target = ordered[0]
+            let segDuration = max(0, covering.end - covering.start)
+            let offsetInSeg = effectiveSeconds - covering.start
+            let seekTime = (offsetInSeg <= 15.0 || segDuration <= 18.0)
+                ? max(0, covering.start)
+                : max(0, max(covering.start, effectiveSeconds - 4.0))
+            return NoteTimestampTarget(segmentID: covering.id, seekTime: seekTime)
         }
-        let segDuration = max(0, target.end - target.start)
-        let offsetInSeg = effectiveSeconds - target.start
-        let seekTime: TimeInterval
-        if offsetInSeg <= 15.0 || segDuration <= 18.0 {
-            seekTime = max(0, target.start)
-        } else {
-            seekTime = max(0, max(target.start, effectiveSeconds - 4.0))
+
+        let prev = ordered.last(where: { max($0.start, $0.end) < effectiveSeconds })
+        if let prev, effectiveSeconds - max(prev.start, prev.end) <= 6.0 {
+            let prevEnd = max(prev.start, prev.end)
+            let prevDuration = max(0, prevEnd - prev.start)
+            let seekTime = prevDuration <= 18.0
+                ? max(0, prev.start)
+                : max(0, max(prev.start, prevEnd - 6.0))
+            return NoteTimestampTarget(segmentID: prev.id, seekTime: seekTime)
         }
-        return NoteTimestampTarget(segmentID: target.id, seekTime: seekTime)
+
+        let next = ordered.first(where: { $0.start > effectiveSeconds })
+        if let next {
+            return NoteTimestampTarget(segmentID: next.id, seekTime: max(0, next.start))
+        }
+        let fallback = prev!
+        return NoteTimestampTarget(segmentID: fallback.id, seekTime: max(0, effectiveSeconds - 4.0))
     }
 }

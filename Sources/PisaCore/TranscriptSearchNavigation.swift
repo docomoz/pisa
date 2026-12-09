@@ -2,10 +2,16 @@ import Foundation
 
 /// Search stops are transcript turns, even when a turn contains several occurrences.
 public struct TranscriptSearchNavigation: Sendable {
-    public struct Snippet: Sendable {
+    public struct Snippet: Equatable, Sendable {
         public let text: String
         public let segmentCount: Int
         public let occurrenceCount: Int
+
+        public init(text: String, segmentCount: Int, occurrenceCount: Int) {
+            self.text = text
+            self.segmentCount = segmentCount
+            self.occurrenceCount = occurrenceCount
+        }
     }
 
     public let segmentIDs: [UUID]
@@ -70,15 +76,14 @@ public struct TranscriptSearchNavigation: Sendable {
         return Snippet(text: firstExcerpt, segmentCount: segmentCount, occurrenceCount: occurrenceCount)
     }
 
-    private static func excerpt(from text: String, around match: NSRange) -> String {
-        let limit = 94
+    static func excerpt(from text: String, around match: NSRange, limit: Int = 94) -> String {
         let composed = (text as NSString).rangeOfComposedCharacterSequences(for: match)
         guard let range = Range(composed, in: text) else {
             return text.count > limit ? String(text.prefix(limit - 1)) + "…" : text
         }
         // Reserve room for ellipses and favor the text following the match so
         // the search term can be seen even in a two-line sidebar card.
-        let budget = limit - 2
+        let budget = max(1, limit - 2)
         let before = text.distance(from: text.startIndex, to: range.lowerBound)
         let queryLength = text.distance(from: range.lowerBound, to: range.upperBound)
         let preferredPrefix = min(24, max(0, (budget - queryLength) / 3))
@@ -88,5 +93,53 @@ public struct TranscriptSearchNavigation: Sendable {
         let end = text.index(start, offsetBy: budget, limitedBy: text.endIndex) ?? text.endIndex
         let excerpt = text[start..<end].trimmingCharacters(in: .whitespacesAndNewlines)
         return (start == text.startIndex ? "" : "…") + excerpt + (end == text.endIndex ? "" : "…")
+    }
+}
+
+public extension MeetingNotes {
+    static func searchSnippet(in notes: String, query: String) -> TranscriptSearchNavigation.Snippet? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let normalizedNotes = normalized(notes)
+        guard !normalizedNotes.isEmpty else { return nil }
+        let totalCount = transcriptSearchRanges(in: normalizedNotes, query: trimmed).count
+        guard totalCount > 0 else { return nil }
+
+        let lines = normalizedNotes.components(separatedBy: "\n")
+        var matchedIndices: [Int] = []
+        var firstMatchedLine: String?
+        for index in lines.indices {
+            let line = lines[index]
+            if !transcriptSearchRanges(in: line, query: trimmed).isEmpty {
+                matchedIndices.append(index)
+                if firstMatchedLine == nil, !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    firstMatchedLine = line
+                }
+            }
+        }
+
+        let candidate: String
+        let effectiveQuery: String
+        if let firstMatchedLine {
+            let stripped = strippingLeadingTimecodes(from: firstMatchedLine)
+            if !stripped.isEmpty && !transcriptSearchRanges(in: stripped, query: trimmed).isEmpty {
+                candidate = stripped
+            } else {
+                candidate = firstMatchedLine.trimmingCharacters(in: .whitespaces)
+            }
+            effectiveQuery = trimmed
+        } else {
+            candidate = normalizedNotes.split(whereSeparator: \.isNewline).joined(separator: " ")
+            effectiveQuery = trimmed.split(whereSeparator: \.isNewline).joined(separator: " ")
+        }
+
+        let firstMatch = transcriptSearchRanges(in: candidate, query: effectiveQuery).first
+            ?? NSRange(location: 0, length: 0)
+        let lineText = TranscriptSearchNavigation.excerpt(from: candidate, around: firstMatch, limit: 85)
+        return TranscriptSearchNavigation.Snippet(
+            text: "Заметка: \(lineText)",
+            segmentCount: max(1, matchedIndices.count),
+            occurrenceCount: totalCount
+        )
     }
 }
