@@ -26,9 +26,12 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
   window.pisaTrack = (name, value) => {
     if (name === 'install_guide_click' && locations.has(value)) {
       gtag('event', name, { cta_location: value });
+    } else if (name === 'download_click') {
+      if (locations.has(value)) gtag('event', name, { cta_location: value });
+      else gtag('event', name);
     } else if (name === 'github_click' && destinations.has(value)) {
       gtag('event', name, { github_destination: value });
-    } else if (name === 'download_click' || name === 'copy_install_command' || name === 'contact_click') {
+    } else if (name === 'copy_install_command' || name === 'contact_click') {
       gtag('event', name);
     }
   };
@@ -39,6 +42,8 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
     if (href === '#install-guide' || href === '/#install-guide') {
       window.pisaTrack('install_guide_click', link.getAttribute('data-analytics-location'));
     } else if (href === '/download') {
+      const location = link.getAttribute('data-analytics-location');
+      const params = locations.has(location) ? { cta_location: location } : {};
       // Let the event leave the page before a same-tab download redirect.
       if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && !link.hasAttribute('download') && (!link.target || link.target === '_self')) {
         event.preventDefault();
@@ -46,10 +51,10 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
         const navigate = () => {
           if (!navigated) { navigated = true; window.location.assign(link.href); }
         };
-        gtag('event', 'download_click', { event_callback: navigate, event_timeout: 700 });
+        gtag('event', 'download_click', { ...params, event_callback: navigate, event_timeout: 700 });
         window.setTimeout(navigate, 700);
       } else {
-        window.pisaTrack('download_click');
+        window.pisaTrack('download_click', location);
       }
     } else if (href?.startsWith('https://github.com/docomoz/pisa')) {
       window.pisaTrack('github_click', link.getAttribute('data-analytics-destination'));

@@ -93,11 +93,13 @@ test('the built Worker redirects to the latest feed DMG', async () => {
     assert.equal(response.headers.get('location'), url);
   } finally { globalThis.fetch = original; }
 });
-test('download buttons lead to the installation steps, where Homebrew and DMG are available', async () => {
+test('header and hero download buttons lead directly to /download while #install-guide remains intact', async () => {
   const page = await (await worker.fetch(request('/'), {}, {})).text();
-  assert.ok((page.match(/href="#install-guide"/g) || []).length >= 1);
+  assert.match(page, /<a\b[^>]*href="\/download"[^>]*data-analytics-location="header"[^>]*>Скачать<\/a>/u);
+  assert.match(page, /<a\b[^>]*href="\/download"[^>]*data-analytics-location="hero"[^>]*>[\s\S]*?Скачать для Mac<\/a>/u);
+  assert.equal((page.match(/href="#install-guide"/g) || []).length, 0);
   assert.match(page, /id="install-guide"/);
-  assert.match(page, /href="\/download">Скачать DMG\b/u);
+  assert.match(page, /href="\/download"[^>]*data-analytics-location="install"[^>]*>Скачать DMG\b/u);
   assert.match(page, /<code>brew install --cask docomoz\/tap\/pisa<\/code>/);
   assert.doesNotMatch(page, /xattr -dr com\.apple\.quarantine/);
 });

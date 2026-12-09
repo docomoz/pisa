@@ -62,34 +62,48 @@ test('analytics config requests one automatic page view with sanitized URLs', ()
 
 test('analytics sends only allowed events and enumerated link values', () => {
   const state = page('G-TEST123');
-  const click = (href, attrs = {}) => state.listeners.click({ target: { closest: () => ({ getAttribute: name => name === 'href' ? href : attrs[name] }) } });
+  const click = (href, attrs = {}, extra = {}) => state.listeners.click({
+    target: { closest: () => ({ getAttribute: name => name === 'href' ? href : attrs[name], hasAttribute: () => false }) },
+    ...extra,
+  });
   for (const location of ['header', 'hero', 'install']) click('#install-guide', { 'data-analytics-location': location });
   click('/#install-guide', { 'data-analytics-location': 'hero' });
+  click('/download', { 'data-analytics-location': 'header' }, { button: 0, metaKey: true });
   for (const destination of ['source', 'install_guide', 'privacy']) click('https://github.com/docomoz/pisa', { 'data-analytics-destination': destination });
   click('https://t.me/docomoz');
   state.window.pisaTrack('copy_install_command');
   state.window.pisaTrack('private_event', { text: 'secret' });
   state.window.pisaTrack('github_click', 'secret');
   state.window.pisaTrack('install_guide_click', 'secret');
+  state.window.pisaTrack('download_click', 'hero');
+  state.window.pisaTrack('download_click', 'secret');
   const events = state.window.dataLayer.filter(args => args[0] === 'event');
   assert.deepEqual(Array.from(events, args => args[1]), [
     'install_guide_click', 'install_guide_click', 'install_guide_click', 'install_guide_click',
+    'download_click',
     'github_click', 'github_click', 'github_click', 'contact_click', 'copy_install_command',
+    'download_click', 'download_click',
   ]);
   assert.deepEqual(Array.from(events.slice(0, 4), args => args[2].cta_location), ['header', 'hero', 'install', 'hero']);
-  assert.deepEqual(Array.from(events.slice(4, 7), args => args[2].github_destination), ['source', 'install_guide', 'privacy']);
+  assert.equal(events[4][2].cta_location, 'header');
+  assert.deepEqual(Array.from(events.slice(5, 8), args => args[2].github_destination), ['source', 'install_guide', 'privacy']);
+  assert.equal(events[10][2].cta_location, 'hero');
+  assert.equal(events[11][2], undefined);
 });
 
 test('all tracked page links have an allowed classification', async () => {
   const html = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
   const links = [...html.matchAll(/<a\b([^>]*)>/g)].map(match => match[1]);
-  const ctas = links.filter(link => link.includes('href="#install-guide"'));
-  assert.ok(ctas.length >= 1);
+  const downloads = links.filter(link => link.includes('href="/download"'));
+  assert.equal(downloads.length, 3);
   const allowedLocations = new Set(['header', 'hero', 'install']);
-  for (const link of ctas) {
+  const foundLocations = new Set();
+  for (const link of downloads) {
     const location = link.match(/data-analytics-location="([^"]+)"/)?.[1];
     assert.ok(allowedLocations.has(location), `Unexpected CTA location: ${location}`);
+    foundLocations.add(location);
   }
+  assert.deepEqual([...foundLocations].sort(), ['header', 'hero', 'install']);
   const github = links.filter(link => link.includes('href="https://github.com/docomoz/pisa'));
   assert.ok(github.length >= 1);
   const allowedDestinations = new Set(['source', 'install_guide', 'privacy']);
@@ -99,15 +113,23 @@ test('all tracked page links have an allowed classification', async () => {
   }
 });
 
-test('download proceeds even when the analytics callback never arrives', () => {
-  const state = page('G-TEST123');
-  let prevented = false;
-  const link = { getAttribute: () => '/download', hasAttribute: () => false, href: 'https://getpisa.app/download', target: '' };
-  state.listeners.click({ target: { closest: () => link }, button: 0, preventDefault: () => { prevented = true; } });
-  assert.equal(prevented, true);
-  const event = state.window.dataLayer.find(args => args[1] === 'download_click');
-  assert.ok(event);
-  state.timers[0]();
-  event[2].event_callback();
-  assert.deepEqual(state.navigations, ['https://getpisa.app/download']);
+test('download proceeds with cta_location even when the analytics callback never arrives', () => {
+  for (const location of ['header', 'hero', 'install']) {
+    const state = page('G-TEST123');
+    let prevented = false;
+    const link = {
+      getAttribute: name => name === 'href' ? '/download' : (name === 'data-analytics-location' ? location : null),
+      hasAttribute: () => false,
+      href: 'https://getpisa.app/download',
+      target: '',
+    };
+    state.listeners.click({ target: { closest: () => link }, button: 0, preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+    const event = state.window.dataLayer.find(args => args[1] === 'download_click');
+    assert.ok(event);
+    assert.equal(event[2].cta_location, location);
+    state.timers[0]();
+    event[2].event_callback();
+    assert.deepEqual(state.navigations, ['https://getpisa.app/download']);
+  }
 });
