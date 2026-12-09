@@ -37,7 +37,6 @@ struct BrandMoodView: View {
             .contentShape(Rectangle())
         }
         .shapeAwarePlainButton()
-        .screenHelp("Pisa \(mood.phrase) \(mood.emoji) · Нажмите, чтобы сменить настроение")
         .accessibilityLabel(typographicText("Pisa \(mood.phrase) \(mood.emoji)"))
         .accessibilityHint(typographicText("Нажмите, чтобы сменить настроение"))
         .measuredForInterfaceTest(.brandMood)
