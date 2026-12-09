@@ -419,10 +419,11 @@ final class InterfacePreview: NSObject {
             throw PisaError.message("В контекстном меню нет активного подменю «Поделиться»")
         }
         let detailShareItems = fullActions.shareMenuItems(beforeExport: {})
-        guard shareMenu.items.map(\.title) == ["Скопировать расшифровку", "Расшифровка…", "Аудио…"],
+        let expectedShareTitles = ["Скопировать расшифровку", "Расшифровка в MD…", "Расшифровка в PDF…", "Аудио…"]
+        guard shareMenu.items.map(\.title) == expectedShareTitles,
               shareMenu.items.map(\.title) == detailShareItems.map(\.title),
-              shareMenu.items.map(\.isEnabled) == [true, true, true],
-              detailShareItems.map(\.isEnabled) == [true, true, true],
+              shareMenu.items.map(\.isEnabled) == [true, true, true, true],
+              detailShareItems.map(\.isEnabled) == [true, true, true, true],
               !shareMenu.showsStateColumn else {
             throw PisaError.message("Подменю «Поделиться» не совпадает с меню на странице записи")
         }
@@ -433,7 +434,7 @@ final class InterfacePreview: NSObject {
         state.update(transcriptOnly)
         guard let transcriptShare = MeetingActionSet(state: state, meeting: transcriptOnly).contextMenuItems.first(where: { $0.title == "Поделиться" }),
               transcriptShare.isEnabled,
-              transcriptShare.submenu?.items.map(\.isEnabled) == [true, true, false] else {
+              transcriptShare.submenu?.items.map(\.isEnabled) == [true, true, true, false] else {
             throw PisaError.message("Для записи без аудио в «Поделиться» должна быть активна только расшифровка")
         }
 
@@ -442,7 +443,7 @@ final class InterfacePreview: NSObject {
         state.update(audioOnly)
         guard let audioShare = MeetingActionSet(state: state, meeting: audioOnly).contextMenuItems.first(where: { $0.title == "Поделиться" }),
               audioShare.isEnabled,
-              audioShare.submenu?.items.map(\.isEnabled) == [false, false, true] else {
+              audioShare.submenu?.items.map(\.isEnabled) == [false, false, false, true] else {
             throw PisaError.message("Для нерасшифрованной записи в «Поделиться» должно быть активно только аудио")
         }
 
@@ -450,7 +451,7 @@ final class InterfacePreview: NSObject {
         state.update(empty)
         guard let emptyShare = MeetingActionSet(state: state, meeting: empty).contextMenuItems.first(where: { $0.title == "Поделиться" }),
               !emptyShare.isEnabled,
-              emptyShare.submenu?.items.map(\.isEnabled) == [false, false, false] else {
+              emptyShare.submenu?.items.map(\.isEnabled) == [false, false, false, false] else {
             throw PisaError.message("Для записи без текста и аудио пункт «Поделиться» должен быть неактивен")
         }
 

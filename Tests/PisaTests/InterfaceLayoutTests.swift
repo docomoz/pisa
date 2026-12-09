@@ -3058,7 +3058,7 @@ private final class LayoutSuite {
             check(state.copyTranscript(ready), "a ready transcript copies to the system pasteboard")
             check(NSPasteboard.general.string(forType: .string)?.contains("Обсудили сроки") == true, "copied transcript contains rendered Markdown text")
             let shareTitles = MeetingActionSet(state: state, meeting: ready).shareMenuItems.map(\.title)
-            check(shareTitles.first == "Скопировать расшифровку" && shareTitles.contains("Расшифровка…"), "share menu keeps copy first and preserves the existing export title")
+            check(shareTitles.first == "Скопировать расшифровку" && shareTitles.contains("Расшифровка в MD…") && shareTitles.contains("Расшифровка в PDF…"), "share menu keeps copy first and includes MD and PDF transcript export titles")
             state.transcriptCopyFeedbackID &+= 1
             check(host.wait { host.frames[.transcriptCopyFeedback] != nil }, "copy feedback appears in the main window")
             if let beforeCopyLayout, let afterCopyLayout = host.frames[.meetingContent] {

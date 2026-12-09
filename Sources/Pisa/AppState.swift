@@ -3459,6 +3459,24 @@ final class AppState: ObservableObject {
             } catch { message = error.localizedDescription }
         }
     }
+    func exportTranscriptPDF(_ meeting: Meeting) {
+        guard canExport(meeting) else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(meeting.title.replacingOccurrences(of: "/", with: "-")).pdf"
+        panel.allowedContentTypes = [.pdf]
+        panel.isExtensionHidden = false
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let granted = url.startAccessingSecurityScopedResource()
+        defer { if granted { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = PDFExporter.render(meeting, brandMarkBars: BrandMark.bars)
+            try data.write(to: url, options: .atomic)
+            Analytics.feature(.transcriptExported)
+        } catch {
+            message = error.localizedDescription
+        }
+    }
     func canExportAudio(_ meeting: Meeting) -> Bool {
         guard !audioExports.contains(meeting.id), canModify(meeting), !meeting.audioFiles.isEmpty else { return false }
         return cachedOrComputeAudioStatus(for: meeting).hasExportableAudio

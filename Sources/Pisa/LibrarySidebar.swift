@@ -1002,9 +1002,13 @@ struct MeetingActionSet {
                 beforeExport()
                 _ = state.copyTranscript(meeting)
             },
-            NativeActionMenuItem("Расшифровка…", enabled: state.canExport(meeting)) {
+            NativeActionMenuItem("Расшифровка в MD…", enabled: state.canExport(meeting)) {
                 beforeExport()
                 state.exportTranscript(meeting)
+            },
+            NativeActionMenuItem("Расшифровка в PDF…", enabled: state.canExport(meeting)) {
+                beforeExport()
+                state.exportTranscriptPDF(meeting)
             },
             NativeActionMenuItem("Аудио…", enabled: state.canExportAudio(meeting)) {
                 beforeExport()
