@@ -231,3 +231,11 @@ test('privacy and MCP sections explain telemetry opt-out and macOS folder permis
   assert.match(page, /маршрутизации моделей, синхронизации истории и(?:\s|&nbsp;)настроек логирования самого клиента/);
   assert.match(page, /автоматически переподключается/);
 });
+
+test('the built homepage describes PDF export and Apple notarization', async () => {
+  const page = await (await worker.fetch(request('/'), {}, {})).text();
+  assert.match(page, /Markdown,\s*PDF\s+и(?:\s|&nbsp;)Obsidian/);
+  assert.match(page, /оформленный PDF/);
+  assert.match(page, /Developer(?:\s|&nbsp;)ID/);
+  assert.match(page, /нотаризацию Apple/);
+});

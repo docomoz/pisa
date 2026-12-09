@@ -30,7 +30,7 @@ description: Use when the user asks to cut or publish a Pisa release (e.g., "д�
    ./scripts/build.sh --notarize
    ```
    Скрипт выполнит полный Pretest, соберёт релиз, подпишет его Developer ID, отправит на нотаризацию Apple и выполнит `xcrun stapler` и проверку `spctl` для `Pisa.app` и `.dmg`.
-3. Если агент запущен на Linux-сервере без доступа к macOS/Keychain, подготовь коммит версии, заметки к релизу и необходимые правки в репозитории, а команды сборки, нотаризации и публикации выдай готовым блоком для выполнения на Mac.
+3. Если агент запущен на Linux-сервере BB, команды на Mac в `~/Projects/pisa` можно выполнять напрямую на подключённом MacBook Air Максима через `bb terminal run --machine host_dbbj67z8z2`. Если доступа к `host_dbbj67z8z2` нет, подготовь коммит версии, заметки к релизу и необходимые правки в репозитории, а команды сборки, нотаризации и публикации выдай готовым блоком для выполнения на Mac.
 
 ## 4. Release notes и артефакты релиза
 
@@ -60,7 +60,7 @@ description: Use when the user asks to cut or publish a Pisa release (e.g., "д�
    ```
    После проверки черновика опубликуй релиз и отметь его как **Latest**.
 2. Обнови `docomoz/homebrew-tap`: скопируй `build/release-v<VERSION>/pisa.rb` в `Casks/pisa.rb`, проверь формулу командой `brew audit --cask --strict --online docomoz/tap/pisa` и отправь изменения в tap.
-3. Если в релиз входят изменения сайта (`website/`), прогони `npm --prefix website test`, собери архив `node website/scripts/package-vps.mjs /tmp/pisa-site.tar.gz` и выкати его на VPS `getpisa.app` по инструкции `website/deploy/README.md`.
+3. Если в релиз входят изменения сайта (`website/`), прогони `npm --prefix website test`, собери архив `node website/scripts/package-vps.mjs /tmp/pisa-site.tar.gz` и выкати его на VPS `getpisa.app` по инструкции `website/deploy/README.md`. С Linux-сервера BB деплой на `getpisa.app` (`root@152.228.96.148`, `HostKeyAlias=pisya.app`, ключ `~/.ssh/pisya-site`) можно выполнять напрямую через `bb terminal run --machine host_dbbj67z8z2`: передать архив со сверкой `sha256`, запустить `deploy/install.sh`, проверить `http://127.0.0.1:4174/` и `http://127.0.0.1:4174/download`, и при сбое откатить симлинк `current` на предыдущий релиз.
 
 ## 7. Границы
 
