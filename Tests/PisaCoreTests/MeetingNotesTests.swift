@@ -452,4 +452,344 @@ final class MeetingNotesTests: XCTestCase {
         let multiEntry = try XCTUnwrap(zoomMeetings.first { ($0["id"] as? String) == multiMatch.id.uuidString })
         XCTAssertEqual(multiEntry["matched_in"] as? [String], ["title", "speakers", "source", "notes", "transcript"])
     }
+
+    func testMeetingNoteAnchorClampingAndMeetingCodableCompatibility() throws {
+        let negativeAnchor = MeetingNoteAnchor(lineIndex: 0, start: -5, end: -2)
+        XCTAssertEqual(negativeAnchor.start, 0)
+        XCTAssertEqual(negativeAnchor.end, 0)
+
+        let invertedAnchor = MeetingNoteAnchor(lineIndex: 1, start: 20, end: 10)
+        XCTAssertEqual(invertedAnchor.start, 20)
+        XCTAssertEqual(invertedAnchor.end, 20)
+
+        var emptyMeeting = Meeting(title: "Без якорей", source: "Zoom")
+        emptyMeeting.notes = "Обычная заметка"
+        let emptyData = try JSONEncoder().encode(emptyMeeting)
+        let emptyJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: emptyData) as? [String: Any])
+        XCTAssertNil(emptyJSON["noteAnchors"])
+
+        let decodedLegacy = try JSONDecoder().decode(Meeting.self, from: emptyData)
+        XCTAssertEqual(decodedLegacy.noteAnchors, [])
+
+        let anchors = [
+            MeetingNoteAnchor(lineIndex: 0, start: 12, end: 25),
+            MeetingNoteAnchor(lineIndex: 2, start: 40, end: 40)
+        ]
+        var anchoredMeeting = Meeting(title: "С якорями", source: "Zoom", noteAnchors: anchors)
+        anchoredMeeting.notes = "Первый тезис\n\nВторой тезис"
+        let anchoredData = try JSONEncoder().encode(anchoredMeeting)
+        let anchoredJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: anchoredData) as? [String: Any])
+        XCTAssertNotNil(anchoredJSON["noteAnchors"])
+
+        let decodedAnchored = try JSONDecoder().decode(Meeting.self, from: anchoredData)
+        XCTAssertEqual(decodedAnchored.noteAnchors, anchors)
+    }
+
+    func testReconciledAnchorsLifecycleAndEdgeCases() {
+        XCTAssertEqual(MeetingNotes.normalizedLineBreaks("a\r\nb\rc\nd"), "a\nb\nc\nd")
+
+        // Typing first line creates [t, t], continuing within 25s extends end
+        let a1 = MeetingNotes.reconciledAnchors(
+            oldText: "",
+            newText: "Первый",
+            existingAnchors: [],
+            recordingElapsed: 10
+        )
+        XCTAssertEqual(a1, [MeetingNoteAnchor(lineIndex: 0, start: 10, end: 10)])
+
+        let a2 = MeetingNotes.reconciledAnchors(
+            oldText: "Первый",
+            newText: "Первый тезис",
+            existingAnchors: a1,
+            recordingElapsed: 35
+        )
+        XCTAssertEqual(a2, [MeetingNoteAnchor(lineIndex: 0, start: 10, end: 35)])
+
+        // Editing an old line after >25s freezes [start, end]
+        let a3 = MeetingNotes.reconciledAnchors(
+            oldText: "Первый тезис",
+            newText: "Первый тезис (исправлено)",
+            existingAnchors: a2,
+            recordingElapsed: 61
+        )
+        XCTAssertEqual(a3, [MeetingNoteAnchor(lineIndex: 0, start: 10, end: 35)])
+
+        // Pressing Enter creates a blank line (no anchor); typing on the new paragraph creates a second anchor
+        let a4 = MeetingNotes.reconciledAnchors(
+            oldText: "Первый тезис (исправлено)",
+            newText: "Первый тезис (исправлено)\n\n",
+            existingAnchors: a3,
+            recordingElapsed: 65
+        )
+        XCTAssertEqual(a4, [MeetingNoteAnchor(lineIndex: 0, start: 10, end: 35)])
+
+        let a5 = MeetingNotes.reconciledAnchors(
+            oldText: "Первый тезис (исправлено)\n\n",
+            newText: "Первый тезис (исправлено)\n\nВторой пункт",
+            existingAnchors: a4,
+            recordingElapsed: 80
+        )
+        XCTAssertEqual(a5, [
+            MeetingNoteAnchor(lineIndex: 0, start: 10, end: 35),
+            MeetingNoteAnchor(lineIndex: 2, start: 80, end: 80)
+        ])
+
+        // Inserting a line above shifts downstream anchors' lineIndex
+        let a6 = MeetingNotes.reconciledAnchors(
+            oldText: "Первый тезис (исправлено)\n\nВторой пункт",
+            newText: "Заголовок\nПервый тезис (исправлено)\n\nВторой пункт",
+            existingAnchors: a5,
+            recordingElapsed: 95
+        )
+        XCTAssertEqual(a6, [
+            MeetingNoteAnchor(lineIndex: 0, start: 95, end: 95),
+            MeetingNoteAnchor(lineIndex: 1, start: 10, end: 35),
+            MeetingNoteAnchor(lineIndex: 3, start: 80, end: 80)
+        ])
+
+        // Deleting a line above shifts downstream anchors back
+        let a7 = MeetingNotes.reconciledAnchors(
+            oldText: "Заголовок\nПервый тезис (исправлено)\n\nВторой пункт",
+            newText: "Первый тезис (исправлено)\n\nВторой пункт",
+            existingAnchors: a6,
+            recordingElapsed: 100
+        )
+        XCTAssertEqual(a7, [
+            MeetingNoteAnchor(lineIndex: 0, start: 10, end: 35),
+            MeetingNoteAnchor(lineIndex: 2, start: 80, end: 80)
+        ])
+
+        // Splitting a line mid-sentence preserves the anchor on both halves without stretching end
+        let splitBefore = [MeetingNoteAnchor(lineIndex: 0, start: 10, end: 15)]
+        let splitAfter = MeetingNotes.reconciledAnchors(
+            oldText: "Обсудили бюджет и сроки",
+            newText: "Обсудили бюджет \nи сроки",
+            existingAnchors: splitBefore,
+            recordingElapsed: 20
+        )
+        XCTAssertEqual(splitAfter, [
+            MeetingNoteAnchor(lineIndex: 0, start: 10, end: 15),
+            MeetingNoteAnchor(lineIndex: 1, start: 10, end: 15)
+        ])
+
+        // Blank lines never receive anchors, even if edited or existing
+        let blankResult = MeetingNotes.reconciledAnchors(
+            oldText: "Первая",
+            newText: "Первая\n   \t ",
+            existingAnchors: [MeetingNoteAnchor(lineIndex: 0, start: 5, end: 5)],
+            recordingElapsed: 15
+        )
+        XCTAssertEqual(blankResult, [MeetingNoteAnchor(lineIndex: 0, start: 5, end: 5)])
+
+        // Post-recording edits preserve/shift existing anchors and do not invent new ones
+        let postEdit = MeetingNotes.reconciledAnchors(
+            oldText: "Первая\nВторая",
+            newText: "Новая строка\nПервая\nВторая\nДобавка после встречи",
+            existingAnchors: [
+                MeetingNoteAnchor(lineIndex: 0, start: 10, end: 18),
+                MeetingNoteAnchor(lineIndex: 1, start: 40, end: 42)
+            ],
+            recordingElapsed: nil
+        )
+        XCTAssertEqual(postEdit, [
+            MeetingNoteAnchor(lineIndex: 1, start: 10, end: 18),
+            MeetingNoteAnchor(lineIndex: 2, start: 40, end: 42)
+        ])
+
+        // Post-recording edit deleting a separating blank line while adding top and bottom lines still aligns both anchors
+        let postEditBlankCollapse = MeetingNotes.reconciledAnchors(
+            oldText: "Тема 1\n\nТема 2",
+            newText: "Вводная\nТема 1\nТема 2\n\nИтог",
+            existingAnchors: [
+                MeetingNoteAnchor(lineIndex: 0, start: 12, end: 15),
+                MeetingNoteAnchor(lineIndex: 2, start: 45, end: 52)
+            ],
+            recordingElapsed: nil
+        )
+        XCTAssertEqual(postEditBlankCollapse, [
+            MeetingNoteAnchor(lineIndex: 1, start: 12, end: 15),
+            MeetingNoteAnchor(lineIndex: 2, start: 45, end: 52)
+        ])
+    }
+
+    func testFormattedAnchorRangeAndNormalizedAnchors() {
+        XCTAssertEqual(MeetingNotes.formattedAnchorRange(start: 74, end: 74), "01:14")
+        XCTAssertEqual(MeetingNotes.formattedAnchorRange(start: 74, end: 78.9), "01:14")
+        XCTAssertEqual(MeetingNotes.formattedAnchorRange(start: 74, end: 79), "01:14–01:19")
+        XCTAssertEqual(MeetingNotes.formattedAnchorRange(start: 3605, end: 3607), "1:00:05")
+        XCTAssertEqual(MeetingNotes.formattedAnchorRange(start: 3605, end: 3665), "1:00:05–1:01:05")
+
+        let normalized = MeetingNotes.normalizedAnchors(
+            [
+                MeetingNoteAnchor(lineIndex: 2, start: 30, end: 40),
+                MeetingNoteAnchor(lineIndex: 1, start: 20, end: 25),
+                MeetingNoteAnchor(lineIndex: 0, start: 10, end: 15),
+                MeetingNoteAnchor(lineIndex: 0, start: 99, end: 99),
+                MeetingNoteAnchor(lineIndex: 5, start: 50, end: 60),
+                MeetingNoteAnchor(lineIndex: -1, start: 0, end: 5)
+            ],
+            for: "Строка 0\n   \nСтрока 2\n\n"
+        )
+        XCTAssertEqual(normalized, [
+            MeetingNoteAnchor(lineIndex: 0, start: 10, end: 15),
+            MeetingNoteAnchor(lineIndex: 2, start: 30, end: 40)
+        ])
+        XCTAssertEqual(MeetingNotes.normalizedAnchors(normalized, for: "   \n "), [])
+    }
+
+    func testResolveAnchorTargetAndAnchoredSegmentLinks() {
+        XCTAssertNil(MeetingNotes.resolveAnchorTarget(for: MeetingNoteAnchor(lineIndex: 0, start: 10, end: 12), in: []))
+
+        let seg1 = TranscriptSegment(start: 10, end: 18, speaker: "Анна", text: "Первая реплика")
+        let seg2 = TranscriptSegment(start: 20, end: 28, speaker: "Борис", text: "Вторая реплика")
+        let seg3 = TranscriptSegment(start: 60, end: 120, speaker: "Анна", text: "Длинный монолог")
+        let segments = [seg3, seg1, seg2]
+
+        // Reaction lookback (-6s) catches preceding seg1 when note starts at t=22 (window 16...24)
+        let multiTarget = MeetingNotes.resolveAnchorTarget(
+            for: MeetingNoteAnchor(lineIndex: 0, start: 22, end: 24),
+            in: segments
+        )
+        XCTAssertEqual(
+            multiTarget,
+            NoteAnchorTarget(
+                segmentID: seg1.id,
+                seekTime: 10,
+                highlightedSegmentIDs: [seg1.id, seg2.id]
+            )
+        )
+
+        // Long monologue (>18s) with offset >15s seeks to max(first.start, windowStart)
+        let longTarget = MeetingNotes.resolveAnchorTarget(
+            for: MeetingNoteAnchor(lineIndex: 1, start: 90, end: 95),
+            in: segments
+        )
+        XCTAssertEqual(
+            longTarget,
+            NoteAnchorTarget(
+                segmentID: seg3.id,
+                seekTime: 84,
+                highlightedSegmentIDs: [seg3.id]
+            )
+        )
+
+        // Anchor outside all segment + lookback windows falls back to resolveTarget
+        let gapTarget = MeetingNotes.resolveAnchorTarget(
+            for: MeetingNoteAnchor(lineIndex: 2, start: 45, end: 47),
+            in: segments
+        )
+        XCTAssertEqual(
+            gapTarget,
+            NoteAnchorTarget(
+                segmentID: seg3.id,
+                seekTime: 60,
+                highlightedSegmentIDs: [seg3.id]
+            )
+        )
+
+        // anchoredSegmentLinks maps first segment per anchor to earliest non-blank lineIndex
+        let links = MeetingNotes.anchoredSegmentLinks(
+            anchors: [
+                MeetingNoteAnchor(lineIndex: 0, start: 22, end: 24),
+                MeetingNoteAnchor(lineIndex: 1, start: 23, end: 25),
+                MeetingNoteAnchor(lineIndex: 2, start: 90, end: 95),
+                MeetingNoteAnchor(lineIndex: 3, start: 90, end: 95),
+                MeetingNoteAnchor(lineIndex: 4, start: 92, end: 94)
+            ],
+            notes: "Первая\nВторая\n\nЧетвёртая\nПятая",
+            segments: segments
+        )
+        XCTAssertEqual(links, [seg1.id: 0, seg3.id: 3])
+    }
+
+    func testMarkdownExporterRendersAnchorsWithoutDuplicatingManualTimecodes() {
+        var meeting = Meeting(
+            title: "Экспорт с якорями",
+            source: "Zoom",
+            noteAnchors: [
+                MeetingNoteAnchor(lineIndex: 0, start: 14, end: 16),
+                MeetingNoteAnchor(lineIndex: 1, start: 74, end: 95),
+                MeetingNoteAnchor(lineIndex: 2, start: 120, end: 140),
+                MeetingNoteAnchor(lineIndex: 3, start: 160, end: 180)
+            ]
+        )
+        meeting.notes = "Короткая заметка\nДлинная заметка\n[02:00] Ручной таймкод\nТекст с [02:45] внутри  \r\n"
+        meeting.segments = [TranscriptSegment(start: 0, end: 5, speaker: "Анна", text: "Привет")]
+
+        let markdown = MarkdownExporter.render(meeting)
+        let expectedNotes = """
+        [00:14] Короткая заметка
+        [01:14–01:35] Длинная заметка
+        [02:00] Ручной таймкод
+        Текст с [02:45] внутри
+        """
+        XCTAssertTrue(markdown.contains("## Заметки\n\n\(expectedNotes)\n\n## Расшифровка"))
+    }
+
+    func testMCPHandlerExposesNoteAnchorsAtOffsetZeroOnly() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let library = try MeetingLibrary(root: root)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let handler = MCPHandler(library: library)
+        _ = handler.handle(["jsonrpc": "2.0", "id": 1, "method": "initialize"])
+
+        var anchoredMeeting = Meeting(
+            title: "Встреча с якорями",
+            source: "Zoom",
+            noteAnchors: [
+                MeetingNoteAnchor(lineIndex: 0, start: 10, end: 22),
+                MeetingNoteAnchor(lineIndex: 2, start: 75, end: 78)
+            ]
+        )
+        anchoredMeeting.status = .ready
+        anchoredMeeting.notes = "Первый тезис\n\nВторой тезис"
+        anchoredMeeting.segments = [
+            TranscriptSegment(start: 5, end: 25, speaker: "Анна", text: "Первый блок"),
+            TranscriptSegment(start: 70, end: 85, speaker: "Борис", text: "Второй блок")
+        ]
+        try library.save(anchoredMeeting)
+
+        var unanchoredMeeting = Meeting(title: "Встреча без якорей", source: "Zoom")
+        unanchoredMeeting.status = .ready
+        unanchoredMeeting.notes = "Простая заметка"
+        unanchoredMeeting.segments = [TranscriptSegment(start: 0, end: 5, speaker: "Анна", text: "Привет")]
+        try library.save(unanchoredMeeting)
+
+        func readTranscript(_ meetingID: UUID, offset: Int) throws -> [String: Any] {
+            let reply = try XCTUnwrap(handler.handle([
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": [
+                    "name": "read_transcript",
+                    "arguments": ["meeting_id": meetingID.uuidString, "offset": offset, "limit": 1]
+                ]
+            ]))
+            let result = try XCTUnwrap(reply["result"] as? [String: Any])
+            let content = try XCTUnwrap(result["content"] as? [[String: Any]])
+            let text = try XCTUnwrap(content.first?["text"] as? String)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        }
+
+        let page0 = try readTranscript(anchoredMeeting.id, offset: 0)
+        let meeting0 = try XCTUnwrap(page0["meeting"] as? [String: Any])
+        let rawAnchors = try XCTUnwrap(meeting0["note_anchors"] as? [[String: Any]])
+        XCTAssertEqual(rawAnchors.count, 2)
+        XCTAssertEqual(rawAnchors[0]["line_index"] as? Int, 0)
+        XCTAssertEqual(rawAnchors[0]["start"] as? Double, 10)
+        XCTAssertEqual(rawAnchors[0]["end"] as? Double, 22)
+        XCTAssertEqual(rawAnchors[1]["line_index"] as? Int, 2)
+        XCTAssertEqual(rawAnchors[1]["start"] as? Double, 75)
+        XCTAssertEqual(rawAnchors[1]["end"] as? Double, 78)
+
+        let page1 = try readTranscript(anchoredMeeting.id, offset: 1)
+        let meeting1 = try XCTUnwrap(page1["meeting"] as? [String: Any])
+        XCTAssertNil(meeting1["notes"])
+        XCTAssertNil(meeting1["note_anchors"])
+
+        let unanchoredPage0 = try readTranscript(unanchoredMeeting.id, offset: 0)
+        let unanchoredSummary = try XCTUnwrap(unanchoredPage0["meeting"] as? [String: Any])
+        XCTAssertNil(unanchoredSummary["note_anchors"])
+    }
 }

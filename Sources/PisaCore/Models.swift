@@ -260,6 +260,7 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
     public var audioOffsets: [String: Double] = [:]
     public var error: String?
     public var notes: String = ""
+    public var noteAnchors: [MeetingNoteAnchor] = []
     public var exportedAt: Date?
     public var folderID: UUID?
     public var deletedAt: Date?
@@ -303,12 +304,16 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         }
         return true
     }
-    public init(title: String, source: String) { self.title = title; self.source = source }
+    public init(title: String, source: String, noteAnchors: [MeetingNoteAnchor] = []) {
+        self.title = title
+        self.source = source
+        self.noteAnchors = noteAnchors
+    }
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, id, title, date, source, duration, status, segments
         case liveCommittedUntil, interruptedBatchProgress, audioArchive
-        case audioFiles, audioOffsets, error, notes, exportedAt, folderID, deletedAt
+        case audioFiles, audioOffsets, error, notes, noteAnchors, exportedAt, folderID, deletedAt
         case automaticTitle, titleOrigin
     }
 
@@ -384,6 +389,7 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         self.audioOffsets = (try? container.decodeIfPresent([String: Double].self, forKey: .audioOffsets)) ?? [:]
         self.error = (try? container.decodeIfPresent(String.self, forKey: .error)) ?? nil
         self.notes = (try? container.decodeIfPresent(String.self, forKey: .notes)) ?? ""
+        self.noteAnchors = try container.decodeIfPresent([MeetingNoteAnchor].self, forKey: .noteAnchors) ?? []
         self.exportedAt = (try? container.decodeIfPresent(Date.self, forKey: .exportedAt)) ?? nil
         self.folderID = (try? container.decodeIfPresent(UUID.self, forKey: .folderID)) ?? nil
         if container.contains(.deletedAt), try !container.decodeNil(forKey: .deletedAt) {
@@ -437,6 +443,9 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         try container.encode(audioOffsets, forKey: .audioOffsets)
         try container.encodeIfPresent(error, forKey: .error)
         try container.encode(notes, forKey: .notes)
+        if !noteAnchors.isEmpty {
+            try container.encode(noteAnchors, forKey: .noteAnchors)
+        }
         try container.encodeIfPresent(exportedAt, forKey: .exportedAt)
         try container.encodeIfPresent(folderID, forKey: .folderID)
         try container.encodeIfPresent(deletedAt, forKey: .deletedAt)
@@ -1104,6 +1113,32 @@ public enum MeetingNoteToken: Equatable, Sendable {
     case timecode(display: String, seconds: TimeInterval)
 }
 
+public struct MeetingNoteAnchor: Codable, Equatable, Hashable, Sendable {
+    public var lineIndex: Int
+    public var start: TimeInterval
+    public var end: TimeInterval
+
+    public init(lineIndex: Int, start: TimeInterval, end: TimeInterval) {
+        self.lineIndex = lineIndex
+        let clampedStart = start.isFinite ? max(0, start) : 0
+        let clampedEnd = end.isFinite ? max(clampedStart, end) : clampedStart
+        self.start = clampedStart
+        self.end = clampedEnd
+    }
+}
+
+public struct NoteAnchorTarget: Equatable, Sendable {
+    public let segmentID: UUID
+    public let seekTime: TimeInterval
+    public let highlightedSegmentIDs: [UUID]
+
+    public init(segmentID: UUID, seekTime: TimeInterval, highlightedSegmentIDs: [UUID]) {
+        self.segmentID = segmentID
+        self.seekTime = seekTime
+        self.highlightedSegmentIDs = highlightedSegmentIDs
+    }
+}
+
 public struct NoteTimestampTarget: Equatable, Sendable {
     public let segmentID: UUID
     public let seekTime: TimeInterval
@@ -1133,6 +1168,9 @@ public struct NoteTextInsertionEdit: Equatable, Sendable {
 }
 
 public enum MeetingNotes {
+    public static let anchorFreezeWindow: TimeInterval = 25
+    public static let anchorReactionLookback: TimeInterval = 6
+
     private static let bracketedTimecodeRegex = try! NSRegularExpression(
         pattern: #"\[([0-9]{1,3}:[0-9]{2}(?::[0-9]{2})?)\]"#
     )
@@ -1141,11 +1179,15 @@ public enum MeetingNotes {
         !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    public static func normalized(_ notes: String) -> String {
-        guard hasContent(notes) else { return "" }
-        var result = notes
+    public static func normalizedLineBreaks(_ text: String) -> String {
+        text
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
+    }
+
+    public static func normalized(_ notes: String) -> String {
+        guard hasContent(notes) else { return "" }
+        var result = normalizedLineBreaks(notes)
         while let last = result.unicodeScalars.last,
               CharacterSet.whitespacesAndNewlines.contains(last) {
             result.unicodeScalars.removeLast()
@@ -1394,12 +1436,345 @@ public enum MeetingNotes {
         in segments: [TranscriptSegment]
     ) -> NoteTimestampTarget? {
         guard !segments.isEmpty else { return nil }
-        let effectiveSeconds = (seconds.isFinite && seconds >= 0) ? seconds : 0
-        let ordered = segments.sorted {
+        let ordered = orderedSegments(segments)
+        return resolveTarget(for: seconds, inOrderedSegments: ordered)
+    }
+
+    public static func reconciledAnchors(
+        oldText: String,
+        newText: String,
+        existingAnchors: [MeetingNoteAnchor],
+        recordingElapsed: TimeInterval?,
+        freezeWindow: TimeInterval = anchorFreezeWindow
+    ) -> [MeetingNoteAnchor] {
+        let oldLines = normalizedLineBreaks(oldText)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        let newLines = normalizedLineBreaks(newText)
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+
+        var oldByLine: [Int: MeetingNoteAnchor] = [:]
+        for anchor in existingAnchors where oldByLine[anchor.lineIndex] == nil {
+            oldByLine[anchor.lineIndex] = anchor
+        }
+
+        let minCount = min(oldLines.count, newLines.count)
+        var prefixCount = 0
+        while prefixCount < minCount && oldLines[prefixCount] == newLines[prefixCount] {
+            prefixCount += 1
+        }
+
+        var suffixCount = 0
+        while suffixCount < (minCount - prefixCount)
+            && oldLines[oldLines.count - 1 - suffixCount] == newLines[newLines.count - 1 - suffixCount] {
+            suffixCount += 1
+        }
+
+        var result: [MeetingNoteAnchor] = []
+        result.reserveCapacity(existingAnchors.count + 4)
+
+        for i in 0 ..< prefixCount {
+            if let existing = oldByLine[i], !isBlankNoteLine(newLines[i]) {
+                result.append(existing)
+            }
+        }
+
+        let lineDelta = newLines.count - oldLines.count
+        for oldIdx in (oldLines.count - suffixCount) ..< oldLines.count {
+            let newIdx = oldIdx + lineDelta
+            if let existing = oldByLine[oldIdx], !isBlankNoteLine(newLines[newIdx]) {
+                result.append(MeetingNoteAnchor(lineIndex: newIdx, start: existing.start, end: existing.end))
+            }
+        }
+
+        let oldMidStart = prefixCount
+        let oldMidEnd = oldLines.count - suffixCount
+        let newMidStart = prefixCount
+        let newMidEnd = newLines.count - suffixCount
+
+        let effectiveElapsed: TimeInterval? = recordingElapsed.map { $0.isFinite ? max(0, $0) : 0 }
+        let effectiveFreezeWindow = freezeWindow.isFinite ? max(0, freezeWindow) : 0
+
+        let oldMidNonBlank = (oldMidStart ..< oldMidEnd).filter { !isBlankNoteLine(oldLines[$0]) }
+        let newMidNonBlank = (newMidStart ..< newMidEnd).filter { !isBlankNoteLine(newLines[$0]) }
+
+        func appendUpdatedOrNewAnchor(oldIdx: Int?, newIdx: Int) {
+            if let oldIdx, let oldAnchor = oldByLine[oldIdx] {
+                if let elapsed = effectiveElapsed {
+                    if elapsed >= oldAnchor.end && (elapsed - oldAnchor.end) <= effectiveFreezeWindow {
+                        result.append(MeetingNoteAnchor(lineIndex: newIdx, start: oldAnchor.start, end: max(oldAnchor.end, elapsed)))
+                    } else {
+                        result.append(MeetingNoteAnchor(lineIndex: newIdx, start: oldAnchor.start, end: oldAnchor.end))
+                    }
+                } else {
+                    result.append(MeetingNoteAnchor(lineIndex: newIdx, start: oldAnchor.start, end: oldAnchor.end))
+                }
+            } else if let elapsed = effectiveElapsed {
+                result.append(MeetingNoteAnchor(lineIndex: newIdx, start: elapsed, end: elapsed))
+            }
+        }
+
+        func reconcileGap(_ gapOld: ArraySlice<Int>, _ gapNew: ArraySlice<Int>) {
+            guard !gapNew.isEmpty else { return }
+            if gapOld.count == 1,
+               gapNew.count == 2,
+               let oldIdx = gapOld.first,
+               let newIdx0 = gapNew.first,
+               let newIdx1 = gapNew.last,
+               let oldAnchor = oldByLine[oldIdx],
+               (newLines[newIdx0] + newLines[newIdx1]).trimmingCharacters(in: .whitespaces)
+                == oldLines[oldIdx].trimmingCharacters(in: .whitespaces) {
+                result.append(MeetingNoteAnchor(lineIndex: newIdx0, start: oldAnchor.start, end: oldAnchor.end))
+                result.append(MeetingNoteAnchor(lineIndex: newIdx1, start: oldAnchor.start, end: oldAnchor.end))
+                return
+            }
+            for (offset, newIdx) in gapNew.enumerated() {
+                let oldIdx = offset < gapOld.count ? gapOld[gapOld.index(gapOld.startIndex, offsetBy: offset)] : nil
+                appendUpdatedOrNewAnchor(oldIdx: oldIdx, newIdx: newIdx)
+            }
+        }
+
+        if !oldMidNonBlank.isEmpty || !newMidNonBlank.isEmpty {
+            let matches = alignedNonBlankLineMatches(
+                oldLines: oldLines,
+                oldIndices: oldMidNonBlank,
+                newLines: newLines,
+                newIndices: newMidNonBlank
+            )
+            var oldCursor = 0
+            var newCursor = 0
+            for (matchOld, matchNew) in matches {
+                reconcileGap(oldMidNonBlank[oldCursor ..< matchOld], newMidNonBlank[newCursor ..< matchNew])
+                let oldIdx = oldMidNonBlank[matchOld]
+                let newIdx = newMidNonBlank[matchNew]
+                if let existing = oldByLine[oldIdx] {
+                    result.append(MeetingNoteAnchor(lineIndex: newIdx, start: existing.start, end: existing.end))
+                }
+                oldCursor = matchOld + 1
+                newCursor = matchNew + 1
+            }
+            reconcileGap(
+                oldMidNonBlank[oldCursor ..< oldMidNonBlank.count],
+                newMidNonBlank[newCursor ..< newMidNonBlank.count]
+            )
+        }
+
+        var deduplicated: [Int: MeetingNoteAnchor] = [:]
+        for anchor in result {
+            guard (0 ..< newLines.count).contains(anchor.lineIndex),
+                  !isBlankNoteLine(newLines[anchor.lineIndex]),
+                  deduplicated[anchor.lineIndex] == nil else {
+                continue
+            }
+            deduplicated[anchor.lineIndex] = anchor
+        }
+        return deduplicated.values.sorted { $0.lineIndex < $1.lineIndex }
+    }
+
+    private static func alignedNonBlankLineMatches(
+        oldLines: [String],
+        oldIndices: [Int],
+        newLines: [String],
+        newIndices: [Int]
+    ) -> [(Int, Int)] {
+        let m = oldIndices.count
+        let n = newIndices.count
+        guard m > 0, n > 0 else { return [] }
+        if m == 1, n == 1 {
+            return oldLines[oldIndices[0]] == newLines[newIndices[0]] ? [(0, 0)] : []
+        }
+
+        if m * n <= 250_000 {
+            let cols = n + 1
+            var dp = [Int32](repeating: 0, count: (m + 1) * cols)
+            for i in stride(from: m - 1, through: 0, by: -1) {
+                let oldLine = oldLines[oldIndices[i]]
+                let rowOffset = i * cols
+                let nextRowOffset = (i + 1) * cols
+                for j in stride(from: n - 1, through: 0, by: -1) {
+                    if oldLine == newLines[newIndices[j]] {
+                        dp[rowOffset + j] = dp[nextRowOffset + j + 1] + 1
+                    } else {
+                        dp[rowOffset + j] = max(dp[nextRowOffset + j], dp[rowOffset + j + 1])
+                    }
+                }
+            }
+            var matches: [(Int, Int)] = []
+            var i = 0
+            var j = 0
+            while i < m, j < n {
+                if oldLines[oldIndices[i]] == newLines[newIndices[j]] {
+                    matches.append((i, j))
+                    i += 1
+                    j += 1
+                } else if dp[(i + 1) * cols + j] >= dp[i * cols + j + 1] {
+                    i += 1
+                } else {
+                    j += 1
+                }
+            }
+            return matches
+        }
+
+        var positionsByLine: [String: [Int]] = [:]
+        positionsByLine.reserveCapacity(n)
+        for (j, newIdx) in newIndices.enumerated() {
+            positionsByLine[newLines[newIdx], default: []].append(j)
+        }
+        var matches: [(Int, Int)] = []
+        var minNewPos = 0
+        for (i, oldIdx) in oldIndices.enumerated() {
+            guard let candidates = positionsByLine[oldLines[oldIdx]],
+                  let matchNew = candidates.first(where: { $0 >= minNewPos }) else { continue }
+            matches.append((i, matchNew))
+            minNewPos = matchNew + 1
+        }
+        return matches
+    }
+
+    public static func normalizedAnchors(_ anchors: [MeetingNoteAnchor], for text: String) -> [MeetingNoteAnchor] {
+        let normalizedText = normalized(text)
+        guard !normalizedText.isEmpty else { return [] }
+        let lines = normalizedText.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var byLine: [Int: MeetingNoteAnchor] = [:]
+        for anchor in anchors {
+            guard (0 ..< lines.count).contains(anchor.lineIndex),
+                  !isBlankNoteLine(lines[anchor.lineIndex]),
+                  byLine[anchor.lineIndex] == nil else {
+                continue
+            }
+            byLine[anchor.lineIndex] = anchor
+        }
+        return byLine.values.sorted { $0.lineIndex < $1.lineIndex }
+    }
+
+    public static func formattedAnchorRange(start: TimeInterval, end: TimeInterval) -> String {
+        let clampedStart = start.isFinite ? max(0, start) : 0
+        let clampedEnd = end.isFinite ? max(clampedStart, end) : clampedStart
+        let formattedStart = timecode(clampedStart)
+        let startSeconds = Int(min(clampedStart, Double(Int.max / 2)))
+        let endSeconds = Int(min(clampedEnd, Double(Int.max / 2)))
+        if endSeconds - startSeconds < 5 {
+            return formattedStart
+        }
+        return "\(formattedStart)–\(timecode(clampedEnd))"
+    }
+
+    public static func resolveAnchorTarget(
+        for anchor: MeetingNoteAnchor,
+        in segments: [TranscriptSegment],
+        lookback: TimeInterval = anchorReactionLookback
+    ) -> NoteAnchorTarget? {
+        guard !segments.isEmpty else { return nil }
+        let ordered = orderedSegments(segments)
+        return resolveAnchorTarget(for: anchor, inOrderedSegments: ordered, lookback: lookback)
+    }
+
+    public static func anchoredSegmentLinks(
+        anchors: [MeetingNoteAnchor],
+        notes: String,
+        segments: [TranscriptSegment],
+        lookback: TimeInterval = anchorReactionLookback
+    ) -> [UUID: Int] {
+        guard !segments.isEmpty else { return [:] }
+        let validAnchors = normalizedAnchors(anchors, for: notes)
+        guard !validAnchors.isEmpty else { return [:] }
+        let ordered = orderedSegments(segments)
+        var links: [UUID: Int] = [:]
+        for anchor in validAnchors {
+            guard let target = resolveAnchorTarget(for: anchor, inOrderedSegments: ordered, lookback: lookback) else {
+                continue
+            }
+            if links[target.segmentID] == nil {
+                links[target.segmentID] = anchor.lineIndex
+            }
+        }
+        return links
+    }
+
+    public static func renderMarkdown(notes: String, anchors: [MeetingNoteAnchor]) -> String {
+        let normalizedNotes = normalized(notes)
+        guard !normalizedNotes.isEmpty else { return "" }
+        let validAnchors = normalizedAnchors(anchors, for: normalizedNotes)
+        let anchorByLine = Dictionary(uniqueKeysWithValues: validAnchors.map { ($0.lineIndex, $0) })
+        let lines = normalizedNotes.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        return lines.enumerated().map { index, line in
+            guard let anchor = anchorByLine[index] else { return line }
+            let hasManualTimecode = tokenize(line).contains {
+                if case .timecode = $0 { return true }
+                return false
+            }
+            guard !hasManualTimecode else { return line }
+            return "[\(formattedAnchorRange(start: anchor.start, end: anchor.end))] \(line)"
+        }.joined(separator: "\n")
+    }
+
+    private static func isBlankNoteLine(_ line: String) -> Bool {
+        line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private static func orderedSegments(_ segments: [TranscriptSegment]) -> [TranscriptSegment] {
+        segments.sorted {
             if $0.start != $1.start { return $0.start < $1.start }
             if $0.end != $1.end { return $0.end < $1.end }
             return $0.id.uuidString < $1.id.uuidString
         }
+    }
+
+    private static func resolveAnchorTarget(
+        for anchor: MeetingNoteAnchor,
+        inOrderedSegments ordered: [TranscriptSegment],
+        lookback: TimeInterval
+    ) -> NoteAnchorTarget? {
+        guard !ordered.isEmpty else { return nil }
+        let effectiveStart = anchor.start.isFinite ? max(0, anchor.start) : 0
+        let effectiveEnd = anchor.end.isFinite ? max(effectiveStart, anchor.end) : effectiveStart
+        let effectiveLookback = lookback.isFinite ? max(0, lookback) : 0
+        let windowStart = max(0, effectiveStart - effectiveLookback)
+        let windowEnd = effectiveEnd
+
+        var firstOverlapping: TranscriptSegment?
+        var highlightedIDs: [UUID] = []
+        for segment in ordered {
+            if segment.start > windowEnd { break }
+            if max(segment.start, segment.end) >= windowStart {
+                if firstOverlapping == nil {
+                    firstOverlapping = segment
+                }
+                highlightedIDs.append(segment.id)
+            }
+        }
+
+        if let first = firstOverlapping {
+            let segDuration = max(0, first.end - first.start)
+            let offsetInSeg = max(0, effectiveStart - first.start)
+            let seekTime = (offsetInSeg <= 15 || segDuration <= 18)
+                ? max(0, first.start)
+                : max(0, max(first.start, windowStart))
+            return NoteAnchorTarget(
+                segmentID: first.id,
+                seekTime: seekTime,
+                highlightedSegmentIDs: highlightedIDs
+            )
+        }
+
+        guard let fallback = resolveTarget(for: effectiveStart, inOrderedSegments: ordered) else {
+            return nil
+        }
+        return NoteAnchorTarget(
+            segmentID: fallback.segmentID,
+            seekTime: fallback.seekTime,
+            highlightedSegmentIDs: [fallback.segmentID]
+        )
+    }
+
+    private static func resolveTarget(
+        for seconds: TimeInterval,
+        inOrderedSegments ordered: [TranscriptSegment]
+    ) -> NoteTimestampTarget? {
+        guard !ordered.isEmpty else { return nil }
+        let effectiveSeconds = (seconds.isFinite && seconds >= 0) ? seconds : 0
         if let covering = ordered.first(where: {
             $0.start <= effectiveSeconds && effectiveSeconds <= max($0.start, $0.end)
         }) {
