@@ -1,6 +1,51 @@
 #!/bin/zsh
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+notarize=0
+usage() {
+    print "Использование: $0 [--notarize]"
+}
+
+while (( $# > 0 )); do
+    case "$1" in
+        --notarize)
+            notarize=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            print -u2 "Неизвестный параметр: $1"
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+# Local identity is optional and must never be committed (contains machine-specific paths).
+if [[ -f .signing.env ]]; then source .signing.env; fi
+if [[ "${PISA_NOTARIZE:-}" == "1" || "${PISA_NOTARIZE:-}" == "true" ]]; then
+    notarize=1
+fi
+
+notary_keychain_args=()
+if (( notarize )); then
+    if [[ "${PISA_SIGNING_IDENTITY:-}" != "Developer ID Application:"* ]]; then
+        print -u2 "Для нотаризации укажите PISA_SIGNING_IDENTITY=\"Developer ID Application: ...\" в .signing.env или окружении"
+        exit 1
+    fi
+    if [[ -z "${PISA_NOTARY_PROFILE:-}" ]]; then
+        print -u2 "Для нотаризации укажите PISA_NOTARY_PROFILE в .signing.env или окружении (например: xcrun notarytool store-credentials \"pisa-notary\" --apple-id ... --team-id ... --password ...)"
+        exit 1
+    fi
+    if [[ -n "${PISA_NOTARY_KEYCHAIN:-}" ]]; then
+        notary_keychain_args=(--keychain "$PISA_NOTARY_KEYCHAIN")
+    fi
+fi
+
 app_bundle="$PWD/build/Build/Products/Release/Pisa.app"
 [[ -d "$app_bundle" ]] || { print -u2 "Сначала соберите Pisa.app"; exit 1; }
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_bundle/Contents/Info.plist")
@@ -44,4 +89,21 @@ hdiutil detach "$mount_path" -quiet
 mounted=0
 hdiutil convert "$scratch/writable.dmg" -format UDZO -imagekey zlib-level=9 -ov -o "$output" >/dev/null
 hdiutil verify "$output"
+
+if [[ "${PISA_SIGNING_IDENTITY:-}" == "Developer ID Application:"* ]]; then
+    sign_args=(--force --sign "$PISA_SIGNING_IDENTITY" --timestamp)
+    if [[ -n "${PISA_SIGNING_KEYCHAIN:-}" ]]; then
+        sign_args+=(--keychain "$PISA_SIGNING_KEYCHAIN")
+    fi
+    codesign "${sign_args[@]}" "$output"
+    codesign --verify --verbose=2 "$output"
+fi
+
+if (( notarize )); then
+    xcrun notarytool submit "$output" --keychain-profile "$PISA_NOTARY_PROFILE" "${notary_keychain_args[@]}" --wait
+    xcrun stapler staple "$output"
+    xcrun stapler validate "$output"
+    spctl --assess --type open --context context:primary-signature --verbose=4 "$output"
+fi
+
 print "Готово: $output"

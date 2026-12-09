@@ -33,18 +33,27 @@ def replace(data, version, build):
 
 def main():
     staged = git('show', ':' + FILE)
-    versions = [numbers(staged)]
+    staged_version, staged_build = numbers(staged)
+    existing_versions = []
     refs = git('for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes', 'refs/tags').decode().splitlines()
     for ref in refs + ['HEAD']:
         result = subprocess.run(['git', 'show', f'{ref}:{FILE}'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         if result.returncode == 0:
             try:
-                versions.append(numbers(result.stdout))
+                existing_versions.append(numbers(result.stdout))
             except (ValueError, KeyError, plistlib.InvalidFileException):
                 continue
-    version = max(v for v, _ in versions)
-    build = max(b for _, b in versions) + 1
-    new_version = f'{version[0]}.{version[1]}.{version[2] + 1}'
+    all_builds = [staged_build] + [b for _, b in existing_versions]
+    build = max(all_builds) + 1
+    if existing_versions:
+        max_existing = max(v for v, _ in existing_versions)
+        if (staged_version[0], staged_version[1]) > (max_existing[0], max_existing[1]):
+            new_version = f'{staged_version[0]}.{staged_version[1]}.{staged_version[2]}'
+        else:
+            version = max([staged_version] + [v for v, _ in existing_versions])
+            new_version = f'{version[0]}.{version[1]}.{version[2] + 1}'
+    else:
+        new_version = f'{staged_version[0]}.{staged_version[1]}.{staged_version[2] + 1}'
     new_index = replace(staged, new_version, str(build))
     path = Path(FILE)
     worktree = path.read_bytes()

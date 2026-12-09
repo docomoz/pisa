@@ -7,9 +7,11 @@ changed_from=""
 app_only=0
 tests_only=0
 with_tests=0
+notarize=0
+notarize_cli=0
 
 usage() {
-  print "Использование: $0 [--skip-pretest | --changed-from COMMIT] [--app-only] [--tests-only | --with-tests]"
+  print "Использование: $0 [--skip-pretest | --changed-from COMMIT] [--app-only] [--notarize] [--tests-only | --with-tests]"
 }
 
 while (( $# > 0 )); do
@@ -28,6 +30,11 @@ while (( $# > 0 )); do
       ;;
     --app-only)
       app_only=1
+      shift
+      ;;
+    --notarize)
+      notarize=1
+      notarize_cli=1
       shift
       ;;
     --tests-only)
@@ -57,6 +64,28 @@ fi
 if (( tests_only && with_tests )); then
   print -u2 "Параметры --tests-only и --with-tests нельзя использовать одновременно"
   exit 2
+fi
+
+if (( notarize_cli && tests_only )); then
+  print -u2 "Параметры --notarize и --tests-only нельзя использовать одновременно"
+  exit 2
+fi
+
+if (( ! tests_only )); then
+  if [[ -f .signing.env ]]; then source .signing.env; fi
+  if [[ "${PISA_NOTARIZE:-}" == "1" || "${PISA_NOTARIZE:-}" == "true" ]]; then
+    notarize=1
+  fi
+  if (( notarize )); then
+    if [[ "${PISA_SIGNING_IDENTITY:-}" != "Developer ID Application:"* ]]; then
+      print -u2 "Для нотаризации укажите PISA_SIGNING_IDENTITY=\"Developer ID Application: ...\" в .signing.env или окружении"
+      exit 1
+    fi
+    if [[ -z "${PISA_NOTARY_PROFILE:-}" ]]; then
+      print -u2 "Для нотаризации укажите PISA_NOTARY_PROFILE в .signing.env или окружении (например: xcrun notarytool store-credentials \"pisa-notary\" --apple-id ... --team-id ... --password ...)"
+      exit 1
+    fi
+  fi
 fi
 
 if ! xcrun --sdk macosx --show-sdk-platform-path >/dev/null 2>&1; then
@@ -110,11 +139,18 @@ build_and_sign_tests() {
   codesign --verify --deep --strict "$tests_bundle"
 }
 
+package_args=()
+dmg_args=()
+if (( notarize )); then
+  package_args+=(--notarize)
+  dmg_args+=(--notarize)
+fi
+
 if (( ! tests_only )); then
   xcodebuild -project Pisa.xcodeproj -scheme Pisa -configuration Release -destination 'platform=macOS,arch=arm64' -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
-  ./scripts/package.sh
+  ./scripts/package.sh "${package_args[@]}"
   if (( ! app_only )); then
-    ./scripts/make-dmg.sh
+    ./scripts/make-dmg.sh "${dmg_args[@]}"
   fi
   printf '%s\n' "Готово: $PWD/build/Build/Products/Release/Pisa.app"
 fi

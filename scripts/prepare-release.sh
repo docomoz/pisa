@@ -1,13 +1,51 @@
 #!/bin/zsh
 set -euo pipefail
 
-if [[ $# != 2 || ! -f "$1" || ! -f "$2" ]]; then
-    print -u2 "Использование: $0 <Pisa-версия-arm64.dmg> <заметки-к-релизу.md>"
+allow_unnotarized=0
+positional=()
+
+usage() {
+    print -u2 "Использование: $0 [--allow-unnotarized] <Pisa-версия-arm64.dmg> <заметки-к-релизу.md>"
+}
+
+while (( $# > 0 )); do
+    case "$1" in
+        --allow-unnotarized)
+            allow_unnotarized=1
+            shift
+            ;;
+        -h|--help)
+            print "Использование: $0 [--allow-unnotarized] <Pisa-версия-arm64.dmg> <заметки-к-релизу.md>"
+            exit 0
+            ;;
+        --)
+            shift
+            positional+=("$@")
+            break
+            ;;
+        -*)
+            print -u2 "Неизвестный параметр: $1"
+            usage
+            exit 1
+            ;;
+        *)
+            positional+=("$1")
+            shift
+            ;;
+    esac
+done
+
+if (( ${#positional[@]} != 2 )); then
+    usage
+    exit 1
+fi
+if [[ ! -f "${positional[1]}" || ! -f "${positional[2]}" ]]; then
+    usage
     exit 1
 fi
 
-dmg="${1:A}"
-notes="${2:A}"
+dmg="${positional[1]:A}"
+notes="${positional[2]:A}"
 cd "$(dirname "$0")/.."
 
 sparkle="$PWD/build/SourcePackages/artifacts/sparkle/Sparkle/bin"
@@ -35,6 +73,51 @@ mounted=1
 app="$mount_path/Pisa.app"
 plist="$app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
+
+if (( ! allow_unnotarized )); then
+    app_sig="$(codesign -dv --verbose=4 "$app" 2>&1)" || {
+        print -u2 "Не удалось проверить подпись Pisa.app внутри образа (для локального пробного прогона без нотаризации используйте --allow-unnotarized)"
+        exit 1
+    }
+    if ! grep -Fq 'Authority=Developer ID Application:' <<< "$app_sig" || \
+       ! grep -Eq 'flags=0x[0-9a-fA-F]+\([^)]*runtime' <<< "$app_sig" || \
+       ! grep -Fq 'Timestamp=' <<< "$app_sig"; then
+        print -u2 "Pisa.app внутри образа должен быть подписан сертификатом Developer ID Application с Hardened Runtime и меткой времени (для локального пробного прогона используйте --allow-unnotarized)"
+        exit 1
+    fi
+
+    if ! codesign --verify --verbose=2 "$staged_dmg"; then
+        print -u2 "Подпись DMG не прошла проверку codesign (для локального пробного прогона используйте --allow-unnotarized)"
+        exit 1
+    fi
+    dmg_sig="$(codesign -dv --verbose=4 "$staged_dmg" 2>&1)" || {
+        print -u2 "Не удалось проверить подпись DMG (для локального пробного прогона используйте --allow-unnotarized)"
+        exit 1
+    }
+    if ! grep -Fq 'Authority=Developer ID Application:' <<< "$dmg_sig" || \
+       ! grep -Fq 'Timestamp=' <<< "$dmg_sig"; then
+        print -u2 "DMG должен быть подписан сертификатом Developer ID Application с меткой времени (для локального пробного прогона используйте --allow-unnotarized)"
+        exit 1
+    fi
+
+    if ! xcrun stapler validate "$app"; then
+        print -u2 "К Pisa.app не прикреплена действующая квитанция нотаризации Apple (stapler validate). Для локального пробного прогона используйте --allow-unnotarized"
+        exit 1
+    fi
+    if ! xcrun stapler validate "$staged_dmg"; then
+        print -u2 "К DMG не прикреплена действующая квитанция нотаризации Apple (stapler validate). Для локального пробного прогона используйте --allow-unnotarized"
+        exit 1
+    fi
+
+    if ! spctl --assess --type execute --verbose=4 "$app"; then
+        print -u2 "Pisa.app не прошёл проверку Gatekeeper (spctl). Для локального пробного прогона используйте --allow-unnotarized"
+        exit 1
+    fi
+    if ! spctl --assess --type open --context context:primary-signature --verbose=4 "$staged_dmg"; then
+        print -u2 "DMG не прошёл проверку Gatekeeper (spctl). Для локального пробного прогона используйте --allow-unnotarized"
+        exit 1
+    fi
+fi
 version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$plist")
 build_number=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")
 public_key=$(/usr/libexec/PlistBuddy -c 'Print :SUPublicEDKey' "$plist")

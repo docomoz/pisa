@@ -1,6 +1,30 @@
 #!/bin/zsh
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+notarize=0
+usage() {
+    print "Использование: $0 [--notarize]"
+}
+
+while (( $# > 0 )); do
+    case "$1" in
+        --notarize)
+            notarize=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            print -u2 "Неизвестный параметр: $1"
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
 app_bundle="$PWD/build/Build/Products/Release/Pisa.app"
 mkdir -p "$app_bundle/Contents/Helpers" "$app_bundle/Contents/Resources/Licenses"
 cp build/Build/Products/Release/pisa-mcp "$app_bundle/Contents/Helpers/"
@@ -51,6 +75,25 @@ for root in roots:
 PY
 # Local identity is optional and must never be committed (contains machine-specific paths).
 if [[ -f .signing.env ]]; then source .signing.env; fi
+if [[ "${PISA_NOTARIZE:-}" == "1" || "${PISA_NOTARIZE:-}" == "true" ]]; then
+    notarize=1
+fi
+
+notary_keychain_args=()
+if (( notarize )); then
+    if [[ "${PISA_SIGNING_IDENTITY:-}" != "Developer ID Application:"* ]]; then
+        print -u2 "Для нотаризации укажите PISA_SIGNING_IDENTITY=\"Developer ID Application: ...\" в .signing.env или окружении"
+        exit 1
+    fi
+    if [[ -z "${PISA_NOTARY_PROFILE:-}" ]]; then
+        print -u2 "Для нотаризации укажите PISA_NOTARY_PROFILE в .signing.env или окружении (например: xcrun notarytool store-credentials \"pisa-notary\" --apple-id ... --team-id ... --password ...)"
+        exit 1
+    fi
+    if [[ -n "${PISA_NOTARY_KEYCHAIN:-}" ]]; then
+        notary_keychain_args=(--keychain "$PISA_NOTARY_KEYCHAIN")
+    fi
+fi
+
 sign_args=(--sign "${PISA_SIGNING_IDENTITY:--}")
 if [[ -n "${PISA_SIGNING_KEYCHAIN:-}" ]]; then
     sign_args+=(--keychain "$PISA_SIGNING_KEYCHAIN")
@@ -74,3 +117,17 @@ done
 codesign --force "${sign_args[@]}" "$app_bundle/Contents/Helpers/pisa-mcp"
 codesign --force "${sign_args[@]}" --entitlements Resources/Pisa.entitlements "$app_bundle"
 codesign --verify --deep --strict "$app_bundle"
+
+if (( notarize )); then
+    notary_tmp=$(mktemp -d "${TMPDIR:-/tmp}/pisa-notarize-app.XXXXXX")
+    cleanup_notary() {
+        rm -rf "$notary_tmp"
+    }
+    trap cleanup_notary EXIT
+    tmp_zip="$notary_tmp/Pisa.app.zip"
+    ditto -c -k --keepParent "$app_bundle" "$tmp_zip"
+    xcrun notarytool submit "$tmp_zip" --keychain-profile "$PISA_NOTARY_PROFILE" "${notary_keychain_args[@]}" --wait
+    xcrun stapler staple "$app_bundle"
+    xcrun stapler validate "$app_bundle"
+    spctl --assess --type execute --verbose=4 "$app_bundle"
+fi

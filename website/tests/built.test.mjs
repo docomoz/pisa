@@ -98,8 +98,8 @@ test('download buttons lead to the installation steps, where Homebrew and DMG ar
   assert.ok((page.match(/href="#install-guide"/g) || []).length >= 1);
   assert.match(page, /id="install-guide"/);
   assert.match(page, /href="\/download">Скачать DMG\b/u);
-  assert.match(page, /xattr -dr com\.apple\.quarantine/);
-  assert.match(page, /brew install --cask docomoz\/tap\/pisa\nxattr -dr com\.apple\.quarantine/);
+  assert.match(page, /<code>brew install --cask docomoz\/tap\/pisa<\/code>/);
+  assert.doesNotMatch(page, /xattr -dr com\.apple\.quarantine/);
 });
 
 test('the MCP showcase and gallery expose wired tablists and the CLI connection command', async () => {

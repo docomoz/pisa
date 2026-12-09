@@ -33,6 +33,13 @@ class GitVersioningTest(unittest.TestCase):
         p = plistlib.loads(data)
         return p['CFBundleShortVersionString'], p['CFBundleVersion']
 
+    def write_plist(self, version, build):
+        path = self.repo / 'Resources/Info.plist'
+        data = plistlib.loads(path.read_bytes())
+        data['CFBundleShortVersionString'] = version
+        data['CFBundleVersion'] = str(build)
+        path.write_bytes(plistlib.dumps(data))
+
     def test_every_commit_advances_both(self):
         for patch in (6, 7):
             (self.repo / 'file').write_text(str(patch))
@@ -124,6 +131,62 @@ class GitVersioningTest(unittest.TestCase):
         self.assertEqual(self.version(), ('0.4.6', '46'))
         self.assertEqual(plistlib.loads(p.read_bytes())['CustomUnstaged'], 'keep me')
         self.assertNotIn('CustomUnstaged', plistlib.loads(subprocess.run(['git', 'show', 'HEAD:Resources/Info.plist'], cwd=self.repo, check=True, capture_output=True).stdout))
+
+    def test_major_and_minor_jumps_preserve_staged_version_and_advance_build(self):
+        self.write_plist('0.9.152', 666)
+        self.git('add', 'Resources/Info.plist')
+        self.git('commit', '--no-verify', '-qm', 'baseline 0.9.152')
+
+        # Major jump: 0.9.152 (666) -> stage 1.0.0 -> lands at 1.0.0 (667)
+        self.write_plist('1.0.0', 666)
+        self.git('add', 'Resources/Info.plist')
+        self.git('commit', '-qm', 'release 1.0.0')
+        self.assertEqual(self.version(), ('1.0.0', '667'))
+
+        # Subsequent commit after 1.0.0 auto-bumps to 1.0.1 (668)
+        (self.repo / 'file').write_text('after 1.0.0')
+        self.git('add', 'file')
+        self.git('commit', '-qm', 'post 1.0.0')
+        self.assertEqual(self.version(), ('1.0.1', '668'))
+
+        # Minor jump: 1.0.1 (668) -> stage 1.1.0 -> lands at 1.1.0 (669)
+        self.write_plist('1.1.0', 668)
+        self.git('add', 'Resources/Info.plist')
+        self.git('commit', '-qm', 'release 1.1.0')
+        self.assertEqual(self.version(), ('1.1.0', '669'))
+
+        # Subsequent commit after 1.1.0 auto-bumps to 1.1.1 (670)
+        (self.repo / 'file').write_text('after 1.1.0')
+        self.git('add', 'file')
+        self.git('commit', '-qm', 'post 1.1.0')
+        self.assertEqual(self.version(), ('1.1.1', '670'))
+
+    def test_parallel_branch_guard_prevents_regression_below_higher_branch(self):
+        self.write_plist('0.9.152', 666)
+        self.git('add', 'Resources/Info.plist')
+        self.git('commit', '--no-verify', '-qm', 'baseline 0.9.152')
+        self.git('branch', 'branch_b')
+        self.git('branch', 'branch_c')
+
+        # Branch A advances to 1.0.0 (667)
+        self.write_plist('1.0.0', 666)
+        self.git('add', 'Resources/Info.plist')
+        self.git('commit', '-qm', 'branch A 1.0.0')
+        self.assertEqual(self.version(), ('1.0.0', '667'))
+
+        # Branch B at 0.9.152 stages a normal change -> bumps to 1.0.1 (668)
+        self.git('checkout', '-q', 'branch_b')
+        (self.repo / 'file').write_text('branch b normal change')
+        self.git('add', 'file')
+        self.git('commit', '-qm', 'branch B change')
+        self.assertEqual(self.version(), ('1.0.1', '668'))
+
+        # Branch C at 0.9.152 stages 0.10.0 (< 1.0) -> bumps to 1.0.2 (669)
+        self.git('checkout', '-q', 'branch_c')
+        self.write_plist('0.10.0', 666)
+        self.git('add', 'Resources/Info.plist')
+        self.git('commit', '-qm', 'branch C 0.10.0')
+        self.assertEqual(self.version(), ('1.0.2', '669'))
 
 if __name__ == '__main__':
     unittest.main()

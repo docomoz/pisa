@@ -314,13 +314,12 @@
         <div class="install-way">
           <div class="way-head">
             <p class="way-label">Через Homebrew</p>
-            <span class="way-badge">В&nbsp;две строки</span>
+            <span class="way-badge">В&nbsp;одну строку</span>
           </div>
-          <p class="way-desc">Установите приложение и&nbsp;снимите карантин в&nbsp;Терминале</p>
+          <p class="way-desc">Установите приложение одной командой в&nbsp;Терминале</p>
           <div class="code code-block">
-            <code>brew install --cask docomoz/tap/pisa
-xattr -dr com.apple.quarantine "/Applications/Pisa.app"</code>
-            <button class="copy" type="button" aria-label="Скопировать команды">Копировать</button>
+            <code>brew install --cask docomoz/tap/pisa</code>
+            <button class="copy" type="button" aria-label="Скопировать команду">Копировать</button>
             <span class="copy-status" role="status" aria-live="polite"></span>
           </div>
           <p class="way-note">Обновления Pisa скачивает сама и&nbsp;ставит при выходе из&nbsp;приложения. Автоустановку можно отключить в&nbsp;настройках.</p>
@@ -332,14 +331,6 @@ xattr -dr com.apple.quarantine "/Applications/Pisa.app"</code>
           </div>
           <ol>
             <li><a class="button download-link" href="/download">Скачать DMG</a><p>Откройте образ и&nbsp;перетащите Pisa в&nbsp;«Программы»</p></li>
-            <li>
-              <p>Сборка подписана локально, без нотаризации Apple. Перед первым запуском выполните команду в&nbsp;Терминале.</p>
-              <div class="code">
-                <code>xattr -dr com.apple.quarantine "/Applications/Pisa.app"</code>
-                <button class="copy" type="button" aria-label="Скопировать команду">Копировать</button>
-                <span class="copy-status" role="status" aria-live="polite"></span>
-              </div>
-            </li>
             <li><p>Запустите Pisa и&nbsp;загрузите модели при первой настройке</p></li>
           </ol>
         </div>
