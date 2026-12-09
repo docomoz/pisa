@@ -8,6 +8,7 @@ struct LibrarySidebar: View {
 #endif
     @EnvironmentObject var state: AppState
     @Environment(\.appTextScale) private var textScale
+    @Environment(\.showsControlKeyboardFocus) private var showsControlKeyboardFocus
     let dateReference: Date
     var width: CGFloat = 270
     @State private var folderEditor = false
@@ -23,6 +24,7 @@ struct LibrarySidebar: View {
     @State private var collapsedSections: Set<String> = []
     private static let folderViewport = "folder-sidebar"
     @FocusState private var recordingsFocused: Bool
+    @State private var suppressesRecordingsKeyboardFocus = false
     @State private var librarySearchFocused = false
     var body: some View {
 #if PISA_TESTS
@@ -161,7 +163,10 @@ struct LibrarySidebar: View {
     }
 
     private var keyboardFocusedMeetingID: UUID? {
-        guard recordingsFocused, !state.searchInProgress else { return nil }
+        guard recordingsFocused,
+              showsControlKeyboardFocus,
+              !suppressesRecordingsKeyboardFocus,
+              !state.searchInProgress else { return nil }
         let rows = keyboardNavigableMeetings
         if let selection = state.selection, rows.contains(where: { $0.id == selection }) {
             return selection
@@ -218,6 +223,9 @@ struct LibrarySidebar: View {
             .scrollEdgeFade(.sidebarTint, topElement: .sidebarTopFade, bottomElement: .sidebarBottomFade)
             .measuredForInterfaceTest(.sidebarRecordingsScroll)
             .focusable().focusEffectDisabled().focused($recordingsFocused)
+            .onChange(of: recordingsFocused) { _, focused in
+                if !focused { suppressesRecordingsKeyboardFocus = false }
+            }
             .onMoveCommand { direction in
                 let rows = keyboardNavigableMeetings
                 guard !state.searchInProgress, !rows.isEmpty, direction == .up || direction == .down else { return }
@@ -487,11 +495,16 @@ struct LibrarySidebar: View {
             }
         }
         .measuredForInterfaceTest(.sidebarRecording(meeting.id))
-        .contentShape(Rectangle()).onTapGesture { recordingsFocused = true; state.selectLibraryResult(meeting.id) }.pointingHandCursor().id(meeting.id)
+        .contentShape(Rectangle()).onTapGesture {
+            suppressesRecordingsKeyboardFocus = true
+            recordingsFocused = true
+            state.selectLibraryResult(meeting.id)
+        }.pointingHandCursor().id(meeting.id)
         .accessibilityAddTraits(state.selection == meeting.id ? .isSelected : [])
         .accessibilityAction { state.selectLibraryResult(meeting.id) }
         .popupContextMenu(onOpen: {
             if state.selection != meeting.id { state.selectLibraryResult(meeting.id) }
+            suppressesRecordingsKeyboardFocus = true
             recordingsFocused = true
         }) {
             MeetingActionSet(state: state, meeting: meeting).contextMenuItems

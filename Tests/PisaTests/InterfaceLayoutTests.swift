@@ -3144,7 +3144,7 @@ private final class LayoutSuite {
             checkField(.librarySearch, placeholder: true, value: "ПППППП", in: host)
             state.search = ""
             host.blur()
-            checkSidebarKeyboardFocus(in: host, state: state, selected: ready)
+            try checkSidebarKeyboardFocus(in: host, state: state, selected: ready, size: size, scale: scale)
         }
         try checkLargeLibrarySidebarStability(root: state.library.root)
         try checkSidebarFilterScrollReset(root: state.library.root)
@@ -3614,7 +3614,7 @@ private final class LayoutSuite {
         host.blur()
     }
 
-    private func checkSidebarKeyboardFocus(in host: LayoutHost, state: AppState, selected: Meeting) {
+    private func checkSidebarKeyboardFocus(in host: LayoutHost, state: AppState, selected: Meeting, size: CGSize, scale: CGFloat) throws {
         guard let searchFrame = frames([.librarySearch], in: host)?.first,
               let searchField = host.field(in: searchFrame, placeholder: "Название, фраза, участник"),
               let scrollFrame = frames([.sidebarRecordingsScroll], in: host)?.first else {
@@ -3634,20 +3634,14 @@ private final class LayoutSuite {
             return host.focusScrollContainer(for: .sidebarRecordingsScroll)
         }
 
-        func verifyFocusFill(for element: InterfaceLayoutElement, label: String, from neutral: NSBitmapImageRep?) {
-            guard let cardFrame = frames([element], in: host)?.first,
-                  let neutral,
-                  let focused = host.snapshotBitmap() else {
-                check(false, "\(label): could not snapshot card focus fill")
-                return
-            }
+        func interiorChangedPixels(between beforeBitmap: NSBitmapImageRep, and afterBitmap: NSBitmapImageRep, in cardFrame: CGRect) -> Int {
             let interior = cardFrame.insetBy(dx: 4, dy: 3)
             var changed = 0
             for y in stride(from: interior.minY, to: interior.maxY, by: 3) {
                 for x in stride(from: interior.minX, to: interior.maxX, by: 3) {
                     let point = CGPoint(x: x, y: y)
-                    if let before = host.pixelColor(at: point, in: neutral),
-                       let after = host.pixelColor(at: point, in: focused),
+                    if let before = host.pixelColor(at: point, in: beforeBitmap),
+                       let after = host.pixelColor(at: point, in: afterBitmap),
                        abs(before.redComponent - after.redComponent) +
                            abs(before.greenComponent - after.greenComponent) +
                            abs(before.blueComponent - after.blueComponent) > 0.02 {
@@ -3655,6 +3649,17 @@ private final class LayoutSuite {
                     }
                 }
             }
+            return changed
+        }
+
+        func verifyFocusFill(for element: InterfaceLayoutElement, label: String, from neutral: NSBitmapImageRep?) {
+            guard let cardFrame = frames([element], in: host)?.first,
+                  let neutral,
+                  let focused = host.snapshotBitmap() else {
+                check(false, "\(label): could not snapshot card focus fill")
+                return
+            }
+            let changed = interiorChangedPixels(between: neutral, and: focused, in: cardFrame)
             let cardExterior = LayoutHost.exteriorChanges(between: neutral, and: focused, around: cardFrame, bounds: host.bounds)
             let scrollExterior = LayoutHost.exteriorChanges(between: neutral, and: focused, around: scrollFrame, bounds: host.bounds)
             check(changed >= 8, "\(label): keyboard focus paints an interior fill on the active recording card (changed=\(changed))")
@@ -3662,12 +3667,47 @@ private final class LayoutSuite {
             check(scrollExterior == 0, "\(label): keyboard focus draws no exterior ring around the recordings scroll view (exterior=\(scrollExterior))")
         }
 
+        func verifyNoFocusFill(for element: InterfaceLayoutElement, label: String, from neutral: NSBitmapImageRep?) {
+            guard let cardFrame = frames([element], in: host)?.first,
+                  let neutral,
+                  let current = host.snapshotBitmap() else {
+                check(false, "\(label): could not snapshot clicked recording card")
+                return
+            }
+            let changed = interiorChangedPixels(between: neutral, and: current, in: cardFrame)
+            check(changed == 0, "\(label): mouse click does not paint a keyboard focus fill on the recording card (changed=\(changed))")
+        }
+
+        let renderSuffix = "\(Int(size.width))x\(Int(size.height))-\(Int(scale * 100))"
+
+        state.select(selected.id)
+        state.search = ""
+        host.blur()
+        let neutralBeforeClick = host.snapshotBitmap()
+        if let cardFrame = frames([.sidebarRecording(selected.id)], in: host)?.first {
+            host.click(cardFrame.center)
+            verifyNoFocusFill(for: .sidebarRecording(selected.id), label: "clicked recording card", from: neutralBeforeClick)
+            try saveScreenshot("sidebar-click-\(renderSuffix)", in: host)
+            host.pressKey("\u{f700}", keyCode: 126)
+            check(state.selection != nil && state.selection != selected.id,
+                  "pressing Up after clicking a recording card moves selection to another meeting")
+        } else {
+            check(false, "selected recording card is measured before click check")
+        }
+
         state.select(selected.id)
         state.search = ""
         host.blur()
         let neutralSelected = host.snapshotBitmap()
         check(focusRecordingsList(), "recordings list accepts keyboard focus with an active selection")
-        verifyFocusFill(for: .sidebarRecording(selected.id), label: "selected recording keyboard focus", from: neutralSelected)
+        verifyFocusFill(for: .sidebarRecording(selected.id), label: "selected sidebar recording", from: neutralSelected)
+        try saveScreenshot("sidebar-tab-focus-\(renderSuffix)", in: host)
+        if let cardFrame = frames([.sidebarRecording(selected.id)], in: host)?.first {
+            host.click(cardFrame.center)
+            verifyNoFocusFill(for: .sidebarRecording(selected.id), label: "clicked recording card after Tab focus", from: neutralSelected)
+        } else {
+            check(false, "selected recording card is measured after Tab focus")
+        }
 
         state.select(nil)
         host.blur()
