@@ -1098,3 +1098,132 @@ enum QuitBlocker: Equatable, Sendable {
         }
     }
 }
+
+public enum MeetingNoteToken: Equatable, Sendable {
+    case text(String)
+    case timecode(display: String, seconds: TimeInterval)
+}
+
+public struct NoteTimestampTarget: Equatable, Sendable {
+    public let segmentID: UUID
+    public let seekTime: TimeInterval
+
+    public init(segmentID: UUID, seekTime: TimeInterval) {
+        self.segmentID = segmentID
+        self.seekTime = seekTime
+    }
+}
+
+public enum MeetingNotes {
+    private static let bracketedTimecodeRegex = try! NSRegularExpression(
+        pattern: #"\[([0-9]{1,3}:[0-9]{2}(?::[0-9]{2})?)\]"#
+    )
+
+    public static func hasContent(_ notes: String) -> Bool {
+        !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public static func normalized(_ notes: String) -> String {
+        guard hasContent(notes) else { return "" }
+        var result = notes
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        while let last = result.unicodeScalars.last,
+              CharacterSet.whitespacesAndNewlines.contains(last) {
+            result.unicodeScalars.removeLast()
+        }
+        return result
+    }
+
+    public static func parseTimecode(_ text: String) -> TimeInterval? {
+        let raw: Substring
+        if text.hasPrefix("[") || text.hasSuffix("]") {
+            guard text.hasPrefix("["), text.hasSuffix("]"), text.count >= 2 else { return nil }
+            raw = text.dropFirst().dropLast()
+        } else {
+            raw = text[...]
+        }
+        guard !raw.isEmpty else { return nil }
+        let parts = raw.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 2 || parts.count == 3 else { return nil }
+        for part in parts {
+            guard !part.isEmpty,
+                  part.unicodeScalars.allSatisfy({ $0.value >= 0x30 && $0.value <= 0x39 }) else {
+                return nil
+            }
+        }
+        if parts.count == 2 {
+            guard parts[0].count <= 3, parts[1].count == 2,
+                  let minutes = Int(parts[0]), (0...999).contains(minutes),
+                  let seconds = Int(parts[1]), (0...59).contains(seconds) else {
+                return nil
+            }
+            return TimeInterval(minutes * 60 + seconds)
+        } else {
+            guard parts[0].count <= 2, parts[1].count == 2, parts[2].count == 2,
+                  let hours = Int(parts[0]), (0...99).contains(hours),
+                  let minutes = Int(parts[1]), (0...59).contains(minutes),
+                  let seconds = Int(parts[2]), (0...59).contains(seconds) else {
+                return nil
+            }
+            return TimeInterval(hours * 3600 + minutes * 60 + seconds)
+        }
+    }
+
+    public static func tokenize(_ line: String) -> [MeetingNoteToken] {
+        guard !line.isEmpty else { return [] }
+        let fullRange = NSRange(line.startIndex..<line.endIndex, in: line)
+        let matches = bracketedTimecodeRegex.matches(in: line, range: fullRange)
+        guard !matches.isEmpty else { return [.text(line)] }
+
+        var tokens: [MeetingNoteToken] = []
+        var textStart = line.startIndex
+        for match in matches {
+            guard let matchRange = Range(match.range, in: line),
+                  let innerRange = Range(match.range(at: 1), in: line) else { continue }
+            let display = String(line[innerRange])
+            guard let seconds = parseTimecode(display) else { continue }
+            if textStart < matchRange.lowerBound {
+                tokens.append(.text(String(line[textStart..<matchRange.lowerBound])))
+            }
+            tokens.append(.timecode(display: display, seconds: seconds))
+            textStart = matchRange.upperBound
+        }
+        if textStart < line.endIndex {
+            tokens.append(.text(String(line[textStart..<line.endIndex])))
+        }
+        return tokens
+    }
+
+    public static func resolveTarget(
+        for seconds: TimeInterval,
+        in segments: [TranscriptSegment]
+    ) -> NoteTimestampTarget? {
+        guard !segments.isEmpty else { return nil }
+        let effectiveSeconds = (seconds.isFinite && seconds >= 0) ? seconds : 0
+        let ordered = segments.sorted {
+            if $0.start != $1.start { return $0.start < $1.start }
+            if $0.end != $1.end { return $0.end < $1.end }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+        let target: TranscriptSegment
+        if let covering = ordered.first(where: {
+            $0.start <= effectiveSeconds && effectiveSeconds <= max($0.start, $0.end)
+        }) {
+            target = covering
+        } else if let preceding = ordered.last(where: { $0.start <= effectiveSeconds + 4.0 }) {
+            target = preceding
+        } else {
+            target = ordered[0]
+        }
+        let segDuration = max(0, target.end - target.start)
+        let offsetInSeg = effectiveSeconds - target.start
+        let seekTime: TimeInterval
+        if offsetInSeg <= 15.0 || segDuration <= 18.0 {
+            seekTime = max(0, target.start)
+        } else {
+            seekTime = max(0, max(target.start, effectiveSeconds - 4.0))
+        }
+        return NoteTimestampTarget(segmentID: target.id, seekTime: seekTime)
+    }
+}
