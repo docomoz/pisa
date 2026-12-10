@@ -1079,9 +1079,9 @@ public final class MCPSnapshotSyncController: @unchecked Sendable {
 
             queue.sync {
                 do {
-                    try store.revokeAndWipe()
+                    try self.store.revokeAndWipe()
                 } catch {
-                    try? store.markUnhealthy()
+                    try? self.store.markUnhealthy()
                 }
             }
             return
