@@ -115,7 +115,7 @@ export async function handleRequest(request, fetchFeed = fetch) {
       if (!url) throw new Error('Feed does not contain a valid Pisa DMG');
       return new Response(null, { status: 302, headers: { Location: url, 'Cache-Control': 'no-store' } });
     } catch {
-      const body = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Не удалось получить установщик</title><body style="font:16px/1.5 -apple-system,sans-serif;padding:2rem;max-width:38rem"><h1>Не удалось получить установщик</h1><p>Попробуйте ещё раз или скачайте DMG на <a href="${RELEASE_PAGE}">странице последнего релиза</a>.</p></body></html>`;
+      const body = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Не удалось получить установщик</title><body style="font:16px/1.5 -apple-system,sans-serif;padding:2rem;max-width:38rem"><h1>Не удалось получить установщик</h1><p>Попробуйте ещё раз или скачайте приложение на <a href="${RELEASE_PAGE}">странице последнего релиза</a>.</p></body></html>`;
       return new Response(request.method === 'HEAD' ? null : body, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '60' } });
     }
   }

@@ -26,7 +26,7 @@
   <link rel="stylesheet" href="style.css">
   <script src="analytics.js" defer></script>
   <script src="script.js" defer></script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Pisa","operatingSystem":"macOS 15+","applicationCategory":"BusinessApplication","url":"https://getpisa.app/","description":"Запись и расшифровка встреч локально на Mac с нотаризацией Apple, подключением к ИИ-агентам по MCP и экспортом в PDF и Markdown для Obsidian.","offers":{"@type":"Offer","price":"0","priceCurrency":"RUB"}}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Pisa","operatingSystem":"macOS 15+","applicationCategory":"BusinessApplication","url":"https://getpisa.app/","description":"Запись и расшифровка встреч локально на Mac с подключением к ИИ-агентам по MCP и экспортом в PDF и Markdown для Obsidian.","offers":{"@type":"Offer","price":"0","priceCurrency":"RUB"}}</script>
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -184,7 +184,7 @@
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
-        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. При первом обращении macOS попросит разрешить агенту доступ к&nbsp;данным Pisa в&nbsp;разделе «Конфиденциальность и&nbsp;безопасность → Файлы и&nbsp;папки». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Pisa передаёт текст подключённому локальному MCP&#8209;клиенту: при работе через облачную модель он может отправить данные провайдеру, а&nbsp;сохранение текстов строго внутри периметра зависит от&nbsp;маршрутизации моделей, синхронизации истории и&nbsp;настроек логирования самого клиента.</p>
+        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Агентам не&nbsp;нужны права «Файлы и&nbsp;папки» и&nbsp;Full&nbsp;Disk&nbsp;Access, а&nbsp;чтение библиотеки работает даже при закрытом окне Pisa&nbsp;— при запросе системы фоновая служба одобряется в&nbsp;«Настройки macOS → Основные → Объекты входа». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Pisa передаёт текст подключённому локальному MCP&#8209;клиенту: при работе через облачную модель он может отправить данные провайдеру, а&nbsp;сохранение текстов строго внутри периметра зависит от&nbsp;маршрутизации моделей, синхронизации истории и&nbsp;настроек логирования самого клиента.</p>
       </div>
     </section>
 
@@ -220,7 +220,7 @@
         <article>
           <svg class="feature-icon" aria-hidden="true"><use href="#i-search"/></svg>
           <h3>Поиск по&nbsp;всей библиотеке</h3>
-          <p>Сквозной поиск по&nbsp;фразе, участнику, дате или папке показывает совпадения со&nbsp;сниппетами и&nbsp;листает их прямо в&nbsp;контексте. Синхронный плеер с&nbsp;волной и&nbsp;клик по&nbsp;любой реплике сразу включают аудио с&nbsp;нужной секунды.</p>
+          <p>Сквозной поиск по&nbsp;фразе, участнику, дате или папке подсвечивает совпадения в&nbsp;тексте и&nbsp;отмечает их прямо на&nbsp;волне плеера. Клик по&nbsp;любой реплике или метке на&nbsp;дорожке сразу включает аудио с&nbsp;нужной секунды.</p>
         </article>
       </div>
       <div class="gallery-head">
@@ -311,30 +311,21 @@
 
       <div class="install-guide" id="install-guide" aria-labelledby="install-guide-title">
         <h3 id="install-guide-title" class="visually-hidden">Как установить</h3>
-        <div class="install-way">
-          <div class="way-head">
-            <p class="way-label">Через Homebrew</p>
-            <span class="way-badge">В&nbsp;одну строку</span>
-          </div>
-          <p class="way-desc">Установите приложение одной командой в&nbsp;Терминале</p>
-          <div class="code code-block">
-            <code>brew install --cask docomoz/tap/pisa</code>
-            <button class="copy" type="button" aria-label="Скопировать команду">Копировать</button>
-            <span class="copy-status" role="status" aria-live="polite"></span>
-          </div>
-          <p class="way-note">Обновления Pisa скачивает сама и&nbsp;ставит при выходе из&nbsp;приложения. Автоустановку можно отключить в&nbsp;настройках.</p>
-          <a class="text-link" href="https://github.com/docomoz/pisa#установка" data-analytics-destination="install_guide">Подробная инструкция <span aria-hidden="true">→</span></a>
+        <div class="install-primary">
+          <a class="button button-large download-link" href="/download" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+          <p class="install-steps">Откройте скачанный дистрибутив и&nbsp;перетащите Pisa в&nbsp;«Программы»</p>
         </div>
-        <div class="install-way">
-          <div class="way-head">
-            <p class="way-label">Из&nbsp;DMG</p>
+        <details class="install-alt">
+          <summary>А&nbsp;если вы умный и&nbsp;не&nbsp;менеджер<svg class="install-alt-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="install-alt-body">
+            <p class="way-desc">Поставьте Pisa через Homebrew одной командой в&nbsp;Терминале</p>
+            <div class="code code-block">
+              <code>brew install --cask docomoz/tap/pisa</code>
+              <button class="copy" type="button" aria-label="Скопировать команду">Копировать</button>
+              <span class="copy-status" role="status" aria-live="polite"></span>
+            </div>
           </div>
-          <ol>
-            <li><a class="button download-link" href="/download" data-analytics-location="install">Скачать DMG</a><p>Откройте образ и&nbsp;перетащите Pisa в&nbsp;«Программы»</p></li>
-            <li><p>Запустите Pisa и&nbsp;загрузите модели при первой настройке</p></li>
-          </ol>
-          <p class="way-note">Приложение подписано Developer&nbsp;ID и&nbsp;прошло нотаризацию Apple&nbsp;— запускается сразу без предупреждений Gatekeeper и&nbsp;команд в&nbsp;Терминале</p>
-        </div>
+        </details>
       </div>
     </section>
   </main>

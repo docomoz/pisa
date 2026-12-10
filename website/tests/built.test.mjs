@@ -99,8 +99,14 @@ test('header and hero download buttons lead directly to /download while #install
   assert.match(page, /<a\b[^>]*href="\/download"[^>]*data-analytics-location="hero"[^>]*>[\s\S]*?Скачать для Mac<\/a>/u);
   assert.equal((page.match(/href="#install-guide"/g) || []).length, 0);
   assert.match(page, /id="install-guide"/);
-  assert.match(page, /href="\/download"[^>]*data-analytics-location="install"[^>]*>Скачать DMG\b/u);
-  assert.match(page, /<code>brew install --cask docomoz\/tap\/pisa<\/code>/);
+  const installGuide = page.match(/<div class="install-guide" id="install-guide"[\s\S]*?<\/section>/)?.[0] ?? '';
+  assert.match(installGuide, /href="\/download"[^>]*data-analytics-location="install"[^>]*>[\s\S]*?Скачать для Mac<\/a>/u);
+  assert.match(installGuide, /Откройте скачанный дистрибутив и(?:\s|&nbsp;)перетащите Pisa в(?:\s|&nbsp;)«Программы»/u);
+  const detailsMatch = installGuide.match(/<details\b([^>]*)>([\s\S]*?)<\/details>/u);
+  assert.ok(detailsMatch, 'Expected <details> inside #install-guide');
+  assert.doesNotMatch(detailsMatch[1], /\bopen\b/i, 'Alternative install <details> must be closed by default');
+  assert.match(detailsMatch[2], /<code>brew install --cask docomoz\/tap\/pisa<\/code>/);
+  assert.match(detailsMatch[2], /<button class="copy"[^>]*>Копировать<\/button>/u);
   assert.doesNotMatch(page, /xattr -dr com\.apple\.quarantine/);
 });
 
@@ -223,21 +229,33 @@ test('the built page includes Open Graph, Twitter, and canonical metadata and se
   assert.equal(view.getUint32(20), 630);
 });
 
-test('privacy and MCP sections explain telemetry opt-out and macOS folder permission accurately', async () => {
+test('privacy and MCP sections explain telemetry opt-out and background service login items accurately', async () => {
   const page = await (await worker.fetch(request('/'), {}, {})).text();
   assert.doesNotMatch(page, /интернет нужен только для загрузки моделей и(?:\s|&nbsp;)обновлений/);
   assert.doesNotMatch(page, /с(?:\s|&nbsp;)локальной или корпоративной моделью тексты не(?:\s|&nbsp;)выходят за(?:\s|&nbsp;)пределы вашего контура/);
   assert.doesNotMatch(page, /остаётся внутри рабочего периметра/);
+  assert.doesNotMatch(page, /Конфиденциальность и(?:\s|&nbsp;)безопасность → Файлы и(?:\s|&nbsp;)папки/);
   assert.match(page, /обезличенной статистики использования, которую можно отключить в(?:\s|&nbsp;)настройках Pisa/);
-  assert.match(page, /Конфиденциальность и(?:\s|&nbsp;)безопасность → Файлы и(?:\s|&nbsp;)папки/);
+  assert.match(page, /Настройки macOS → Основные → Объекты входа/);
   assert.match(page, /маршрутизации моделей, синхронизации истории и(?:\s|&nbsp;)настроек логирования самого клиента/);
   assert.match(page, /автоматически переподключается/);
+  assert.match(page, /отмечает их прямо на(?:\s|&nbsp;)волне плеера/);
 });
 
-test('the built homepage describes PDF export and Apple notarization', async () => {
+test('the built homepage describes PDF export and omits DMG, Gatekeeper, Developer ID, and notarization wording', async () => {
   const page = await (await worker.fetch(request('/'), {}, {})).text();
   assert.match(page, /Markdown,\s*PDF\s+и(?:\s|&nbsp;)Obsidian/);
   assert.match(page, /оформленный PDF/);
-  assert.match(page, /Developer(?:\s|&nbsp;)ID/);
-  assert.match(page, /нотаризацию Apple/);
+  assert.doesNotMatch(page, /DMG|Gatekeeper|Developer(?:\s|&nbsp;)ID|нотаризац/iu);
+});
+
+test('style.css centers single-line .code-block copy button vertically', async () => {
+  const css = await (await worker.fetch(request('/style.css'), {}, {})).text();
+  const codeBlockRule = css.match(/\.code-block\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(codeBlockRule, 'Expected .code-block rule in style.css');
+  assert.doesNotMatch(codeBlockRule, /align-items\s*:\s*flex-start/);
+  assert.match(codeBlockRule, /align-items\s*:\s*center/);
+  const copyRule = css.match(/\.copy\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(copyRule, /display\s*:\s*inline-flex/);
+  assert.match(copyRule, /align-items\s*:\s*center/);
 });

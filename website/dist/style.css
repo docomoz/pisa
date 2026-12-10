@@ -835,65 +835,80 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
 .mobile-handoff { display: none; }
 
 .install-guide {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  margin-top: 40px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--line);
+  margin-top: 28px;
+  text-align: center;
   scroll-margin-top: 84px;
 }
 
-.install-way {
+.install-primary {
   display: flex;
   flex-direction: column;
-  padding: clamp(22px, 3.2vw, 32px);
-  background: var(--surface);
-}
-
-.install-way + .install-way { background: var(--soft); }
-
-.way-head {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
 }
 
-.way-label {
-  font-size: 18px;
-  font-weight: 650;
-  letter-spacing: -.015em;
-}
-
-.way-badge {
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--soft);
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.way-desc {
-  margin-bottom: 14px;
+.install-steps {
+  margin-top: 14px;
   color: var(--text);
   font-size: 15px;
 }
 
-.install-guide ol {
-  display: grid;
-  gap: 18px;
-  padding-inline-start: 20px;
+.install-alt {
+  width: 100%;
+  max-width: 540px;
+  margin: 28px auto 0;
 }
 
-.install-guide li { padding-inline-start: 4px; color: var(--text); font-size: 15px; }
-.install-guide ::marker { color: var(--muted); font-weight: 600; }
-.download-link { margin-bottom: 10px; }
+.install-alt summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+  list-style: none;
+  transition: color .15s ease;
+}
+
+.install-alt summary::-webkit-details-marker { display: none; }
+.install-alt summary:hover { color: var(--ink); }
+.install-alt summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
+.install-alt[open] summary { color: var(--ink); }
+
+.install-alt-chevron {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform .18s ease;
+}
+
+.install-alt[open] .install-alt-chevron { transform: rotate(180deg); }
+
+.install-alt-body {
+  margin-top: 14px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  text-align: left;
+}
+
+.way-desc {
+  margin-bottom: 12px;
+  color: var(--text);
+  font-size: 14.5px;
+}
 
 .code {
   position: relative;
@@ -920,10 +935,14 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   overflow-wrap: anywhere;
 }
 
-.code-block { align-items: flex-start; margin-top: 0; background: var(--soft); }
+.code-block { align-items: center; margin-top: 0; background: var(--soft); }
+.install-alt-body .code-block { background: var(--surface); }
 .code-block code { white-space: pre-wrap; }
 
 .copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
   min-height: 34px;
   padding: 4px 11px;
@@ -935,12 +954,10 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   font: inherit;
   font-size: 13px;
   font-weight: 600;
+  line-height: 1;
 }
 
 .copy:hover { border-color: #cfcfcf; }
-
-.way-note { margin-top: 16px; color: var(--muted); font-size: 14px; }
-.install-way .text-link { margin-top: auto; padding-top: 18px; }
 
 /* Footer */
 
@@ -1159,7 +1176,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
   font-weight: 600;
 }
 
-.prompt-code { margin-top: 0; }
+.prompt-code { align-items: flex-start; margin-top: 0; }
 
 .section-head-row {
   display: flex;
@@ -1411,7 +1428,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
 @media (max-width: 860px) {
   .header nav { gap: clamp(12px, 2vw, 20px); }
   .header nav .header-source { display: none; }
-  .feature-grid, .feature-gallery, .facts, .install-guide,
+  .feature-grid, .feature-gallery, .facts,
   .case-grid-2, .step-grid, .faq-grid, .case-cards, .related-grid { grid-template-columns: minmax(0, 1fr); }
   .chat-meta { display: none; }
 }
@@ -1532,7 +1549,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .button, .text-link span, .chat-tab, .zoom-hint, .case-card-link, .case-card-more span, .hub-filter, .video-toggle, .video-chapter { transition: none; }
+  .button, .text-link span, .chat-tab, .zoom-hint, .case-card-link, .case-card-more span, .hub-filter, .video-toggle, .video-chapter, .install-alt summary, .install-alt-chevron { transition: none; }
   .hero-shot a, .feature-gallery a, .case-shot a { transition: none; }
   .hero-shot a:hover, .feature-gallery a:hover, .case-shot a:hover { transform: none; }
   .lightbox[open], .lightbox::backdrop { animation: none; }

@@ -427,10 +427,15 @@ test('cases hub and pages reflect updated RAM requirements, MCP guidance, and re
       /в(?:\s|&nbsp;)+разделе «Экспорт и(?:\s|&nbsp;)MCP»/,
       `Expected "в разделе «Экспорт и MCP»" on ${route}`,
     );
-    assert.match(
+    assert.doesNotMatch(
       html,
       /Конфиденциальность и(?:\s|&nbsp;)безопасность → Файлы и(?:\s|&nbsp;)папки/,
-      `Expected macOS Files & Folders permission hint on ${route}`,
+      `Found stale Files & Folders permission hint on ${route}`,
+    );
+    assert.match(
+      html,
+      /Настройки macOS → Основные → Объекты входа/,
+      `Expected macOS Login Items background service hint on ${route}`,
     );
   }
 
@@ -447,8 +452,13 @@ test('cases hub and pages reflect updated RAM requirements, MCP guidance, and re
     const html = await (await get(`/cases/${slug}/`)).text();
     assert.match(
       html,
-      /при(?:\s|&nbsp;)+переключении(?:\s|&nbsp;)+на(?:\s|&nbsp;)+AirPods[\s\S]*?переподключа/,
+      /при(?:\s|&nbsp;)+переключении(?:\s|&nbsp;)+на(?:\s|&nbsp;)+AirPods[\s\S]*?переподключа/i,
       `Expected AirPods reconnection wording on /cases/${slug}/`,
     );
   }
+
+  const hubHtml = await (await get('/cases/')).text();
+  assert.match(hubHtml, /оформленный PDF/);
+  const comparisonHtml = await (await get('/cases/local-vs-cloud-transcription/')).text();
+  assert.match(comparisonHtml, /Оформленный PDF/);
 });

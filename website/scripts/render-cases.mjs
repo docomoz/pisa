@@ -273,7 +273,7 @@ ${renderHeader({ isHub: true })}
 
     <section class="hub-hero wrap" aria-labelledby="hub-title">
       <h1 id="hub-title">Сценарии использования Pisa</h1>
-      <p class="lead">Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;Mac, узнаёт коллег по&nbsp;голосу и&nbsp;передаёт контекст вашему ИИ&#8209;агенту по&nbsp;MCP или в&nbsp;Markdown для Obsidian. Выберите сценарий вашей команды.</p>
+      <p class="lead">Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;Mac, узнаёт коллег по&nbsp;голосу и&nbsp;отдаёт тексты в&nbsp;оформленный PDF, Markdown для Obsidian или вашему ИИ&#8209;агенту по&nbsp;MCP. Выберите сценарий вашей команды.</p>
       <div class="hub-filters" role="group" aria-label="Фильтр сценариев по категориям">
         <button class="hub-filter" type="button" data-filter="all" aria-pressed="true">Все <span class="hub-filter-count">${cases.length}</span></button>
 ${filterButtonsHtml}
@@ -584,7 +584,7 @@ ${prompts.map(({ label, text }) => `          <div class="prompt-card">
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
-        <p class="fine mcp-fine">Для Codex выполните <code>${CODEX_MCP_COMMAND}</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. При первом обращении macOS попросит разрешить агенту доступ к&nbsp;данным Pisa в&nbsp;разделе «Конфиденциальность и&nbsp;безопасность → Файлы и&nbsp;папки». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Pisa передаёт текст подключённому локальному MCP&#8209;клиенту: при работе через облачную модель он может отправить данные провайдеру, а&nbsp;сохранение текстов строго внутри периметра зависит от&nbsp;маршрутизации моделей, синхронизации истории и&nbsp;настроек логирования самого клиента.</p>
+        <p class="fine mcp-fine">Для Codex выполните <code>${CODEX_MCP_COMMAND}</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Агентам не&nbsp;нужны права «Файлы и&nbsp;папки» и&nbsp;Full&nbsp;Disk&nbsp;Access, а&nbsp;чтение библиотеки работает даже при закрытом окне Pisa&nbsp;— при запросе системы фоновая служба одобряется в&nbsp;«Настройки macOS → Основные → Объекты входа». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Pisa передаёт текст подключённому локальному MCP&#8209;клиенту: при работе через облачную модель он может отправить данные провайдеру, а&nbsp;сохранение текстов строго внутри периметра зависит от&nbsp;маршрутизации моделей, синхронизации истории и&nbsp;настроек логирования самого клиента.</p>
       </div>
     </section>
 
