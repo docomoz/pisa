@@ -8,6 +8,25 @@ struct LibrarySidebar: View {
         let keyboardFocusedID: UUID?
     }
 
+    private struct RecordingRowID: Hashable {
+        let meetingID: UUID
+        let sectionID: String?
+        let date: Date
+
+        init(_ meeting: Meeting, sectionID: String?) {
+            meetingID = meeting.id
+            self.sectionID = sectionID
+            date = meeting.date
+        }
+    }
+
+    private struct RecordingListItem: Identifiable {
+        let meeting: Meeting
+        let sectionID: String?
+
+        var id: RecordingRowID { RecordingRowID(meeting, sectionID: sectionID) }
+    }
+
 #if PISA_TESTS
     @MainActor static var interfaceTestBodyObserver: (() -> Void)?
 #endif
@@ -244,7 +263,9 @@ struct LibrarySidebar: View {
                 } else {
                     next = direction == .down ? 0 : rows.count - 1
                 }
-                state.selectLibraryResult(rows[next].id); proxy.scrollTo(rows[next].id)
+                let meeting = rows[next]
+                state.selectLibraryResult(meeting.id)
+                proxy.scrollTo(RecordingRowID(meeting, sectionID: dateSection(for: meeting)?.id))
             }
             .overlay {
                 if state.searchInProgress {
@@ -257,12 +278,14 @@ struct LibrarySidebar: View {
             .onChange(of: state.revealMeetingToken, initial: true) { _, _ in
                 guard let id = state.revealMeetingID,
                       let meeting = state.meetings.first(where: { $0.id == id }) else { return }
-                if let section = SidebarDateGrouping.sections(for: [meeting], now: dateReference, calendar: .current).first {
+                let section = dateSection(for: meeting)
+                if let section {
                     collapsedSections.remove(section.id)
                 }
+                let rowID = RecordingRowID(meeting, sectionID: section?.id)
                 DispatchQueue.main.async {
                     withAnimation(.easeOut(duration: 0.15)) {
-                        proxy.scrollTo(id, anchor: .center)
+                        proxy.scrollTo(rowID, anchor: .center)
                     }
                 }
             }
@@ -272,9 +295,14 @@ struct LibrarySidebar: View {
     private var keyboardNavigableMeetings: [Meeting] {
         guard !collapsedSections.isEmpty, !state.showingTrash else { return state.visibleMeetings }
         return state.visibleMeetings.filter { meeting in
-            let section = SidebarDateGrouping.sections(for: [meeting], now: dateReference, calendar: .current).first
+            let section = dateSection(for: meeting)
             return section.map { !collapsedSections.contains($0.id) } ?? true
         }
+    }
+
+    private func dateSection(for meeting: Meeting) -> SidebarDateSection? {
+        guard !state.showingTrash else { return nil }
+        return SidebarDateGrouping.sections(for: [meeting], now: dateReference, calendar: .current).first
     }
 
     @ViewBuilder
@@ -284,8 +312,11 @@ struct LibrarySidebar: View {
             ForEach(sections) { section in
                 Section {
                     if !collapsedSections.contains(section.id) {
-                        ForEach(section.meetings) { meeting in
-                            recordingRow(meeting, dateSection: section, highlights: highlights)
+                        // Keep the lazy row's identity tied to the date and section it displays.
+                        let rows = section.meetings.lazy.map { RecordingListItem(meeting: $0, sectionID: section.id) }
+                        ForEach(rows) { row in
+                            recordingRow(row.meeting, dateSection: section, highlights: highlights)
+                                .id(row.id)
                         }
                     }
                 } header: {
@@ -343,8 +374,10 @@ struct LibrarySidebar: View {
 
     private func flatMeetings(_ meetings: [Meeting], highlights: RecordingHighlights) -> some View {
         LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
-            ForEach(meetings) { meeting in
-                recordingRow(meeting, highlights: highlights)
+            let rows = meetings.lazy.map { RecordingListItem(meeting: $0, sectionID: nil) }
+            ForEach(rows) { row in
+                recordingRow(row.meeting, highlights: highlights)
+                    .id(row.id)
             }
         }
     }
@@ -509,7 +542,7 @@ struct LibrarySidebar: View {
             suppressesRecordingsKeyboardFocus = true
             recordingsFocused = true
             state.selectLibraryResult(meeting.id)
-        }.pointingHandCursor().id(meeting.id)
+        }.pointingHandCursor()
         .accessibilityAddTraits(highlights.selectedID == meeting.id ? .isSelected : [])
         .accessibilityAction { state.selectLibraryResult(meeting.id) }
         .popupContextMenu(onOpen: {

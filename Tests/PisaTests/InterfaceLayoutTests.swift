@@ -3340,6 +3340,7 @@ private final class LayoutSuite {
         guard let reference = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 12)),
               let yesterday = calendar.date(byAdding: .day, value: -1, to: reference),
               let thisWeek = calendar.date(byAdding: .day, value: -3, to: reference),
+              let originalDate = calendar.date(bySettingHour: 23, minute: 59, second: 0, of: thisWeek),
               let earlier = calendar.date(byAdding: .hour, value: -2, to: thisWeek),
               let archiveDate = calendar.date(byAdding: .month, value: -1, to: reference) else {
             throw PisaError.message("Could not create dates for the sidebar selection fixture")
@@ -3355,7 +3356,7 @@ private final class LayoutSuite {
         }
 
         let upper = recording("Разбор результатов тестирования ПО", on: yesterday)
-        let lower = recording("Подготовка нового выпуска каталога", on: thisWeek)
+        let lower = recording("Подготовка нового выпуска каталога", on: originalDate)
         let neighbour = recording("Планы", on: earlier)
         let meetings = [upper, lower, neighbour]
         let rowElements = meetings.map { InterfaceLayoutElement.sidebarRecording($0.id) }
@@ -3518,6 +3519,46 @@ private final class LayoutSuite {
             checkFill(expectedSelection: upper.id, after: "scrolling back after changing selection offscreen")
             try saveScreenshot("sidebar-selection-\(suffix)-scroll-return", in: host)
 
+            struct MetadataPixel: Hashable {
+                let x: Int
+                let y: Int
+            }
+
+            func metadataInk(for id: UUID) -> Set<MetadataPixel> {
+                guard let frame = host.frames[.sidebarRecordingMetadata(id)], viewport.contains(frame),
+                      let bitmap = host.snapshotBitmap(in: frame), bitmap.pixelsWide > 1, bitmap.pixelsHigh > 0,
+                      let background = bitmap.colorAt(x: bitmap.pixelsWide - 2, y: bitmap.pixelsHigh / 2)?
+                          .usingColorSpace(.sRGB) else { return [] }
+                var ink: Set<MetadataPixel> = []
+                for y in 0..<bitmap.pixelsHigh {
+                    for x in 0..<bitmap.pixelsWide {
+                        guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                              abs(color.redComponent - background.redComponent) > 0.15 else { continue }
+                        ink.insert(MetadataPixel(x: x, y: y))
+                    }
+                }
+                return ink
+            }
+
+            func matchesMetadata(_ ink: Set<MetadataPixel>, _ reference: Set<MetadataPixel>) -> Bool {
+                guard ink.count > 30, reference.count > 30,
+                      let right = ink.map(\.x).max(), let referenceRight = reference.map(\.x).max(),
+                      abs(right - referenceRight) <= 2 else { return false }
+                // Compare ink relative to each card's fill and allow raster alignment to vary by two pixels.
+                for dy in -2...2 {
+                    for dx in -2...2 {
+                        let overlap = ink.filter { reference.contains(MetadataPixel(x: $0.x + dx, y: $0.y + dy)) }.count
+                        if Double(2 * overlap) >= 0.88 * Double(ink.count + reference.count) { return true }
+                    }
+                }
+                return false
+            }
+
+            let originalInk = metadataInk(for: lower.id)
+            let timeOnlyInk = metadataInk(for: upper.id)
+            check(!originalInk.isEmpty && !timeOnlyInk.isEmpty && !matchesMetadata(originalInk, timeOnlyInk),
+                  "the original date-and-time and the reference time-only label render distinctly")
+
             var moved = lower
             moved.date = reference
             state.meetings = [moved, upper, neighbour] + archive
@@ -3527,9 +3568,65 @@ private final class LayoutSuite {
                       let row = host.frames[.sidebarRecording(moved.id)] else { return false }
                 return today.maxY <= row.minY && row.maxY <= yesterday.minY
             }, "changing the date moves the former selection to today's section")
+            check(host.wait { matchesMetadata(metadataInk(for: moved.id), timeOnlyInk) },
+                  "the moved recording renders today's 12:00 metadata like the reference time-only card")
             check(state.selection == upper.id, "regrouping keeps the selected recording")
             checkFill(expectedSelection: upper.id, after: "regrouping")
             try saveScreenshot("sidebar-selection-\(suffix)-regrouped", in: host)
+
+            state.meetings = meetings + archive
+            check(host.wait {
+                guard host.frames[.sidebarDateSectionHeading("today")] == nil,
+                      let week = host.frames[.sidebarDateSectionHeading("this-week")],
+                      let row = host.frames[.sidebarRecording(lower.id)],
+                      let next = host.frames[.sidebarRecording(neighbour.id)] else { return false }
+                return week.maxY <= row.minY && row.maxY <= next.minY
+            }, "restoring the original date moves the same recording back to this week's section")
+            check(host.wait { matchesMetadata(metadataInk(for: lower.id), originalInk) },
+                  "the returned recording renders its original date and 23:59 time again")
+            check(state.selection == upper.id, "returning to the original section keeps the selected recording")
+            checkFill(expectedSelection: upper.id, after: "returning to the original date section")
+            try saveScreenshot("sidebar-selection-\(suffix)-regrouped-back", in: host)
+
+            func isVisible(_ meeting: Meeting) -> Bool {
+                guard let visible = host.frames[.sidebarRecordingsScroll],
+                      let row = host.frames[.sidebarRecording(meeting.id)] else { return false }
+                return !row.isEmpty && visible.contains(row)
+            }
+
+            state.revealMeeting(lastRecording.id)
+            check(host.wait {
+                state.selection == lastRecording.id && atEndWithTargetsOffscreen(currentScroll) && isVisible(lastRecording)
+            }, "revealing the last archive recording scrolls to it and selects it")
+            try saveScreenshot("sidebar-selection-\(suffix)-reveal-archive", in: host)
+
+            let archiveY = currentScroll.contentView.bounds.minY
+            state.revealMeeting(lower.id)
+            check(host.wait {
+                state.selection == lower.id && isVisible(lower) &&
+                    abs(currentScroll.contentView.bounds.minY - archiveY) > distanceToHideTargets
+            }, "revealing the regrouped recording scrolls back to it and selects it")
+
+            let automatic = [reference, archiveDate].map { date in
+                var meeting = recording("", on: date)
+                meeting.title = meeting.defaultTitle
+                meeting.automaticTitle = meeting.title
+                return meeting
+            }
+            state.select(nil)
+            state.meetings = automatic
+            check(state.meetings.allSatisfy(\.hasAutomaticTitle), "both date examples use automatic titles")
+            if let layout = frames([.sidebarRecordingsScroll, .sidebarDateSectionHeading("today"),
+                                    .sidebarRecording(automatic[0].id), .sidebarDateSectionHeading("month-2026-11"),
+                                    .sidebarRecording(automatic[1].id)], in: host) {
+                let viewport = layout[0]
+                let (todayHeading, todayRow, archiveHeading, archiveRow) = (layout[1], layout[2], layout[3], layout[4])
+                check(viewport.contains(todayRow) && viewport.contains(archiveRow) &&
+                      todayHeading.maxY <= todayRow.minY && todayRow.maxY <= archiveHeading.minY &&
+                      archiveHeading.maxY <= archiveRow.minY,
+                      "automatic titles are fully visible in today's section and the previous month's section")
+            }
+            try saveScreenshot("sidebar-selection-\(suffix)-automatic-dates", in: host)
         }
     }
 
@@ -9548,15 +9645,22 @@ private final class LayoutHost {
     }
 
     // Read only pixels from the synthetic host, in memory. No desktop capture.
-    private func renderedHost() -> NSBitmapImageRep? {
-        guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
-        view.cacheDisplay(in: view.bounds, to: image)
+    private func renderedHost(in region: CGRect? = nil) -> NSBitmapImageRep? {
+        let rect: CGRect
+        if let region {
+            rect = view.isFlipped ? region : CGRect(x: region.minX, y: bounds.maxY - region.maxY,
+                                                   width: region.width, height: region.height)
+        } else {
+            rect = bounds
+        }
+        guard let image = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+        view.cacheDisplay(in: rect, to: image)
         return image
     }
 
-    func snapshotBitmap() -> NSBitmapImageRep? {
+    func snapshotBitmap(in region: CGRect? = nil) -> NSBitmapImageRep? {
         settle()
-        return renderedHost()
+        return renderedHost(in: region)
     }
 
     func containsColor(_ expected: Color.Resolved, in region: CGRect) -> Bool {
