@@ -124,4 +124,41 @@ final class RecognitionIndependentCropTests: XCTestCase {
         XCTAssertFalse(overlap.allSpliced)
         XCTAssertFalse(overlap.accepted > 0 || overlap.allSpliced)
     }
+
+    func testFixedCropOutputsMeasureRetainedEditsAgainstAllOrNothingSplice() throws {
+        let original = "Хелс чек сегодня снова проверили перед выкладкой результаты сверили после сборки на удалённом стенде и починили мемори лик."
+        let words = RecognitionTimedWords.tokenRanges(in: original).enumerated().map { index, range in
+            RecognitionTimedWord(text: String(original[range]), start: 0.2 + Double(index) * 0.75, end: 0.8 + Double(index) * 0.75)
+        }
+        let acoustic = RecognitionAcousticResult(text: original, words: words)
+        let edges = RecognitionConsensus.unlistedCrossScriptEdges(original: original,
+            corroboration: original.lowercased(), vocabulary: "")
+        let windows = try XCTUnwrap(FirstPassCrop.plan(original: original,
+            canonicalAcoustic: acoustic, duration: 14, agreeingEdges: edges))
+        XCTAssertEqual(windows.count, 2)
+        var beforeRetained = 0, afterRetained = 0
+        for outputs in [["Health check сегодня снова проверили", "недостаточно якорей"],
+                        ["недостаточно якорей", "стенде и починили memory leak."]] {
+            // The previous path required every window to splice before consensus.
+            let before = FirstPassCrop.splice(original: original, windows: windows, cropOutputs: outputs)
+            XCTAssertNil(before)
+            beforeRetained += before == nil ? 0 : 1
+            let edits = zip(windows, outputs).map { FirstPassCrop.edit(original: original, window: $0, output: $1) }
+            let after = FirstPassCrop.revise(original: original, edits: edits) { candidate, raw, _ in
+                RussianRecognition.revisedText(original: original, candidate: candidate,
+                    corroboration: original.lowercased(), hypothesis: original.lowercased(), vocabulary: "",
+                    usesCyrillicHints: false, dictionaryCorroboration: original.lowercased(), rawCandidate: raw)
+            }
+            let expected = outputs[0].hasPrefix("Health")
+                ? original.replacingOccurrences(of: "Хелс чек", with: "Health check")
+                : original.replacingOccurrences(of: "мемори лик", with: "memory leak")
+            XCTAssertEqual(after.revision, expected)
+            XCTAssertEqual(after.accepted, 1)
+            XCTAssertEqual(after.unresolved, 1)
+            afterRetained += after.accepted
+        }
+        XCTAssertEqual(beforeRetained, 0)
+        XCTAssertEqual(afterRetained, 2)
+        print("CROP_FIXED_OUTPUTS fixtures=2 retainedIndependentEditsBefore=\(beforeRetained) retainedIndependentEditsAfter=\(afterRetained)")
+    }
 }

@@ -105,6 +105,44 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
         XCTAssertEqual(confirmed("Девять.", "девять"), "Девять.")
     }
 
+    func testFixedShortTurnOutputsMeasureUnresolvedBeforeQwen() {
+        let source = "Привіт."
+        XCTAssertEqual(MeetingRecognitionLanguage.unclearText(for: source, vocabulary: ""), "Неразборчиво")
+        let exactPrimary = "Привет"
+        let exact = RecognitionAcousticResult(text: "привет", words: [.init(text: "привет", start: 0.1, end: 1)])
+        let padded = RecognitionAcousticResult(text: "эм привет", words: [
+            .init(text: "эм", start: 0.02, end: 0.2), .init(text: "привет", start: 0.35, end: 1.5)])
+        let rightEdge = RecognitionAcousticResult(text: "привет эм", words: [
+            .init(text: "привет", start: 0.35, end: 1.15), .init(text: "эм", start: 1.3, end: 1.45)])
+        let clean = RecognitionAcousticResult(text: "привет", words: [.init(text: "привет", start: 0.35, end: 1.5)])
+        let overlap = RecognitionAcousticResult(text: padded.text, words: [
+            .init(text: "эм", start: 0.02, end: 0.3), padded.words[1]])
+        let fixtures: [(String?, RecognitionAcousticResult, String?, String?)] = [
+            ("Привет", padded, nil, "Привет"), ("Привет", rightEdge, nil, "Привет"),
+            (nil, clean, "Привет", "Привет"), // Already resolved by the old exact-cache fallback.
+            ("Нет", padded, nil, nil), ("Привет", overlap, nil, nil)
+        ]
+        var beforeUnresolved = 0, afterUnresolved = 0
+        for (paddedPrimary, acoustic, expectedBefore, expectedAfter) in fixtures {
+            // 258467c used padded cache ?? exact cache, both compared with padded acoustic text.
+            let before = MeetingRecognitionLanguage.confirmedText(paddedPrimary ?? exactPrimary,
+                corroboration: acoustic.text, original: source, vocabulary: "")
+            // The new path uses only matching padded audio before trying the exact timed pair.
+            let paddedPair = paddedPrimary.flatMap { MeetingRecognitionLanguage.confirmedText($0,
+                corroboration: acoustic.text, original: source, vocabulary: "") }
+            let after = paddedPair ?? MeetingRecognitionLanguage.confirmedShortTurn(original: source, vocabulary: "",
+                exactPrimary: exactPrimary, exactAcoustic: exact, paddedPrimary: paddedPrimary, paddedAcoustic: acoustic,
+                turnInPadded: 0.25..<1.25, paddedDuration: 1.5)
+            XCTAssertEqual(before, expectedBefore)
+            XCTAssertEqual(after, expectedAfter)
+            beforeUnresolved += before == nil ? 1 : 0
+            afterUnresolved += after == nil ? 1 : 0
+        }
+        XCTAssertEqual(beforeUnresolved, 4)
+        XCTAssertEqual(afterUnresolved, 2)
+        print("SHORT_TURN_FIXED_OUTPUTS total=\(fixtures.count) unresolvedBeforeQwenBefore=\(beforeUnresolved) unresolvedBeforeQwenAfter=\(afterUnresolved) recovered=\(beforeUnresolved - afterUnresolved) unchangedFallbackControls=1")
+    }
+
     func testShortTurnRescuesFailedPaddedPairWithoutCopyingEdgeHesitations() {
         let source = "Привіт."
         XCTAssertEqual(MeetingRecognitionLanguage.unclearText(for: source, vocabulary: ""), "Неразборчиво")
@@ -136,7 +174,7 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
         let padded = RecognitionAcousticResult(text: "эм привет", words: [
             .init(text: "эм", start: 0.02, end: 0.2), .init(text: "привет", start: 0.35, end: 1.5)])
         func resolve(_ acoustic: RecognitionAcousticResult, primary: String? = "Привет",
-                     original: String = "Devět.", exactPrimary: String = "Привет",
+                     original: String = "Привіт.", exactPrimary: String = "Привет",
                      isolated: RecognitionAcousticResult? = nil, vocabulary: String = "") -> String? {
             MeetingRecognitionLanguage.confirmedShortTurn(original: original, vocabulary: vocabulary,
                 exactPrimary: exactPrimary, exactAcoustic: isolated ?? exact, paddedPrimary: primary,
@@ -153,8 +191,8 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
         XCTAssertNil(resolve(padded, primary: "Привет за $37"))
         XCTAssertNil(resolve(padded, exactPrimary: "Пока"))
         XCTAssertNil(resolve(padded, original: "Hello there"))
-        XCTAssertNil(resolve(padded, original: "Devět за $37"))
-        XCTAssertNil(resolve(padded, original: "Devět Docker", vocabulary: "Docker"))
+        XCTAssertNil(resolve(padded, original: "Привіт за $37"))
+        XCTAssertNil(resolve(padded, original: "Привіт Docker", vocabulary: "Docker"))
         // Edge hesitation overlaps the target: it cannot be discarded.
         XCTAssertNil(resolve(.init(text: padded.text, words: [
             .init(text: "эм", start: 0.02, end: 0.3), padded.words[1]])))
@@ -168,7 +206,7 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
         XCTAssertNil(resolve(.init(text: "эм привет нет", words: padded.words)))
         let denied = RecognitionAcousticResult(text: "нет", words: [.init(text: "нет", start: 0.1, end: 1)])
         XCTAssertNil(resolve(.init(text: "нет", words: [.init(text: "нет", start: 0.35, end: 1.5)]),
-            primary: nil, original: "Да Devět", exactPrimary: "нет", isolated: denied))
+            primary: nil, original: "Да Привіт", exactPrimary: "нет", isolated: denied))
         // A genuine English candidate is never routed through this Russian shortcut.
         let english = RecognitionAcousticResult(text: "hello", words: [.init(text: "hello", start: 0.1, end: 1)])
         XCTAssertNil(resolve(.init(text: "hello", words: [.init(text: "hello", start: 0.35, end: 1.5)]),
@@ -448,4 +486,6 @@ final class MicrophoneLanguageTests: XCTestCase {
             XCTAssertFalse(MicrophoneLanguage.shouldRetryRussian(duration: duration, language: "Hindi", languageIsExplicit: true, text: "दा", supportedLanguages: ["Hindi"]))
         }
     }
+
+
 }

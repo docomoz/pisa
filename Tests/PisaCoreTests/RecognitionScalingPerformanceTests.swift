@@ -167,6 +167,35 @@ final class RecognitionScalingPerformanceTests: XCTestCase {
         }
     }
 
+    func testIntegratedSpeakerTailIndexMeasuresSameResultsAcrossMeeting() {
+        let segments = (0..<1_600).map { index in
+            let start = Double(index) * 4.5
+            var segment = TranscriptSegment(start: start, end: start + 4, speaker: "Анна",
+                text: "Сегодня мы проверили общий план и подготовили следующий отчёт для команды.")
+            segment.audioFile = "benchmark-remote.caf"
+            segment.embedding = [1, 0, 0]
+            return segment
+        }
+        let targets = stride(from: 0, to: segments.count, by: 32).map { segments[$0] }
+        XCTAssertEqual(targets.count, 50)
+        let linearStart = processCPUTime()
+        let linear = targets.map { RecognitionContext.previousSameSpeakerTail(before: $0, in: segments) }
+        let linearSeconds = processCPUTime() - linearStart
+        let buildStart = processCPUTime()
+        let intervals = RecognitionTurnIntervals(segments)
+        let buildSeconds = processCPUTime() - buildStart
+        let indexedStart = processCPUTime()
+        let indexed = targets.map { RecognitionContext.previousSameSpeakerTail(before: $0, in: segments, intervals: intervals) }
+        let indexedSeconds = processCPUTime() - indexedStart
+        XCTAssertEqual(indexed, linear)
+        let linearCount = linear.compactMap { $0 }.count
+        let indexedCount = indexed.compactMap { $0 }.count
+        XCTAssertEqual(linearCount, 49)
+        XCTAssertEqual(indexedCount, linearCount)
+        print(String(format: "SPEAKER_TAIL_FIXED_OUTPUTS segments=%d queries=%d linearFallback=%.6fs indexBuild=%.6fs indexed=%.6fs totalIndexed=%.6fs linearFallbackResults=%d indexedResults=%d",
+            segments.count, targets.count, linearSeconds, buildSeconds, indexedSeconds, buildSeconds + indexedSeconds, linearCount, indexedCount))
+    }
+
     private func assertDictionaryScaling(_ name: String, limit: Double, makeWork: (String) -> () -> Void) {
         XCTAssertEqual(Set(Self.terms).count, 200)
         assertScaling(name, sizes: (50, 200), limit: limit) { count in

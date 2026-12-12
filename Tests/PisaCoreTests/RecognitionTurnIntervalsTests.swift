@@ -125,54 +125,46 @@ final class RecognitionTurnIntervalsTests: XCTestCase {
             (lower: (turn.start - 5).nextDown, upper: turn.start + 0.05)
         }
 
-        let indexStart = ContinuousClock.now
+        // Correctness is checked before timing, including exact input order.
         let intervals = RecognitionTurnIntervals(segments)
-        let indexBuildDuration = indexStart.duration(to: .now)
+        let expected = windows.map { scanIntersecting(segments, $0) }
+            + endingWindows.map { scanEnding(segments, $0) }
+        XCTAssertEqual(windows.map { intervals.intersecting($0.lower, $0.upper) }
+            + endingWindows.map { intervals.ending(from: $0.lower, through: $0.upper) }, expected)
+        let expectedCandidateCount = expected.reduce(0) { $0 + $1.count }
 
-        var indexedIntersectCount = 0
-        var indexedEndingCount = 0
-        for window in windows {
-            let expected = scanIntersecting(segments, window)
-            let actual = intervals.intersecting(window.lower, window.upper)
-            XCTAssertEqual(actual, expected)
-            indexedIntersectCount += actual.count
+        // Keep debug XCTest bounded: one warmup, three samples, alternating order.
+        // Return complete arrays and compare them after timing so optimized builds
+        // must compute real ordered answers rather than discard their work.
+        var linearSamples: [Duration] = [], indexedSamples: [Duration] = []
+        for iteration in -1..<3 {
+            var linearAnswers: [[Int]] = [], indexedAnswers: [[Int]] = []
+            var linearDuration = Duration.zero, indexedDuration = Duration.zero
+            func runLinear() {
+                let began = ContinuousClock.now
+                linearAnswers = windows.map { scanIntersecting(segments, $0) }
+                    + endingWindows.map { scanEnding(segments, $0) }
+                linearDuration = began.duration(to: .now)
+            }
+            func runIndexed() {
+                let began = ContinuousClock.now
+                let index = RecognitionTurnIntervals(segments)
+                indexedAnswers = windows.map { index.intersecting($0.lower, $0.upper) }
+                    + endingWindows.map { index.ending(from: $0.lower, through: $0.upper) }
+                indexedDuration = began.duration(to: .now)
+            }
+            if iteration.isMultiple(of: 2) { runLinear(); runIndexed() }
+            else { runIndexed(); runLinear() }
+            XCTAssertEqual(linearAnswers, expected)
+            XCTAssertEqual(indexedAnswers, expected)
+            XCTAssertEqual(indexedAnswers.reduce(0) { $0 + $1.count }, expectedCandidateCount)
+            if iteration >= 0 {
+                linearSamples.append(linearDuration)
+                indexedSamples.append(indexedDuration)
+            }
         }
-        for window in endingWindows {
-            let expected = scanEnding(segments, window)
-            let actual = intervals.ending(from: window.lower, through: window.upper)
-            XCTAssertEqual(actual, expected)
-            indexedEndingCount += actual.count
-        }
-
-        var scannedIntersectCount = 0
-        var scannedEndingCount = 0
-        let linearStart = ContinuousClock.now
-        for window in windows {
-            scannedIntersectCount += scanIntersecting(segments, window).count
-        }
-        for window in endingWindows {
-            scannedEndingCount += scanEnding(segments, window).count
-        }
-        let linearDuration = linearStart.duration(to: .now)
-
-        var timedIntersectCount = 0
-        var timedEndingCount = 0
-        let indexedStart = ContinuousClock.now
-        for window in windows {
-            let actual = intervals.intersecting(window.lower, window.upper)
-            timedIntersectCount += actual.count
-        }
-        for window in endingWindows {
-            let actual = intervals.ending(from: window.lower, through: window.upper)
-            timedEndingCount += actual.count
-        }
-        let indexedDuration = indexedStart.duration(to: .now)
-
-        XCTAssertEqual(indexedIntersectCount, scannedIntersectCount)
-        XCTAssertEqual(indexedEndingCount, scannedEndingCount)
-        XCTAssertEqual(timedIntersectCount, indexedIntersectCount)
-        XCTAssertEqual(timedEndingCount, indexedEndingCount)
-        let indexedTotal = indexBuildDuration + indexedDuration
-        print("RecognitionTurnIntervals 1600 segments: build=\(indexBuildDuration), linear=\(linearDuration), indexed=\(indexedDuration), totalIndexed=\(indexedTotal), intersectCandidates=\(indexedIntersectCount), endingCandidates=\(indexedEndingCount)")
+        let linearMedian = linearSamples.sorted()[1]
+        let indexedMedian = indexedSamples.sorted()[1]
+        print("RecognitionTurnIntervals synthetic 1600 turns / 2h, 3200 queries: 1 warmup, median of 3 samples, alternating order; linear=\(linearMedian), indexedIncludingBuild=\(indexedMedian), candidates=\(expectedCandidateCount); index selection only, not full recognition")
     }
 }

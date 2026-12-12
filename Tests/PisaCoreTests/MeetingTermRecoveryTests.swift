@@ -59,4 +59,61 @@ final class MeetingTermRecoveryTests: XCTestCase {
         let recovery = MeetingTermRecovery(turns: [(id, "Mindbox", "Mindbox"), (id, "Mindbox", "Mindbox")], vocabulary: "")
         XCTAssertEqual(recovery.proposals(text: "Эм майbox на стенде", acoustic: heard("Эм Mindbox на стенде"), duration: 3).first?.repeatedName, false)
     }
+    func testMeetingSizedCorpusWithRealCuratedAliasesReportsStageCosts() {
+        // Force catalog initialization outside timing; production reuses the same static catalog.
+        XCTAssertTrue(TechnologyVocabulary.curatedSpokenAliases(for: "Mindbox").contains("майнд бокс"))
+        let terms = (0..<260).map { "SyntheticTerm" + String($0) }
+        XCTAssertFalse(terms.contains("Mindbox"))
+        let vocabulary = terms.joined(separator: ", ")
+        let damagedIndices = (0..<20).map { 50 + $0 * 70 }
+        let damaged = Set(damagedIndices)
+        let accepted = Set(damagedIndices.enumerated().filter { $0.offset.isMultiple(of: 2) }.map(\.element))
+        let turns = (0..<1_600).map { index -> (id: UUID, primary: String, independent: String) in
+            if index < 2 {
+                // Exactly two independent mentions, with both catalog pronunciations.
+                return (UUID(), "Для теста возьмём Mindbox", index == 0
+                    ? "Для теста возьмём майндбокс" : "Для теста возьмём майнд бокс")
+            }
+            if damaged.contains(index) {
+                return (UUID(), "Эм \(accepted.contains(index) ? "майbox" : "чужойbox") на стенде",
+                    "Эм майнд бокс на стенде")
+            }
+            return (UUID(), "Обсудим новый Service для нашей группы", "Обсудим новый Service для нашей группы")
+        }
+        let acoustic = turns.map { heard($0.independent) }
+        let detectionStart = ContinuousClock.now
+        let candidates = turns.indices.filter { MeetingTermRecovery.hasMixedToken(turns[$0].primary) }
+        let detectionDuration = detectionStart.duration(to: .now)
+        XCTAssertEqual(candidates, damagedIndices)
+
+        let buildStart = ContinuousClock.now
+        let recovery = MeetingTermRecovery(turns: turns, vocabulary: vocabulary,
+            curatedAliases: TechnologyVocabulary.curatedSpokenAliases)
+        let buildDuration = buildStart.duration(to: .now)
+        let applicationStart = ContinuousClock.now
+        var rendered = turns.map(\.primary)
+        var automaticCount = 0, proposalCount = 0, refusedCount = 0
+        for index in candidates {
+            let proposals = recovery.proposals(text: turns[index].primary, acoustic: acoustic[index], duration: 4.5)
+            proposalCount += proposals.count
+            for proposal in proposals {
+                if proposal.repeatedName {
+                    rendered[index] = proposal.text
+                    automaticCount += 1
+                } else if !proposal.confirmed(by: "другое") {
+                    refusedCount += 1
+                }
+            }
+        }
+        let applicationDuration = applicationStart.duration(to: .now)
+        XCTAssertEqual(proposalCount, 20)
+        XCTAssertEqual(automaticCount, 10)
+        XCTAssertEqual(refusedCount, 10)
+        for index in turns.indices {
+            let expected = accepted.contains(index) ? "Эм Mindbox на стенде" : turns[index].primary
+            XCTAssertEqual(rendered[index], expected, "turn \(index)")
+        }
+        print("MeetingTermRecovery synthetic 1600 turns / 2h, 260 explicit terms, real warm curated catalog: detection=\(detectionDuration), build=\(buildDuration), application=\(applicationDuration), proposals=\(proposalCount), automatic=\(automaticCount), refused=\(refusedCount); no audio or Qwen inference")
+    }
+
 }

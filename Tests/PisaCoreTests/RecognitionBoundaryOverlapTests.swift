@@ -164,6 +164,12 @@ final class RecognitionBoundaryOverlapTests: XCTestCase {
                 rightWords: [word("данные", 2.02, 2.3), right[1]],
                 unionWords: [whole[0], word("данные", 1.85, 2.01), word("данные", 2.02, 2.3), whole[2]],
                 reread: "", expected: ["Все эти данные", "Данные, уже готовы"], expectedReread: true),
+            Fixture(name: "ordinary repeated delivery", leftText: "Отправили новый отчёт", rightText: "Отчёт ещё проверяют",
+                leftWords: [word("новый", 1.5, 1.8), word("отчёт", 1.85, 2.01)],
+                rightWords: [word("отчёт", 2.02, 2.3), word("ещё", 2.3, 2.6)],
+                unionWords: [word("новый", 1.5, 1.8), word("отчёт", 1.85, 2.01),
+                    word("отчёт", 2.02, 2.3), word("ещё", 2.3, 2.6)],
+                reread: "", expected: ["Отправили новый отчёт", "Отчёт ещё проверяют"], expectedReread: true),
             Fixture(name: "word outside shared audio", leftText: "Все эти данные", rightText: "«Данные», уже готовы",
                 leftWords: [word("эти", 1.2, 1.5), word("данные", 1.6, 1.8)], rightWords: right,
                 unionWords: [word("эти", 1.2, 1.5), word("данные", 1.6, 1.8), word("данные", 2.05, 2.3), whole[2]],
@@ -210,8 +216,8 @@ final class RecognitionBoundaryOverlapTests: XCTestCase {
             XCTAssertEqual(old, fixture.expected, fixture.name)
             XCTAssertEqual(new, fixture.expected, fixture.name)
         }
-        XCTAssertEqual(beforeCount, 5)
-        XCTAssertEqual(afterCount, 3)
+        XCTAssertEqual(beforeCount, 6)
+        XCTAssertEqual(afterCount, 4)
         XCTAssertEqual(changedResults, 0)
         print("BOUNDARY_GATE_FIXED_OUTPUTS total=\(fixtures.count) before=\(beforeCount) after=\(afterCount) changedResults=\(changedResults)")
     }
