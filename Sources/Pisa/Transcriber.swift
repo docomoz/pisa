@@ -246,7 +246,8 @@ actor Transcriber {
         performanceDiagnostics = Dictionary(uniqueKeysWithValues:
             ["parakeet", "qwen", "giga", "parakeetLoad", "qwenLoad", "speakerLoad", "gigaLoad", "diarization"].flatMap { [$0 + "Calls", $0 + "Seconds"] }
                 .map { ($0, 0.0) })
-        for metric in ["meetingMixedTokenQwenCalls", "meetingMixedTokenRepeatedAccepted", "meetingMixedTokenQwenAccepted"] {
+        for metric in ["meetingMixedTokenQwenCalls", "meetingMixedTokenRepeatedAccepted", "meetingMixedTokenQwenAccepted",
+                       "meetingMixedTokenProposalCount", "meetingMixedTokenVerifierResidentAtPass"] {
             performanceDiagnostics?[metric] = 0
         }
         performanceDiagnostics?["qwenLoadFailures"] = 0
@@ -405,8 +406,8 @@ actor Transcriber {
                         Memory.clearCache()
                     }
                     let began = c1IsCrop == nil ? nil : ProcessInfo.processInfo.systemUptime
-                    let out = verifier.generate(reusing: clip, maxTokens: maxTokens, context: context, language: language,
-                                                chunkDuration: 30, repetitionPenalty: 1.1)
+                    let out = ParakeetRecognitionSession.generateVerification(using: verifier, clip: clip,
+                        maxTokens: maxTokens, context: context, language: language)
                     if let c1IsCrop, let began {
                         recordC1QwenCall(sampleCount: samples.count, isCrop: c1IsCrop,
                                          seconds: ProcessInfo.processInfo.systemUptime - began)
@@ -5304,28 +5305,48 @@ actor Transcriber {
             }
         }
         // Use the immutable first-pass snapshot, after all existing checks have run.
+        // The cheap candidate check also admits damaged Cyrillic readings of repeated names.
+        // Reuse existing independent words; this pass never requests a full-turn reread.
         // Earlier unchanged turns still need this final pass after an interrupted main loop.
         // revisionCount reaches count only in the final save below, after this pass completes.
         let mixedTokenIndices = start == segments.count ? [] : segments.indices.filter {
-            segments[$0].speakerEvidenceIsMixed != true
+            selected?.contains(segments[$0].id) != false
+                && segments[$0].speakerEvidenceIsMixed != true
+                && revised[$0].text == segments[$0].text
                 && verifiedPromptTerms[segments[$0].id, default: []].isEmpty
+                && hypotheses[segments[$0].id] != nil
+                && MeetingTermRecovery.hasCandidate(segments[$0].text)
+        }
+        // Pure Russian meetings cannot supply a Latin spelling to learn. Avoid
+        // tokenizing the whole meeting unless a mixed word or a name anchor exists.
+        let hasMixedCandidate = mixedTokenIndices.contains {
+            segments[$0].text.utf8.contains { (65...90).contains($0) || (97...122).contains($0) }
                 && MeetingTermRecovery.hasMixedToken(segments[$0].text)
         }
-        let meetingTerms = mixedTokenIndices.isEmpty ? nil : MeetingTermRecovery(turns: segments.compactMap {
+        let hasNameAnchor = !hasMixedCandidate && !mixedTokenIndices.isEmpty && segments.contains {
+            $0.speakerEvidenceIsMixed != true && verifiedPromptTerms[$0.id, default: []].isEmpty
+                && $0.text.utf8.contains { (65...90).contains($0) }
+                && MeetingTermRecovery.hasNameAnchor($0.text)
+        }
+        let meetingTerms = !hasMixedCandidate && !hasNameAnchor ? nil : MeetingTermRecovery(turns: segments.compactMap {
             guard $0.speakerEvidenceIsMixed != true, verifiedPromptTerms[$0.id, default: []].isEmpty else { return nil }
             return (id: $0.id, primary: $0.text, independent: hypotheses[$0.id]?.text ?? "")
         }, vocabulary: baseVocabulary, curatedAliases: TechnologyVocabulary.curatedSpokenAliases)
+        performanceDiagnostics?["meetingMixedTokenVerifierResidentAtPass"] = model.isVerifierLoaded ? 1 : 0
         var mixedTokenChecks = 0
-        for index in mixedTokenIndices {
+        for index in meetingTerms == nil ? [] : mixedTokenIndices {
             try Task.checkCancellation()
             let segment = segments[index]
             guard selected?.contains(segment.id) != false, revised[index].text == segment.text,
-                  let heard = hypotheses[segment.id], let audioRange = bounds[segment.id],
-                  let name = segment.audioFile else { continue }
+                  let heard = hypotheses[segment.id],
+                  let audioRange = bounds[segment.id], let name = segment.audioFile else { continue }
             for proposal in (meetingTerms?.proposals(text: segment.text, acoustic: heard,
                     duration: audioRange.upperBound - audioRange.lowerBound) ?? []).prefix(1) {
+                performanceDiagnostics?["meetingMixedTokenProposalCount", default: 0] += 1
                 var accepted = proposal.repeatedName
                 var reread = ""
+                var inputSampleCount = 0
+                var verifierAttempted = false
                 var reason = accepted ? "repeated-independent-name" : (model.isVerifierLoaded ? "budget" : "verifier-not-loaded")
                 if !accepted && mixedTokenChecks < 8 && model.isVerifierLoaded {
                     mixedTokenChecks += 1
@@ -5334,11 +5355,13 @@ actor Transcriber {
                        let samples = try? contextSamples(url,
                             start: audioRange.lowerBound + proposal.audio.lowerBound,
                             end: audioRange.lowerBound + proposal.audio.upperBound) {
+                        inputSampleCount = samples.count
                         // This optional correction must not reload the verifier or interrupt checkpoint saving.
                         if let verifier = try? await verificationModel(model, russian: russian) {
                             performanceDiagnostics?["meetingMixedTokenQwenCalls", default: 0] += 1
+                            verifierAttempted = true
                             let check = verify(samples, with: verifier, session: model, acoustic: russian,
-                                maxTokens: 32, context: "", language: nil)
+                                maxTokens: ParakeetRecognitionSession.isolatedVerifierMaxTokens, context: "", language: nil)
                             reread = check.text
                             accepted = proposal.confirmed(by: reread)
                             reason = accepted ? "isolated-confirmation" : "disagreement"
@@ -5350,7 +5373,12 @@ actor Transcriber {
                     contextDiagnostics.append(["kind": "meeting-mixed-token", "start": String(segment.start),
                         "source": segment.text, "independent": heard.text, "reread": reread,
                         "candidate": accepted ? proposal.text : "", "reason": reason,
-                        "audioStart": String(proposal.audio.lowerBound), "audioEnd": String(proposal.audio.upperBound)])
+                        "audioStart": String(proposal.audio.lowerBound), "audioEnd": String(proposal.audio.upperBound),
+                        "inputAudioStart": String(audioRange.lowerBound + proposal.audio.lowerBound),
+                        "inputAudioEnd": String(audioRange.lowerBound + proposal.audio.upperBound),
+                        "inputSampleCount": String(inputSampleCount), "sampleRate": "16000",
+                        "verification": proposal.repeatedName ? "independent-repeated-name"
+                            : (verifierAttempted ? "qwen-unprompted-auto-language" : "not-attempted")])
                 }
                 if accepted {
                     revised[index].text = proposal.text

@@ -106,7 +106,7 @@ enum RecognitionQualityTests {
             throw PisaError.message("Verifier directory must be an absolute path")
         }
         let verifierDirectory = request.verifierDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? locations.verifier
-        let modes = Set(["pipeline", "parakeet", "parakeet-compiled", "parakeet-float32-audio", "parakeet-bfloat16-audio", "acoustic", "auto", "russian", "unpenalized", "russian-unpenalized"])
+        let modes = Set(["pipeline", "parakeet", "parakeet-compiled", "parakeet-float32-audio", "parakeet-bfloat16-audio", "acoustic", "auto", "russian", "unpenalized", "russian-unpenalized", "production32"])
         guard !request.fixtures.isEmpty, request.modes.allSatisfy(modes.contains),
               request.fixtures.allSatisfy({ !$0.samples.isEmpty && $0.samples.count <= 16000 * 120 && $0.samples.allSatisfy(\.isFinite) }),
               request.fixtures.allSatisfy({ ($0.timelineStart ?? 0).isFinite && ($0.timelineStart ?? 0) >= 0 }),
@@ -240,11 +240,29 @@ enum RecognitionQualityTests {
                 let duration = Double(fixture.samples.count) / 16000
                 for mode in rawModes {
                     let began = Date()
-                    let result = model.generate(audio: MLXArray(fixture.samples), maxTokens: min(2048, max(128, Int(duration * 24))),
-                        context: fixture.context ?? "", language: mode.hasPrefix("russian") ? "Russian" : nil,
-                        chunkDuration: 120, repetitionPenalty: mode.contains("unpenalized") ? 1 : 1.1)
-                    try emit(name: fixture.name, mode: mode, text: result.text, seconds: Date().timeIntervalSince(began),
-                             extra: ["language": result.language ?? "", "tokens": result.generationTokens])
+                    let result: STTOutput
+                    var extra: [String: Any] = [:]
+                    if mode == "production32" {
+                        // Local verifier probe only; this does not replay the pipeline's eligibility guards.
+                        guard (fixture.context ?? "").isEmpty, !fixture.samples.isEmpty,
+                              fixture.samples.allSatisfy({ $0.isFinite }) else {
+                            throw PisaError.message("production32 requires finite nonempty audio and an empty context")
+                        }
+                        let clip = Qwen3ASRReusableAudio(MLXArray(AudioClipNormalization.normalizeForRecognition(fixture.samples)))
+                        result = ParakeetRecognitionSession.generateVerification(using: model, clip: clip,
+                            maxTokens: ParakeetRecognitionSession.isolatedVerifierMaxTokens, context: "", language: nil)
+                        extra = ["verificationScope": "isolated-verifier", "maxTokens": ParakeetRecognitionSession.isolatedVerifierMaxTokens,
+                                 "context": "", "contextEmpty": true, "requestedLanguage": "auto", "chunkDuration": 30,
+                                 "repetitionPenalty": 1.1, "normalization": "normalizeForRecognition",
+                                 "inputSampleCount": fixture.samples.count, "sampleRate": 16000]
+                    } else {
+                        result = model.generate(audio: MLXArray(fixture.samples), maxTokens: min(2048, max(128, Int(duration * 24))),
+                            context: fixture.context ?? "", language: mode.hasPrefix("russian") ? "Russian" : nil,
+                            chunkDuration: 120, repetitionPenalty: mode.contains("unpenalized") ? 1 : 1.1)
+                    }
+                    extra["language"] = result.language ?? ""
+                    extra["tokens"] = result.generationTokens
+                    try emit(name: fixture.name, mode: mode, text: result.text, seconds: Date().timeIntervalSince(began), extra: extra)
                 }
             }
         }

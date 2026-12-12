@@ -7,6 +7,15 @@ import MLXAudioSTT
 /// In batch mode (`keepPrimaryResident == false`), Parakeet is explicitly unloaded
 /// before Qwen loads so both large MLX models never coexist in unified memory.
 final class ParakeetRecognitionSession {
+    static let isolatedVerifierMaxTokens = 32
+
+    /// Shared production decoder settings, also used by the isolated test-only probe.
+    static func generateVerification(using verifier: Qwen3ASRModel, clip: Qwen3ASRReusableAudio,
+                                     maxTokens: Int, context: String, language: String?) -> STTOutput {
+        verifier.generate(reusing: clip, maxTokens: maxTokens, context: context, language: language,
+                          chunkDuration: 30, repetitionPenalty: 1.1)
+    }
+
     private var loadedPrimary: ParakeetModel?
     let primaryDirectory: URL
     let verifierDirectory: URL

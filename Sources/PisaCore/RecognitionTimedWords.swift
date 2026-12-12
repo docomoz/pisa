@@ -176,15 +176,33 @@ struct MeetingTermRecovery {
     private let aliases: [String: [(words: [String], spelling: String)]]
     private let spokenNames: [String: [String]]
     private let explicitSpellings: [String: String]
+    private let localAliases: [String: [(words: [String], spelling: String)]]
+    private let localNames: Set<String>
+    private let ambiguousReadings: Set<String>
+    private let candidateSpellings: [String: Set<String>]
+    private let protectedLatinStems: Set<String>
+    private let hasCatalogLatinStem: (String) -> Bool
 
     init(turns: [(id: UUID, primary: String, independent: String)], vocabulary: String,
-         curatedAliases: (String) -> [String] = { _ in [] }) {
+         curatedAliases: @escaping (String) -> [String] = { _ in [] }) {
         let explicitWords = Self.words(vocabulary)
         explicit = Set(explicitWords.map(Self.key))
         explicitSpellings = Dictionary(explicitWords.map { (Self.key($0), $0) }, uniquingKeysWith: { first, _ in first })
-        let primaryNames = Set(turns.flatMap { Self.words($0.primary) }.filter { word in
-            word.count >= 3 && word.first?.isUppercase == true
-                && word.unicodeScalars.allSatisfy { (65...90).contains($0.value) || (97...122).contains($0.value) }
+        let prepared = turns.map { turn in
+            let ranges = Self.tokenRanges(turn.primary)
+            let raw = ranges.map { String(turn.primary[$0]) }, keys = raw.map(Self.key)
+            let literals = Self.literalFlags(turn.primary, ranges: ranges)
+            let same = turn.primary == turn.independent
+            let independentRanges = same ? [] : Self.tokenRanges(turn.independent)
+            return (turn: turn, ranges: ranges, raw: raw, keys: keys,
+                heard: same ? keys : independentRanges.map { Self.key(String(turn.independent[$0])) },
+                literals: literals, heardLiterals: same ? literals : Self.literalFlags(turn.independent, ranges: independentRanges),
+                same: same)
+        }
+        protectedLatinStems = Set(explicitWords.map(Self.key))
+        hasCatalogLatinStem = { !curatedAliases($0).isEmpty }
+        let primaryNames = Set(prepared.flatMap { item in
+            item.raw.indices.compactMap { i in !item.literals[i] && Self.isNameWord(item.raw[i]) ? item.raw[i] : nil }
         })
         var indexed: [String: [(words: [String], spelling: String)]] = [:]
         for name in primaryNames.union(explicitWords) {
@@ -207,32 +225,109 @@ struct MeetingTermRecovery {
         spokenNames = spokenIndex
         var support: [String: Set<UUID>] = [:]
         var spellings: [String: String] = [:]
-        for turn in turns {
-            let raw = Self.words(turn.independent).map { RecognitionTimedWord(text: $0, start: 0, end: 0) }
-            let heard = Set(Self.canonicalWords(raw, aliases: aliases).map { Self.key($0.text) })
-            for word in Self.words(turn.primary) where primaryNames.contains(word) {
-                let folded = Self.key(word)
+        for item in prepared {
+            let heard: Set<String>
+            if item.same { heard = Set(item.keys.indices.filter { !item.heardLiterals[$0] }.map { item.keys[$0] }) }
+            else {
+                let raw = item.heard.map { RecognitionTimedWord(text: $0, start: 0, end: 0) }
+                heard = Set(Self.canonicalReadings(raw, aliases: aliases).filter { reading in
+                    reading.raw.allSatisfy { !item.heardLiterals[$0] }
+                }.map { Self.key($0.word.text) })
+            }
+            for i in item.raw.indices where !item.literals[i] {
+                let word = item.raw[i]
+                guard primaryNames.contains(word) else { continue }
+                let folded = item.keys[i]
                 guard heard.contains(folded) else { continue }
-                support[folded, default: []].insert(turn.id)
+                support[folded, default: []].insert(item.turn.id)
                 spellings[folded] = explicitSpellings[folded] ?? word
             }
         }
         names = spellings.filter { support[$0.key, default: []].count >= 2 }
+
+        // Learn only bounded, actually aligned readings of names already present
+        // in primary speech. Two distinct turns must agree on the same reading.
+        // These aliases NEVER grant the legacy automatic-accept privilege.
+        let explicitMap = explicitSpellings
+        var readings: [String: (spelling: String, words: [String], ids: Set<UUID>)] = [:]
+        for item in prepared {
+            // Single-token exact agreement already belongs to legacy evidence.
+            // Only a two-word name needs a new identity alias in unchanged turns.
+            if item.same && !item.raw.indices.dropFirst().contains(where: {
+                Self.isNameWord(item.raw[$0 - 1]) && Self.isNameWord(item.raw[$0])
+            }) { continue }
+            let turn = item.turn, ranges = item.ranges, raw = item.raw
+            let source = item.keys, heard = item.heard
+            let positions = Self.positions(heard), sourcePositions = Self.positions(source)
+            let literals = item.literals, heardLiterals = item.heardLiterals
+            var i = 0
+            while i < raw.count {
+                guard Self.isNameWord(raw[i]), !literals[i] else { i += 1; continue }
+                var end = i + 1
+                if end < raw.count, Self.isNameWord(raw[end]), !literals[end],
+                   turn.primary[ranges[i].upperBound..<ranges[end].lowerBound].allSatisfy({ $0 == " " }) {
+                    end += 1
+                }
+                let span = i..<end
+                if let match = Self.aligned(span, source: source, other: heard, positions: positions, sourcePositions: sourcePositions),
+                   (1...3).contains(match.count),
+                   heard[match].allSatisfy({ Self.isSpokenWord($0) }),
+                   match.allSatisfy({ !heardLiterals[$0] }) {
+                    let spelling = raw[span].map { explicitMap[Self.key($0)] ?? $0 }.joined(separator: " ")
+                    let reading = Array(heard[match])
+                    let id = Self.key(spelling) + "\n" + reading.joined(separator: " ")
+                    if readings[id] == nil { readings[id] = (spelling, reading, []) }
+                    readings[id]?.ids.insert(turn.id)
+                }
+                i = end
+            }
+        }
+        var local = aliases
+        var supported: Set<String> = Set(names.keys)
+        for entry in readings.values where entry.ids.count >= 2 {
+            supported.insert(Self.key(entry.spelling))
+            local[entry.words[0], default: []].append((entry.words, entry.spelling))
+        }
+        // A pronunciation shared by different names is not independent evidence.
+        localAliases = local.mapValues { entries in
+            Dictionary(grouping: entries, by: { $0.words.joined(separator: " ") }).values.compactMap { same in
+                guard Set(same.map { Self.key($0.spelling) }).count == 1 else { return nil }
+                return same.first
+            }.sorted { $0.words.count > $1.words.count }
+        }
+        localNames = supported
+        var candidateIndex: [String: Set<String>] = [:]
+        for (first, entries) in localAliases {
+            for entry in entries where supported.contains(Self.key(entry.spelling)) {
+                candidateIndex[first, default: []].insert(entry.spelling)
+            }
+        }
+        for name in supported where !name.contains(" ") { candidateIndex[name, default: []].insert(name) }
+        candidateSpellings = candidateIndex
+        ambiguousReadings = Set(Dictionary(grouping: (indexed.values.flatMap { $0 } + local.values.flatMap { $0 }),
+            by: { $0.words.joined(separator: " ") }).filter {
+                Set($0.value.map { Self.key($0.spelling) }).count > 1
+            }.keys)
     }
 
     private static func canonicalWords(_ input: [RecognitionTimedWord],
         aliases: [String: [(words: [String], spelling: String)]]) -> [RecognitionTimedWord] {
+        canonicalReadings(input, aliases: aliases).map(\.word)
+    }
+
+    private static func canonicalReadings(_ input: [RecognitionTimedWord],
+        aliases: [String: [(words: [String], spelling: String)]]) -> [(word: RecognitionTimedWord, raw: Range<Int>)] {
         let keys = input.map { key($0.text) }
-        var result: [RecognitionTimedWord] = [], index = 0
+        var result: [(word: RecognitionTimedWord, raw: Range<Int>)] = [], index = 0
         while index < input.count {
             if let alias = aliases[keys[index]]?.first(where: { entry in
                 index + entry.words.count <= keys.count
                     && keys[index..<(index + entry.words.count)].elementsEqual(entry.words)
             }) {
-                result.append(.init(text: alias.spelling, start: input[index].start,
-                    end: input[index + alias.words.count - 1].end))
+                result.append((.init(text: alias.spelling, start: input[index].start,
+                    end: input[index + alias.words.count - 1].end), index..<(index + alias.words.count)))
                 index += alias.words.count
-            } else { result.append(input[index]); index += 1 }
+            } else { result.append((input[index], index..<(index + 1))); index += 1 }
         }
         return result
     }
@@ -245,7 +340,7 @@ struct MeetingTermRecovery {
         let repeatedName: Bool
 
         func confirmed(by isolated: String) -> Bool {
-            SelfKey.words(isolated) == [SelfKey.key(replacement)]
+            SelfKey.words(isolated) == SelfKey.words(replacement)
         }
 
         var text: String { source.replacingCharacters(in: range, with: replacement) }
@@ -257,11 +352,27 @@ struct MeetingTermRecovery {
     }
 
     func proposals(text: String, acoustic: RecognitionAcousticResult, duration: Double) -> [Proposal] {
+        guard mayPropose(text: text, acoustic: acoustic), duration.isFinite, duration > 0,
+              acoustic.words.map({ Self.key($0.text) }) == Self.words(acoustic.text).map(Self.key) else { return [] }
+        let mixed = Self.hasMixedToken(text)
+        if mixed {
+            let legacy = legacyProposals(text: text, acoustic: acoustic, duration: duration)
+            if !legacy.isEmpty { return legacy }
+        }
+        let local = localProposals(text: text, acoustic: acoustic, duration: duration)
+        if !local.isEmpty { return local }
+        guard mixed else { return [] }
+        let anchored = mixedProposals(text: text, acoustic: acoustic, duration: duration)
+        return anchored.isEmpty ? singleWordTransliterationProposal(text: text, acoustic: acoustic, duration: duration) : anchored
+    }
+
+    private func legacyProposals(text: String, acoustic: RecognitionAcousticResult, duration: Double) -> [Proposal] {
         guard duration.isFinite, duration > 0 else { return [] }
         let matches = Self.tokens.matches(in: text, range: NSRange(text.startIndex..., in: text))
         let ranges = matches.compactMap { Range($0.range, in: text) }
         let source = ranges.map { Self.key(String(text[$0])) }
-        let timed = Self.canonicalWords(acoustic.words, aliases: aliases)
+        let readings = Self.canonicalReadings(acoustic.words, aliases: aliases)
+        let timed = readings.map(\.word)
         let heard = timed.map { Self.key($0.text) }
         guard source.count >= 3, source.count == heard.count,
               acoustic.words.map({ Self.key($0.text) }) == Self.words(acoustic.text).map(Self.key) else { return [] }
@@ -277,7 +388,8 @@ struct MeetingTermRecovery {
                   !candidate.isEmpty, Self.hasFragment(raw, in: candidate) else { return [] }
             let word = timed[i]
             // Require actual bounded word timing and adjacent independent anchors.
-            guard word.start.isFinite, word.end.isFinite, word.start >= 0,
+            guard Self.validTarget(acoustic.words, range: readings[i].raw, duration: duration),
+                  word.start.isFinite, word.end.isFinite, word.start >= 0,
                   word.end > word.start, word.end <= duration,
                   word.end - word.start <= 2.5,
                   (i == 0 || timed[i - 1].end <= word.start + 0.05),
@@ -292,8 +404,239 @@ struct MeetingTermRecovery {
         return result
     }
 
+    private static func tokenRanges(_ text: String) -> [Range<String.Index>] {
+        tokens.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range, in: text) }
+    }
+    private static func positions(_ keys: [String]) -> [String: [Int]] {
+        var result: [String: [Int]] = [:]
+        for (i, key) in keys.enumerated() { result[key, default: []].append(i) }
+        return result
+    }
+    // A broad cheap gate is intentional: a purely Cyrillic damaged span cannot
+    // be identified as a name until independent evidence has been indexed.
+    static func hasCandidate(_ text: String) -> Bool {
+        text.unicodeScalars.contains { (0x400...0x52f).contains($0.value) }
+    }
+
+    static func hasNameAnchor(_ text: String) -> Bool {
+        tokenRanges(text).contains { isNameWord(String(text[$0])) }
+    }
+
+    private static func literalFlags(_ text: String, ranges: [Range<String.Index>]) -> [Bool] {
+        var flags = Array(repeating: false, count: ranges.count)
+        var cursor = text.startIndex, quoted = false
+        for (i, range) in ranges.enumerated() {
+            while cursor < range.upperBound {
+                if text[cursor] == "`" { quoted.toggle() }
+                if cursor >= range.lowerBound && quoted { flags[i] = true }
+                cursor = text.index(after: cursor)
+            }
+        }
+        // Scan whitespace chunks once, rather than rescanning the entire prefix
+        // for every rejected candidate in a long turn.
+        var token = 0
+        for chunk in text.split(whereSeparator: \.isWhitespace) {
+            let raw = String(chunk), trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: ",.!?…()«»"))
+            let literal = trimmed.contains(".") || raw.contains { ":/\\@_`=<>[]{}".contains($0) }
+            while token < ranges.count && ranges[token].lowerBound < chunk.endIndex {
+                if literal { flags[token] = true }
+                token += 1
+            }
+        }
+        return flags
+    }
+
+    private static func validTarget(_ words: [RecognitionTimedWord], range: Range<Int>, duration: Double) -> Bool {
+        guard !range.isEmpty else { return false }
+        for i in range {
+            let word = words[i]
+            guard word.start.isFinite, word.end.isFinite, word.start >= 0,
+                  word.end > word.start, word.end <= duration,
+                  (i == range.lowerBound || words[i - 1].end <= word.start + 0.05) else { return false }
+        }
+        let first = words[range.lowerBound], last = words[range.upperBound - 1]
+        if range.lowerBound > 0 {
+            let end = words[range.lowerBound - 1].end
+            guard end.isFinite, end <= first.start + 0.05 else { return false }
+        }
+        if range.upperBound < words.count {
+            let start = words[range.upperBound].start
+            guard start.isFinite, start >= last.end - 0.05 else { return false }
+        }
+        return true
+    }
+
+    private static let protectedWords: Set<String> = ["не", "нет", "ни", "нельзя", "без", "да", "ага", "угу", "ок", "но", "или"]
+    private static let neutralEdges: Set<String> = ["э", "эм", "uh", "um"]
+    private static func isNameWord(_ word: String) -> Bool {
+        word.count >= 3 && word.first?.isUppercase == true
+            && word.unicodeScalars.allSatisfy { (65...90).contains($0.value) || (97...122).contains($0.value) }
+    }
+    private static func isSpokenWord(_ word: String) -> Bool {
+        word.count >= 2 && word.allSatisfy(\.isLetter) && !protectedWords.contains(word)
+    }
+    /// A unique adjacent anchor on each side; at an utterance edge require two
+    /// consecutive anchors on the other side. Only neutral hesitation may differ
+    /// before a leading name. No edit distance, dictionary guessing or cross-clause join.
+    private static func aligned(_ span: Range<Int>, source: [String], other: [String],
+                                positions: [String: [Int]], sourcePositions: [String: [Int]]) -> Range<Int>? {
+        guard !other.isEmpty else { return nil }
+        func unique(_ key: String) -> Int? {
+            guard sourcePositions[key]?.count == 1,
+                  let hits = positions[key], hits.count == 1 else { return nil }
+            return hits[0]
+        }
+        let leading = span.lowerBound <= 1 && source[..<span.lowerBound].allSatisfy(neutralEdges.contains)
+        if leading, span.upperBound + 1 < source.count,
+           let right = unique(source[span.upperBound]), right + 1 < other.count,
+           other[right + 1] == source[span.upperBound + 1] {
+            let start = other.first.map(neutralEdges.contains) == true ? 1 : 0
+            return start < right ? start..<right : nil
+        }
+        if span.lowerBound > 0, span.upperBound < source.count,
+           let left = unique(source[span.lowerBound - 1]), let right = unique(source[span.upperBound]), left + 1 < right {
+            return (left + 1)..<right
+        }
+        if span.upperBound == source.count, span.lowerBound >= 2,
+           let left = unique(source[span.lowerBound - 1]), left > 0,
+           other[left - 1] == source[span.lowerBound - 2], left + 1 < other.count {
+            return (left + 1)..<other.count
+        }
+        return nil
+    }
+
+    private func localProposals(text: String, acoustic: RecognitionAcousticResult, duration: Double) -> [Proposal] {
+        guard !localNames.isEmpty else { return [] }
+        let ranges = Self.tokenRanges(text), source = ranges.map { Self.key(String(text[$0])) }
+        let readings = Self.canonicalReadings(acoustic.words, aliases: localAliases)
+        let timed = readings.map(\.word)
+        let heard = timed.map { Self.key($0.text) }, positions = Self.positions(source)
+        let heardPositions = Self.positions(heard), literals = Self.literalFlags(text, ranges: ranges)
+        var result: [Proposal] = []
+        for i in timed.indices where localNames.contains(heard[i]) {
+            // Locate this independently heard name in primary via its unedited
+            // local anchors, reversing the same bounded alignment operation.
+            guard let span = Self.aligned(i..<(i + 1), source: heard, other: source, positions: positions, sourcePositions: heardPositions),
+                  (1...3).contains(span.count),
+                  source[span] != [heard[i]][...],
+                  span.allSatisfy({ !explicit.contains(source[$0]) && !Self.protectedWords.contains(source[$0])
+                    && !literals[$0] && !Self.isEnding(String(text[ranges[$0]])) }),
+                  span.allSatisfy({ String(text[ranges[$0]]).unicodeScalars.contains { (0x400...0x52f).contains($0.value) }
+                      && String(text[ranges[$0]]).allSatisfy(\.isLetter) }),
+                  span.dropFirst().allSatisfy({ text[ranges[$0 - 1].upperBound..<ranges[$0].lowerBound].allSatisfy(\.isWhitespace) })
+            else { continue }
+            let word = timed[i]
+            guard Self.validTarget(acoustic.words, range: readings[i].raw, duration: duration),
+                  word.end - word.start <= 2.5,
+                  (i == 0 || timed[i - 1].end <= word.start + 0.05),
+                  (i + 1 == timed.count || timed[i + 1].start >= word.end - 0.05) else { continue }
+            result.append(Proposal(source: text, range: ranges[span.lowerBound].lowerBound..<ranges[span.upperBound - 1].upperBound,
+                replacement: word.text, audio: max(0, word.start - 0.08)..<min(duration, word.end + 0.08), repeatedName: false))
+            if result.count > 1 { return [] }
+        }
+        return result
+    }
+
+    /// General mixed-script correction still needs an independently timed word
+    /// at a uniquely anchored location AND an exact, unprompted verifier read.
+    /// A shared letter or a dictionary spelling alone can never accept it.
+    private func mixedProposals(text: String, acoustic: RecognitionAcousticResult, duration: Double) -> [Proposal] {
+        guard Self.hasMixedToken(text) else { return [] }
+        let ranges = Self.tokenRanges(text), source = ranges.map { Self.key(String(text[$0])) }
+        let readings = Self.canonicalReadings(acoustic.words, aliases: localAliases)
+        let timed = readings.map(\.word)
+        let heard = timed.map { Self.key($0.text) }, positions = Self.positions(heard)
+        let sourcePositions = Self.positions(source), literals = Self.literalFlags(text, ranges: ranges)
+        var result: [Proposal] = []
+        for i in source.indices where Self.isMixed(source[i]) {
+            guard !literals[i], !explicit.contains(source[i]), !Self.isEnding(String(text[ranges[i]])),
+                  String(text[ranges[i]]).allSatisfy(\.isLetter),
+                  let match = Self.aligned(i..<(i + 1), source: source, other: heard,
+                      positions: positions, sourcePositions: sourcePositions), match.count == 1,
+                  let j = match.first, Self.isSpokenWord(heard[j]), !Self.isMixed(heard[j]),
+                  !ambiguousReadings.contains(heard[j]),
+                  heard[j].unicodeScalars.contains(where: { (0x400...0x52f).contains($0.value) }),
+                  !explicit.contains(heard[j]), Self.validTarget(acoustic.words, range: readings[j].raw, duration: duration),
+                  timed[j].end - timed[j].start <= 2.5 else { continue }
+            result.append(Proposal(source: text, range: ranges[i], replacement: timed[j].text,
+                audio: max(0, timed[j].start - 0.08)..<min(duration, timed[j].end + 0.08), repeatedName: false))
+            if result.count > 1 { return [] }
+        }
+        return result
+    }
+
+    /// Only one independently localized word can bind one damaged token without
+    /// neighboring anchors. The complete spelling must agree: a long unchanged
+    /// Cyrillic tail and an exact standard transliteration of the entire prefix.
+    /// This grants eligibility only; an isolated unprompted verifier is mandatory.
+    private func singleWordTransliterationProposal(text: String, acoustic: RecognitionAcousticResult,
+                                                  duration: Double) -> [Proposal] {
+        guard acoustic.words.count == 1, duration <= 4 else { return [] }
+        let ranges = Self.tokenRanges(text), source = ranges.map { Self.key(String(text[$0])) }
+        let mixed = ranges.indices.filter { Self.isMixed(source[$0]) }
+        guard ranges.count <= 8, mixed.count == 1, let i = mixed.first,
+              !source.contains(where: { ["не", "нет", "ни", "нельзя", "без"].contains($0) }),
+              !explicit.contains(source[i]), !Self.literalFlags(text, ranges: ranges)[i],
+              !Self.isEnding(String(text[ranges[i]])),
+              Self.validTarget(acoustic.words, range: 0..<1, duration: duration) else { return [] }
+        let raw = String(text[ranges[i]])
+        let prefix = String(raw.prefix(while: { $0.isASCII && $0.isLetter }))
+        let suffix = String(raw.dropFirst(prefix.count))
+        // Acronyms, camel-case IT spellings and short grammatical endings are
+        // deliberately excluded. Never reinterpret a known explicit/catalog stem.
+        guard prefix.count >= 3, suffix.count >= 5,
+              prefix.unicodeScalars.allSatisfy({ (97...122).contains($0.value) }),
+              !protectedLatinStems.contains(prefix), !hasCatalogLatinStem(prefix),
+              suffix.unicodeScalars.allSatisfy({ (0x430...0x44f).contains($0.value) || $0.value == 0x451 }) else { return [] }
+        let word = acoustic.words[0], candidate = Self.key(word.text)
+        guard word.end - word.start <= 2.5, !explicit.contains(candidate),
+              candidate.unicodeScalars.allSatisfy({ (0x430...0x44f).contains($0.value) || $0.value == 0x451 }),
+              candidate.hasSuffix(suffix), candidate.count > suffix.count else { return [] }
+        let head = String(candidate.dropLast(suffix.count))
+        // No edit distance, diacritic folding, partial match or pronunciation guess.
+        guard head.applyingTransform(.toLatin, reverse: false)?.lowercased() == prefix else { return [] }
+        return [Proposal(source: text, range: ranges[i], replacement: word.text,
+            audio: max(0, word.start - 0.08)..<min(duration, word.end + 0.08), repeatedName: false)]
+    }
+
+    /// Production gate: no regex/timing alignment for ordinary Russian turns.
+    /// Existing word readings index the only names that can be investigated.
+    func mayPropose(text: String, acoustic: RecognitionAcousticResult) -> Bool {
+        if Self.hasMixedToken(text) { return true }
+        var seen: Set<String> = [], source: [String] = [], positions: [String: [Int]] = [:]
+        var prepared = false
+        for word in acoustic.words {
+            let first = word.text.lowercased()
+            guard seen.insert(first).inserted, let spellings = candidateSpellings[first], spellings.count <= 8 else { continue }
+            if !prepared {
+                source = text.split(whereSeparator: { !$0.isLetter }).map { $0.lowercased() }
+                positions = Self.positions(source)
+                prepared = true
+            }
+            for spelling in spellings {
+                let parts = spelling.lowercased().split(separator: " ").map(String.init)
+                guard let firstPart = parts.first else { continue }
+                let hits = positions[firstPart, default: []]
+                let present = hits.contains { i in
+                    parts.count == 1 || (parts.count == 2 && i + 1 < source.count && source[i + 1] == parts[1])
+                }
+                if !present { return true }
+            }
+        }
+        return false
+    }
+
     static func hasMixedToken(_ text: String) -> Bool {
-        text.split(whereSeparator: { !$0.isLetter }).contains { isMixed(String($0)) }
+        var latin = false, cyrillic = false
+        for character in text {
+            if !character.isLetter { latin = false; cyrillic = false; continue }
+            for scalar in character.unicodeScalars {
+                latin = latin || (65...90).contains(scalar.value) || (97...122).contains(scalar.value)
+                cyrillic = cyrillic || (0x400...0x52f).contains(scalar.value)
+            }
+            if latin && cyrillic { return true }
+        }
+        return false
     }
 
     private static func words(_ text: String) -> [String] {
