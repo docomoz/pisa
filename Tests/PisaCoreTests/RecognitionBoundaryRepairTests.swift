@@ -31,6 +31,9 @@ final class RecognitionBoundaryRepairTests: XCTestCase {
     func testClippedAcousticPrefixNeedsACompleteWordFromBothWholeDecodes() throws {
         let left = [word("обещали", 14.396875, 14.916875), word("пе", 14.916875, 15.116875)]
         let right = [word("Первую", 15.1434375, 15.5034375), word("реализацию", 15.5034375, 16.2634375)]
+        XCTAssertFalse(RecognitionBoundaryOverlap.canRereadDuplicate(left: "В ноябре обещали первым.",
+            right: "первоу реализацию, давай оставим.", leftWords: left, rightWords: right,
+            cut: 15.0234375, sharedAudio: 14.9034375..<15.1434375))
         let probe = try XCTUnwrap(RecognitionBoundaryRepair.probe(left: "В ноябре обещали первым.", right: "первоу реализацию, давай оставим.",
             leftWords: left, rightWords: right, cut: 15.0234375, sharedAudio: 14.9034375..<15.1434375))
         let whole = [word("обещали", 14.41031235, 15.05031221), word("первую", 15.05031221, 15.45031231), word("реализацию", 15.45031231, 16.09031265)]

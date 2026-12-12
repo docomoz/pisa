@@ -182,6 +182,66 @@ enum RecognitionAudioFocus {
 enum FirstPassCrop {
     static let minimumDuration = 6.5
 
+    struct Edit {
+        let range: Range<String.Index>
+        let normalized: String
+        let raw: String
+    }
+
+    struct Outcome {
+        let revision: String?
+        let accepted: Int
+        let unresolved: Int
+        let allSpliced: Bool
+    }
+
+    /// Validate each proposed replacement against the same frozen source.
+    /// A rejected window never becomes evidence for the next window.
+    static func revise(original: String, edits: [Edit?], accept: (String, String, Int) -> String?) -> Outcome {
+        let ordered = edits.compactMap { $0 }.sorted { $0.range.lowerBound < $1.range.lowerBound }
+        guard zip(ordered, ordered.dropFirst()).allSatisfy({ $0.range.upperBound <= $1.range.lowerBound }) else {
+            return Outcome(revision: nil, accepted: 0, unresolved: edits.count, allSpliced: false)
+        }
+        var accepted: [(Range<String.Index>, String)] = []
+        var resolved = 0
+        for (index, edit) in edits.enumerated() {
+            guard let edit else { continue }
+            if edit.normalized == original[edit.range], edit.raw == original[edit.range] {
+                resolved += 1
+                continue
+            }
+            var candidate = original
+            var rawCandidate = original
+            candidate.replaceSubrange(edit.range, with: edit.normalized)
+            rawCandidate.replaceSubrange(edit.range, with: edit.raw)
+            guard let revision = accept(candidate, rawCandidate, index), revision != original else { continue }
+            let prefix = original[..<edit.range.lowerBound]
+            let suffix = original[edit.range.upperBound...]
+            guard revision.count >= prefix.count + suffix.count,
+                  revision.prefix(prefix.count) == prefix, revision.suffix(suffix.count) == suffix else { continue }
+            accepted.append((edit.range, String(revision.dropFirst(prefix.count).dropLast(suffix.count))))
+            resolved += 1
+        }
+        var revision = original
+        for (range, replacement) in accepted.sorted(by: { $0.0.lowerBound > $1.0.lowerBound }) {
+            revision.replaceSubrange(range, with: replacement)
+        }
+        return Outcome(revision: revision == original ? nil : revision, accepted: accepted.count,
+                       unresolved: edits.count - resolved, allSpliced: !edits.isEmpty && ordered.count == edits.count)
+    }
+
+    /// Extract only the anchored replacement; keep raw spelling for consensus.
+    static func edit(original: String, window: Window, output: String,
+                     normalizeOutput: (String) -> String = { $0 }) -> Edit? {
+        guard let spliced = spliceWithEvidence(original: original, windows: [window],
+            cropOutputs: [output], normalizeOutput: normalizeOutput) else { return nil }
+        let prefix = original[..<window.sourceGapRange.lowerBound].count
+        let suffix = original[window.sourceGapRange.upperBound...].count
+        return Edit(range: window.sourceGapRange,
+                    normalized: String(spliced.normalized.dropFirst(prefix).dropLast(suffix)),
+                    raw: String(spliced.raw.dropFirst(prefix).dropLast(suffix)))
+    }
+
     enum AnchorKind: Equatable {
         case internalAnchors(left: [String], right: [String])
         case leadingEdge(right: [String])

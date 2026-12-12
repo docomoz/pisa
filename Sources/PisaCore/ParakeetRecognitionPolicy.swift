@@ -366,6 +366,81 @@ enum MeetingRecognitionLanguage {
         return old.source.replacingCharacters(in: disputed, with: heard.source.substring(with: replacement))
     }
 
+    /// Rescue only a failed whole padded pair, using words independently heard
+    /// on the exact interval and located again by the padded acoustic decoder.
+    /// A neutral hesitation at the edge is never copied into the target turn.
+    static func confirmedShortTurn(original: String, vocabulary: String,
+                                   exactPrimary: String, exactAcoustic: RecognitionAcousticResult,
+                                   paddedPrimary: String?, paddedAcoustic: RecognitionAcousticResult,
+                                   turnInPadded: Range<Double>, paddedDuration: Double) -> String? {
+        let duration = turnInPadded.upperBound - turnInPadded.lowerBound
+        guard duration.isFinite, paddedDuration.isFinite,
+              (0.2...2.001).contains(duration), turnInPadded.lowerBound >= 0,
+              turnInPadded.upperBound <= paddedDuration + 0.001,
+              turnInPadded.lowerBound <= 0.251,
+              paddedDuration - turnInPadded.upperBound <= 0.251,
+              let exact = confirmedText(exactPrimary, corroboration: exactAcoustic.text,
+                                        original: original, vocabulary: vocabulary) else { return nil }
+        func spelling(_ text: String) -> [String] {
+            RecognitionTimedWords.tokenRanges(in: text).map { text[$0].lowercased() }
+        }
+        let stable = spelling(exact)
+        let wide = spelling(paddedAcoustic.text)
+        guard paddedPrimary.map({ spelling($0) != wide }) ?? true,
+              !stable.isEmpty, stable == spelling(exactPrimary), stable == spelling(exactAcoustic.text),
+              exactAcoustic.words.map({ $0.text.lowercased() }) == stable,
+              paddedAcoustic.words.map({ $0.text.lowercased() }) == wide,
+              stable.allSatisfy({ cyrillic.firstMatch(in: $0, range: NSRange(location: 0, length: $0.utf16.count)) != nil }),
+              Reading(original).keys.filter(RecognitionConsensus.isSensitiveAtCut)
+                == Reading(exact).keys.filter(RecognitionConsensus.isSensitiveAtCut),
+              Reading(original).literalValues == Reading(exact).literalValues,
+              Reading(paddedAcoustic.text).literalValues == Reading(exact).literalValues,
+              paddedPrimary.map({ Reading($0).literalValues == Reading(exact).literalValues }) ?? true,
+              RussianRecognition.preservesVocabulary(candidate: exact, original: original, vocabulary: vocabulary)
+        else { return nil }
+
+        // Deliberately exclude acknowledgements, negations, conjunctions, terms
+        // and numbers: removing any of those could change the turn's meaning.
+        let neutralEdges: Set<String> = ["э", "эм"]
+        func coreRange(_ words: [String]) -> Range<Int>? {
+            guard words.count >= stable.count, words.count <= stable.count + 2 else { return nil }
+            let matches = (0...(words.count - stable.count)).filter { start in
+                Array(words[start..<(start + stable.count)]) == stable
+            }
+            guard matches.count == 1, let start = matches.first else { return nil }
+            let end = start + stable.count
+            guard start <= 1, words.count - end <= 1,
+                  words[..<start].allSatisfy(neutralEdges.contains),
+                  words[end...].allSatisfy(neutralEdges.contains) else { return nil }
+            return start..<end
+        }
+        guard let core = coreRange(wide),
+              paddedPrimary.map({ coreRange(spelling($0)) != nil }) ?? true else { return nil }
+        for (index, word) in paddedAcoustic.words.enumerated() {
+            guard word.start.isFinite, word.end.isFinite, word.start >= 0,
+                  word.end > word.start, word.end <= paddedDuration + 0.001,
+                  index == 0 || word.start >= paddedAcoustic.words[index - 1].end - 0.001 else { return nil }
+            if index < core.lowerBound {
+                guard word.end <= turnInPadded.lowerBound else { return nil }
+            } else if index >= core.upperBound {
+                guard word.start >= turnInPadded.upperBound else { return nil }
+            } else {
+                let isolated = exactAcoustic.words[index - core.lowerBound]
+                let start = word.start - turnInPadded.lowerBound
+                guard isolated.start.isFinite, isolated.end.isFinite, isolated.start >= 0,
+                      isolated.end > isolated.start, isolated.end <= duration + 0.001,
+                      start >= 0, start < duration,
+                      abs(start - isolated.start) <= 0.12 else { return nil }
+                // GigaAM uses the clip end for its last token, even in silence.
+                // For this sentinel only, the start locates the word in the turn.
+                let clipEndSentinel = index == paddedAcoustic.words.count - 1
+                    && abs(word.end - paddedDuration) <= 0.001
+                guard clipEndSentinel || word.end <= turnInPadded.upperBound + 0.001 else { return nil }
+            }
+        }
+        return exact
+    }
+
     /// A short isolated verifier read can agree with a whole final sentence
     /// of both other decoders while they hear different lead-ins at the cut.
     static func confirmedEnding(_ reread: String, primary: String, acoustic: String?, original: String, vocabulary: String) -> String? {

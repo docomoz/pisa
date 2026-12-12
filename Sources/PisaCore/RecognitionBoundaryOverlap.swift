@@ -50,20 +50,35 @@ enum RecognitionBoundaryOverlap {
         return word
     }
 
-    static func revisedRight(left: String, right: String, leftWords: [RecognitionTimedWord],
-                             rightWords: [RecognitionTimedWord], unionWords: [RecognitionTimedWord],
-                             cut: Double, sharedAudio: Range<Double>) -> String? {
+    private static func overlaps(_ token: RecognitionTimedWord, _ range: Range<Double>) -> Bool {
+        token.start.isFinite && token.end.isFinite && token.end > token.start &&
+        token.start < range.upperBound && token.end > range.lowerBound
+    }
+
+    private static func duplicateWord(left: String, right: String, leftWords: [RecognitionTimedWord],
+                                      rightWords: [RecognitionTimedWord], cut: Double, sharedAudio: Range<Double>) -> String? {
         guard let word = candidate(left: left, right: right), cut.isFinite,
               sharedAudio.lowerBound.isFinite, sharedAudio.upperBound.isFinite,
               sharedAudio.lowerBound < cut, sharedAudio.upperBound > cut,
               leftWords.count >= 2, rightWords.count >= 2,
+              let a = leftWords.last, let b = rightWords.first,
+              sameAcousticWord(a.text, word), sameAcousticWord(b.text, word),
+              overlaps(a, sharedAudio), overlaps(b, sharedAudio) else { return nil }
+        return word
+    }
+
+    static func canRereadDuplicate(left: String, right: String, leftWords: [RecognitionTimedWord],
+                                   rightWords: [RecognitionTimedWord], cut: Double, sharedAudio: Range<Double>) -> Bool {
+        duplicateWord(left: left, right: right, leftWords: leftWords, rightWords: rightWords,
+                      cut: cut, sharedAudio: sharedAudio) != nil
+    }
+
+    static func revisedRight(left: String, right: String, leftWords: [RecognitionTimedWord],
+                             rightWords: [RecognitionTimedWord], unionWords: [RecognitionTimedWord],
+                             cut: Double, sharedAudio: Range<Double>) -> String? {
+        guard let word = duplicateWord(left: left, right: right, leftWords: leftWords, rightWords: rightWords,
+                                       cut: cut, sharedAudio: sharedAudio),
               let a = leftWords.last, let b = rightWords.first else { return nil }
-        guard sameAcousticWord(a.text, word), sameAcousticWord(b.text, word) else { return nil }
-        func overlaps(_ token: RecognitionTimedWord, _ range: Range<Double>) -> Bool {
-            token.start.isFinite && token.end.isFinite && token.end > token.start &&
-            token.start < range.upperBound && token.end > range.lowerBound
-        }
-        guard overlaps(a, sharedAudio), overlaps(b, sharedAudio) else { return nil }
         let neighborhood = min(a.start, b.start)..<max(a.end, b.end)
         let occurrences = unionWords.indices.filter {
             overlaps(unionWords[$0], neighborhood) && sameAcousticWord(unionWords[$0].text, word)

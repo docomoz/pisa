@@ -105,6 +105,76 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
         XCTAssertEqual(confirmed("Девять.", "девять"), "Девять.")
     }
 
+    func testShortTurnRescuesFailedPaddedPairWithoutCopyingEdgeHesitations() {
+        let source = "Привіт."
+        XCTAssertEqual(MeetingRecognitionLanguage.unclearText(for: source, vocabulary: ""), "Неразборчиво")
+        XCTAssertTrue(source.unicodeScalars.contains { (0x0400...0x04FF).contains($0.value) })
+        let exact = RecognitionAcousticResult(text: "привет", words: [.init(text: "привет", start: 0.1, end: 1)])
+        let padded = RecognitionAcousticResult(text: "эм привет", words: [
+            .init(text: "эм", start: 0.02, end: 0.2), .init(text: "привет", start: 0.35, end: 1.5)])
+        // Both sides have the real maximum 250ms padding. GigaAM's last
+        // end is the padded clip boundary rather than a speech endpoint.
+        XCTAssertNil(MeetingRecognitionLanguage.confirmedText("Привет", corroboration: padded.text,
+            original: source, vocabulary: ""))
+        XCTAssertEqual(MeetingRecognitionLanguage.confirmedShortTurn(original: source, vocabulary: "",
+            exactPrimary: "Привет", exactAcoustic: exact, paddedPrimary: "Привет", paddedAcoustic: padded,
+            turnInPadded: 0.25..<1.25, paddedDuration: 1.5), "Привет")
+        let cleanPadded = RecognitionAcousticResult(text: "привет", words: [.init(text: "привет", start: 0.35, end: 1.5)])
+        XCTAssertNil(MeetingRecognitionLanguage.confirmedText("Привет", corroboration: nil,
+            original: source, vocabulary: ""))
+        XCTAssertEqual(MeetingRecognitionLanguage.confirmedShortTurn(original: source, vocabulary: "",
+            exactPrimary: "Привет", exactAcoustic: exact, paddedPrimary: nil, paddedAcoustic: cleanPadded,
+            turnInPadded: 0.25..<1.25, paddedDuration: 1.5), "Привет")
+        // Ordinary agreement belongs to the legacy path, not the rescue counter.
+        XCTAssertNil(MeetingRecognitionLanguage.confirmedShortTurn(original: source, vocabulary: "",
+            exactPrimary: "Привет", exactAcoustic: exact, paddedPrimary: "Привет", paddedAcoustic: cleanPadded,
+            turnInPadded: 0.25..<1.25, paddedDuration: 1.5))
+    }
+
+    func testShortTurnRejectsConflictsNeighborSpeechAndProtectedChanges() {
+        let exact = RecognitionAcousticResult(text: "привет", words: [.init(text: "привет", start: 0.1, end: 1)])
+        let padded = RecognitionAcousticResult(text: "эм привет", words: [
+            .init(text: "эм", start: 0.02, end: 0.2), .init(text: "привет", start: 0.35, end: 1.5)])
+        func resolve(_ acoustic: RecognitionAcousticResult, primary: String? = "Привет",
+                     original: String = "Devět.", exactPrimary: String = "Привет",
+                     isolated: RecognitionAcousticResult? = nil, vocabulary: String = "") -> String? {
+            MeetingRecognitionLanguage.confirmedShortTurn(original: original, vocabulary: vocabulary,
+                exactPrimary: exactPrimary, exactAcoustic: isolated ?? exact, paddedPrimary: primary,
+                paddedAcoustic: acoustic, turnInPadded: 0.25..<1.25, paddedDuration: 1.5)
+        }
+        for edge in ["да", "нет", "не", "если", "два", "2", "Docker", "коллега"] {
+            let conflict = RecognitionAcousticResult(text: "\(edge) привет", words: [
+                .init(text: edge, start: 0.02, end: 0.2), .init(text: "привет", start: 0.35, end: 1.5)])
+            XCTAssertNil(resolve(conflict), edge)
+            XCTAssertNil(resolve(padded, primary: "\(edge) привет"), edge)
+        }
+        XCTAssertNil(resolve(padded, primary: "Нет"))
+        XCTAssertNil(resolve(padded, primary: "`Привет`"))
+        XCTAssertNil(resolve(padded, primary: "Привет за $37"))
+        XCTAssertNil(resolve(padded, exactPrimary: "Пока"))
+        XCTAssertNil(resolve(padded, original: "Hello there"))
+        XCTAssertNil(resolve(padded, original: "Devět за $37"))
+        XCTAssertNil(resolve(padded, original: "Devět Docker", vocabulary: "Docker"))
+        // Edge hesitation overlaps the target: it cannot be discarded.
+        XCTAssertNil(resolve(.init(text: padded.text, words: [
+            .init(text: "эм", start: 0.02, end: 0.3), padded.words[1]])))
+        // Exact words shifted onto a neighboring turn are not confirmation.
+        XCTAssertNil(resolve(.init(text: padded.text, words: [padded.words[0],
+            .init(text: "привет", start: 1.3, end: 1.5)])))
+        XCTAssertNil(resolve(.init(text: padded.text, words: [padded.words[0],
+            .init(text: "привет", start: 0.6, end: 1.5)])))
+        XCTAssertNil(resolve(.init(text: padded.text, words: [padded.words[0],
+            .init(text: "привет", start: .nan, end: 1.5)])))
+        XCTAssertNil(resolve(.init(text: "эм привет нет", words: padded.words)))
+        let denied = RecognitionAcousticResult(text: "нет", words: [.init(text: "нет", start: 0.1, end: 1)])
+        XCTAssertNil(resolve(.init(text: "нет", words: [.init(text: "нет", start: 0.35, end: 1.5)]),
+            primary: nil, original: "Да Devět", exactPrimary: "нет", isolated: denied))
+        // A genuine English candidate is never routed through this Russian shortcut.
+        let english = RecognitionAcousticResult(text: "hello", words: [.init(text: "hello", start: 0.1, end: 1)])
+        XCTAssertNil(resolve(.init(text: "hello", words: [.init(text: "hello", start: 0.35, end: 1.5)]),
+            primary: nil, exactPrimary: "Hello", isolated: english))
+    }
+
     func testSeparateFinalSentenceNeedsThreeUnpromptedReads() {
         func ending(_ reread: String, _ primary: String, _ acoustic: String?) -> String? {
             MeetingRecognitionLanguage.confirmedEnding(reread, primary: primary, acoustic: acoustic, original: "Devět.", vocabulary: "")

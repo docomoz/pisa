@@ -246,6 +246,9 @@ actor Transcriber {
         performanceDiagnostics = Dictionary(uniqueKeysWithValues:
             ["parakeet", "qwen", "giga", "parakeetLoad", "qwenLoad", "speakerLoad", "gigaLoad", "diarization"].flatMap { [$0 + "Calls", $0 + "Seconds"] }
                 .map { ($0, 0.0) })
+        for metric in ["meetingMixedTokenQwenCalls", "meetingMixedTokenRepeatedAccepted", "meetingMixedTokenQwenAccepted"] {
+            performanceDiagnostics?[metric] = 0
+        }
         performanceDiagnostics?["qwenLoadFailures"] = 0
         performanceDiagnostics?["acousticCacheMissWhileVerifierLoaded"] = 0
         performanceDiagnostics?["acousticModelReleasedWhileVerifierLoaded"] = 0
@@ -3375,8 +3378,8 @@ actor Transcriber {
                             if needsLanguageVerification, abs(Double(clip.count) / 16_000 - duration) <= 0.03,
                                let padded = paddedMeetingLanguageClip(segment, source: segment.text, url: url, offset: offset,
                                    neighbors: languageNeighbors[segment.id] ?? (nil, nil)) {
-                                enqueuePrimary(padded)
-                                enqueueAcoustic(padded)
+                                enqueuePrimary(padded.samples)
+                                enqueueAcoustic(padded.samples)
                             }
                         }
                         if needsSubtitleVerification {
@@ -3407,16 +3410,7 @@ actor Transcriber {
                     let canVerifyTimedClause = !isMicSegment && segment.speakerEvidenceIsMixed != true
                         && BackchannelLanguage.shouldVerifyTimedClause(segment.text, duration: duration,
                             vocabulary: recognitionVocabulary, independentLanguage: segment.independentRecognitionLanguage)
-                        && (firstPass.segments + preceding).contains(where: {
-                            $0.id != segment.id
-                                && ($0.audioFile == segment.audioFile
-                                    || ($0.audioFile?.contains("-remote.") == true && segment.audioFile?.contains("-remote.") == true))
-                                && $0.independentRecognitionLanguage != false
-                                && max($0.start - segment.end, segment.start - $0.end) <= 15
-                                && BackchannelLanguage.isRussianContext($0.text)
-                        }) && !firstPass.segments.contains(where: {
-                            $0.id != segment.id && $0.audioFile == segment.audioFile && $0.start < segment.end && segment.start < $0.end
-                        })
+                        && preSnapshot.hasTimedClauseNeighbors(for: segment)
                     if preSnapshot.timedReply(for: segment, vocabulary: recognitionVocabulary) != nil || canVerifyTimedClause {
                         if let wide = try? self.contextSamples(url, start: max(0, localStart - 3.5), end: localEnd + 3.5), !wide.isEmpty {
                             enqueuePrimary(wide)
@@ -3662,6 +3656,8 @@ actor Transcriber {
                 var jobsSinceCheckpoint = 0
                 var lastCheckpointSave = ContinuousClock.now
                 let indexByID = Dictionary(uniqueKeysWithValues: firstPass.segments.enumerated().map { ($0.element.id, $0.offset) })
+                // Deferred verification updates text and language in place until the jobs finish.
+                let speakerTailIntervals = RecognitionTurnIntervals(firstPass.segments)
                 for (jobOffset, job) in deferredJobs.enumerated() {
                     try Task.checkCancellation()
                     guard let segIdx = indexByID[job.segmentID] else { continue }
@@ -3688,7 +3684,7 @@ actor Transcriber {
                         allowVerifier: true, collectC1: true,
                         priorSpeakerTail: {
                             RecognitionContext.previousSameSpeakerTail(
-                                before: firstPass.segments[segIdx], in: firstPass.segments)
+                                before: firstPass.segments[segIdx], in: firstPass.segments, intervals: speakerTailIntervals)
                         },
                         onVerifyPaced: { didPaceVerify = true },
                         recordPromptedTerms: { terms in
@@ -3830,7 +3826,9 @@ actor Transcriber {
                 }
                 let leftWords = shifted(leftHypothesis.words, by: leftBounds.lowerBound)
                 let rightWords = shifted(rightHypothesis.words, by: rightBounds.lowerBound)
-                let exactDuplicate = RecognitionBoundaryOverlap.candidate(left: left.text, right: right.text) != nil
+                let exactDuplicate = RecognitionBoundaryOverlap.canRereadDuplicate(
+                    left: left.text, right: right.text, leftWords: leftWords, rightWords: rightWords,
+                    cut: b.evidence.lowerBound, sharedAudio: lower..<upper)
                 let repairProbe = RecognitionBoundaryRepair.probe(left: left.text, right: right.text,
                     leftWords: leftWords, rightWords: rightWords, cut: b.evidence.lowerBound, sharedAudio: lower..<upper)
                 guard exactDuplicate || repairProbe != nil else { continue }
@@ -4038,7 +4036,7 @@ actor Transcriber {
     }
 
     private func paddedMeetingLanguageClip(_ segment: TranscriptSegment, source: String, url: URL, offset: Double,
-                                          neighbors: (Double?, Double?)) -> [Float]? {
+                                          neighbors: (Double?, Double?)) -> (samples: [Float], start: Double)? {
         guard source.unicodeScalars.contains(where: { (0x0400...0x04FF).contains($0.value) }) else { return nil }
         let (priorEnd, nextStart) = neighbors
         guard let bounds = SegmentAudioRange.paddedTurnBounds(start: segment.start, end: segment.end,
@@ -4047,7 +4045,7 @@ actor Transcriber {
                 || abs(bounds.end - (segment.end - offset)) >= 0.001,
               let samples = try? contextSamples(url, start: bounds.start, end: bounds.end),
               !samples.isEmpty, abs(Double(samples.count) / 16_000 - bounds.duration) <= 0.03 else { return nil }
-        return samples
+        return (samples, bounds.start)
     }
 
     /// Check the final reading, after contextual edits, while the exact audio track is still available.
@@ -4088,20 +4086,46 @@ actor Transcriber {
             guard exactEnd > exactStart,
                   let exactClip = try? self.contextSamples(url, start: exactStart, end: exactEnd),
                   !exactClip.isEmpty, abs(Double(exactClip.count) / 16_000 - duration) <= 0.03 else { continue }
-            let clip = paddedMeetingLanguageClip(segment, source: source, url: url, offset: offset,
-                neighbors: neighbors[segment.id] ?? (nil, nil)) ?? exactClip
+            let padded = paddedMeetingLanguageClip(segment, source: source, url: url, offset: offset,
+                neighbors: neighbors[segment.id] ?? (nil, nil))
+            let clip = padded?.samples ?? exactClip
 
             let began = ContinuousClock.now
-            let cachedPrimary = precomputedPrimary[AudioFingerprint(clip)] ?? precomputedPrimary[AudioFingerprint(exactClip)]
-            let acoustic = acousticRecognition(clip, using: russian, session: model)?.text
+            let clipKey = AudioFingerprint(clip)
+            let cachedPrimary = precomputedPrimary[clipKey]
+            let acousticResult = acousticRecognition(clip, using: russian, session: model)
+            let acoustic = acousticResult?.text
             func confirmed(_ candidate: String, by other: String?) -> String? {
                 MeetingRecognitionLanguage.confirmedText(candidate, corroboration: other, original: source, vocabulary: vocabulary)
+            }
+            // Keep the normal padded agreement ahead of the exact timed-word work.
+            let cachedCandidate = cachedPrimary.flatMap { confirmed($0, by: acoustic) }
+            if cachedCandidate == nil, duration <= 2, segment.speakerEvidenceIsMixed != true,
+               let padded, let paddedAcoustic = precomputedAcoustic[clipKey] ?? nil {
+                let exactKey = AudioFingerprint(exactClip)
+                let exactPrimary = clipKey != exactKey ? precomputedPrimary[exactKey] : nil
+                let exactAcoustic = clipKey != exactKey ? (precomputedAcoustic[exactKey] ?? nil) : nil
+                let turnStart = exactStart - padded.start
+                if let exactPrimary, let exactAcoustic,
+                   let resolved = MeetingRecognitionLanguage.confirmedShortTurn(
+                    original: source, vocabulary: vocabulary, exactPrimary: exactPrimary, exactAcoustic: exactAcoustic,
+                    paddedPrimary: cachedPrimary, paddedAcoustic: paddedAcoustic,
+                    turnInPadded: turnStart..<(turnStart + duration), paddedDuration: Double(clip.count) / 16_000) {
+                    verified[index].text = TranscriptOrthography.normalize(spokenVocabulary.apply(to: resolved), vocabulary: vocabulary)
+                    performanceDiagnostics?["meetingLanguageShortPairAccepted", default: 0] += 1
+                    if diagnostics {
+                        contextDiagnostics.append(["kind": "meeting-language-short-pair", "start": String(segment.start),
+                            "source": source, "candidate": verified[index].text])
+                    }
+                    try await pace(performance, after: began)
+                    continue
+                }
             }
             var primary: String? = cachedPrimary
             if primary == nil && model.keepPrimaryResident {
                 primary = primaryGenerate(clip, model: model, caller: "meeting-language")
             }
-            var candidate = primary.flatMap { confirmed($0, by: acoustic) }
+            var candidate = cachedPrimary == nil ? primary.flatMap { confirmed($0, by: acoustic) } : cachedCandidate
             var reread: String?
             if candidate == nil, model.canVerify {
                 do {
@@ -4457,16 +4481,7 @@ actor Transcriber {
             if !name.contains("-mic."), segment.speakerEvidenceIsMixed != true,
                BackchannelLanguage.shouldVerifyTimedClause(segment.text, duration: duration,
                    vocabulary: baseVocabulary, independentLanguage: segment.independentRecognitionLanguage),
-               (segments + preceding).contains(where: {
-                   $0.id != segment.id
-                       && ($0.audioFile == name
-                           || ($0.audioFile?.contains("-remote.") == true && name.contains("-remote.")))
-                       && $0.independentRecognitionLanguage != false
-                       && max($0.start - segment.end, segment.start - $0.end) <= 15
-                       && BackchannelLanguage.isRussianContext($0.text)
-               }), !segments.contains(where: {
-                   $0.id != segment.id && $0.audioFile == name && $0.start < segment.end && segment.start < $0.end
-               }) {
+               snapshot.hasTimedClauseNeighbors(for: segment) {
                 let start = segment.start - offset, end = segment.end - offset, lower = max(0, start - 3.5)
                 if let core = try? self.contextSamples(url, start: start, end: end),
                    let isolated = acousticRecognition(core, using: russian, session: model), !isolated.words.isEmpty,
@@ -5285,6 +5300,67 @@ actor Transcriber {
                 if model.memoryPolicy.isConstrained {
                     drainMemoryPressureCacheFlush()
                     try await paceClip(performance, after: clipStarted)
+                }
+            }
+        }
+        // Use the immutable first-pass snapshot, after all existing checks have run.
+        // Earlier unchanged turns still need this final pass after an interrupted main loop.
+        // revisionCount reaches count only in the final save below, after this pass completes.
+        let mixedTokenIndices = start == segments.count ? [] : segments.indices.filter {
+            segments[$0].speakerEvidenceIsMixed != true
+                && verifiedPromptTerms[segments[$0].id, default: []].isEmpty
+                && MeetingTermRecovery.hasMixedToken(segments[$0].text)
+        }
+        let meetingTerms = mixedTokenIndices.isEmpty ? nil : MeetingTermRecovery(turns: segments.compactMap {
+            guard $0.speakerEvidenceIsMixed != true, verifiedPromptTerms[$0.id, default: []].isEmpty else { return nil }
+            return (id: $0.id, primary: $0.text, independent: hypotheses[$0.id]?.text ?? "")
+        }, vocabulary: baseVocabulary, curatedAliases: TechnologyVocabulary.curatedSpokenAliases)
+        var mixedTokenChecks = 0
+        for index in mixedTokenIndices {
+            try Task.checkCancellation()
+            let segment = segments[index]
+            guard selected?.contains(segment.id) != false, revised[index].text == segment.text,
+                  let heard = hypotheses[segment.id], let audioRange = bounds[segment.id],
+                  let name = segment.audioFile else { continue }
+            for proposal in (meetingTerms?.proposals(text: segment.text, acoustic: heard,
+                    duration: audioRange.upperBound - audioRange.lowerBound) ?? []).prefix(1) {
+                var accepted = proposal.repeatedName
+                var reread = ""
+                var reason = accepted ? "repeated-independent-name" : (model.isVerifierLoaded ? "budget" : "verifier-not-loaded")
+                if !accepted && mixedTokenChecks < 8 && model.isVerifierLoaded {
+                    mixedTokenChecks += 1
+                    let began = ContinuousClock.now
+                    if let (url, _) = files.first(where: { $0.0.lastPathComponent == name }),
+                       let samples = try? contextSamples(url,
+                            start: audioRange.lowerBound + proposal.audio.lowerBound,
+                            end: audioRange.lowerBound + proposal.audio.upperBound) {
+                        // This optional correction must not reload the verifier or interrupt checkpoint saving.
+                        if let verifier = try? await verificationModel(model, russian: russian) {
+                            performanceDiagnostics?["meetingMixedTokenQwenCalls", default: 0] += 1
+                            let check = verify(samples, with: verifier, session: model, acoustic: russian,
+                                maxTokens: 32, context: "", language: nil)
+                            reread = check.text
+                            accepted = proposal.confirmed(by: reread)
+                            reason = accepted ? "isolated-confirmation" : "disagreement"
+                        } else { reason = "verifier-unavailable" }
+                    } else { reason = "audio-unavailable" }
+                    try await pace(performance, after: began)
+                }
+                if collectDiagnostics {
+                    contextDiagnostics.append(["kind": "meeting-mixed-token", "start": String(segment.start),
+                        "source": segment.text, "independent": heard.text, "reread": reread,
+                        "candidate": accepted ? proposal.text : "", "reason": reason,
+                        "audioStart": String(proposal.audio.lowerBound), "audioEnd": String(proposal.audio.upperBound)])
+                }
+                if accepted {
+                    revised[index].text = proposal.text
+                    let metric = proposal.repeatedName ? "meetingMixedTokenRepeatedAccepted" : "meetingMixedTokenQwenAccepted"
+                    performanceDiagnostics?[metric, default: 0] += 1
+                    // The main-loop checkpoint already covers these turns. Update only an
+                    // accepted correction; preserve every unrelated or previously revised entry.
+                    if index < start {
+                        checkpoint?.recordRevisionUpdate(segment: segment, text: proposal.text)
+                    }
                 }
             }
         }
@@ -6138,12 +6214,12 @@ actor Transcriber {
                                 original: text, targets: targetRanges, words: projected.words, duration: cropDuration)
                             if !focusWindows.isEmpty {
                                 let normalizedTokenRanges = tokenRanges.map { $0 }
-                                var spliceEdits: [(Range<String.Index>, String)] = []
-                                var allWindowsMatched = true
+                                var spliceEdits: [FirstPassCrop.Edit?] = []
                                 for window in focusWindows {
+                                    spliceEdits.append(nil)
                                     let lo = max(0, min(samples.count, Int((window.audioRange.lowerBound * 16_000).rounded())))
                                     let hi = max(lo, min(samples.count, Int((window.audioRange.upperBound * 16_000).rounded())))
-                                    guard hi > lo else { allWindowsMatched = false; break }
+                                    guard hi > lo else { continue }
                                     let cropClip = Array(samples[lo..<hi])
                                     let cropDur = Double(cropClip.count) / 16_000
                                     let cropMaxTokens = min(128, max(32, Int(cropDur * 12) + 16))
@@ -6152,14 +6228,12 @@ actor Transcriber {
                                                                          audioSamples: cropClip, promptVocabulary: "",
                                                                          maxTokensOverride: cropMaxTokens)
                                     guard (cropChecked.language?.lowercased() ?? "russian") == "russian" else {
-                                        allWindowsMatched = false
-                                        break
+                                        continue
                                     }
                                     let cropText = cropChecked.text.trimmingCharacters(in: .whitespacesAndNewlines)
                                     guard let firstTok = normalizedTokenRanges.firstIndex(where: { $0.overlaps(window.target) }),
                                           let lastTok = normalizedTokenRanges.lastIndex(where: { $0.overlaps(window.target) }) else {
-                                        allWindowsMatched = false
-                                        break
+                                        continue
                                     }
                                     let keyOf: (String) -> String = { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
                                     let origKeys = normalizedTokenRanges.map { keyOf(String(text[$0])) }
@@ -6176,7 +6250,7 @@ actor Transcriber {
                                            let cropRight = uniqueAnchor(rightAnchor, in: cropKeys), cropRight > 0 {
                                             let gapRange = text.startIndex..<normalizedTokenRanges[lastTok + 1].lowerBound
                                             let cropReplacement = String(cropText[cropText.startIndex..<cropRanges[cropRight].lowerBound])
-                                            spliceEdits.append((gapRange, cropReplacement))
+                                            spliceEdits[spliceEdits.count - 1] = .init(range: gapRange, normalized: cropReplacement, raw: cropReplacement)
                                             continue
                                         }
                                     } else if origKeys.count - lastTok - 1 < 2, firstTok >= 3 {
@@ -6185,7 +6259,7 @@ actor Transcriber {
                                            let cropLeft = uniqueAnchor(leftAnchor, in: cropKeys), cropLeft + 3 < cropRanges.count {
                                             let gapRange = normalizedTokenRanges[firstTok - 1].upperBound..<normalizedTokenRanges[lastTok].upperBound
                                             let cropReplacement = String(cropText[cropRanges[cropLeft + 2].upperBound..<cropRanges.last!.upperBound])
-                                            spliceEdits.append((gapRange, cropReplacement))
+                                            spliceEdits[spliceEdits.count - 1] = .init(range: gapRange, normalized: cropReplacement, raw: cropReplacement)
                                             continue
                                         }
                                     } else if firstTok >= 2, lastTok + 2 < origKeys.count {
@@ -6198,29 +6272,21 @@ actor Transcriber {
                                            cropLeft + 2 <= cropRight {
                                             let gapRange = normalizedTokenRanges[firstTok - 1].upperBound..<normalizedTokenRanges[lastTok + 1].lowerBound
                                             let cropReplacement = String(cropText[cropRanges[cropLeft + 1].upperBound..<cropRanges[cropRight].lowerBound])
-                                            spliceEdits.append((gapRange, cropReplacement))
+                                            spliceEdits[spliceEdits.count - 1] = .init(range: gapRange, normalized: cropReplacement, raw: cropReplacement)
                                             continue
                                         }
                                     }
-                                    allWindowsMatched = false
-                                    break
                                 }
-                                let ordered = spliceEdits.sorted { $0.0.lowerBound < $1.0.lowerBound }
-                                if allWindowsMatched, !ordered.isEmpty,
-                                   zip(ordered, ordered.dropFirst()).allSatisfy({ $0.0.upperBound <= $1.0.lowerBound }) {
-                                    handledByCrop = true
-                                    performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
-                                    var splicedCandidate = text
-                                    for (range, replacement) in ordered.reversed() {
-                                        splicedCandidate.replaceSubrange(range, with: replacement)
-                                    }
-                                    if let revised = RecognitionConsensus.revisedText(
-                                        original: text, candidate: splicedCandidate,
+                                let outcome = FirstPassCrop.revise(original: text, edits: spliceEdits) { candidate, _, _ in
+                                    RecognitionConsensus.revisedText(
+                                        original: text, candidate: candidate,
                                         corroboration: rawHypothesis, vocabulary: vocabulary,
-                                        dictionaryCorroboration: canonical) {
-                                        text = revised
-                                    }
-                                } else {
+                                        dictionaryCorroboration: canonical)
+                                }
+                                if let revised = outcome.revision { text = revised }
+                                handledByCrop = outcome.accepted > 0 || outcome.allSpliced
+                                performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += Double(outcome.accepted)
+                                if !handledByCrop {
                                     performanceDiagnostics?["qwenFirstPassCropFallbacks", default: 0] += 1
                                 }
                             }
@@ -6232,21 +6298,22 @@ actor Transcriber {
                         if checkUnlistedEdge {
                             performanceDiagnostics?["qwenUnlistedEdgeCropAttempts", default: 0] += 1
                         }
-                        var cropOutputs: [String] = []
-                        cropOutputs.reserveCapacity(cropWindows.count)
+                        var cropEdits: [FirstPassCrop.Edit?] = []
+                        var cropHints: [Bool] = []
+                        var cropTerms: [[String]] = []
                         var allRussian = true
-                        var cropHasCyrillicHints = false
-                        var cropPromptTerms: Set<String> = []
                         for window in cropWindows {
+                            cropEdits.append(nil)
+                            cropHints.append(false)
+                            cropTerms.append([])
                             let lo = max(0, min(samples.count, Int((window.audioRange.lowerBound * 16_000).rounded())))
                             let hi = max(lo, min(samples.count, Int((window.audioRange.upperBound * 16_000).rounded())))
-                            guard hi > lo else { allRussian = false; break }
+                            guard hi > lo else { allRussian = false; continue }
                             let cropClip = Array(samples[lo..<hi])
                             let cropDur = Double(cropClip.count) / 16_000
                             let cropMaxTokens = min(128, max(32, Int(cropDur * 12) + 16))
                             let cropVocab = spokenVocabulary.verificationVocabulary(in: [window.cropSourceText, window.cropHeardText])
                             let (cropHyp, hasCyrillicHints) = spokenVocabulary.promptResult(window.cropHeardText)
-                            cropHasCyrillicHints = cropHasCyrillicHints || hasCyrillicHints
                             let cropPrompt = RussianRecognition.context(vocabulary: cropVocab, hypothesis: cropHyp)
                             performanceDiagnostics?["qwenFirstPassCropCalls", default: 0] += 1
                             let cropChecked = try await generate(language: nil, context: cropPrompt,
@@ -6254,35 +6321,47 @@ actor Transcriber {
                                                                  maxTokensOverride: cropMaxTokens)
                             guard cropChecked.language?.lowercased() == "russian" else {
                                 allRussian = false
-                                break
+                                continue
                             }
-                            cropOutputs.append(cropChecked.text)
-                            cropPromptTerms.formUnion(promptTerms(cropVocab).filter { term in
+                            let index = cropEdits.count - 1
+                            cropHints[index] = hasCyrillicHints
+                            cropTerms[index] = promptTerms(cropVocab).filter { term in
                                 RecognitionVocabulary.contains(term, in: cropHyp) // perf-checked: existing tech debt — crop retry checks its acoustic text
                                     || RecognitionVocabulary.contains(term, in: window.cropSourceText) // perf-checked: existing tech debt — crop retry checks its source text
-                            })
+                            }
+                            cropEdits[index] = FirstPassCrop.edit(original: text, window: window,
+                                output: cropChecked.text, normalizeOutput: spokenVocabulary.apply(to:))
                         }
-                        if allRussian,
-                           let spliced = FirstPassCrop.spliceWithEvidence(original: text, windows: cropWindows,
-                                cropOutputs: cropOutputs, normalizeOutput: spokenVocabulary.apply(to:)) {
-                            handledByCrop = true
-                            performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
-                            // The planner accounted for every disagreement. A term
-                            // in the full shortlist can also be accounted for by
-                            // agreement between both acoustic reads outside the crop.
-                            cropPromptTerms.formUnion(promptTerms(compactVocabulary).filter { term in
+                        var acceptedTerms: Set<String> = []
+                        let outcome = FirstPassCrop.revise(original: text, edits: cropEdits) { candidate, rawCandidate, index in
+                            let revised = RussianRecognition.revisedText(original: text, candidate: candidate,
+                                corroboration: rawHypothesis, hypothesis: hypothesis, vocabulary: vocabulary,
+                                usesCyrillicHints: cropHints[index], dictionaryCorroboration: canonical,
+                                rawCandidate: rawCandidate)
+                            if let revised, revised != text, !cropTerms[index].isEmpty {
+                                acceptedTerms.formUnion(cropTerms[index])
+                            }
+                            return revised
+                        }
+                        let allSpliced = outcome.allSpliced
+                        // Preserve the full shortlist bookkeeping when all crops
+                        // aligned, including a deliberate consensus rejection.
+                        if allSpliced {
+                            acceptedTerms.formUnion(cropTerms.flatMap { $0 })
+                            acceptedTerms.formUnion(promptTerms(compactVocabulary).filter { term in
                                 RecognitionVocabulary.contains(term, in: canonical) // perf-checked: existing tech debt — diagnostics check the canonical text
                                     && RecognitionVocabulary.contains(term, in: text) // perf-checked: existing tech debt — diagnostics check the primary text
                             })
-                            if !cropPromptTerms.isEmpty { recordPromptedTerms(cropPromptTerms.sorted()) }
-                            if let revised = RussianRecognition.revisedText(original: text, candidate: spliced.normalized,
-                                corroboration: rawHypothesis, hypothesis: hypothesis, vocabulary: vocabulary,
-                                usesCyrillicHints: cropHasCyrillicHints, dictionaryCorroboration: canonical,
-                                rawCandidate: spliced.raw) {
-                                text = revised
-                            }
-                        } else if !allRussian || !compactVocabulary.isEmpty || usesCyrillicHints || duration <= 14.0 {
-                            handledByCrop = false
+                        }
+                        if allSpliced || outcome.accepted > 0, !acceptedTerms.isEmpty {
+                            recordPromptedTerms(acceptedTerms.sorted())
+                        }
+                        if let revised = outcome.revision { text = revised }
+                        performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += Double(outcome.accepted)
+                        if outcome.accepted > 0 || allSpliced {
+                            handledByCrop = true
+                        } else if (!allSpliced && cropEdits.allSatisfy { $0 != nil })
+                            || !allRussian || !compactVocabulary.isEmpty || usesCyrillicHints || duration <= 14.0 {
                             performanceDiagnostics?["qwenFirstPassCropFallbacks", default: 0] += 1
                         } else {
                             handledByCrop = true

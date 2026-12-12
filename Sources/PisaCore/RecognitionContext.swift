@@ -234,6 +234,9 @@ struct RecognitionContext {
     private let byStart: [Turn]
     private let byEnd: [Turn]
     private let turnsByID: [UUID: Turn]
+    private let timedClauseTurns: [TranscriptSegment]
+    private let timedClauseIntervals: RecognitionTurnIntervals
+    private let currentTurnCount: Int
 
     init(segments: [TranscriptSegment], preceding: [TranscriptSegment] = []) {
         let current = Set(segments.map(\.id))
@@ -242,6 +245,31 @@ struct RecognitionContext {
         byEnd = (turns + preceding.filter { !current.contains($0.id) }.map(Turn.init))
             .sorted { $0.segment.end < $1.segment.end }
         turnsByID = Dictionary(turns.map { ($0.segment.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let combined = segments + preceding
+        timedClauseTurns = combined
+        timedClauseIntervals = RecognitionTurnIntervals(combined)
+        currentTurnCount = segments.count
+    }
+
+    func hasTimedClauseNeighbors(for target: TranscriptSegment) -> Bool {
+        let name = target.audioFile
+        let isRemote = name?.contains("-remote.") == true
+        let distance = 15.0
+        let nearby = timedClauseIntervals.intersecting(
+            (target.start - distance.nextUp).nextDown, (target.end + distance.nextUp).nextUp)
+        guard nearby.contains(where: {
+            let neighbor = timedClauseTurns[$0]
+            return neighbor.id != target.id
+                && (neighbor.audioFile == name || (isRemote && neighbor.audioFile?.contains("-remote.") == true))
+                && neighbor.independentRecognitionLanguage != false
+                && max(neighbor.start - target.end, target.start - neighbor.end) <= distance
+                && BackchannelLanguage.isRussianContext(neighbor.text)
+        }) else { return false }
+        return !timedClauseIntervals.intersecting(target.start, target.end).contains {
+            let neighbor = timedClauseTurns[$0]
+            return $0 < currentTurnCount && neighbor.id != target.id && neighbor.audioFile == name
+                && neighbor.start < target.end && target.start < neighbor.end
+        }
     }
 
     /// Cached per-turn technology vocabulary expansion: avoids rescanning the
@@ -660,7 +688,7 @@ struct RecognitionContext {
     /// by the same speaker within `maxGap` seconds for Phase C Qwen continuity.
     static func previousSameSpeakerTail(before target: TranscriptSegment, in segments: [TranscriptSegment],
                                         maxGap: Double = 5.0, maxWords: Int = 16,
-                                        minSpeakerSimilarity: Float = 0.72) -> String? {
+                                        minSpeakerSimilarity: Float = 0.72, intervals: RecognitionTurnIntervals? = nil) -> String? {
         guard let track = target.audioFile else { return nil }
         let isMic = track.contains("-mic.")
         let targetHasEmbedding = target.embedding.map { !$0.isEmpty } ?? false
@@ -672,7 +700,10 @@ struct RecognitionContext {
             let denom = sqrt(na) * sqrt(nb)
             return denom > 1e-6 && (dot / denom) >= minSpeakerSimilarity
         }
-        let candidates = segments.filter { seg in
+        let lower = (target.start - maxGap.nextUp).nextDown
+        let upper = target.start + 0.05
+        let indices = intervals?.ending(from: lower, through: upper) ?? Array(segments.indices)
+        let candidates = indices.lazy.map { segments[$0] }.filter { seg in
             guard seg.id != target.id, seg.audioFile == track,
                   seg.end <= target.start + 0.05, target.start - seg.end <= maxGap,
                   seg.independentRecognitionLanguage != false else { return false }
@@ -3996,5 +4027,72 @@ extension RecognitionContext.ContextualScriptRepair {
             }
             return start..<j
         }
+    }
+}
+
+/// Returns matching input positions, preserving the caller's order even for
+/// equal timestamps and nested turns on interleaved tracks.
+struct RecognitionTurnIntervals {
+    private struct Entry {
+        let start: Double
+        let end: Double
+        let position: Int
+    }
+
+    private let byStart: [Entry]
+    private let byEnd: [Entry]
+    private let maximumEnds: [Double]
+    private let unordered: [Entry]
+
+    init(_ turns: [TranscriptSegment]) {
+        let entries = turns.enumerated().map { Entry(start: $0.element.start, end: $0.element.end, position: $0.offset) }
+        let ordered = entries.filter { !$0.start.isNaN && !$0.end.isNaN }
+        let sorted = ordered.sorted { $0.start < $1.start }
+        byStart = sorted
+        byEnd = ordered.sorted { $0.end < $1.end }
+        unordered = entries.filter { $0.start.isNaN || $0.end.isNaN }
+        var maximumEnds = [Double](repeating: -.infinity, count: max(1, ordered.count * 4))
+        func populate(_ node: Int, _ lower: Int, _ upper: Int) -> Double {
+            if upper - lower == 1 {
+                maximumEnds[node] = sorted[lower].end
+            } else {
+                let middle = (lower + upper) / 2
+                maximumEnds[node] = max(populate(node * 2, lower, middle), populate(node * 2 + 1, middle, upper))
+            }
+            return maximumEnds[node]
+        }
+        if !ordered.isEmpty { _ = populate(1, 0, ordered.count) }
+        self.maximumEnds = maximumEnds
+    }
+
+    /// The caller applies its original predicate to these candidates so it can
+    /// retain exact floating-point comparisons at the edge of a time window.
+    func intersecting(_ lower: Double, _ upper: Double) -> [Int] {
+        if lower.isNaN || upper.isNaN { return (byStart.map(\.position) + unordered.map(\.position)).sorted() }
+        var matches = unordered.map(\.position)
+        func collect(_ node: Int, _ start: Int, _ end: Int) {
+            guard start < end, byStart[start].start <= upper, maximumEnds[node] >= lower else { return }
+            if end - start == 1 {
+                matches.append(byStart[start].position)
+            } else {
+                let middle = (start + end) / 2
+                collect(node * 2, start, middle)
+                collect(node * 2 + 1, middle, end)
+            }
+        }
+        collect(1, 0, byStart.count)
+        return matches.sorted()
+    }
+
+    func ending(from lower: Double, through upper: Double) -> [Int] {
+        if lower.isNaN || upper.isNaN { return (byEnd.map(\.position) + unordered.map(\.position)).sorted() }
+        var start = 0
+        var end = byEnd.count
+        while start < end {
+            let middle = (start + end) / 2
+            if byEnd[middle].end < lower { start = middle + 1 } else { end = middle }
+        }
+        let matches = byEnd[start...].prefix(while: { $0.end <= upper }).map(\.position)
+        return (matches + unordered.map(\.position)).sorted()
     }
 }

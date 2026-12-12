@@ -29,6 +29,20 @@ final class RecognitionBoundaryOverlapTests: XCTestCase {
         XCTAssertNil(RecognitionBoundaryOverlap.candidate(left: "Ну да", right: "Да, всё верно"))
     }
 
+    func testRereadPreflightRequiresOneIdenticallyTimedWordAcrossTheCut() {
+        XCTAssertTrue(RecognitionBoundaryOverlap.canRereadDuplicate(left: "Все эти данные", right: "Данные, уже готовы",
+            leftWords: left, rightWords: right, cut: 2, sharedAudio: 1.88..<2.12))
+
+        var differentAcousticWord = left
+        differentAcousticWord[1] = RecognitionTimedWord(text: "объём", start: 1.9, end: 2.15)
+        XCTAssertFalse(RecognitionBoundaryOverlap.canRereadDuplicate(left: "Все эти данные", right: "Данные, уже готовы",
+            leftWords: differentAcousticWord, rightWords: right, cut: 2, sharedAudio: 1.88..<2.12))
+        XCTAssertFalse(RecognitionBoundaryOverlap.canRereadDuplicate(left: "Все эти данные", right: "Данных уже готовы",
+            leftWords: left, rightWords: right, cut: 2, sharedAudio: 1.88..<2.12))
+        XCTAssertFalse(RecognitionBoundaryOverlap.canRereadDuplicate(left: "Все эти данные", right: "Данные, уже готовы",
+            leftWords: left, rightWords: right, cut: 2, sharedAudio: 1..<2))
+    }
+
     func testASeparateLaterOccurrenceIsNotRemoved() {
         let later = whole + [RecognitionTimedWord(text: "данные", start: 4, end: 4.5)]
         XCTAssertEqual(resolve(later, rightText: "Данные, уже готовы, данные проверены"), "уже готовы, данные проверены")
@@ -121,5 +135,84 @@ final class RecognitionBoundaryOverlapTests: XCTestCase {
     func testSingleWordRepliesCannotDisappear() {
         XCTAssertNil(resolve(whole, rightText: "Данные"))
         XCTAssertNil(resolve(whole, leftText: "Данные"))
+    }
+
+    func testFixedDecoderOutputsMeasureBoundaryRereadGateWithoutChangingResults() {
+        struct Fixture {
+            let name: String
+            let leftText: String
+            let rightText: String
+            let leftWords: [RecognitionTimedWord]
+            let rightWords: [RecognitionTimedWord]
+            let unionWords: [RecognitionTimedWord]
+            let reread: String
+            let expected: [String]
+            let expectedReread: Bool
+        }
+        func word(_ text: String, _ start: Double, _ end: Double) -> RecognitionTimedWord {
+            RecognitionTimedWord(text: text, start: start, end: end)
+        }
+        // All excerpts share the same genuine cut and 240 ms audio overlap.
+        // Inputs are fixed synthetic decoder outputs, not meeting transcripts.
+        let cut = 2.0, shared = 1.88..<2.12
+        let fixtures = [
+            Fixture(name: "confirmed duplicate", leftText: "Все эти данные", rightText: "Данные, уже готовы",
+                leftWords: left, rightWords: right, unionWords: whole, reread: "",
+                expected: ["Все эти данные", "уже готовы"], expectedReread: true),
+            Fixture(name: "two separately spoken words", leftText: "Все эти данные", rightText: "Данные, уже готовы",
+                leftWords: [left[0], word("данные", 1.85, 2.01)],
+                rightWords: [word("данные", 2.02, 2.3), right[1]],
+                unionWords: [whole[0], word("данные", 1.85, 2.01), word("данные", 2.02, 2.3), whole[2]],
+                reread: "", expected: ["Все эти данные", "Данные, уже готовы"], expectedReread: true),
+            Fixture(name: "word outside shared audio", leftText: "Все эти данные", rightText: "«Данные», уже готовы",
+                leftWords: [word("эти", 1.2, 1.5), word("данные", 1.6, 1.8)], rightWords: right,
+                unionWords: [word("эти", 1.2, 1.5), word("данные", 1.6, 1.8), word("данные", 2.05, 2.3), whole[2]],
+                reread: "", expected: ["Все эти данные", "«Данные», уже готовы"], expectedReread: false),
+            Fixture(name: "different acoustic word", leftText: "Все эти данные", rightText: "Данные, уже готовы",
+                leftWords: [left[0], word("объём", 1.9, 2.15)], rightWords: right, unionWords: whole,
+                reread: "", expected: ["Все эти данные", "Данные, уже готовы"], expectedReread: false),
+            Fixture(name: "clipped word repair", leftText: "Мы обещали первым.", rightText: "первоу реализацию.",
+                leftWords: [word("обещали", 1.4, 1.9), word("пе", 1.9, 2.1)],
+                rightWords: [word("первую", 2.1, 2.4), word("реализацию", 2.4, 2.9)],
+                unionWords: [word("обещали", 1.4, 2.01), word("первую", 2.01, 2.4), word("реализацию", 2.4, 2.9)],
+                reread: "Мы обещали первую реализацию.",
+                expected: ["Мы обещали.", "первую реализацию."], expectedReread: true)
+        ]
+        var beforeCount = 0, afterCount = 0, changedResults = 0
+        for fixture in fixtures {
+            let candidate = RecognitionBoundaryOverlap.candidate(left: fixture.leftText, right: fixture.rightText)
+            let duplicate = RecognitionBoundaryOverlap.canRereadDuplicate(left: fixture.leftText, right: fixture.rightText,
+                leftWords: fixture.leftWords, rightWords: fixture.rightWords, cut: cut, sharedAudio: shared)
+            let repair = RecognitionBoundaryRepair.probe(left: fixture.leftText, right: fixture.rightText,
+                leftWords: fixture.leftWords, rightWords: fixture.rightWords, cut: cut, sharedAudio: shared)
+            let before = candidate != nil || repair != nil
+            let after = duplicate || repair != nil
+            XCTAssertTrue(before, fixture.name)
+            XCTAssertEqual(after, fixture.expectedReread, fixture.name)
+            beforeCount += before ? 1 : 0
+            afterCount += after ? 1 : 0
+            func result(shouldReread: Bool, tryDuplicate: Bool) -> [String] {
+                guard shouldReread else { return [fixture.leftText, fixture.rightText] }
+                if tryDuplicate, let revised = RecognitionBoundaryOverlap.revisedRight(left: fixture.leftText,
+                    right: fixture.rightText, leftWords: fixture.leftWords, rightWords: fixture.rightWords,
+                    unionWords: fixture.unionWords, cut: cut, sharedAudio: shared) {
+                    return [fixture.leftText, revised]
+                }
+                if let repair, let proposal = RecognitionBoundaryRepair.proposal(repair, unionWords: fixture.unionWords),
+                   let revised = RecognitionBoundaryRepair.confirm(proposal, reread: fixture.reread) {
+                    return [revised.left, revised.right]
+                }
+                return [fixture.leftText, fixture.rightText]
+            }
+            let old = result(shouldReread: before, tryDuplicate: candidate != nil)
+            let new = result(shouldReread: after, tryDuplicate: duplicate)
+            changedResults += old == new ? 0 : 1
+            XCTAssertEqual(old, fixture.expected, fixture.name)
+            XCTAssertEqual(new, fixture.expected, fixture.name)
+        }
+        XCTAssertEqual(beforeCount, 5)
+        XCTAssertEqual(afterCount, 3)
+        XCTAssertEqual(changedResults, 0)
+        print("BOUNDARY_GATE_FIXED_OUTPUTS total=\(fixtures.count) before=\(beforeCount) after=\(afterCount) changedResults=\(changedResults)")
     }
 }
