@@ -74,6 +74,7 @@ if (( list_scenarios )); then
     "empty-scenes" \
     "transcript-playback" \
     "sidebar-trash" \
+    "sidebar-selection" \
     "drag-and-drop" \
     "large-sidebar" \
     "appearance" \

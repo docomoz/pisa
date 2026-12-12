@@ -1161,6 +1161,7 @@ enum InterfaceLayoutTests {
         "empty-scenes",
         "transcript-playback",
         "sidebar-trash",
+        "sidebar-selection",
         "drag-and-drop",
         "large-sidebar",
         "appearance",
@@ -1366,6 +1367,9 @@ enum InterfaceLayoutTests {
             }
             if runSidebarTrash {
                 try suite.checkSidebarTrashEmptying(root: root)
+            }
+            if runAll || tokens.contains("sidebar-selection") {
+                try suite.checkSingleSidebarSelection(root: root)
             }
             if runAll || tokens.contains("drag-and-drop") {
                 try suite.checkDragAndDrop(state: AppState(rootURL: root.appendingPathComponent("drag-and-drop")))
@@ -3328,6 +3332,204 @@ private final class LayoutSuite {
                 host.frames[.sidebarTrashPurgeProgress] == nil &&
                 host.frames[.sidebarTrashProgressCount] == nil
             }, "clearing trash purge progress hides sidebar progress UI")
+        }
+    }
+
+    func checkSingleSidebarSelection(root: URL) throws {
+        let calendar = Calendar.current
+        guard let reference = calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 12)),
+              let yesterday = calendar.date(byAdding: .day, value: -1, to: reference),
+              let thisWeek = calendar.date(byAdding: .day, value: -3, to: reference),
+              let earlier = calendar.date(byAdding: .hour, value: -2, to: thisWeek),
+              let archiveDate = calendar.date(byAdding: .month, value: -1, to: reference) else {
+            throw PisaError.message("Could not create dates for the sidebar selection fixture")
+        }
+
+        func recording(_ title: String, on date: Date) -> Meeting {
+            var meeting = Meeting(title: title, source: "Тестовое аудио")
+            meeting.date = date
+            meeting.status = .ready
+            meeting.duration = 900
+            meeting.segments = [.init(start: 0, end: 1, speaker: "Анна", text: "Обсудили результаты.")]
+            return meeting
+        }
+
+        let upper = recording("Разбор результатов тестирования ПО", on: yesterday)
+        let lower = recording("Подготовка нового выпуска каталога", on: thisWeek)
+        let neighbour = recording("Планы", on: earlier)
+        let meetings = [upper, lower, neighbour]
+        let rowElements = meetings.map { InterfaceLayoutElement.sidebarRecording($0.id) }
+        let archive = (1...24).map { index in
+            recording("Архивная запись \(index)", on: archiveDate.addingTimeInterval(-3600 * Double(index)))
+        }
+
+        for (size, scale, appearance) in [
+            (CGSize(width: 980, height: 660), CGFloat(1), AppAppearance.light),
+            (CGSize(width: 1200, height: 800), CGFloat(1.2), AppAppearance.dark),
+        ] {
+            let suffix = "\(appearance.rawValue)-\(Int(scale * 100))"
+            scenario = "sidebar selection \(suffix)"
+            let state = AppState(rootURL: root.appendingPathComponent("sidebar-selection-\(suffix)"))
+            state.modelSetup.phase = .ready
+            state.meetings = meetings + archive
+            let host = LayoutHost(MainView().environmentObject(state).environment(\.websiteScreenshotDateReference, reference),
+                                  size: size, scale: scale, appearance: appearance)
+            defer { host.close() }
+
+            var environment = EnvironmentValues()
+            environment.colorScheme = appearance.colorScheme ?? .light
+            let selectedFill = PisaDesign.Colors.selection.resolve(in: environment)
+            let unselectedFill = PisaDesign.Colors.sidebar.resolve(in: environment)
+
+            func checkFill(expectedSelection: UUID?, after action: String) {
+                guard let visible = frames([.sidebarRecordingsScroll] + rowElements, in: host),
+                      let bitmap = host.snapshotBitmap() else {
+                    check(false, "\(action): recordings must render in an offscreen snapshot")
+                    return
+                }
+                let viewport = visible[0]
+                for (meeting, row) in zip(meetings, visible.dropFirst()) {
+                    guard viewport.contains(row), let metadata = host.frames[.sidebarRecordingMetadata(meeting.id)],
+                          !metadata.isEmpty, row.contains(metadata) else {
+                        check(false, "\(action): \(meeting.title) is fully visible with metadata")
+                        continue
+                    }
+                    let isSelected = meeting.id == expectedSelection
+                    let expected = isSelected ? selectedFill : unselectedFill
+                    // The trailing portion of the metadata line is empty on all fixture cards.
+                    let insets: [CGFloat] = [16, 22, 28]
+                    let offsets: [CGFloat] = [-2, 0, 2]
+                    let points = insets.flatMap { inset in
+                        offsets.map { offset in
+                            CGPoint(x: row.maxX - inset, y: metadata.midY + offset)
+                        }
+                    }
+                    let matchesFill = points.allSatisfy { point in
+                        guard let color = host.pixelColor(at: point, in: bitmap) else { return false }
+                        return max(abs(color.redComponent - CGFloat(expected.red)),
+                                   abs(color.greenComponent - CGFloat(expected.green)),
+                                   abs(color.blueComponent - CGFloat(expected.blue))) < 0.02
+                    }
+                    check(matchesFill, "\(action): \(meeting.title) has the \(isSelected ? "selected" : "unselected") fill")
+                }
+            }
+
+            func clickAndCheck(_ meeting: Meeting, screenshot: String) throws {
+                guard let row = frames([.sidebarRecording(meeting.id)], in: host)?.first else { return }
+                host.click(row.center)
+                check(host.wait {
+                    guard state.selection == meeting.id, let title = host.frames[.meetingTitle] else { return false }
+                    return host.field(in: title)?.stringValue == meeting.title
+                }, "clicking \(meeting.title) selects it and opens its details")
+                checkFill(expectedSelection: meeting.id, after: "click on \(meeting.title)")
+                try saveScreenshot("sidebar-selection-\(suffix)-\(screenshot)", in: host)
+            }
+
+            guard let initial = frames([.sidebarDateSectionHeading("yesterday"), .sidebarDateSectionHeading("this-week")] + rowElements, in: host) else { continue }
+            check(initial[0].maxY <= initial[2].minY && initial[2].maxY <= initial[1].minY &&
+                  initial[1].maxY <= initial[3].minY && initial[3].maxY <= initial[4].minY,
+                  "the two targets are the first recordings in two different date sections")
+            check(initial[2].height > initial[4].height + 8 && initial[3].height > initial[4].height + 8,
+                  "both target titles wrap over two lines")
+            checkFill(expectedSelection: nil, after: "before selection")
+            try clickAndCheck(lower, screenshot: "lower")
+            try clickAndCheck(upper, screenshot: "upper")
+            try clickAndCheck(lower, screenshot: "lower-again")
+
+            guard let top = frames([.sidebarRecordingsScroll] + rowElements, in: host),
+                  let lastRecording = archive.last else { continue }
+            guard let sidebarScroll = host.scrollView(for: .sidebarRecordingsScroll),
+                  sidebarScroll.documentView != nil else {
+                check(false, "recordings viewport has a native scroll view with a document")
+                continue
+            }
+            let viewport = top[0]
+            let startY = sidebarScroll.contentView.bounds.minY
+            let lastRow = InterfaceLayoutElement.sidebarRecording(lastRecording.id)
+            let lowestTargetY = top.dropFirst().reduce(viewport.minY) { max($0, $1.maxY) }
+            let distanceToHideTargets = lowestTargetY - viewport.minY
+
+            func moveClip(in scroll: NSScrollView, to y: CGFloat) {
+                let clip = scroll.contentView
+                var proposed = clip.bounds
+                proposed.origin.y = y
+                clip.scroll(to: clip.constrainBoundsRect(proposed).origin)
+                scroll.reflectScrolledClipView(clip)
+                host.settle()
+            }
+
+            func bottomY(in scroll: NSScrollView) -> CGFloat {
+                let clip = scroll.contentView
+                var proposed = clip.bounds
+                let inset = scroll.contentInsets.bottom
+                proposed.origin.y = clip.isFlipped ? clip.documentRect.maxY + inset
+                                                   : clip.documentRect.minY - proposed.height - inset
+                return clip.constrainBoundsRect(proposed).minY
+            }
+
+            func atEndWithTargetsOffscreen(_ scroll: NSScrollView) -> Bool {
+                guard scroll.documentView != nil else { return false }
+                let clip = scroll.contentView
+                let y = clip.bounds.minY
+                let distance = clip.isFlipped ? y - startY : startY - y
+                // Row preferences can retain their pre-scroll coordinates. Use actual clip travel
+                // to prove the initially measured rows are above the viewport.
+                return distance > distanceToHideTargets && abs(y - bottomY(in: scroll)) <= 1 &&
+                    host.frames[lastRow]?.isEmpty == false
+            }
+
+            func scrollDiagnostic(_ scroll: NSScrollView) -> String {
+                "initial y \(startY), travel required \(distanceToHideTargets), clip \(scroll.contentView.bounds), " +
+                    "document \(scroll.contentView.documentRect), bottom y \(bottomY(in: scroll)), " +
+                    "last archive row \(String(describing: host.frames[lastRow]))"
+            }
+
+            // Advance one page at a time so LazyVStack can materialize rows and update its
+            // estimated content size before computing the next scroll position.
+            for _ in 0..<8 {
+                if atEndWithTargetsOffscreen(sidebarScroll) { break }
+                let clip = sidebarScroll.contentView
+                let step = clip.bounds.height * 0.8 * (clip.isFlipped ? 1 : -1)
+                moveClip(in: sidebarScroll, to: clip.bounds.minY + step)
+            }
+            let reachedEnd = host.wait { atEndWithTargetsOffscreen(sidebarScroll) }
+            check(reachedEnd && state.selection == lower.id,
+                  "the selected recording remains selected offscreen at the end (\(scrollDiagnostic(sidebarScroll)))")
+            try saveScreenshot("sidebar-selection-\(suffix)-scroll-end", in: host)
+            let endY = sidebarScroll.contentView.bounds.minY
+
+            state.selectLibraryResult(upper.id)
+            host.settle()
+            guard let currentScroll = host.scrollView(for: .sidebarRecordingsScroll),
+                  currentScroll.documentView != nil else {
+                check(false, "recordings viewport keeps its native scroll view after switching selection")
+                continue
+            }
+            let stayedAtEnd = host.wait {
+                state.selection == upper.id && atEndWithTargetsOffscreen(currentScroll) &&
+                    abs(currentScroll.contentView.bounds.minY - endY) <= 1
+            }
+            check(stayedAtEnd, "switching selection offscreen keeps the sidebar at y \(endY) (\(scrollDiagnostic(currentScroll)))")
+            moveClip(in: currentScroll, to: startY)
+            check(host.wait {
+                abs(currentScroll.contentView.bounds.minY - startY) <= 1 &&
+                    rowElements.allSatisfy { host.frames[$0].map { viewport.contains($0) } ?? false }
+            }, "both targets and their neighbour are fully visible after scrolling back")
+            checkFill(expectedSelection: upper.id, after: "scrolling back after changing selection offscreen")
+            try saveScreenshot("sidebar-selection-\(suffix)-scroll-return", in: host)
+
+            var moved = lower
+            moved.date = reference
+            state.meetings = [moved, upper, neighbour] + archive
+            check(host.wait {
+                guard let today = host.frames[.sidebarDateSectionHeading("today")],
+                      let yesterday = host.frames[.sidebarDateSectionHeading("yesterday")],
+                      let row = host.frames[.sidebarRecording(moved.id)] else { return false }
+                return today.maxY <= row.minY && row.maxY <= yesterday.minY
+            }, "changing the date moves the former selection to today's section")
+            check(state.selection == upper.id, "regrouping keeps the selected recording")
+            checkFill(expectedSelection: upper.id, after: "regrouping")
+            try saveScreenshot("sidebar-selection-\(suffix)-regrouped", in: host)
         }
     }
 
