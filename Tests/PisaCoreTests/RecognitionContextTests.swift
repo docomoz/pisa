@@ -2245,4 +2245,119 @@ final class RecognitionContextTests: XCTestCase {
         }
     }
 
+    func testSplitCyrillicTwoConsonantAndCompoundFinalStopFullCycle() throws {
+        // 1. Full cycle: "Бронегис, Геопэй"
+        let vocabulary = "Бронегис, Геопэй"
+        let spoken = SpokenVocabulary(vocabulary)
+        let parakeet = "На следующей встрече обсудим Бронеги с Эгиопой. Проверим бронегис в четверг."
+        let gigaam = "на следующей встрече обсудим бронегис и геопий проверим бронегис в четверг"
+
+        // a) "Бронеги с" is restored to "Бронегис" without touching ordinary phrases or "с Бронегисом".
+        let normalizedPrimary = spoken.apply(to: parakeet)
+        XCTAssertEqual(normalizedPrimary, "На следующей встрече обсудим Бронегис Эгиопой. Проверим Бронегис в четверг.")
+        let normalizedAcoustic = spoken.apply(to: gigaam)
+
+        // b) "Геопэй" enters both contextual and primary verification plans.
+        let seg = segment(0, 8, normalizedPrimary)
+        let retry = try XCTUnwrap(
+            RecognitionContext(segments: [seg]).plan(
+                for: seg,
+                independent: gigaam,
+                vocabulary: vocabulary,
+                spokenVocabulary: spoken,
+                normalizedAcoustic: normalizedAcoustic
+            )
+        )
+        XCTAssertTrue(retry.plannedTerms.contains("Геопэй"))
+        XCTAssertTrue(retry.glossaryNearMissTerms.contains("Геопэй"))
+        XCTAssertTrue(RussianRecognition.canRevise(
+            original: normalizedPrimary,
+            corroboration: gigaam,
+            hypothesis: normalizedAcoustic,
+            vocabulary: vocabulary,
+            dictionaryCorroboration: normalizedAcoustic
+        ))
+
+        // c) Both sentence-1 verifier output and spliced crop output produce the expected revision.
+        let expected = "На следующей встрече обсудим Бронегис и Геопэй. Проверим Бронегис в четверг."
+        for candidate in [
+            "На следующей встрече обсудим Бронегис и Геопэй.",
+            "На следующей встрече обсудим Бронегис и Геопэй. Проверим Бронегис в четверг."
+        ] {
+            XCTAssertEqual(
+                RecognitionContext.revisedText(
+                    original: normalizedPrimary,
+                    candidate: candidate,
+                    corroboration: normalizedAcoustic,
+                    retry: retry,
+                    vocabulary: vocabulary,
+                    candidateIsAcoustic: true,
+                    rawCorroboration: gigaam
+                ),
+                expected,
+                candidate
+            )
+            XCTAssertEqual(
+                RussianRecognition.revisedText(
+                    original: normalizedPrimary,
+                    candidate: candidate,
+                    corroboration: gigaam,
+                    hypothesis: normalizedAcoustic,
+                    vocabulary: vocabulary,
+                    usesCyrillicHints: false,
+                    dictionaryCorroboration: normalizedAcoustic
+                ),
+                expected,
+                candidate
+            )
+        }
+
+        // 2. Span compatibility for split Cyrillic term vs preposition + existing term / common phrases.
+        XCTAssertTrue(RecognitionContext.isSpanCompatibleWithGlossaryTerm("Бронеги с", term: "Бронегис"))
+        XCTAssertFalse(RecognitionContext.isSpanCompatibleWithGlossaryTerm("с Бронегисом", term: "Бронегис"))
+        XCTAssertFalse(RecognitionContext.isSpanCompatibleWithGlossaryTerm("с братом", term: "Бронегис"))
+        XCTAssertFalse(RecognitionContext.isSpanCompatibleWithGlossaryTerm("в четверг", term: "Бронегис"))
+        XCTAssertFalse(RecognitionContext.isTwoConsonantCyrillicNearMiss("гопый", term: "Геопэй"))
+        XCTAssertFalse(RecognitionContext.isTwoConsonantCyrillicNearMiss("гапай", term: "Геопэй"))
+
+        // 3. Compound >= 8 letters dropping final stop ("Retail Rocket" <-> "ритейло руки").
+        let rrVocab = "Retail Rocket"
+        let rrSpoken = SpokenVocabulary(rrVocab)
+        let rrSource = "Мы вчера подключили ритейло руки для рассылок."
+        let rrSeg = segment(20, 26, rrSource)
+        let rrRetry = try XCTUnwrap(
+            RecognitionContext(segments: [rrSeg]).plan(
+                for: rrSeg,
+                independent: rrSource,
+                vocabulary: rrVocab,
+                spokenVocabulary: rrSpoken
+            )
+        )
+        XCTAssertTrue(rrRetry.plannedTerms.contains("Retail Rocket"))
+        XCTAssertTrue(rrRetry.glossaryNearMissTerms.contains("Retail Rocket"))
+        XCTAssertEqual(
+            RecognitionContext.revisedText(
+                original: rrSource,
+                candidate: "Мы вчера подключили Retail Rocket для рассылок.",
+                corroboration: rrSource,
+                retry: rrRetry,
+                vocabulary: rrVocab,
+                candidateIsAcoustic: true
+            ),
+            "Мы вчера подключили Retail Rocket для рассылок."
+        )
+
+        // Negative control: ordinary Russian word "руки" must never schedule or rewrite without match.
+        let handsSource = "Мы вчера помыли руки перед ужином."
+        let handsSeg = segment(30, 34, handsSource)
+        XCTAssertNil(
+            RecognitionContext(segments: [handsSeg]).plan(
+                for: handsSeg,
+                independent: handsSource,
+                vocabulary: rrVocab,
+                spokenVocabulary: rrSpoken
+            )
+        )
+    }
+
 }

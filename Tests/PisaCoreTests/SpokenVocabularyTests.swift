@@ -939,4 +939,36 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertEqual(SpokenVocabulary("Битрикс24").apply(to: "Завели в Битрикс 24 и Битрикс двадцать четыре."),
                        "Завели в Битрикс24 и Битрикс24.")
     }
+
+    func testSplitCyrillicFunctionWordCompoundEnglishAndMixedTokensWithNegativeControls() {
+        let cyrVocab = SpokenVocabulary("Бронегис, Геопэй")
+        XCTAssertEqual(
+            cyrVocab.apply(to: "На следующей встрече обсудим Бронеги с Эгиопой. Проверим бронегис в четверг."),
+            "На следующей встрече обсудим Бронегис Эгиопой. Проверим Бронегис в четверг."
+        )
+        for untouched in ["Поговорили с братом вчера.", "Увидимся в четверг утром.", "Передали к Ивану позже.", "Работали с Бронегисом давно."] {
+            XCTAssertEqual(cyrVocab.apply(to: untouched), untouched, untouched)
+        }
+
+        let mindbox = SpokenVocabulary("Mindbox")
+        XCTAssertEqual(mindbox.apply(to: "Подключили майbox и майндбокс для рассылок."), "Подключили Mindbox и Mindbox для рассылок.")
+        XCTAssertEqual(mindbox.apply(to: "В мае box закрыли."), "В мае box закрыли.")
+
+        let retailVocab = SpokenVocabulary("Retail Rocket")
+        XCTAssertEqual(retailVocab.apply(to: "Мы вчера подключили ритейло руки и помыли руки."),
+                       "Мы вчера подключили ритейло руки и помыли руки.")
+        XCTAssertTrue(SpokenVocabulary.articulatoryKeyDistance("рEтEлAрAкE", "рEтEлрAкAт") <= 2.0)
+
+        let largeTerms = (1...30).map { "Термин\($0)" } + ["Бронегис", "Геопэй", "Mindbox", "Retail Rocket"]
+        let large = SpokenVocabulary(largeTerms.joined(separator: ", "))
+        let hints = Set(
+            large.verificationVocabulary(in: ["Обсудим Бронеги с Эгиопой и ритейло руки через майbox."])
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+        )
+        XCTAssertTrue(hints.contains("Бронегис"), "\(hints)")
+        XCTAssertTrue(hints.contains("Геопэй"), "\(hints)")
+        XCTAssertTrue(hints.contains("Mindbox"), "\(hints)")
+        XCTAssertTrue(hints.contains("Retail Rocket"), "\(hints)")
+    }
 }

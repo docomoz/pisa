@@ -114,4 +114,36 @@ final class ProtectedFileReadTests: XCTestCase {
         }
         XCTAssertEqual(reads, 1)
     }
+
+    func testProtectedFileWriteWritesToWritableDirectoryAndRespectsReadOnlyDirectory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("protected-write-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let writableURL = root.appendingPathComponent("ok.json")
+        let payload = Data("{\"ok\":true}".utf8)
+        try ProtectedFileWrite.write(payload, to: writableURL)
+        XCTAssertEqual(try Data(contentsOf: writableURL), payload)
+
+        let readOnlyDir = root.appendingPathComponent("readonly")
+        try FileManager.default.createDirectory(at: readOnlyDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o500])
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: readOnlyDir.path) }
+        XCTAssertThrowsError(try ProtectedFileWrite.write(payload, to: readOnlyDir.appendingPathComponent("blocked.json")))
+
+        let missingDir = root.appendingPathComponent("missing")
+        XCTAssertThrowsError(try ProtectedFileWrite.write(payload, to: missingDir.appendingPathComponent("missing.json")))
+
+        XCTAssertTrue(ProtectedFileWrite.isDataProtectionDenial(NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))))
+        XCTAssertTrue(ProtectedFileWrite.isDataProtectionDenial(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOTSUP))))
+        XCTAssertTrue(ProtectedFileWrite.isDataProtectionDenial(NSError(
+            domain: NSCocoaErrorDomain,
+            code: NSFileWriteNoPermissionError,
+            userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))]
+        )))
+        XCTAssertFalse(ProtectedFileWrite.isDataProtectionDenial(NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))))
+        XCTAssertFalse(ProtectedFileWrite.isDataProtectionDenial(NSError(domain: NSPOSIXErrorDomain, code: Int(ENOENT))))
+    }
 }

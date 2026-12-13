@@ -304,7 +304,7 @@ final class RecognitionCropProjectionTests: XCTestCase {
         XCTAssertNil(FirstPassCrop.plan(original: original,
             canonicalAcoustic: acoustic(heard, stride: 0.9), duration: 10.3))
         XCTAssertNil(FirstPassCrop.plan(original: original,
-            canonicalAcoustic: acoustic(heard, stride: 0.35), duration: 6.0))
+            canonicalAcoustic: acoustic(heard, stride: 0.25), duration: 3.1))
 
         let threeIslandsOrig = "И более того точечной и не вот этой огромной тусовкой которая сейчас уже не под крылом а собирать фичи команды сегодня"
         let threeIslandsHeard = "И более того точечно и не вот этой огромной да тусовкой которая сейчас у жены под крылом а собирать фичи команды сегодня"
@@ -366,5 +366,74 @@ final class RecognitionCropProjectionTests: XCTestCase {
             in: "в джире проверили другое слово сейчас", normalizeOutput: vocabulary.apply(to:)))
         XCTAssertFalse(RecognitionAudioFocus.anchorsMatched(original: trailing, target: back,
             in: "в джире проверили в джире проверили термин здесь", normalizeOutput: vocabulary.apply(to:)))
+    }
+
+    func testShortClipFrom3Point2sRelaxedAnchorsThreeWindowsAndIndependentSplice() throws {
+        // Клип >= 3.2 с и 1-словные уникальные якоря + проверка границ предложений Parakeet.
+        let shortOrig = "Мы обсудим Эгиопой завтра."
+        let shortHeard = "мы обсудим геопий завтра"
+        let shortTimed = RecognitionAcousticResult(text: shortHeard, words: [
+            RecognitionTimedWord(text: "мы", start: 0.2, end: 0.5),
+            RecognitionTimedWord(text: "обсудим", start: 0.7, end: 1.0),
+            RecognitionTimedWord(text: "геопий", start: 1.1, end: 1.5),
+            RecognitionTimedWord(text: "завтра", start: 1.6, end: 1.9)
+        ])
+        let validBounds = [FirstPassCrop.PrimarySentenceRange(start: 0.2, end: 2.0, text: shortOrig)]
+        let shortWindows = try XCTUnwrap(FirstPassCrop.plan(
+            original: shortOrig, canonicalAcoustic: shortTimed, duration: 3.3,
+            primarySentenceBounds: validBounds
+        ))
+        XCTAssertEqual(shortWindows.count, 1)
+        XCTAssertEqual(shortWindows[0].anchors, .internalAnchors(left: ["мы", "обсудим"], right: ["завтра"]))
+        let vocab = SpokenVocabulary("Геопэй")
+        let splicedShort = try XCTUnwrap(FirstPassCrop.spliceIndependentlyWithEvidence(
+            original: shortOrig, windows: shortWindows,
+            cropOutputs: ["мы обсудим Геопэй завтра"],
+            normalizeOutput: vocab.apply(to:)
+        ))
+        XCTAssertEqual(splicedShort.normalized, "Мы обсудим Геопэй завтра.")
+
+        // Если границы предложений Parakeet не пересекают остров, кроп отклоняется.
+        let disjointBounds = [FirstPassCrop.PrimarySentenceRange(start: 2.4, end: 3.3, text: shortOrig)]
+        XCTAssertNil(FirstPassCrop.plan(
+            original: shortOrig, canonicalAcoustic: shortTimed, duration: 3.3,
+            primarySentenceBounds: disjointBounds
+        ))
+
+        // Три независимых острова и независимая вклейка одного при срыве другого.
+        let threeOrig = "Вчера утром команда проверила Бронигис перед обедом затем после перерыва сверила Эгиопой сегодня вечером коллеги обсудили макбокс здесь"
+        let threeHeard = "вчера утром команда проверила бронегис перед обедом затем после перерыва сверила геопий сегодня вечером коллеги обсудили майндбокс здесь"
+        let threeWords = threeHeard.split(separator: " ").enumerated().map { idx, tok in
+            RecognitionTimedWord(text: String(tok), start: Double(idx) * 0.75 + 0.1, end: Double(idx) * 0.75 + 0.5)
+        }
+        let threeWindows = try XCTUnwrap(FirstPassCrop.plan(
+            original: threeOrig,
+            canonicalAcoustic: RecognitionAcousticResult(text: threeHeard, words: threeWords),
+            duration: 28.0
+        ))
+        XCTAssertEqual(threeWindows.count, 3)
+
+        // Выровняем два окна на примере 2 окон >2.0 с друг от друга для проверки независимой вклейки:
+        let twoOrig = "Вчера команда быстро проверила Эгиопой перед обедом а вечером после перерыва сотрудники подробно изучили макбокс здесь"
+        let twoHeard = "вчера команда быстро проверила геопий перед обедом а вечером после перерыва сотрудники подробно изучили майндбокс здесь"
+        let twoWords = twoHeard.split(separator: " ").enumerated().map { idx, tok in
+            RecognitionTimedWord(text: String(tok), start: Double(idx) * 0.9 + 0.2, end: Double(idx) * 0.9 + 0.7)
+        }
+        let twoWindows = try XCTUnwrap(FirstPassCrop.plan(
+            original: twoOrig,
+            canonicalAcoustic: RecognitionAcousticResult(text: twoHeard, words: twoWords),
+            duration: 18.0
+        ))
+        XCTAssertEqual(twoWindows.count, 2)
+        // Первое окно вклеено чисто, второе не совпало по якорям -> первое сохраняется!
+        let partialSplice = try XCTUnwrap(FirstPassCrop.spliceIndependentlyWithEvidence(
+            original: twoOrig,
+            windows: twoWindows,
+            cropOutputs: ["быстро проверила Геопэй перед обедом", "сломанный вывод без якорей"],
+            normalizeOutput: { $0 }
+        ))
+        XCTAssertEqual(partialSplice.acceptedIndices, [0])
+        XCTAssertTrue(partialSplice.normalized.contains("проверила Геопэй перед"))
+        XCTAssertTrue(partialSplice.normalized.contains("изучили макбокс здесь"))
     }
 }

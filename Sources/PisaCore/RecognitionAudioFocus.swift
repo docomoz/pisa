@@ -180,7 +180,13 @@ enum RecognitionAudioFocus {
 /// islands instead of regenerating the full 15-22s transcript, then splices the
 /// confirmed span back into `original` for unchanged `RussianRecognition.revisedText`.
 enum FirstPassCrop {
-    static let minimumDuration = 6.5
+    static let minimumDuration = 3.2
+
+    struct PrimarySentenceRange: Equatable {
+        let start: Double
+        let end: Double
+        let text: String
+    }
 
     enum AnchorKind: Equatable {
         case internalAnchors(left: [String], right: [String])
@@ -197,6 +203,8 @@ enum FirstPassCrop {
         let cropHeardText: String
         let maxSpanWords: Int
         let requiresNonEmptyReplacement: Bool
+        let islandStartTime: Double
+        let islandEndTime: Double
     }
 
     private struct Token {
@@ -289,17 +297,34 @@ enum FirstPassCrop {
     /// Variable-width anchor matches retain candidate token indexes for both
     /// normalized and raw boundary projection. No transcript text is rewritten.
     private static func anchorSpans(_ anchor: [String], in keys: [String],
-                                    original: String) -> [Range<Int>] {
+                                    original: String, fallbackScope: String? = nil) -> [Range<Int>] {
         guard !anchor.isEmpty else { return [] }
         let origHesitations = hesitationRanges(in: original)
         let source = tokenize(original).filter { token in
             !origHesitations.contains { NSIntersectionRange($0, NSRange(token.range, in: original)).length > 0 }
         }
         let positions = anchorPositions(anchor, in: source.map(\.key))
-        guard positions.count == 1, let position = positions.first else { return [] }
+        let unitSource: [Token]
+        let anchorPosition: Int
+        if positions.count == 1, let pos = positions.first {
+            unitSource = source
+            anchorPosition = pos
+        } else if let fallbackScope {
+            let scopeHesitations = hesitationRanges(in: fallbackScope)
+            let scopeSource = tokenize(fallbackScope).filter { token in
+                !scopeHesitations.contains { NSIntersectionRange($0, NSRange(token.range, in: fallbackScope)).length > 0 }
+            }
+            let scopePositions = anchorPositions(anchor, in: scopeSource.map(\.key))
+            guard scopePositions.count == 1, let pos = scopePositions.first else { return [] }
+            unitSource = scopeSource
+            anchorPosition = pos
+        } else {
+            return []
+        }
+        let unitText = unitSource.count == source.count && positions.count == 1 ? original : (fallbackScope ?? original)
         // Units belong to this occurrence, not every occurrence of the same
         // digits elsewhere in the turn (which may denote a different quantity).
-        let units = anchor.indices.map { unit(of: source[position + $0], in: original) }
+        let units = anchor.indices.map { unit(of: unitSource[anchorPosition + $0], in: unitText) }
         func ends(_ a: Int, _ k: Int) -> Set<Int> {
             if a == anchor.count { return [k] }
             guard k < keys.count else { return [] }
@@ -340,7 +365,7 @@ enum FirstPassCrop {
         let inserted = Set(diff.insertions.compactMap { if case .insert(let i, _, _) = $0 { return i }; return nil })
         let paired = Array(zip(sourceKeys.indices.filter { !removed.contains($0) },
                                audioKeys.indices.filter { !inserted.contains($0) }))
-        guard let firstPair = paired.first, let lastPair = paired.last, paired.count >= 4 else { return [] }
+        guard let firstPair = paired.first, let lastPair = paired.last, paired.count >= 2 else { return [] }
 
         var islands: [RawIsland] = []
         // Leading edge disagreement (skip pure GigaAM hesitation-only prefixes).
@@ -388,7 +413,8 @@ enum FirstPassCrop {
 
     static func plan(original: String, canonicalAcoustic: RecognitionAcousticResult, duration: Double,
                      rawAcoustic: RecognitionAcousticResult? = nil,
-                     agreeingEdges: [Range<String.Index>] = []) -> [Window]? {
+                     agreeingEdges: [Range<String.Index>] = [],
+                     primarySentenceBounds: [PrimarySentenceRange] = []) -> [Window]? {
         let allTimed = canonicalAcoustic.words
         guard duration.isFinite, duration >= minimumDuration, !allTimed.isEmpty,
               allTimed.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end >= $0.start && $0.end <= duration + 0.05 }),
@@ -421,7 +447,7 @@ enum FirstPassCrop {
         if agrees {
             islands = agreeingIslands(agreeingEdges, sourceTokens: sourceTokens)
         } else {
-            guard sourceKeys.count >= 6, audioKeys.count >= 6 else { return nil }
+            guard sourceKeys.count >= 3, audioKeys.count >= 3 else { return nil }
             islands = disagreementIslands(sourceKeys: sourceKeys, audioKeys: audioKeys)
         }
         guard !islands.isEmpty else { return nil }
@@ -440,96 +466,242 @@ enum FirstPassCrop {
                 merged.append(island)
             }
         }
-        guard (1...2).contains(merged.count) else { return nil }
+        guard (1...3).contains(merged.count) else { return nil }
 
         let literals = TranscriptOrthography.literalRanges(in: original)
         var windows: [Window] = []
         var totalCropDuration = 0.0
 
-        let edgeAnchorWidth = agrees ? 3 : 2
+        func islandTimeInterval(_ island: RawIsland) -> (start: Double, end: Double)? {
+            let s: Double
+            let e: Double
+            if island.audStart < island.audEnd {
+                guard island.audStart >= 0, island.audEnd <= timed.count else { return nil }
+                s = timed[island.audStart].start
+                e = timed[island.audEnd - 1].end
+            } else {
+                s = island.audStart > 0 ? timed[min(timed.count - 1, island.audStart - 1)].end : 0.0
+                e = island.audEnd < timed.count ? timed[max(0, island.audEnd)].start : duration
+            }
+            guard s.isFinite, e.isFinite, s <= e + 0.02 else { return nil }
+            return (s, max(s, e))
+        }
+
+        func respectsSentenceBounds(start: Double, end: Double) -> Bool {
+            let validBounds = primarySentenceBounds.filter { $0.start.isFinite && $0.end.isFinite && $0.end >= $0.start }
+            guard !validBounds.isEmpty else { return true }
+            return validBounds.contains { end >= $0.start - 0.75 && start <= $0.end + 0.75 }
+        }
+
+        let defaultEdgeAnchorWidth = agrees ? 3 : 2
         for island in merged {
-            let hasLeftAnchor = island.srcStart >= edgeAnchorWidth && island.audStart >= edgeAnchorWidth
-            let hasRightAnchor = island.srcEnd + edgeAnchorWidth <= sourceKeys.count
-                && island.audEnd + edgeAnchorWidth <= audioKeys.count
-            // A single merged island touching both ends covers the whole clip -> fall back to full decode.
-            guard hasLeftAnchor || hasRightAnchor else { return nil }
+            guard let interval = islandTimeInterval(island),
+                  respectsSentenceBounds(start: interval.start, end: interval.end) else { return nil }
+
+            let availableLeft = min(island.srcStart, island.audStart)
+            let availableRight = min(sourceKeys.count - island.srcEnd, audioKeys.count - island.audEnd)
+            guard availableLeft > 0 || availableRight > 0 else { return nil }
+
+            func alignedAnchor(width: Int, isLeft: Bool, requireGlobalUniqueness: Bool) -> [String]? {
+                guard width >= 1 else { return nil }
+                if isLeft {
+                    guard island.srcStart >= width, island.audStart >= width else { return nil }
+                    let srcAnchor = Array(sourceKeys[(island.srcStart - width)..<island.srcStart])
+                    let audAnchor = Array(audioKeys[(island.audStart - width)..<island.audStart])
+                    guard srcAnchor == audAnchor else { return nil }
+                    if requireGlobalUniqueness {
+                        guard anchorPositions(srcAnchor, in: sourceKeys).count == 1,
+                              anchorPositions(srcAnchor, in: audioKeys).count == 1 else { return nil }
+                    }
+                    return srcAnchor
+                } else {
+                    guard island.srcEnd + width <= sourceKeys.count,
+                          island.audEnd + width <= audioKeys.count else { return nil }
+                    let srcAnchor = Array(sourceKeys[island.srcEnd..<(island.srcEnd + width)])
+                    let audAnchor = Array(audioKeys[island.audEnd..<(island.audEnd + width)])
+                    guard srcAnchor == audAnchor else { return nil }
+                    if requireGlobalUniqueness {
+                        guard anchorPositions(srcAnchor, in: sourceKeys).count == 1,
+                              anchorPositions(srcAnchor, in: audioKeys).count == 1 else { return nil }
+                    }
+                    return srcAnchor
+                }
+            }
 
             let anchorKind: AnchorKind
             let gapStart: String.Index
             let gapEnd: String.Index
             let protectedSpan: NSRange
-            let cropStart: Double
-            let cropEnd: Double
-            let srcOuterStart: Int
-            let srcOuterEnd: Int
-            let audOuterStart: Int
-            let audOuterEnd: Int
+            let baseAudStart: Int
+            let baseAudEnd: Int
+            let baseSrcStart: Int
+            let baseSrcEnd: Int
+            let leftAnchorWidth: Int
+            let rightAnchorWidth: Int
             let requiresNonEmpty: Bool
+            let usedStrictStandardAnchor: Bool
 
-            if hasLeftAnchor && hasRightAnchor {
-                let leftAnchor = [sourceKeys[island.srcStart - 2], sourceKeys[island.srcStart - 1]]
-                let rightAnchor = [sourceKeys[island.srcEnd], sourceKeys[island.srcEnd + 1]]
-                guard audioKeys[island.audStart - 2] == leftAnchor[0],
-                      audioKeys[island.audStart - 1] == leftAnchor[1],
-                      audioKeys[island.audEnd] == rightAnchor[0],
-                      audioKeys[island.audEnd + 1] == rightAnchor[1],
-                      anchorPositions(leftAnchor, in: sourceKeys).count == 1,
-                      anchorPositions(rightAnchor, in: sourceKeys).count == 1,
-                      anchorPositions(leftAnchor, in: audioKeys).count == 1,
-                      anchorPositions(rightAnchor, in: audioKeys).count == 1 else { return nil }
-                anchorKind = .internalAnchors(left: leftAnchor, right: rightAnchor)
+            if !agrees, availableLeft >= 2, availableRight >= 2,
+               let left2 = alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: true),
+               let right2 = alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: true) {
+                anchorKind = .internalAnchors(left: left2, right: right2)
                 gapStart = after(sourceTokens[island.srcStart - 1], in: original)
                 gapEnd = before(sourceTokens[island.srcEnd], in: original)
                 protectedSpan = NSRange(sourceTokens[island.srcStart - 2].range.lowerBound..<sourceTokens[island.srcEnd + 1].range.upperBound, in: original)
-                audOuterStart = max(0, island.audStart - 3)
-                audOuterEnd = min(timed.count - 1, island.audEnd + 2)
-                cropStart = max(0.0, timed[audOuterStart].start - 0.55)
-                cropEnd = min(duration, timed[audOuterEnd].end + 0.55)
-                srcOuterStart = max(0, island.srcStart - 3)
-                srcOuterEnd = min(sourceTokens.count - 1, island.srcEnd + 2)
+                baseAudStart = max(0, island.audStart - 3)
+                baseAudEnd = min(timed.count - 1, island.audEnd + 2)
+                baseSrcStart = max(0, island.srcStart - 3)
+                baseSrcEnd = min(sourceTokens.count - 1, island.srcEnd + 2)
+                leftAnchorWidth = 2
+                rightAnchorWidth = 2
                 requiresNonEmpty = false
-            } else if hasRightAnchor {
-                let rightAnchor = Array(sourceKeys[island.srcEnd..<(island.srcEnd + edgeAnchorWidth)])
-                guard anchorPositions(rightAnchor, in: sourceKeys) == [island.srcEnd],
-                      anchorPositions(rightAnchor, in: audioKeys) == [island.audEnd] else { return nil }
+                usedStrictStandardAnchor = true
+            } else if availableRight >= defaultEdgeAnchorWidth,
+                      let rightAnchor = alignedAnchor(width: defaultEdgeAnchorWidth, isLeft: false, requireGlobalUniqueness: true),
+                      anchorPositions(rightAnchor, in: sourceKeys) == [island.srcEnd],
+                      anchorPositions(rightAnchor, in: audioKeys) == [island.audEnd],
+                      (agrees || availableLeft == 0 || (availableLeft < defaultEdgeAnchorWidth && alignedAnchor(width: 1, isLeft: true, requireGlobalUniqueness: true) == nil)) {
                 anchorKind = .leadingEdge(right: rightAnchor)
                 gapStart = original.startIndex
                 gapEnd = before(sourceTokens[island.srcEnd], in: original)
-                protectedSpan = NSRange(original.startIndex..<sourceTokens[island.srcEnd + edgeAnchorWidth - 1].range.upperBound, in: original)
-                audOuterStart = 0
-                audOuterEnd = min(timed.count - 1, island.audEnd + 2)
-                cropStart = 0.0
-                cropEnd = min(duration, timed[audOuterEnd].end + 0.55)
-                srcOuterStart = 0
-                srcOuterEnd = min(sourceTokens.count - 1, island.srcEnd + 2)
+                protectedSpan = NSRange(original.startIndex..<sourceTokens[island.srcEnd + defaultEdgeAnchorWidth - 1].range.upperBound, in: original)
+                baseAudStart = 0
+                baseAudEnd = min(timed.count - 1, island.audEnd + max(defaultEdgeAnchorWidth - 1, 2))
+                baseSrcStart = 0
+                baseSrcEnd = min(sourceTokens.count - 1, island.srcEnd + max(defaultEdgeAnchorWidth - 1, 2))
+                leftAnchorWidth = 0
+                rightAnchorWidth = rightAnchor.count
                 requiresNonEmpty = island.srcEnd > 0
-            } else {
-                let leftAnchor = Array(sourceKeys[(island.srcStart - edgeAnchorWidth)..<island.srcStart])
-                guard anchorPositions(leftAnchor, in: sourceKeys) == [island.srcStart - edgeAnchorWidth],
-                      anchorPositions(leftAnchor, in: audioKeys) == [island.audStart - edgeAnchorWidth] else { return nil }
+                usedStrictStandardAnchor = true
+            } else if availableLeft >= defaultEdgeAnchorWidth,
+                      let leftAnchor = alignedAnchor(width: defaultEdgeAnchorWidth, isLeft: true, requireGlobalUniqueness: true),
+                      anchorPositions(leftAnchor, in: sourceKeys) == [island.srcStart - defaultEdgeAnchorWidth],
+                      anchorPositions(leftAnchor, in: audioKeys) == [island.audStart - defaultEdgeAnchorWidth],
+                      (agrees || availableRight == 0 || (availableRight < defaultEdgeAnchorWidth && alignedAnchor(width: 1, isLeft: false, requireGlobalUniqueness: true) == nil)) {
                 anchorKind = .trailingEdge(left: leftAnchor)
                 gapStart = after(sourceTokens[island.srcStart - 1], in: original)
                 gapEnd = original.endIndex
-                protectedSpan = NSRange(sourceTokens[island.srcStart - edgeAnchorWidth].range.lowerBound..<original.endIndex, in: original)
-                audOuterStart = max(0, island.audStart - 3)
-                audOuterEnd = timed.count - 1
-                cropStart = max(0.0, timed[audOuterStart].start - 0.55)
-                cropEnd = duration
-                srcOuterStart = max(0, island.srcStart - 3)
-                srcOuterEnd = sourceTokens.count - 1
+                protectedSpan = NSRange(sourceTokens[island.srcStart - defaultEdgeAnchorWidth].range.lowerBound..<original.endIndex, in: original)
+                baseAudStart = max(0, island.audStart - 3)
+                baseAudEnd = timed.count - 1
+                baseSrcStart = max(0, island.srcStart - 3)
+                baseSrcEnd = sourceTokens.count - 1
+                leftAnchorWidth = leftAnchor.count
+                rightAnchorWidth = 0
                 requiresNonEmpty = island.srcStart < sourceKeys.count
+                usedStrictStandardAnchor = true
+            } else if availableLeft >= 1 && availableRight >= 1 && !agrees,
+                      let leftA = alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: true)
+                          ?? alignedAnchor(width: 1, isLeft: true, requireGlobalUniqueness: true)
+                          ?? alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: false)
+                          ?? alignedAnchor(width: 1, isLeft: true, requireGlobalUniqueness: false),
+                      let rightA = alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: true)
+                          ?? alignedAnchor(width: 1, isLeft: false, requireGlobalUniqueness: true)
+                          ?? alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: false)
+                          ?? alignedAnchor(width: 1, isLeft: false, requireGlobalUniqueness: false) {
+                anchorKind = .internalAnchors(left: leftA, right: rightA)
+                gapStart = after(sourceTokens[island.srcStart - 1], in: original)
+                gapEnd = before(sourceTokens[island.srcEnd], in: original)
+                protectedSpan = NSRange(sourceTokens[island.srcStart - leftA.count].range.lowerBound..<sourceTokens[island.srcEnd + rightA.count - 1].range.upperBound, in: original)
+                baseAudStart = max(0, island.audStart - max(leftA.count, duration >= 6.5 ? 3 : leftA.count))
+                baseAudEnd = min(timed.count - 1, island.audEnd + max(rightA.count, duration >= 6.5 ? 3 : rightA.count) - 1)
+                baseSrcStart = max(0, island.srcStart - max(leftA.count, duration >= 6.5 ? 3 : leftA.count))
+                baseSrcEnd = min(sourceTokens.count - 1, island.srcEnd + max(rightA.count, duration >= 6.5 ? 3 : rightA.count) - 1)
+                leftAnchorWidth = leftA.count
+                rightAnchorWidth = rightA.count
+                requiresNonEmpty = false
+                usedStrictStandardAnchor = false
+            } else if !agrees, availableRight >= 1,
+                      let rightAnchor = alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: true)
+                          ?? alignedAnchor(width: 1, isLeft: false, requireGlobalUniqueness: true)
+                          ?? alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: false)
+                          ?? alignedAnchor(width: 1, isLeft: false, requireGlobalUniqueness: false) {
+                anchorKind = .leadingEdge(right: rightAnchor)
+                gapStart = original.startIndex
+                gapEnd = before(sourceTokens[island.srcEnd], in: original)
+                protectedSpan = NSRange(original.startIndex..<sourceTokens[island.srcEnd + rightAnchor.count - 1].range.upperBound, in: original)
+                baseAudStart = 0
+                baseAudEnd = min(timed.count - 1, island.audEnd + rightAnchor.count - 1)
+                baseSrcStart = 0
+                baseSrcEnd = min(sourceTokens.count - 1, island.srcEnd + rightAnchor.count - 1)
+                leftAnchorWidth = 0
+                rightAnchorWidth = rightAnchor.count
+                requiresNonEmpty = island.srcEnd > 0
+                usedStrictStandardAnchor = false
+            } else if !agrees, availableLeft >= 1,
+                      let leftAnchor = alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: true)
+                          ?? alignedAnchor(width: 1, isLeft: true, requireGlobalUniqueness: true)
+                          ?? alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: false)
+                          ?? alignedAnchor(width: 1, isLeft: true, requireGlobalUniqueness: false) {
+                anchorKind = .trailingEdge(left: leftAnchor)
+                gapStart = after(sourceTokens[island.srcStart - 1], in: original)
+                gapEnd = original.endIndex
+                protectedSpan = NSRange(sourceTokens[island.srcStart - leftAnchor.count].range.lowerBound..<original.endIndex, in: original)
+                baseAudStart = max(0, island.audStart - leftAnchor.count)
+                baseAudEnd = timed.count - 1
+                baseSrcStart = max(0, island.srcStart - leftAnchor.count)
+                baseSrcEnd = sourceTokens.count - 1
+                leftAnchorWidth = leftAnchor.count
+                rightAnchorWidth = 0
+                requiresNonEmpty = island.srcStart < sourceKeys.count
+                usedStrictStandardAnchor = false
+            } else {
+                return nil
             }
 
             guard gapStart <= gapEnd,
                   !literals.contains(where: { NSIntersectionRange($0, protectedSpan).length > 0 }) else { return nil }
+
+            let strictAudStart = leftAnchorWidth > 0 ? max(0, island.audStart - leftAnchorWidth) : 0
+            let strictAudEnd = rightAnchorWidth > 0 ? min(timed.count - 1, island.audEnd + rightAnchorWidth - 1) : timed.count - 1
+            let strictSrcStart = leftAnchorWidth > 0 ? max(0, island.srcStart - leftAnchorWidth) : 0
+            let strictSrcEnd = rightAnchorWidth > 0 ? min(sourceTokens.count - 1, island.srcEnd + rightAnchorWidth - 1) : sourceTokens.count - 1
+
+            let candidateConfigs: [(audStart: Int, audEnd: Int, srcStart: Int, srcEnd: Int, pad: Double)]
+            if usedStrictStandardAnchor && duration >= 6.5 {
+                candidateConfigs = [(baseAudStart, baseAudEnd, baseSrcStart, baseSrcEnd, 0.55)]
+            } else {
+                candidateConfigs = [
+                    (baseAudStart, baseAudEnd, baseSrcStart, baseSrcEnd, 0.45),
+                    (baseAudStart, baseAudEnd, baseSrcStart, baseSrcEnd, 0.25),
+                    (strictAudStart, strictAudEnd, strictSrcStart, strictSrcEnd, 0.20),
+                    (strictAudStart, strictAudEnd, strictSrcStart, strictSrcEnd, 0.05)
+                ]
+            }
+
+            let minCropLen = duration >= 6.5 ? 1.4 : 1.0
+            let maxAllowedSingle = min(8.5, duration * 0.65 - totalCropDuration)
+            var chosen: (start: Double, end: Double, audStart: Int, audEnd: Int, srcStart: Int, srcEnd: Int)?
+            for cfg in candidateConfigs {
+                let s = leftAnchorWidth == 0 && baseAudStart == 0 && island.audStart == 0 ? 0.0 : max(0.0, timed[cfg.audStart].start - cfg.pad)
+                let e = rightAnchorWidth == 0 && cfg.audEnd == timed.count - 1 ? duration : min(duration, timed[cfg.audEnd].end + cfg.pad)
+                let len = e - s
+                if len >= minCropLen, len <= maxAllowedSingle {
+                    chosen = (s, e, cfg.audStart, cfg.audEnd, cfg.srcStart, cfg.srcEnd)
+                    break
+                }
+            }
+            guard let chosen else { return nil }
+            let cropStart = chosen.start
+            let cropEnd = chosen.end
             let cropLen = cropEnd - cropStart
-            guard cropLen >= 1.4, cropLen <= 8.5 else { return nil }
             totalCropDuration += cropLen
 
-            let cropSourceText = String(original[sourceTokens[srcOuterStart].range.lowerBound..<sourceTokens[srcOuterEnd].range.upperBound])
+            let cropSourceText = String(original[sourceTokens[chosen.srcStart].range.lowerBound..<sourceTokens[chosen.srcEnd].range.upperBound])
+            let scopeSourceTokens = tokenize(cropSourceText).map(\.key)
+            switch anchorKind {
+            case .internalAnchors(let l, let r):
+                guard anchorPositions(l, in: sourceKeys).count == 1 || anchorPositions(l, in: scopeSourceTokens).count == 1,
+                      anchorPositions(r, in: sourceKeys).count == 1 || anchorPositions(r, in: scopeSourceTokens).count == 1 else { return nil }
+            case .leadingEdge(let r):
+                guard anchorPositions(r, in: sourceKeys).count == 1 || anchorPositions(r, in: scopeSourceTokens).count == 1 else { return nil }
+            case .trailingEdge(let l):
+                guard anchorPositions(l, in: sourceKeys).count == 1 || anchorPositions(l, in: scopeSourceTokens).count == 1 else { return nil }
+            }
+
             let heardWords = rawAcoustic?.words.filter {
                 $0.start >= cropStart && $0.end <= cropEnd + 0.01
-            } ?? Array(timed[audOuterStart...audOuterEnd])
+            } ?? Array(timed[chosen.audStart...chosen.audEnd])
             let cropHeardText = heardWords.map(\.text).joined(separator: " ")
             let maxSpan = max(island.srcEnd - island.srcStart, island.audEnd - island.audStart)
             windows.append(Window(
@@ -539,7 +711,9 @@ enum FirstPassCrop {
                 cropSourceText: cropSourceText,
                 cropHeardText: cropHeardText,
                 maxSpanWords: maxSpan,
-                requiresNonEmptyReplacement: requiresNonEmpty
+                requiresNonEmptyReplacement: requiresNonEmpty,
+                islandStartTime: interval.start,
+                islandEndTime: interval.end
             ))
         }
 
@@ -576,14 +750,35 @@ enum FirstPassCrop {
     /// consensus rules that require the verifier's exact spelling.
     static func spliceWithEvidence(original: String, windows: [Window], cropOutputs: [String],
                                    normalizeOutput: (String) -> String) -> (normalized: String, raw: String)? {
+        guard let result = spliceSingleAndCollect(
+            original: original, windows: windows, cropOutputs: cropOutputs,
+            normalizeOutput: normalizeOutput, requireAll: true
+        ) else { return nil }
+        return (result.normalized, result.raw)
+    }
+
+    static func spliceIndependentlyWithEvidence(original: String, windows: [Window], cropOutputs: [String],
+                                                normalizeOutput: (String) -> String) -> (normalized: String, raw: String, acceptedIndices: [Int])? {
+        spliceSingleAndCollect(
+            original: original, windows: windows, cropOutputs: cropOutputs,
+            normalizeOutput: normalizeOutput, requireAll: false
+        )
+    }
+
+    private static func spliceSingleAndCollect(original: String, windows: [Window], cropOutputs: [String],
+                                               normalizeOutput: (String) -> String, requireAll: Bool)
+                                               -> (normalized: String, raw: String, acceptedIndices: [Int])? {
         guard !windows.isEmpty, windows.count == cropOutputs.count else { return nil }
-        var edits: [(Range<String.Index>, String, String)] = []
+        var edits: [(Range<String.Index>, String, String, Int)] = []
         edits.reserveCapacity(windows.count)
-        for (window, output) in zip(windows, cropOutputs) {
+        for (idx, (window, output)) in zip(windows, cropOutputs).enumerated() {
             let raw = output.trimmingCharacters(in: .whitespacesAndNewlines)
             let normalized = normalizeOutput(raw)
             guard !normalized.isEmpty, !raw.contains(where: \.isNewline),
-                  !normalized.contains(where: \.isNewline) else { return nil }
+                  !normalized.contains(where: \.isNewline) else {
+                if requireAll { return nil }
+                continue
+            }
             let allTokens = tokenize(normalized)
             let hesitations = hesitationRanges(in: normalized)
             let indexes = allTokens.indices.filter { index in
@@ -593,33 +788,53 @@ enum FirstPassCrop {
             let candKeys = candTokens.map(\.key)
             let left: Int?
             let right: Int?
+            var matchedWindow = true
             switch window.anchors {
             case .internalAnchors(let leftAnchor, let rightAnchor):
-                let leftHits = anchorSpans(leftAnchor, in: candKeys, original: original)
-                let rightHits = anchorSpans(rightAnchor, in: candKeys, original: original)
+                let leftHits = anchorSpans(leftAnchor, in: candKeys, original: original, fallbackScope: window.cropSourceText)
+                let rightHits = anchorSpans(rightAnchor, in: candKeys, original: original, fallbackScope: window.cropSourceText)
                 guard leftHits.count == 1, rightHits.count == 1,
                       let l = leftHits.first, let r = rightHits.first,
-                      l.upperBound <= r.lowerBound else { return nil }
-                let insertedWords = indexes[r.lowerBound] - indexes[l.upperBound - 1] - 1
-                guard insertedWords <= window.maxSpanWords + 3 else { return nil }
+                      l.upperBound <= r.lowerBound,
+                      indexes[r.lowerBound] - indexes[l.upperBound - 1] - 1 <= window.maxSpanWords + 3 else {
+                    matchedWindow = false
+                    left = nil; right = nil
+                    break
+                }
                 left = l.upperBound - 1
                 right = r.lowerBound
             case .leadingEdge(let rightAnchor):
-                let rightHits = anchorSpans(rightAnchor, in: candKeys, original: original)
+                let rightHits = anchorSpans(rightAnchor, in: candKeys, original: original, fallbackScope: window.cropSourceText)
                 guard rightHits.count == 1, let r = rightHits.first,
-                      indexes[r.lowerBound] <= window.maxSpanWords + 3 else { return nil }
-                if window.requiresNonEmptyReplacement && r.lowerBound == 0 { return nil }
+                      indexes[r.lowerBound] <= window.maxSpanWords + 3,
+                      !(window.requiresNonEmptyReplacement && r.lowerBound == 0) else {
+                    matchedWindow = false
+                    left = nil; right = nil
+                    break
+                }
                 left = nil
                 right = r.lowerBound
             case .trailingEdge(let leftAnchor):
-                let leftHits = anchorSpans(leftAnchor, in: candKeys, original: original)
-                guard leftHits.count == 1, let l = leftHits.first else { return nil }
+                let leftHits = anchorSpans(leftAnchor, in: candKeys, original: original, fallbackScope: window.cropSourceText)
+                guard leftHits.count == 1, let l = leftHits.first else {
+                    matchedWindow = false
+                    left = nil; right = nil
+                    break
+                }
                 let lastAnchor = l.upperBound - 1
                 let trailingWords = allTokens.count - indexes[lastAnchor] - 1
-                guard trailingWords <= window.maxSpanWords + 3 else { return nil }
-                if window.requiresNonEmptyReplacement && lastAnchor + 1 == candKeys.count { return nil }
+                guard trailingWords <= window.maxSpanWords + 3,
+                      !(window.requiresNonEmptyReplacement && lastAnchor + 1 == candKeys.count) else {
+                    matchedWindow = false
+                    left = nil; right = nil
+                    break
+                }
                 left = lastAnchor
                 right = nil
+            }
+            guard matchedWindow else {
+                if requireAll { return nil }
+                continue
             }
             let start = left.map { after(candTokens[$0], in: normalized) } ?? normalized.startIndex
             let end = right.map { before(candTokens[$0], in: normalized) } ?? normalized.endIndex
@@ -628,19 +843,27 @@ enum FirstPassCrop {
                 destination: allTokens.map(\.key), normalize: normalizeOutput)
             var rawStart = raw.startIndex
             var rawEnd = raw.endIndex
+            var boundsValid = true
             if let left {
                 let boundary = indexes[left] + 1
-                guard let run = normalization.first(where: { !$0.0.isEmpty && !$0.1.isEmpty && $0.1.upperBound == boundary })
-                else { return nil }
-                rawStart = after(rawTokens[run.0.upperBound - 1], in: raw)
+                if let run = normalization.first(where: { !$0.0.isEmpty && !$0.1.isEmpty && $0.1.upperBound == boundary }) {
+                    rawStart = after(rawTokens[run.0.upperBound - 1], in: raw)
+                } else {
+                    boundsValid = false
+                }
             }
-            if let right {
+            if let right, boundsValid {
                 let boundary = indexes[right]
-                guard let run = normalization.first(where: { !$0.0.isEmpty && !$0.1.isEmpty && $0.1.lowerBound == boundary })
-                else { return nil }
-                rawEnd = before(rawTokens[run.0.lowerBound], in: raw)
+                if let run = normalization.first(where: { !$0.0.isEmpty && !$0.1.isEmpty && $0.1.lowerBound == boundary }) {
+                    rawEnd = before(rawTokens[run.0.lowerBound], in: raw)
+                } else {
+                    boundsValid = false
+                }
             }
-            guard start <= end, rawStart <= rawEnd else { return nil }
+            guard boundsValid, start <= end, rawStart <= rawEnd else {
+                if requireAll { return nil }
+                continue
+            }
             func checkedGap(in text: String, range: Range<String.Index>) -> String? {
                 let nsRange = NSRange(range, in: text)
                 let gap = text[range]
@@ -650,15 +873,19 @@ enum FirstPassCrop {
                 return String(gap)
             }
             guard let replacement = checkedGap(in: normalized, range: start..<end),
-                  let rawReplacement = checkedGap(in: raw, range: rawStart..<rawEnd) else { return nil }
-            edits.append((window.sourceGapRange, replacement, rawReplacement))
+                  let rawReplacement = checkedGap(in: raw, range: rawStart..<rawEnd) else {
+                if requireAll { return nil }
+                continue
+            }
+            edits.append((window.sourceGapRange, replacement, rawReplacement, idx))
         }
+        guard !edits.isEmpty, !requireAll || edits.count == windows.count else { return nil }
         var normalized = original
         var raw = original
-        for (range, replacement, rawReplacement) in edits.reversed() {
+        for (range, replacement, rawReplacement, _) in edits.reversed() {
             normalized.replaceSubrange(range, with: replacement)
             raw.replaceSubrange(range, with: rawReplacement)
         }
-        return (normalized, raw)
+        return (normalized, raw, edits.map(\.3))
     }
 }

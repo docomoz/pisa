@@ -895,4 +895,103 @@ final class RecognitionConsensusTests: XCTestCase {
         )
     }
 
+    func testResolveLocalDisagreementsResolvesIntroEdgeFillersAndEquivalentNumbersLocally() {
+        let fillers = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Ну, мы обсудим этот сервис, угу.",
+            corroboration: "а мы обсудим этот сервис вот",
+            vocabulary: ""
+        )
+        XCTAssertEqual(fillers.text, "Ну, мы обсудим этот сервис, угу.")
+        XCTAssertTrue(fillers.fullyResolved)
+
+        let numbers = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Мы получили 2 отчёта и 75% прибыли.",
+            corroboration: "ну мы получили два отчета и семьдесят пять процентов прибыли эм",
+            vocabulary: ""
+        )
+        XCTAssertEqual(numbers.text, "Мы получили 2 отчёта и 75% прибыли.")
+        XCTAssertTrue(numbers.fullyResolved)
+
+        // Отрицательные контроли: отрицание, потеря знака %, разные числа, имена, термины и внутрифразовый союз «а».
+        for unresolved in [
+            ("Мы не проверили 2 отчёта.", "Мы проверили два отчёта."),
+            ("Мы набрали 75% роста.", "Мы набрали семьдесят пять роста."),
+            ("Мы получили 2 отчёта.", "Мы получили три отчёта."),
+            ("Встретимся с Иваном завтра.", "Встретимся с Дмитрием завтра."),
+            ("Мы пойдём, а вы останетесь.", "Мы пойдём вы останетесь.")
+        ] {
+            let res = RecognitionConsensus.resolveLocalDisagreements(
+                original: unresolved.0,
+                corroboration: unresolved.1,
+                vocabulary: "Иван, Дмитрий"
+            )
+            XCTAssertFalse(res.fullyResolved, unresolved.0)
+        }
+    }
+
+    func testHasAgreedAfterNormalizationAllowsCyrillicExactTermsWhileBlockingNearMisses() {
+        let vocab = SpokenVocabulary("Бронегис, Геопэй, Retail Rocket, Анжела")
+        let splitExactText = "На следующей встрече обсудим Бронегис и Анжелу."
+        let splitExactGiga = "на следующей встрече обсудим бронеги с и анжелу"
+        let splitCanonical = vocab.apply(to: splitExactGiga)
+        let splitAssessment = vocab.promptAssessment(canonical: splitCanonical)
+        let splitLocal = RecognitionConsensus.resolveLocalDisagreements(
+            original: splitExactText, corroboration: splitCanonical, vocabulary: "Бронегис, Геопэй, Retail Rocket, Анжела")
+        XCTAssertTrue(
+            RecognitionConsensus.hasAgreedAfterNormalization(
+                text: splitExactText,
+                canonical: splitCanonical,
+                hypothesis: splitAssessment.text,
+                rawHypothesis: splitExactGiga,
+                usesCyrillicHints: !splitAssessment.cyrillicSites.isEmpty,
+                localResolution: splitLocal,
+                spokenVocabulary: vocab
+            )
+        )
+
+        let exactText = "На следующей встрече обсудим Бронегис с Анжелой."
+        let exactGiga = "на следующей встрече обсудим бронегис санжилой"
+        let exactCanonical = vocab.apply(to: exactGiga)
+        let exactAssessment = vocab.promptAssessment(canonical: exactCanonical)
+        XCTAssertFalse(exactAssessment.cyrillicSites.isEmpty)
+        let exactLocal = RecognitionConsensus.resolveLocalDisagreements(
+            original: exactText, corroboration: exactCanonical, vocabulary: "Бронегис, Геопэй, Retail Rocket, Анжела")
+        XCTAssertTrue(
+            RecognitionConsensus.hasAgreedAfterNormalization(
+                text: exactText,
+                canonical: exactCanonical,
+                hypothesis: exactAssessment.text,
+                rawHypothesis: exactGiga,
+                usesCyrillicHints: !exactAssessment.cyrillicSites.isEmpty,
+                localResolution: exactLocal,
+                spokenVocabulary: vocab
+            )
+        )
+
+        // Словарные near-miss у обеих моделей НЕ должны пропускать Qwen.
+        for nearMiss in [
+            ("Обсудим геопий в четверг.", "обсудим геопий в четверг"),
+            ("Подключили ритейло руки вчера.", "подключили ритейло руки вчера"),
+            ("Встретимся бронигис завтра.", "встретимся бронигис завтра"),
+            ("Встретимся санжилой завтра.", "встретимся санжилой завтра")
+        ] {
+            let canonical = vocab.apply(to: nearMiss.1)
+            let assessment = vocab.promptAssessment(canonical: canonical)
+            let local = RecognitionConsensus.resolveLocalDisagreements(
+                original: nearMiss.0, corroboration: canonical, vocabulary: "Бронегис, Геопэй, Retail Rocket, Анжела")
+            XCTAssertFalse(
+                RecognitionConsensus.hasAgreedAfterNormalization(
+                    text: nearMiss.0,
+                    canonical: canonical,
+                    hypothesis: assessment.text,
+                    rawHypothesis: nearMiss.1,
+                    usesCyrillicHints: !assessment.cyrillicSites.isEmpty,
+                    localResolution: local,
+                    spokenVocabulary: vocab
+                ),
+                nearMiss.0
+            )
+        }
+    }
+
 }

@@ -1968,6 +1968,86 @@ enum RecognitionConsensus {
     private static let vocalizedFillerTokens: Set<String> = [
         "э", "ээ", "эээ", "эм", "мм", "ммм", "аа", "ааа"
     ]
+    private static let introEdgeFillerTokens: Set<String> = vocalizedFillerTokens.union([
+        "а", "ну", "угу", "ага", "вот"
+    ])
+    private static let standaloneNumberSeparators = ".,:/-‐‑–"
+
+    private static func standaloneNumberParts(_ token: Token, in text: String) -> (digits: String, unit: RecognitionNumberMagnitude.SpokenUnit?)? {
+        guard !token.key.isEmpty,
+              token.key.utf8.allSatisfy({ (48...57).contains($0) }),
+              token.key == "0" || token.key.first != "0" else { return nil }
+        let prefix = text[..<token.range.lowerBound]
+        let beforeChar = prefix.last == "$" ? prefix.dropLast().last : prefix.last
+        if let beforeChar, standaloneNumberSeparators.contains(beforeChar) { return nil }
+        let suffix = text[token.range.upperBound...]
+        let afterChar = suffix.first == "%" ? suffix.dropFirst().first : suffix.first
+        if let afterChar, standaloneNumberSeparators.contains(afterChar) { return nil }
+        let unit: RecognitionNumberMagnitude.SpokenUnit?
+        if suffix.first == "%" {
+            unit = .percent
+        } else if prefix.last == "$" {
+            unit = .dollar
+        } else {
+            unit = nil
+        }
+        return (token.key, unit)
+    }
+
+    private static func isEquivalentSpokenNumber(digitTokens: ArraySlice<Token>, in digitText: String,
+                                                 spokenWords: ArraySlice<String>) -> Bool {
+        let candidateDigitToken: Token?
+        if digitTokens.count == 1, let only = digitTokens.first {
+            candidateDigitToken = only
+        } else if digitTokens.count == 2 {
+            let first = digitTokens[digitTokens.startIndex]
+            let second = digitTokens[digitTokens.index(after: digitTokens.startIndex)]
+            if digitText[first.range.upperBound..<second.range.lowerBound].isEmpty {
+                if second.key == "%" {
+                    candidateDigitToken = first
+                } else if first.key == "$" {
+                    candidateDigitToken = second
+                } else {
+                    candidateDigitToken = nil
+                }
+            } else {
+                candidateDigitToken = nil
+            }
+        } else {
+            candidateDigitToken = nil
+        }
+        guard let candidateDigitToken,
+              let number = standaloneNumberParts(candidateDigitToken, in: digitText) else { return false }
+        let words = Array(spokenWords)
+        guard !words.isEmpty, words.allSatisfy(isRussian) else { return false }
+        guard RecognitionNumberMagnitude.matchingSpokenSpan(
+            forDigits: number.digits, trailingUnit: number.unit, in: words, at: 0) == words.count else {
+            return false
+        }
+        if number.unit != nil {
+            let bareCount = RecognitionNumberMagnitude.matchingSpokenSpan(
+                forDigits: number.digits, trailingUnit: nil, in: words, at: 0) ?? words.count
+            return words.count > bareCount
+        }
+        return true
+    }
+
+    static func hasAgreedAfterNormalization(
+        text: String,
+        canonical: String,
+        hypothesis: String,
+        rawHypothesis: String,
+        usesCyrillicHints: Bool,
+        localResolution: LocalDisagreementResolution,
+        spokenVocabulary: SpokenVocabulary
+    ) -> Bool {
+        let textWords = RussianRecognition.words(text)
+        let wordsMatch = textWords == RussianRecognition.words(canonical)
+            || localResolution.fullyResolved
+            || (usesCyrillicHints && textWords == RussianRecognition.words(hypothesis))
+        guard wordsMatch else { return false }
+        return !spokenVocabulary.hasUnresolvedNearMiss(in: text, acoustic: rawHypothesis)
+    }
     private static let hyphenatedVocalizedFiller = try! NSRegularExpression(
         pattern: #"(?i)(?<![\p{L}\p{N}])(?:а|э|м|и)(?:[-‐‑](?:а|э|м|и))+(?![\p{L}\p{N}])"#)
 
@@ -2182,9 +2262,12 @@ enum RecognitionConsensus {
         let source = tokens(original)
         let evidence = tokens(cleanedCorroboration)
         let first = source.map(\.key), rawHeard = evidence.map(\.key)
+        let firstNonDigits = first.filter { !$0.utf8.allSatisfy { (48...57).contains($0) } && $0 != "%" && $0 != "$" }
+        let heardNonDigits = rawHeard.filter { !$0.utf8.allSatisfy { (48...57).contains($0) } && $0 != "%" && $0 != "$" }
         guard !first.isEmpty, !rawHeard.isEmpty,
-              first.filter(isRussian).count * 2 > first.count,
-              rawHeard.filter(isRussian).count * 2 > rawHeard.count else {
+              !firstNonDigits.isEmpty, !heardNonDigits.isEmpty,
+              firstNonDigits.filter(isRussian).count * 2 > firstNonDigits.count,
+              heardNonDigits.filter(isRussian).count * 2 > heardNonDigits.count else {
             return LocalDisagreementResolution(text: original, fullyResolved: false, localEdits: 0)
         }
         let heard = alignmentKeys(in: cleanedCorroboration, tokens: evidence, written: Set(first.filter(isLongLatinWord)))
@@ -2290,24 +2373,78 @@ enum RecognitionConsensus {
             let new = (left.1 + 1)..<right.1
             if old.isEmpty && new.isEmpty { continue }
 
-            // Case A: pure vocalized filler / leading "а" hesitation in acoustic stream.
+            // Case A: pure vocalized filler or edge/intro non-substantive filler particle.
+            let isLeadingEdge = left.0 == -1 && left.1 == -1
+            let isTrailingEdge = right.0 == first.count && right.1 == heard.count
+            func isEdgeOrIntroSlice(_ slice: ArraySlice<String>, tokensList: [Token], textRef: String,
+                                    leftTokenIdx: Int, rightTokenIdx: Int, atTurnEdge: Bool) -> Bool {
+                guard !slice.isEmpty, slice.allSatisfy({ introEdgeFillerTokens.contains($0) }) else { return false }
+                if slice.allSatisfy({ vocalizedFillerTokens.contains($0) || $0 == "угу" || $0 == "ага" }) {
+                    return true
+                }
+                guard slice.count <= 2 else { return false }
+                if atTurnEdge { return true }
+                if leftTokenIdx >= 0, rightTokenIdx < tokensList.count {
+                    let between = textRef[tokensList[leftTokenIdx].range.upperBound..<tokensList[rightTokenIdx].range.lowerBound]
+                    if between.contains(where: { ".!?…\n\r".contains($0) }) { return true }
+                }
+                return false
+            }
             if old.isEmpty {
-                let onlyFillers = heard[new].allSatisfy { vocalizedFillerTokens.contains($0) }
-                let leadingA = left.0 == -1 && new == 0..<1 && heard[0] == "а"
-                if onlyFillers || leadingA { continue }
+                let protectedHit = protectedEvidence.contains(where: { $0.overlaps(new) })
+                let gapValid = !protectedHit && isEdgeOrIntroSlice(
+                    heard[new], tokensList: source, textRef: original,
+                    leftTokenIdx: left.0, rightTokenIdx: right.0,
+                    atTurnEdge: isLeadingEdge || isTrailingEdge
+                )
+                if gapValid { continue }
                 allResolved = false
                 continue
             }
             if new.isEmpty {
-                let onlyFillers = first[old].allSatisfy { vocalizedFillerTokens.contains($0) }
-                if onlyFillers { continue }
+                let oldRange = wordRange(old, tokens: source)
+                let protectedHit = protected.contains(where: { $0.overlaps(old) })
+                    || intersectsLiteral(oldRange, in: original)
+                let gapValid = !protectedHit && isEdgeOrIntroSlice(
+                    first[old], tokensList: evidence, textRef: cleanedCorroboration,
+                    leftTokenIdx: left.1, rightTokenIdx: right.1,
+                    atTurnEdge: isLeadingEdge || isTrailingEdge
+                )
+                if gapValid { continue }
                 allResolved = false
                 continue
             }
 
-            // Guard protected spans and literals.
             let oldRange = wordRange(old, tokens: source)
             let newRange = wordRange(new, tokens: evidence)
+            let oldProtected = protected.contains(where: { $0.overlaps(old) })
+            let newProtected = protectedEvidence.contains(where: { $0.overlaps(new) })
+
+            if (isLeadingEdge || isTrailingEdge),
+               !oldProtected, !newProtected,
+               !intersectsLiteral(oldRange, in: original),
+               !intersectsLiteral(newRange, in: cleanedCorroboration),
+               old.count <= 2, new.count <= 2,
+               first[old].allSatisfy(introEdgeFillerTokens.contains),
+               heard[new].allSatisfy(introEdgeFillerTokens.contains) {
+                continue
+            }
+
+            // Equivalent spoken vs numeric magnitudes already verified by RecognitionNumberMagnitude.
+            if !oldProtected, !newProtected,
+               !intersectsLiteral(oldRange, in: original),
+               !intersectsLiteral(newRange, in: cleanedCorroboration) {
+                if (1...2).contains(old.count),
+                   isEquivalentSpokenNumber(digitTokens: source[old], in: original, spokenWords: heard[new]) {
+                    continue
+                }
+                if (1...2).contains(new.count),
+                   isEquivalentSpokenNumber(digitTokens: evidence[new], in: cleanedCorroboration, spokenWords: first[old]) {
+                    continue
+                }
+            }
+
+            // Guard protected spans and literals.
             guard !intersectsLiteral(oldRange, in: original),
                   !intersectsLiteral(newRange, in: cleanedCorroboration),
                   canChange(first, range: old, protected: protected) else {

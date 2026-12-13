@@ -136,7 +136,7 @@ public extension MeetingLibrary {
             try? directory.setResourceValues(values)
         }
         let data = try JSONEncoder().encode(waveform)
-        try data.write(to: waveformCacheURL(id), options: [.atomic, .completeFileProtectionUnlessOpen])
+        try ProtectedFileWrite.write(data, to: waveformCacheURL(id))
     }
 
     func discardCachedWaveform(_ id: UUID) {
