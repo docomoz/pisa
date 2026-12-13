@@ -1232,14 +1232,10 @@ enum BackchannelLanguage {
                text.last?.isLetter == true { return nil }
             return (anchor, language)
         }
-        let anchorIntervals = RecognitionTurnIntervals(anchors.map(\.segment))
         return segments.map { segment in
             guard let alternative = replacements[segment.id] else { return segment }
             func gap(_ anchor: TranscriptSegment) -> Double { max(0, max(anchor.start - segment.end, segment.start - anchor.end)) }
-            let distance = 60.0
-            let nearby = anchorIntervals.intersecting((segment.start - distance.nextUp).nextDown,
-                                                      (segment.end + distance.nextUp).nextUp)
-                .map { anchors[$0] }.filter { $0.segment.id != segment.id && gap($0.segment) <= distance }
+            let nearby = anchors.filter { $0.segment.id != segment.id && gap($0.segment) <= 60 }
             let segmentTrack = track(segment)
             var revised = segment
             revised.text = alternative
