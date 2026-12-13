@@ -86,7 +86,8 @@ public enum LivePipelineTests {
                 try check(!input.files.isEmpty, "No fixture tracks in window")
                 let pass = try await transcriber.transcribeWindow(files: input.files.map { ($0.url, $0.offset) },
                     echoHistory: input.echoHistory, modelDirectory: model, context: "", speakerDirectory: speakerDirectory,
-                    verifierDirectory: verifier, performance: TranscriptionPerformance(), preceding: [], boundaryCheck: nil)
+                    verifierDirectory: verifier, performance: TranscriptionPerformance(), preceding: [], boundaryCheck: nil,
+                    commitWindow: window)
                 try check(pass.segments.allSatisfy { $0.start >= window.start }, "Committed audio was transcribed twice")
                 return pass.segments
             }

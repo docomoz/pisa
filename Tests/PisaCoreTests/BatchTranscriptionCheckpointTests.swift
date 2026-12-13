@@ -395,6 +395,79 @@ final class BatchTranscriptionCheckpointTests: XCTestCase {
         XCTAssertNil(nilEntry.result)
     }
 
+    func testBoundaryReplayRoundTripsAndIsRemovedWithEitherSourceSegment() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let inputs = try BatchTranscriptionCheckpoint.Inputs(files: [], model: url, vocabulary: "", variants: [:])
+        let original = BatchTranscriptionCheckpoint(inputs: inputs)
+        let left = TranscriptSegment(start: 0, end: 2, speaker: "Спикер", text: "Проверили ещё.")
+        let right = TranscriptSegment(start: 2, end: 4, speaker: "Спикер", text: "результаты вечером.")
+        original.recognition.segments = [left, right]
+        let word = RecognitionTimedWord(text: "сегодняшние", start: 1.75, end: 2.2)
+        original.recognition.boundaryReplays[right.id] = .init(leftID: left.id, samples: 0..<64_000,
+            acoustic: .init(text: word.text, words: [word]), primary: "Проверили ещё сегодняшние результаты вечером.",
+            isRecoveredDuplicate: true)
+        original.recognition.boundaryPreparationComplete = true
+        original.firstPassComplete = true
+        let encoded = try PropertyListEncoder().encode(original)
+
+        let restored = try PropertyListDecoder().decode(BatchTranscriptionCheckpoint.self, from: encoded)
+        let replay = try XCTUnwrap(restored.recognition.boundaryReplays[right.id])
+        XCTAssertTrue(restored.firstPassComplete)
+        XCTAssertTrue(restored.recognition.boundaryPreparationComplete)
+        XCTAssertEqual(replay.leftID, left.id)
+        XCTAssertEqual(replay.samples, 0..<64_000)
+        XCTAssertEqual(replay.acoustic.words, [word])
+        XCTAssertEqual(replay.primary, "Проверили ещё сегодняшние результаты вечером.")
+        XCTAssertEqual(replay.isRecoveredDuplicate, true)
+        let oldReplay = try PropertyListEncoder().encode(replay)
+        var oldFields = try XCTUnwrap(PropertyListSerialization.propertyList(from: oldReplay, format: nil) as? [String: Any])
+        oldFields.removeValue(forKey: "isRecoveredDuplicate")
+        let oldReplayData = try PropertyListSerialization.data(fromPropertyList: oldFields, format: .binary, options: 0)
+        XCTAssertNil(try PropertyListDecoder().decode(BatchTranscriptionCheckpoint.FirstPass.BoundaryReplay.self,
+                                                      from: oldReplayData).isRecoveredDuplicate)
+        restored.trimUncommittedSegments(after: 1)
+        XCTAssertTrue(restored.recognition.boundaryReplays.isEmpty)
+        XCTAssertFalse(restored.recognition.boundaryPreparationComplete)
+        XCTAssertEqual(restored.recognition.segments, [left])
+
+        original.recognition.removeSegments(withIDs: [left.id])
+        XCTAssertTrue(original.recognition.boundaryReplays.isEmpty)
+        XCTAssertFalse(original.recognition.boundaryPreparationComplete)
+        XCTAssertEqual(original.recognition.segments, [right])
+
+        let plist = try PropertyListSerialization.propertyList(from: encoded, format: nil)
+        var oldCheckpoint = try XCTUnwrap(plist as? [String: Any])
+        var oldRecognition = try XCTUnwrap(oldCheckpoint["recognition"] as? [String: Any])
+        oldRecognition.removeValue(forKey: "boundaryReplays")
+        oldRecognition.removeValue(forKey: "boundaryPreparationComplete")
+        oldCheckpoint["recognition"] = oldRecognition
+        let oldData = try PropertyListSerialization.data(fromPropertyList: oldCheckpoint, format: .binary, options: 0)
+        let legacy = try PropertyListDecoder().decode(BatchTranscriptionCheckpoint.self, from: oldData)
+        XCTAssertTrue(legacy.recognition.boundaryReplays.isEmpty)
+        XCTAssertFalse(legacy.recognition.boundaryPreparationComplete)
+        XCTAssertEqual(legacy.recognition.segments, [left, right])
+    }
+
+    func testCompletedBoundaryPreparationWithoutAcceptedReplaysSurvivesResume() throws {
+        let inputs = try BatchTranscriptionCheckpoint.Inputs(
+            files: [], model: FileManager.default.temporaryDirectory, vocabulary: "", variants: [:])
+        let checkpoint = BatchTranscriptionCheckpoint(inputs: inputs)
+        let left = TranscriptSegment(start: 0, end: 2, speaker: "Спикер", text: "Сверили отчёт.")
+        let right = TranscriptSegment(start: 2, end: 4, speaker: "Спикер", text: "Подписи совпали.")
+        checkpoint.recognition.segments = [left, right]
+        checkpoint.recognition.boundaryPreparationComplete = true
+        checkpoint.trimUncommittedSegments(after: 2)
+
+        let encoded = try PropertyListEncoder().encode(checkpoint)
+        let resumed = try PropertyListDecoder().decode(BatchTranscriptionCheckpoint.self, from: encoded)
+        XCTAssertFalse(resumed.firstPassComplete)
+        XCTAssertTrue(resumed.recognition.boundaryPreparationComplete)
+        XCTAssertTrue(resumed.recognition.boundaryReplays.isEmpty)
+
+        resumed.trimUncommittedSegments(after: 1)
+        XCTAssertFalse(resumed.recognition.boundaryPreparationComplete)
+    }
+
     func testLegacyCheckpointWithoutPrecomputedAcousticDecodesFromPlistAndJSON() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

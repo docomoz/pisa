@@ -28,6 +28,14 @@ final class RecognitionTimedWordsTests: XCTestCase {
         XCTAssertTrue(words.allSatisfy { $0.start == 0.2 && $0.end == 1 })
     }
 
+    func testSharedTokenSpansAcrossUnicodeWordsAndEmptyTokens() {
+        let words = RecognitionTimedWords.map(text: "Ёлка 𐐒𐐬 мир", tokens: ["", "▁Ёл", "", "ка▁𐐒𐐬", "", "▁мир"],
+            timestamps: [0, 0.1, 0.2, 0.3, 0.4, 0.5], duration: 1)
+        XCTAssertEqual(words, [.init(text: "Ёлка", start: 0.1, end: 0.4),
+                               .init(text: "𐐒𐐬", start: 0.3, end: 0.4),
+                               .init(text: "мир", start: 0.5, end: 1)])
+    }
+
     func testMismatchMissingAndInvalidTimingFailClosed() {
         XCTAssertTrue(RecognitionTimedWords.map(text: "другая речь", tokens: ["▁да"], timestamps: [0], duration: 1).isEmpty)
         XCTAssertTrue(RecognitionTimedWords.map(text: "да", tokens: ["▁да"], timestamps: [], duration: 1).isEmpty)

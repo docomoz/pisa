@@ -39,6 +39,52 @@ final class SpeechChunkingTests: XCTestCase {
         for pair in zip(ranges, ranges.dropFirst()) { XCTAssertEqual(pair.0.upperBound, pair.1.lowerBound) }
     }
 
+    func testFarAwayPauseDoesNotMoveTheLegacyRecognitionCut() {
+        let rate = 1000
+        var samples = [Float](repeating: 0.1, count: 40 * rate)
+        samples.replaceSubrange(21_600..<21_820, with: repeatElement(0.005, count: 220))
+        samples.replaceSubrange(23_390..<23_500, with: repeatElement(0.0003, count: 110))
+        let legacy = SpeechChunking.quietBoundary(in: samples, search: 20_000..<24_000, sampleRate: rate)
+        let result = SpeechChunking.ranges(in: samples, range: 0..<samples.count, sampleRate: rate)
+
+        XCTAssertTrue((23_390..<23_500).contains(legacy))
+        XCTAssertEqual(result.count, 2)
+        XCTAssertEqual(result[0].upperBound, legacy)
+        XCTAssertEqual(result[0].upperBound, result[1].lowerBound)
+    }
+
+    func testHardCutKeepsTheOldPositionInsideAnEarlierWidePause() {
+        let rate = 1000
+        var samples = [Float](repeating: 0.1, count: 40 * rate)
+        samples.replaceSubrange(21_600..<22_160, with: repeatElement(0, count: 560))
+        samples.replaceSubrange(23_300..<23_530, with: repeatElement(0.004, count: 230))
+        let legacy = SpeechChunking.quietBoundary(in: samples, search: 20_000..<24_000, sampleRate: rate)
+        let result = SpeechChunking.ranges(in: samples, range: 0..<samples.count, sampleRate: rate)
+
+        // The old cut sits 50 ms from the right edge, so a symmetric 160 ms
+        // test and a preference for the latest pause would both move it.
+        XCTAssertEqual(legacy, 22_110)
+        XCTAssertEqual(result, [0..<legacy, legacy..<samples.count])
+    }
+
+    func testTwoHoursOfContinuousAudioKeepTheExistingBoundariesDespiteAClick() {
+        let rate = 1000
+        var samples = [Float](repeating: 0.1, count: 2 * 60 * 60 * rate)
+        samples[23_200] = 0.9
+        let bounds = 50..<(samples.count - 50)
+        var legacy: [Range<Int>] = []
+        var cursor = bounds.lowerBound
+        while bounds.upperBound - cursor > 25 * rate {
+            let latest = min(cursor + 24 * rate, bounds.upperBound - rate)
+            let earliest = max(cursor + rate, latest - 4 * rate)
+            let cut = SpeechChunking.quietBoundary(in: samples, search: earliest..<latest, sampleRate: rate)
+            legacy.append(cursor..<cut)
+            cursor = cut
+        }
+        legacy.append(cursor..<bounds.upperBound)
+        XCTAssertEqual(SpeechChunking.ranges(in: samples, range: bounds, sampleRate: rate), legacy)
+    }
+
     func testRemoteWindowsCutInsideQuietPauseInsteadOfFixedSixtySeconds() {
         let rate = 1000
         var samples = [Float](repeating: 0.25, count: 130 * rate)
@@ -54,6 +100,19 @@ final class SpeechChunkingTests: XCTestCase {
         XCTAssertEqual(windows.first?.lowerBound, 0)
         XCTAssertEqual(windows.last?.upperBound, samples.count)
         for pair in zip(windows, windows.dropFirst()) { XCTAssertEqual(pair.0.upperBound, pair.1.lowerBound) }
+    }
+
+    func testRemoteDiarizationRetainsExactCutsWhenLaterPausesAreAvailable() {
+        let rate = 1000
+        var samples = [Float](repeating: 0.1, count: 130 * rate)
+        samples.replaceSubrange(50_000..<50_500, with: repeatElement(0, count: 500))
+        samples.replaceSubrange(57_200..<57_560, with: repeatElement(0.004, count: 360))
+        samples.replaceSubrange(105_000..<105_500, with: repeatElement(0, count: 500))
+        samples.replaceSubrange(108_000..<108_380, with: repeatElement(0.004, count: 380))
+        let windows = SpeechChunking.remoteWindows(totalSamples: samples.count, sampleRate: rate) { slice in
+            Array(samples[slice])
+        }
+        XCTAssertEqual(windows, [0..<50_450, 50_450..<105_450, 105_450..<130_000])
     }
 
     func testCoherentTurnGroupsMergeSameSpeakerBriefPausesAndSeparateDistinctSpeakers() {

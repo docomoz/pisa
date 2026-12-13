@@ -1041,10 +1041,10 @@ actor Transcriber {
     func transcribeWindow(files: [(URL, Double)], echoHistory: [CaptureWindowFile] = [],
                           modelDirectory: URL, context: String, speakerDirectory: URL, verifierDirectory: URL? = nil,
                           performance: TranscriptionPerformance, preceding: [TranscriptSegment],
-                          boundaryCheck: WindowBoundaryCheck?,
+                          boundaryCheck: WindowBoundaryCheck?, commitWindow: LiveTranscriptionSchedule.Window? = nil,
                           progress: @escaping @Sendable (Double, String) async -> Void = { _, _ in }) async throws -> WindowPass {
         try await transcribeAudio(files: files, modelDirectory: modelDirectory, context: context, speakerDirectory: speakerDirectory, verifierDirectory: verifierDirectory,
-            performance: performance, live: true, preceding: preceding, echoHistory: echoHistory, boundaryCheck: boundaryCheck,
+            performance: performance, live: true, preceding: preceding, echoHistory: echoHistory, boundaryCheck: boundaryCheck, commitWindow: commitWindow,
             progress: progress)
     }
 
@@ -1052,7 +1052,8 @@ actor Transcriber {
                                  profiles: [VoiceProfile]? = nil, performance: TranscriptionPerformance, live: Bool,
                                  russianVerification: Bool = true, contextualVerification: Bool = true,
                                  preceding: [TranscriptSegment], collectDiagnostics: Bool = false, echoHistory: [CaptureWindowFile] = [],
-                                 boundaryCheck: WindowBoundaryCheck? = nil, retainProcessedMicrophone: Bool = false, checkpointURL: URL? = nil,
+                                 boundaryCheck: WindowBoundaryCheck? = nil, commitWindow: LiveTranscriptionSchedule.Window? = nil,
+                                 retainProcessedMicrophone: Bool = false, checkpointURL: URL? = nil,
                                  progressUpdate: (@Sendable (TranscriptionProgressUpdate) async -> Void)? = nil,
                                  progress: @escaping @Sendable (Double, String) async -> Void) async throws -> WindowPass {
         contextDiagnostics = []
@@ -3429,26 +3430,21 @@ actor Transcriber {
                         }
                     }
                 }
-                // Recovered neighbors share physical audio even if deferred
-                // verification later changes their spelling or boundary text.
-                for pair in RecognitionBoundaryRepair.adjacentPairs(orderedPreSegments) {
-                    try Task.checkCancellation()
-                    let left = orderedPreSegments[pair.left], right = orderedPreSegments[pair.right]
-                    guard let a = firstPass.recoveredAudio[left.id], let b = firstPass.recoveredAudio[right.id], a.gap == b.gap,
-                          abs(a.evidence.upperBound - b.evidence.lowerBound) < 1.0 / 16000,
-                          left.audioFile == right.audioFile, let fileName = left.audioFile,
-                          let url = preparedFiles.first(where: { $0.0.lastPathComponent == fileName })?.0,
-                          let leftBounds = firstPass.bounds[left.id], let rightBounds = firstPass.bounds[right.id],
-                          let leftHypothesis = firstPass.hypotheses[left.id], let rightHypothesis = firstPass.hypotheses[right.id],
-                          leftHypothesis.words.count >= 2, rightHypothesis.words.count >= 2 else { continue }
-                    let lower = max(leftBounds.lowerBound, rightBounds.lowerBound)
-                    let upper = min(leftBounds.upperBound, rightBounds.upperBound)
-                    guard upper > lower else { continue }
-                    let union = a.gap.upperBound - a.gap.lowerBound <= 30
-                        ? a.gap : leftBounds.lowerBound..<rightBounds.upperBound
-                    guard union.upperBound - union.lowerBound <= 30 else { continue }
-                    if let samples = try? self.contextSamples(url, start: union.lowerBound, end: union.upperBound) {
-                        enqueueAcoustic(samples)
+                var boundaryClips: [(BoundaryCandidate, [Float])] = []
+                let boundaryBudget = 6 - firstPass.boundaryReplays.count
+                let prepareBoundaries = russian != nil && !firstPass.boundaryPreparationComplete
+                if prepareBoundaries, boundaryBudget > 0 {
+                    for candidate in boundaryCandidates(orderedPreSegments, firstPass: firstPass,
+                            files: preparedFiles, vocabulary: recognitionVocabulary, limit: 12, preparing: true) {
+                        try Task.checkCancellation()
+                        guard firstPass.boundaryReplays[candidate.rightID] == nil,
+                              let clip = try? boundarySamples(candidate), !clip.isEmpty,
+                              candidate.canReplay(clip) else { continue }
+                        boundaryClips.append((candidate, clip))
+                        performanceDiagnostics?["wordBoundaryBatchAttempts", default: 0] += 1
+                        enqueueAcoustic(clip)
+                        if !candidate.window.isRecovered || candidate.window.isRecoveredDuplicate { enqueuePrimary(clip) }
+                        if boundaryClips.count == boundaryBudget { break }
                     }
                 }
                 let preGigaClips = acousticQueue
@@ -3634,6 +3630,24 @@ actor Transcriber {
                     russian?.releaseModel()
                     malloc_zone_pressure_relief(nil, 0)
                 }
+                for (candidate, clip) in boundaryClips {
+                    let key = AudioFingerprint(clip)
+                    guard let acoustic = precomputedAcoustic[key] ?? nil, !acoustic.words.isEmpty else { continue }
+                    let primary = precomputedPrimary[key]
+                    if candidate.window.isRecoveredDuplicate {
+                        guard let primary, candidate.recoveredDuplicate(acoustic: acoustic, primary: primary) != nil else { continue }
+                        firstPass.boundaryReplays[candidate.rightID] = .init(leftID: candidate.leftID,
+                            samples: candidate.window.samples, acoustic: acoustic, primary: primary, isRecoveredDuplicate: true)
+                    } else if candidate.window.isRecovered {
+                        firstPass.boundaryReplays[candidate.rightID] = .init(leftID: candidate.leftID,
+                            samples: candidate.window.samples, acoustic: acoustic, primary: nil)
+                    } else if let replay = candidate.validatedReplay(acoustic: acoustic, primary: primary) {
+                        firstPass.boundaryReplays[candidate.rightID] = replay
+                    }
+                }
+                // A finished batch can have no accepted replays. Preserve that
+                // result across a pause during deferred verification.
+                if prepareBoundaries { firstPass.boundaryPreparationComplete = true }
             }
 
             // Phase C (Part 1): Deferred first-pass Qwen verification in freed unified memory.
@@ -3806,80 +3820,6 @@ actor Transcriber {
             russian: russian, vocabulary: recognitionVocabulary, performance: performance, diagnostics: collectDiagnostics,
             deferredFallbacks: &deferredSubtitles)
         await reportUpdate(progressScale.interpolate(finRange, unit: 0.33), finRange.upperBound, "Завершаю проверку", true)
-        // Shared context can decode one physical word twice, or damage both
-        // pieces of a cut word. Cached acoustic anchors gate any extra replay;
-        // differing forms additionally require an unprompted full Qwen decode.
-        if let russian {
-            for pair in RecognitionBoundaryRepair.adjacentPairs(localized) {
-                let left = localized[pair.left], right = localized[pair.right]
-                guard let a = firstPass.recoveredAudio[left.id], let b = firstPass.recoveredAudio[right.id], a.gap == b.gap,
-                      abs(a.evidence.upperBound - b.evidence.lowerBound) < 1.0 / 16000,
-                      left.audioFile == right.audioFile, let fileName = left.audioFile,
-                      let url = preparedFiles.first(where: { $0.0.lastPathComponent == fileName })?.0,
-                      let leftBounds = firstPass.bounds[left.id], let rightBounds = firstPass.bounds[right.id],
-                      let leftHypothesis = firstPass.hypotheses[left.id], let rightHypothesis = firstPass.hypotheses[right.id],
-                      leftHypothesis.words.count >= 2, rightHypothesis.words.count >= 2 else { continue }
-                let lower = max(leftBounds.lowerBound, rightBounds.lowerBound)
-                let upper = min(leftBounds.upperBound, rightBounds.upperBound)
-                guard upper > lower else { continue }
-                func shifted(_ words: [RecognitionTimedWord], by offset: Double) -> [RecognitionTimedWord] {
-                    words.map { RecognitionTimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
-                }
-                let leftWords = shifted(leftHypothesis.words, by: leftBounds.lowerBound)
-                let rightWords = shifted(rightHypothesis.words, by: rightBounds.lowerBound)
-                let exactDuplicate = RecognitionBoundaryOverlap.canRereadDuplicate(
-                    left: left.text, right: right.text, leftWords: leftWords, rightWords: rightWords,
-                    cut: b.evidence.lowerBound, sharedAudio: lower..<upper)
-                let repairProbe = RecognitionBoundaryRepair.probe(left: left.text, right: right.text,
-                    leftWords: leftWords, rightWords: rightWords, cut: b.evidence.lowerBound, sharedAudio: lower..<upper)
-                guard exactDuplicate || repairProbe != nil else { continue }
-                let union = a.gap.upperBound - a.gap.lowerBound <= 30
-                    ? a.gap : leftBounds.lowerBound..<rightBounds.upperBound
-                guard union.upperBound - union.lowerBound <= 30 else { continue }
-                try Task.checkCancellation()
-                guard let samples = try? self.contextSamples(url, start: union.lowerBound, end: union.upperBound) else { continue }
-                let began = ContinuousClock.now
-                let evidence = acousticRecognition(samples, using: russian, session: model)
-                try await pace(performance, after: began)
-                try Task.checkCancellation()
-                guard let evidence else { continue }
-                let words = shifted(evidence.words, by: union.lowerBound)
-                if exactDuplicate, let revised = RecognitionBoundaryOverlap.revisedRight(left: left.text, right: right.text,
-                    leftWords: leftWords, rightWords: rightWords, unionWords: words, cut: b.evidence.lowerBound,
-                    sharedAudio: lower..<upper) {
-                    localized[pair.right].text = revised
-                    if collectDiagnostics {
-                        contextDiagnostics.append(["kind": "shared-boundary-word", "start": String(right.start),
-                            "source": right.text, "candidate": revised])
-                    }
-                    continue
-                }
-                guard let repairProbe, let proposal = RecognitionBoundaryRepair.proposal(repairProbe, unionWords: words) else { continue }
-                try Task.checkCancellation()
-                let replayBegan = ContinuousClock.now
-                let maxTokens = min(384, max(40, Int(Double(samples.count) / 16000 * 12) + 16))
-                guard model.canVerify else { continue }
-                let verifier: Qwen3ASRModel
-                do { verifier = try await verificationModel(model, russian: russian) }
-                catch is ParakeetRecognitionSession.VerifierUnavailable { continue }
-                let reread = verify(samples, with: verifier, session: model, acoustic: russian, maxTokens: maxTokens,
-                                    context: "", language: "Russian")
-                try await pace(performance, after: replayBegan)
-                try Task.checkCancellation()
-                guard reread.language?.lowercased() == "russian",
-                      let revision = RecognitionBoundaryRepair.confirm(proposal, reread: reread.text, normalizeReplacement: { token in
-                          TranscriptOrthography.normalize(spokenVocabulary.apply(to: token), vocabulary: recognitionVocabulary)
-                      }) else { continue }
-                localized[pair.left].text = TranscriptOrthography.normalize(revision.left, vocabulary: recognitionVocabulary)
-                localized[pair.right].text = TranscriptOrthography.normalize(revision.right, vocabulary: recognitionVocabulary)
-                if collectDiagnostics {
-                    contextDiagnostics.append(["kind": "shared-boundary-repair", "start": String(right.start),
-                        "sourceLeft": left.text, "source": right.text,
-                        "candidateLeft": revision.left, "candidate": revision.right,
-                        "independent": evidence.text, "reread": reread.text])
-                }
-            }
-        }
         await reportUpdate(progressScale.interpolate(finRange, unit: 0.55), finRange.upperBound, "Завершаю проверку", true)
         let deferredSubtitleIDs = Set(deferredSubtitles.map(\.segmentID))
         localized = try await verifyMeetingLanguage(localized, firstPass: firstPass.segments, files: preparedFiles, model: model, russian: russian,
@@ -3890,6 +3830,13 @@ actor Transcriber {
             localized = try await applyDeferredSubtitleCredits(deferredSubtitles, to: localized, model: model,
                 vocabulary: recognitionVocabulary, performance: performance, diagnostics: collectDiagnostics)
         }
+        let committableThrough = commitWindow.map { window in
+            if case .nominal = boundaryCheck { return window.end }
+            return LiveTranscriptionSchedule.safeBoundary(start: window.start, proposed: window.end, segments: localized)
+        }
+        localized = try await reviseBoundaries(localized, firstPass: firstPass, files: preparedFiles,
+            model: model, russian: russian, live: live, committableThrough: committableThrough,
+            vocabulary: recognitionVocabulary, performance: performance, diagnostics: collectDiagnostics)
         await reportUpdate(finRange.upperBound, finRange.upperBound, "Завершаю проверку", false)
         if !retainProcessedMicrophone, let generated {
             for i in localized.indices where localized[i].audioFile == generated.lastPathComponent {
@@ -3934,6 +3881,279 @@ actor Transcriber {
         let finalSegments = (!live && profiles != nil) ? SpeakerClustering.assign(localized, profiles: profiles!) : localized
         await reportUpdate(1, 1, "Расшифровка готова", false)
         return WindowPass(segments: finalSegments)
+    }
+
+    private struct BoundaryCandidate {
+        let left: Int
+        let right: Int
+        let leftID: UUID
+        let rightID: UUID
+        let sourceLeft: String
+        let sourceRight: String
+        let url: URL
+        let window: RecognitionBoundaryWindow
+        let leftWords: [RecognitionTimedWord]
+        let rightWords: [RecognitionTimedWord]
+        let duplicate: Bool
+        let probe: RecognitionBoundaryRepair.Probe?
+
+        func shifted(_ acoustic: RecognitionAcousticResult) -> [RecognitionTimedWord] {
+            acoustic.words.map { word in
+                RecognitionTimedWord(text: word.text, start: word.start + window.lowerBound, end: word.end + window.lowerBound)
+            }
+        }
+
+        func validatedReplay(acoustic: RecognitionAcousticResult, primary: String?) -> BatchTranscriptionCheckpoint.FirstPass.BoundaryReplay? {
+            let words = shifted(acoustic)
+            if duplicate, deduplicate(words) != nil {
+                return .init(leftID: leftID, samples: window.samples, acoustic: acoustic, primary: nil)
+            }
+            guard let probe, let proposal = RecognitionBoundaryRepair.proposal(probe, unionWords: words) else { return nil }
+            if !window.isRecovered {
+                guard let primary, RecognitionBoundaryRepair.confirm(proposal, reread: primary) != nil else { return nil }
+            }
+            return .init(leftID: leftID, samples: window.samples, acoustic: acoustic, primary: primary)
+        }
+
+        func canReplay(_ clip: [Float]) -> Bool {
+            guard !duplicate, let gap = probe?.unexplainedGap else { return true }
+            return window.hasActiveSound(in: gap, clip: clip)
+        }
+
+        func deduplicate(_ words: [RecognitionTimedWord]) -> String? {
+            RecognitionBoundaryOverlap.revisedRight(left: sourceLeft, right: sourceRight,
+                leftWords: leftWords, rightWords: rightWords, unionWords: words,
+                cut: window.cut, sharedAudio: window.sharedAudio)
+        }
+
+        func recoveredDuplicate(acoustic: RecognitionAcousticResult, primary: String)
+            -> RecognitionBoundaryOverlap.RecoveredDuplicateRemoval? {
+            RecognitionBoundaryOverlap.recoveredDuplicate(left: sourceLeft, right: sourceRight,
+                leftWords: leftWords, rightWords: rightWords, unionWords: shifted(acoustic), reread: primary,
+                cut: window.cut, sharedAudio: window.sharedAudio)
+        }
+    }
+
+    private func boundaryCandidates(_ segments: [TranscriptSegment], firstPass: BatchTranscriptionCheckpoint.FirstPass,
+        files: [(URL, Double)], vocabulary: String, limit: Int, committableThrough: Double? = nil,
+        preparing: Bool = false, requireStoredReplay: Bool = false) -> [BoundaryCandidate] {
+        guard segments.count >= 2 else { return [] }
+        let tracks = Dictionary(grouping: files, by: { $0.0.lastPathComponent })
+            .compactMapValues { $0.count == 1 ? $0[0] : nil }
+        var intervals: RecognitionTurnIntervals?
+        var protectedTerms: Set<String>?
+        func protects(_ term: String) -> Bool {
+            if protectedTerms == nil {
+                let terms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
+                var forms = RecognitionContext.explicitFormIndex(for: terms).inflectedTerms
+                for term in terms {
+                    forms.formUnion(RussianRecognition.words(term).map { $0.replacingOccurrences(of: "ё", with: "е") })
+                }
+                protectedTerms = forms
+            }
+            return protectedTerms?.contains(term.replacingOccurrences(of: "ё", with: "е")) == true
+        }
+        var recoveredCandidates: [BoundaryCandidate] = []
+        var ordinaryCandidates: [BoundaryCandidate] = []
+        var legacyTextOnly: BoundaryCandidate?
+        var recoveredDuplicates: [BoundaryCandidate] = []
+        for pair in RecognitionBoundaryRepair.adjacentPairs(segments) {
+            let left = segments[pair.left], right = segments[pair.right]
+            let stored = firstPass.boundaryReplays[right.id]
+            if requireStoredReplay, stored?.leftID != left.id { continue }
+            guard let leftAudio = firstPass.bounds[left.id], let rightAudio = firstPass.bounds[right.id],
+                  let file = left.audioFile, let (url, offset) = tracks[file] else { continue }
+            let recovered: Bool
+            switch (firstPass.recoveredAudio[left.id], firstPass.recoveredAudio[right.id]) {
+            case (nil, nil): recovered = false
+            case (let a?, let b?) where a.gap == b.gap && abs(a.evidence.upperBound - b.evidence.lowerBound) <= 1 / 16_000:
+                recovered = true
+            default: continue
+            }
+            let leftWords = firstPass.hypotheses[left.id]?.words ?? []
+            let rightWords = firstPass.hypotheses[right.id]?.words ?? []
+            func shifted(_ words: ArraySlice<RecognitionTimedWord>, by offset: Double) -> [RecognitionTimedWord] {
+                words.map { RecognitionTimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
+            }
+            if recovered, recoveredDuplicates.count < 6,
+               preparing || stored?.isRecoveredDuplicate == true,
+               let window = RecognitionBoundaryWindow(duplicateLeft: left, right: right, leftAudio: leftAudio,
+                   rightAudio: rightAudio, offset: offset) {
+                let a = shifted(leftWords.suffix(3), by: leftAudio.lowerBound)
+                let b = shifted(rightWords.prefix(3), by: rightAudio.lowerBound)
+                if RecognitionBoundaryOverlap.canRereadRecoveredDuplicate(left: left.text, right: right.text,
+                    leftWords: a, rightWords: b, cut: window.cut, sharedAudio: window.sharedAudio, protectsToken: {
+                        protects($0) || TranscriptTerms.isKnownEntityForm($0)
+                    }) {
+                    recoveredDuplicates.append(BoundaryCandidate(left: pair.left, right: pair.right,
+                        leftID: left.id, rightID: right.id, sourceLeft: left.text, sourceRight: right.text,
+                        url: url, window: window, leftWords: a, rightWords: b, duplicate: true, probe: nil))
+                }
+            }
+            if stored?.isRecoveredDuplicate == true { continue }
+            guard recovered ? recoveredCandidates.count < limit : ordinaryCandidates.count < limit else { continue }
+            guard let window = RecognitionBoundaryWindow(left: left, right: right, leftAudio: leftAudio,
+                      rightAudio: rightAudio, offset: offset, recovered: recovered, committableThrough: committableThrough,
+                      allowLegacyRecoveredTextOnly: preparing || requireStoredReplay),
+                  !window.legacyRecoveredTextOnly || legacyTextOnly == nil
+            else { continue }
+            let stagePhysical = window.shouldReplay(preparing: preparing, hasBoundaryEvidence: false)
+            guard stagePhysical || (!leftWords.isEmpty && !rightWords.isEmpty) else { continue }
+            let leftEdge = stagePhysical ? [] : shifted(leftWords.suffix(3), by: leftAudio.lowerBound)
+            let rightEdge = stagePhysical ? [] : shifted(rightWords.prefix(3), by: rightAudio.lowerBound)
+            var duplicate = false
+            var probe: RecognitionBoundaryRepair.Probe?
+            if !stagePhysical {
+                duplicate = recovered && !window.legacyRecoveredTextOnly && RecognitionBoundaryOverlap.canRereadDuplicate(
+                    left: left.text, right: right.text, leftWords: leftEdge, rightWords: rightEdge,
+                    cut: window.cut, sharedAudio: window.sharedAudio)
+                let legacy = recovered ? RecognitionBoundaryRepair.probe(left: left.text, right: right.text,
+                    leftWords: leftEdge, rightWords: rightEdge, cut: window.cut, sharedAudio: window.sharedAudio,
+                    protectsToken: protects) : nil
+                probe = legacy
+                if probe == nil, !window.legacyRecoveredTextOnly {
+                    probe = RecognitionBoundaryRepair.probe(left: left.text, right: right.text,
+                        leftWords: leftEdge, rightWords: rightEdge, cut: window.cut,
+                        sharedAudio: window.lowerBound..<window.upperBound, requireCrossing: true, protectsToken: protects)
+                }
+                guard duplicate || probe != nil else { continue }
+            }
+            if intervals == nil { intervals = RecognitionTurnIntervals(segments) }
+            guard let intervals, window.isIsolated(left: pair.left, right: pair.right, in: segments, intervals: intervals) else { continue }
+            let candidate = BoundaryCandidate(left: pair.left, right: pair.right, leftID: left.id, rightID: right.id,
+                sourceLeft: left.text, sourceRight: right.text, url: url, window: window, leftWords: leftEdge,
+                rightWords: rightEdge, duplicate: duplicate, probe: probe)
+            if window.legacyRecoveredTextOnly { legacyTextOnly = candidate }
+            else if recovered { recoveredCandidates.append(candidate) }
+            else { ordinaryCandidates.append(candidate) }
+            if recoveredCandidates.count == limit { break }
+        }
+        var selected = recoveredCandidates + Array(ordinaryCandidates.prefix(limit - recoveredCandidates.count))
+        if selected.count < limit, let legacyTextOnly { selected.append(legacyTextOnly) }
+        if selected.count < limit, !recoveredDuplicates.isEmpty {
+            let selectedIDs = Set(selected.flatMap { [$0.leftID, $0.rightID] })
+            if let fallback = recoveredDuplicates.first(where: {
+                !selectedIDs.contains($0.leftID) && !selectedIDs.contains($0.rightID)
+            }) {
+                selected.append(fallback)
+            }
+        }
+        return selected
+    }
+
+    private func boundarySamples(_ candidate: BoundaryCandidate) throws -> [Float] {
+        let reader = try trackReader(for: candidate.url)
+        let range = candidate.window.samples
+        guard range.upperBound <= reader.sampleCount else { return [] }
+        return reader.samples(at: Int64(range.lowerBound), count: range.count)
+    }
+
+    private func reviseBoundaries(_ segments: [TranscriptSegment], firstPass: BatchTranscriptionCheckpoint.FirstPass,
+        files: [(URL, Double)], model: ParakeetRecognitionSession, russian: RussianSpeechRecognizer?, live: Bool,
+        committableThrough: Double?, vocabulary: String, performance: TranscriptionPerformance,
+        diagnostics: Bool) async throws -> [TranscriptSegment] {
+        guard live ? russian != nil : !firstPass.boundaryReplays.isEmpty else { return segments }
+        var revised = segments
+        var edited: Set<UUID> = []
+        let candidates = boundaryCandidates(segments, firstPass: firstPass, files: files, vocabulary: vocabulary,
+            limit: live ? 3 : firstPass.boundaryReplays.count, committableThrough: committableThrough,
+            requireStoredReplay: !live)
+        var attemptedLiveReplay = false
+        for candidate in candidates {
+            try Task.checkCancellation()
+            guard !edited.contains(candidate.leftID), !edited.contains(candidate.rightID) else { continue }
+            let window = candidate.window
+            let replay: BatchTranscriptionCheckpoint.FirstPass.BoundaryReplay
+            if live {
+                if attemptedLiveReplay { break }
+                guard let clip = try? boundarySamples(candidate), !clip.isEmpty, candidate.canReplay(clip) else { continue }
+                let key = AudioFingerprint(clip)
+                guard precomputedAcoustic[key] != nil || russian?.isLoaded == true,
+                      window.isRecovered || precomputedPrimary[key] != nil || model.isPrimaryLoaded else { continue }
+                let began = ContinuousClock.now
+                attemptedLiveReplay = true
+                performanceDiagnostics?["wordBoundaryLiveAttempts", default: 0] += 1
+                guard let acoustic = acousticRecognition(clip, using: russian, session: model) else { continue }
+                let primary = window.isRecovered ? nil : primaryGenerate(clip, model: model, caller: "word-boundary")
+                try await pace(performance, after: began)
+                guard let validated = candidate.validatedReplay(acoustic: acoustic, primary: primary) else { continue }
+                replay = validated
+            } else {
+                guard let stored = firstPass.boundaryReplays[candidate.rightID], stored.leftID == candidate.leftID,
+                      stored.samples == window.samples else { continue }
+                replay = stored
+            }
+            if window.isRecoveredDuplicate {
+                guard let primary = replay.primary,
+                      let removal = candidate.recoveredDuplicate(acoustic: replay.acoustic, primary: primary),
+                      window.isIsolated(left: candidate.left, right: candidate.right, in: segments,
+                          intervals: RecognitionTurnIntervals(segments), evidence: removal.evidence) else { continue }
+                let index = removal.side == .left ? candidate.left : candidate.right
+                revised[index].text = removal.text
+                performanceDiagnostics?["recoveredDuplicateRepairs", default: 0] += 1
+                if diagnostics { contextDiagnostics.append(["kind": "shared-boundary-word", "start": String(segments[index].start),
+                    "source": segments[index].text, "candidate": removal.text]) }
+                continue
+            }
+            let words = candidate.shifted(replay.acoustic)
+            let left = segments[candidate.left], right = segments[candidate.right]
+            if candidate.duplicate, let text = candidate.deduplicate(words) {
+                revised[candidate.right].text = text
+                edited.insert(candidate.rightID)
+                if diagnostics { contextDiagnostics.append(["kind": "shared-boundary-word", "start": String(right.start),
+                    "source": right.text, "candidate": text]) }
+                continue
+            }
+            guard let probe = candidate.probe, let proposal = RecognitionBoundaryRepair.proposal(probe, unionWords: words) else { continue }
+            if window.legacyRecoveredTextOnly,
+               !RecognitionBoundaryRepair.preservesLegacyOwnership(proposal, leftWords: candidate.leftWords,
+                                                                  rightWords: candidate.rightWords) { continue }
+            let read: String
+            if window.isRecovered {
+                guard model.canVerify, !window.legacyRecoveredTextOnly || model.isVerifierLoaded,
+                      let clip = try? boundarySamples(candidate), !clip.isEmpty,
+                      candidate.canReplay(clip) else { continue }
+                let began = ContinuousClock.now
+                let verifier: Qwen3ASRModel
+                do { verifier = try await verificationModel(model, russian: russian) }
+                catch is ParakeetRecognitionSession.VerifierUnavailable { continue }
+                let maxTokens = min(384, max(40, Int(Double(clip.count) / 16000 * 12) + 16))
+                let output = verify(clip, with: verifier, session: model, acoustic: russian, maxTokens: maxTokens,
+                    context: "", language: "Russian")
+                try await pace(performance, after: began)
+                guard output.language?.lowercased() == "russian" else { continue }
+                read = output.text
+            } else {
+                guard let primary = replay.primary else { continue }
+                read = primary
+            }
+            try Task.checkCancellation()
+            guard let revision = RecognitionBoundaryRepair.confirm(proposal, reread: read, acousticText: replay.acoustic.text,
+                allowsLowercasing: { word in
+                    TranscriptTerms.isCommonRussianWord(word.replacingOccurrences(of: "ё", with: "е"))
+                        && !TranscriptTerms.isKnownEntityForm(word)
+                }, normalizeReplacement: { token in
+                    TranscriptOrthography.normalize(spokenVocabulary.apply(to: token), vocabulary: vocabulary)
+                }) else { continue }
+            if let cut = revision.cut {
+                guard proposal.word.start + window.offset >= left.start,
+                      proposal.word.end + window.offset <= right.end,
+                      let adjusted = window.retimedCut(cut, left: left, right: right) else { continue }
+                revised[candidate.left].end = adjusted
+                revised[candidate.right].start = adjusted
+            }
+            revised[candidate.left].text = revision.left
+            revised[candidate.right].text = revision.right
+            edited.formUnion([candidate.leftID, candidate.rightID])
+            performanceDiagnostics?["wordBoundaryRepairs", default: 0] += 1
+            if diagnostics {
+                contextDiagnostics.append(["kind": window.isRecovered ? "shared-boundary-repair" : "word-boundary-repair",
+                    "start": String(right.start), "sourceLeft": left.text, "source": right.text,
+                    "candidateLeft": revision.left, "candidate": revision.right,
+                    "independent": replay.acoustic.text, "reread": read])
+            }
+        }
+        return revised
     }
 
     private func prepareVocabulary(_ vocabulary: String) {
@@ -5363,7 +5583,7 @@ actor Transcriber {
                             let check = verify(samples, with: verifier, session: model, acoustic: russian,
                                 maxTokens: ParakeetRecognitionSession.isolatedVerifierMaxTokens, context: "", language: nil)
                             reread = check.text
-                            accepted = proposal.confirmed(by: reread)
+                            accepted = proposal.confirmed(by: reread, language: check.language)
                             reason = accepted ? "isolated-confirmation" : "disagreement"
                         } else { reason = "verifier-unavailable" }
                     } else { reason = "audio-unavailable" }
