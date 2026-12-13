@@ -1689,7 +1689,7 @@ final class AppState: ObservableObject {
             echoHistory: capture.echoHistory, modelDirectory: model,
             context: preferences.vocabulary, speakerDirectory: library.root.appendingPathComponent("Models/Speakers"),
             verifierDirectory: verifierModelURL(),
-            performance: transcriptionPerformance, preceding: preceding, boundaryCheck: boundaryCheck, commitWindow: window,
+            performance: transcriptionPerformance, preceding: preceding, boundaryCheck: boundaryCheck,
             progress: progress)
         pass.segments = try pass.segments.map { segment in
             var mapped = segment

@@ -51,14 +51,6 @@ final class BatchTranscriptionCheckpoint: Codable {
             var evidence: Range<Double>
         }
 
-        struct BoundaryReplay: Codable {
-            let leftID: UUID
-            let samples: Range<Int>
-            let acoustic: RecognitionAcousticResult
-            let primary: String?
-            var isRecoveredDuplicate: Bool? = nil
-        }
-
         struct DeferredInput: Codable, Equatable {
             let primaryText: String
             let acoustic: RecognitionAcousticResult?
@@ -73,8 +65,6 @@ final class BatchTranscriptionCheckpoint: Codable {
         var hypotheses: [UUID: RecognitionAcousticResult] = [:]
         var bounds: [UUID: Range<Double>] = [:]
         var recoveredAudio: [UUID: RecoveredAudio] = [:]
-        var boundaryReplays: [UUID: BoundaryReplay] = [:]
-        var boundaryPreparationComplete = false
         var pendingFirstPassVerification: Set<UUID> = []
         var removedSegmentIDs: Set<UUID> = []
         var scriptReadings: [UUID: RecognitionContext.ContextualScriptRepair.IsolatedReading] = [:]
@@ -83,8 +73,7 @@ final class BatchTranscriptionCheckpoint: Codable {
         var deferredInputs: [UUID: DeferredInput] = [:]
 
         private enum CodingKeys: String, CodingKey {
-            case segments, backchannels, lexicalBackchannels, uncertainShortLanguage, hypotheses, bounds, recoveredAudio, boundaryReplays
-            case boundaryPreparationComplete
+            case segments, backchannels, lexicalBackchannels, uncertainShortLanguage, hypotheses, bounds, recoveredAudio
             case pendingFirstPassVerification
             case removedSegmentIDs, scriptReadings, verifiedPromptTerms, expandedRanges, deferredInputs
         }
@@ -100,8 +89,6 @@ final class BatchTranscriptionCheckpoint: Codable {
             hypotheses = try container.decode([UUID: RecognitionAcousticResult].self, forKey: .hypotheses)
             bounds = try container.decode([UUID: Range<Double>].self, forKey: .bounds)
             recoveredAudio = try container.decode([UUID: RecoveredAudio].self, forKey: .recoveredAudio)
-            boundaryReplays = try container.decodeIfPresent([UUID: BoundaryReplay].self, forKey: .boundaryReplays) ?? [:]
-            boundaryPreparationComplete = try container.decodeIfPresent(Bool.self, forKey: .boundaryPreparationComplete) ?? false
             pendingFirstPassVerification = try container.decodeIfPresent(Set<UUID>.self, forKey: .pendingFirstPassVerification) ?? []
             removedSegmentIDs = try container.decodeIfPresent(Set<UUID>.self, forKey: .removedSegmentIDs) ?? []
             scriptReadings = try container.decodeIfPresent(
@@ -141,8 +128,6 @@ final class BatchTranscriptionCheckpoint: Codable {
             hypotheses[id] = nil
             bounds[id] = nil
             recoveredAudio[id] = nil
-            boundaryReplays[id] = nil
-            boundaryReplays = boundaryReplays.filter { $0.value.leftID != id }
             pendingFirstPassVerification.remove(id)
             removedSegmentIDs.remove(id)
             scriptReadings[id] = nil
@@ -156,9 +141,7 @@ final class BatchTranscriptionCheckpoint: Codable {
             for id in ids {
                 removeMetadata(for: id)
             }
-            let previousCount = segments.count
             segments.removeAll { ids.contains($0.id) }
-            if segments.count != previousCount { boundaryPreparationComplete = false }
         }
     }
 
@@ -224,7 +207,6 @@ final class BatchTranscriptionCheckpoint: Codable {
             recognition.removeMetadata(for: segment.id)
         }
         recognition.segments.removeLast(recognition.segments.count - safeCount)
-        recognition.boundaryPreparationComplete = false
     }
 
     /// Returns the exclusive end index for the next batch starting at `start`,

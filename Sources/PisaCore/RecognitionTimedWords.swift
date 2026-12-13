@@ -1,90 +1,5 @@
 import Foundation
 
-/// Shared by bounded audio repairs; callers supply a normalized word key.
-enum RecognitionNegation {
-    private static let russian: Set<String> = [
-        "не", "нет", "ни", "без", "нельзя", "никогда", "никто", "никого", "никому", "никем",
-        "ничто", "ничего", "ничему", "ничем", "нигде", "никак", "никуда", "ниоткуда",
-        "нисколько", "нискольких", "нискольким", "нисколькими", "некого", "некому", "некем",
-        "нечего", "нечему", "нечем", "негде", "некуда", "неоткуда", "незачем", "некогда",
-        "ничей", "ничья", "ничье", "ничьи", "ничьего", "ничьей", "ничьему", "ничьим", "ничьих", "ничьими", "ничью"
-    ]
-    private static let adjectiveEndings: Set<String> = ["ой", "ого", "ому", "им", "ом", "ая", "ую", "ое", "ие", "их", "ими"]
-    private static let english: Set<String> = [
-        "not", "never", "none", "nor", "without", "nothing", "cannot", "neither", "nobody", "nowhere", "noone"
-    ]
-
-    static func isRussian(_ word: String) -> Bool {
-        russian.contains(word)
-            || (word.hasPrefix("никак") && adjectiveEndings.contains(String(word.dropFirst(5))))
-    }
-
-    static func isEnglish(_ word: String) -> Bool { english.contains(word) || word.hasSuffix("n't") }
-}
-
-/// Keep lexical quantities unchanged even when both decoders miss them.
-enum RecognitionNumeral {
-    private static let english: Set<String> = [
-        "zero", "nought", "naught", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
-        "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
-        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-        "hundred", "thousand", "million", "billion", "trillion", "hundreds", "thousands", "millions",
-        "billions", "trillions", "dozen", "dozens", "half", "halves", "quarter", "quarters", "double", "triple",
-        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
-        "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth",
-        "nineteenth", "twentieth", "thirtieth", "fortieth", "fiftieth", "sixtieth", "seventieth", "eightieth",
-        "ninetieth", "hundredth", "thousandth", "millionth", "billionth", "trillionth"
-    ]
-    private static let russianCardinals: Set<String> = [
-        "один", "одна", "одно", "одни", "одного", "одной", "одному", "одним", "одном", "одну", "одною", "одних", "одними",
-        "два", "две", "двух", "двум", "двумя", "три", "трех", "трем", "тремя", "сто", "ста", "сот", "стами", "стах",
-        "четыре", "четырех", "четырем", "четырьмя", "пять", "пяти", "пятью", "шесть", "шести", "шестью",
-        "семь", "семи", "семью", "восемь", "восьми", "восемью", "восьмью", "девять", "девяти", "девятью",
-        "сорок", "сорока", "оба", "обе", "обоих", "обеих", "обоим", "обеим", "обоими", "обеими",
-        "полтора", "полторы", "полутора", "треть", "трети", "третью", "третей", "третям", "третями", "третях",
-        "четверть", "четверти", "четвертью", "четвертей", "четвертям", "четвертями", "четвертях"
-    ]
-    private static let russianCardinalStems = Dictionary(grouping: [
-        "нол", "нул", "десят", "одиннадц", "двенадц", "тринадц", "четырнадц", "пятнадц", "шестнадц", "семнадц",
-        "восемнадц", "девятнадц", "двадц", "тридц", "пятьдесят", "пятидесят", "шестьдесят", "шестидесят",
-        "семьдесят", "семидесят", "восемьдесят", "восьмидесят", "девяност", "двести", "двухсот", "двумст",
-        "двумяст", "триста", "трехсот", "тремст", "тремяст", "четырест", "четырехсот", "четыремст", "четырьмяст",
-        "пятьсот", "пятисот", "пятист", "пятьюст", "шестьсот", "шестисот", "шестист", "шестьюст",
-        "семьсот", "семисот", "семист", "семьюст", "восемьсот", "восьмисот", "восьмист", "восемьюст",
-        "девятьсот", "девятисот", "девятист", "девятьюст", "тысяч", "миллион", "миллиард", "триллион",
-        "половин", "двое", "двоих", "двоим", "трое", "троих", "троим",
-        "четверо", "четверых", "четверым", "пятеро", "пятерых", "пятерым", "шестеро", "шестерых", "шестерым",
-        "семеро", "семерых", "семерым", "восьмеро", "восьмерых", "восьмерым", "девятеро", "девятерых", "девятерым"
-    ], by: { $0.prefix(2) })
-    private static let russianOrdinalStems = Dictionary(grouping: [
-        "перв", "втор", "трет", "четверт", "пят", "шест", "седьм", "восьм", "девят", "сот"
-    ], by: { $0.prefix(2) })
-    private static let russianOrdinalEndings: Set<Substring> = [
-        "ый", "ой", "ий", "ая", "ья", "ое", "ье", "ые", "ьи", "ого", "ьего", "ому", "ьему", "ым", "ьим",
-        "ом", "ьем", "ую", "ью", "ых", "ьих", "ыми", "ьими", "ьей", "ою", "ьею"
-    ]
-
-    static func isEnglish(_ word: String) -> Bool { english.contains(word) }
-
-    static func isRussianCardinal(_ word: String) -> Bool {
-        if russianCardinals.contains(word) { return true }
-        guard let stems = russianCardinalStems[word.prefix(2)] else { return false }
-        let folded = word.contains("ё") ? word.replacingOccurrences(of: "ё", with: "е") : word
-        return russianCardinals.contains(folded) || stems.contains(where: folded.hasPrefix)
-    }
-
-    static func isRussian(_ word: String) -> Bool {
-        if isRussianCardinal(word) { return true }
-        guard let stems = russianOrdinalStems[word.prefix(2)] else { return false }
-        let folded = word.contains("ё") ? word.replacingOccurrences(of: "ё", with: "е") : word
-        return stems.contains { folded.hasPrefix($0) && russianOrdinalEndings.contains(folded.dropFirst($0.count)) }
-    }
-
-    static func isProtected(_ word: String) -> Bool {
-        word.contains(where: \.isNumber) || isEnglish(word) || isRussian(word)
-    }
-}
-
 struct RecognitionAcousticResult: Codable, Equatable {
     let text: String
     let words: [RecognitionTimedWord]
@@ -183,14 +98,11 @@ enum RecognitionTimedWords {
               zip(timestamps, timestamps.dropFirst()).allSatisfy({ $0 <= $1 }) else { return [] }
         var joined = ""
         var spans: [NSRange] = []
-        spans.reserveCapacity(tokens.count)
-        var location = 0
         for token in tokens {
             let piece = token.replacingOccurrences(of: "▁", with: " ")
-            let length = piece.utf16.count
+            let location = (joined as NSString).length
             joined += piece
-            spans.append(NSRange(location: location, length: length))
-            location += length
+            spans.append(NSRange(location: location, length: (piece as NSString).length))
         }
         let source = pattern.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length))
         let decoded = pattern.matches(in: joined, range: NSRange(location: 0, length: (joined as NSString).length))
@@ -198,28 +110,11 @@ enum RecognitionTimedWords {
         let input = text as NSString, reconstructed = joined as NSString
         let bounded = timestamps.map { min(duration, max(0, $0)) }
         var result: [RecognitionTimedWord] = []
-        result.reserveCapacity(source.count)
-        var spanCursor = 0
         for (actual, tokenWord) in zip(source, decoded) {
             let word = input.substring(with: actual.range)
-            let wordRange = tokenWord.range
-            guard word.lowercased() == reconstructed.substring(with: wordRange).lowercased() else { return [] }
-            while spanCursor < spans.count, NSMaxRange(spans[spanCursor]) <= wordRange.location {
-                spanCursor += 1
-            }
-            // A token can cover several words, so retain the first possible
-            // overlap for the next word. Empty tokens still occupy time slots.
-            var scan = spanCursor
-            var first: Int?
-            var last: Int?
-            while scan < spans.count, spans[scan].location < NSMaxRange(wordRange) {
-                if NSIntersectionRange(spans[scan], wordRange).length > 0 {
-                    if first == nil { first = scan }
-                    last = scan
-                }
-                scan += 1
-            }
-            guard let first, let last else { return [] }
+            guard word.lowercased() == reconstructed.substring(with: tokenWord.range).lowercased() else { return [] }
+            let indexes = spans.indices.filter { NSIntersectionRange(spans[$0], tokenWord.range).length > 0 }
+            guard let first = indexes.first, let last = indexes.last else { return [] }
             let end = last + 1 < bounded.count ? bounded[last + 1] : duration
             result.append(RecognitionTimedWord(text: word, start: bounded[first], end: max(bounded[first], end)))
         }
@@ -443,11 +338,9 @@ struct MeetingTermRecovery {
         let replacement: String
         let audio: Range<Double>
         let repeatedName: Bool
-        var requiresRussianConfirmation = false
 
-        func confirmed(by isolated: String, language: String? = nil) -> Bool {
-            (!requiresRussianConfirmation || language?.lowercased() == "russian")
-                && SelfKey.words(isolated) == SelfKey.words(replacement)
+        func confirmed(by isolated: String) -> Bool {
+            SelfKey.words(isolated) == SelfKey.words(replacement)
         }
 
         var text: String { source.replacingCharacters(in: range, with: replacement) }
@@ -470,10 +363,7 @@ struct MeetingTermRecovery {
         if !local.isEmpty { return local }
         guard mixed else { return [] }
         let anchored = mixedProposals(text: text, acoustic: acoustic, duration: duration)
-        if !anchored.isEmpty { return anchored }
-        let isolated = singleWordTransliterationProposal(text: text, acoustic: acoustic, duration: duration)
-        if !isolated.isEmpty { return isolated }
-        return foreignSwitchProposal(text: text, acoustic: acoustic, duration: duration).map { [$0] } ?? []
+        return anchored.isEmpty ? singleWordTransliterationProposal(text: text, acoustic: acoustic, duration: duration) : anchored
     }
 
     private func legacyProposals(text: String, acoustic: RecognitionAcousticResult, duration: Double) -> [Proposal] {
@@ -491,11 +381,10 @@ struct MeetingTermRecovery {
         var result: [Proposal] = []
         do {
             let raw = String(text[ranges[i]])
-            guard Self.isMixed(raw), !explicit.contains(source[i]), !Self.protectsMeaning(source[i]),
+            guard Self.isMixed(raw), !explicit.contains(source[i]),
                   !Self.isLiteral(text, range: ranges[i]), !Self.isEnding(raw) else { return [] }
             let candidate = timed[i].text
             guard !Self.isMixed(candidate), candidate.allSatisfy(\.isLetter),
-                  !Self.protectsMeaning(heard[i]), !Self.containsProtectedReading(acoustic.words[readings[i].raw]),
                   !candidate.isEmpty, Self.hasFragment(raw, in: candidate) else { return [] }
             let word = timed[i]
             // Require actual bounded word timing and adjacent independent anchors.
@@ -522,48 +411,6 @@ struct MeetingTermRecovery {
         var result: [String: [Int]] = [:]
         for (i, key) in keys.enumerated() { result[key, default: []].append(i) }
         return result
-    }
-
-    private static func nameCount(_ name: String, in tokens: [String], positions: [String: [Int]]) -> Int {
-        let parts = key(name).split(separator: " ").map(String.init)
-        guard let first = parts.first, (1...2).contains(parts.count) else { return 0 }
-        let starts = positions[first, default: []]
-        if parts.count == 1 { return starts.count }
-        return starts.reduce(into: 0) { count, i in
-            if i + 1 < tokens.count && tokens[i + 1] == parts[1] { count += 1 }
-        }
-    }
-
-    private struct WordPair: Hashable {
-        let first: String
-        let second: String
-    }
-
-    private static func adjacentPositions(_ keys: [String]) -> [WordPair: [Int]] {
-        var result: [WordPair: [Int]] = [:]
-        for i in keys.indices.dropLast() {
-            result[WordPair(first: keys[i], second: keys[i + 1]), default: []].append(i)
-        }
-        return result
-    }
-
-    private static func alignedRepeatedName(at index: Int, heard: [String], source: [String],
-                                            heardPairs: [WordPair: [Int]], sourcePairs: [WordPair: [Int]]) -> Range<Int>? {
-        func anchor(_ start: Int) -> Int? {
-            let pair = WordPair(first: heard[start], second: heard[start + 1])
-            guard heardPairs[pair]?.count == 1, let hits = sourcePairs[pair], hits.count == 1 else { return nil }
-            return hits[0]
-        }
-        let start: Int
-        if index == 0 { start = 0 }
-        else if index == 1, neutralEdges.contains(heard[0]), source.first == heard.first { start = 1 }
-        else if index >= 2, let left = anchor(index - 2) { start = left + 2 }
-        else { return nil }
-        let end: Int
-        if index == heard.count - 1 { end = source.count }
-        else if index + 2 < heard.count, let right = anchor(index + 1) { end = right }
-        else { return nil }
-        return start < end ? start..<end : nil
     }
     // A broad cheap gate is intentional: a purely Cyrillic damaged span cannot
     // be identified as a name until independent evidence has been indexed.
@@ -621,26 +468,12 @@ struct MeetingTermRecovery {
 
     private static let protectedWords: Set<String> = ["не", "нет", "ни", "нельзя", "без", "да", "ага", "угу", "ок", "но", "или"]
     private static let neutralEdges: Set<String> = ["э", "эм", "uh", "um"]
-    private static func protectsNegation(_ word: String) -> Bool {
-        word == "no" || RecognitionNegation.isRussian(word) || RecognitionNegation.isEnglish(word)
-    }
-
-    private static func protectsMeaning(_ word: String) -> Bool {
-        word.split(whereSeparator: \.isWhitespace).contains { part in
-            let key = String(part)
-            return protectedWords.contains(key) || protectsNegation(key) || RecognitionNumeral.isProtected(key)
-        }
-    }
-
-    private static func containsProtectedReading(_ words: ArraySlice<RecognitionTimedWord>) -> Bool {
-        words.contains { Self.protectsMeaning(Self.key($0.text)) }
-    }
     private static func isNameWord(_ word: String) -> Bool {
         word.count >= 3 && word.first?.isUppercase == true
             && word.unicodeScalars.allSatisfy { (65...90).contains($0.value) || (97...122).contains($0.value) }
     }
     private static func isSpokenWord(_ word: String) -> Bool {
-        word.count >= 2 && word.allSatisfy(\.isLetter) && !protectsMeaning(word)
+        word.count >= 2 && word.allSatisfy(\.isLetter) && !protectedWords.contains(word)
     }
     /// A unique adjacent anchor on each side; at an utterance edge require two
     /// consecutive anchors on the other side. Only neutral hesitation may differ
@@ -679,33 +512,21 @@ struct MeetingTermRecovery {
         let timed = readings.map(\.word)
         let heard = timed.map { Self.key($0.text) }, positions = Self.positions(source)
         let heardPositions = Self.positions(heard), literals = Self.literalFlags(text, ranges: ranges)
-        let repeated = Set(heardPositions.compactMap { name, hits -> String? in
-            guard hits.count > 1, localNames.contains(name) else { return nil }
-            let written = Self.nameCount(name, in: source, positions: positions)
-            return written > 0 && written < hits.count ? name : nil
-        })
-        let sourcePairs = repeated.isEmpty ? [:] : Self.adjacentPositions(source)
-        let heardPairs = repeated.isEmpty ? [:] : Self.adjacentPositions(heard)
         var result: [Proposal] = []
         for i in timed.indices where localNames.contains(heard[i]) {
             // Locate this independently heard name in primary via its unedited
             // local anchors, reversing the same bounded alignment operation.
-            let aligned = Self.aligned(i..<(i + 1), source: heard, other: source, positions: positions, sourcePositions: heardPositions)
-            let repeatedSpan = aligned == nil && repeated.contains(heard[i])
-                ? Self.alignedRepeatedName(at: i, heard: heard, source: source, heardPairs: heardPairs, sourcePairs: sourcePairs)
-                : nil
-            guard let span = aligned ?? repeatedSpan,
+            guard let span = Self.aligned(i..<(i + 1), source: heard, other: source, positions: positions, sourcePositions: heardPositions),
                   (1...3).contains(span.count),
                   source[span] != [heard[i]][...],
-                  span.allSatisfy({ !explicit.contains(source[$0]) && !Self.protectsMeaning(source[$0])
+                  span.allSatisfy({ !explicit.contains(source[$0]) && !Self.protectedWords.contains(source[$0])
                     && !literals[$0] && !Self.isEnding(String(text[ranges[$0]])) }),
                   span.allSatisfy({ String(text[ranges[$0]]).unicodeScalars.contains { (0x400...0x52f).contains($0.value) }
                       && String(text[ranges[$0]]).allSatisfy(\.isLetter) }),
                   span.dropFirst().allSatisfy({ text[ranges[$0 - 1].upperBound..<ranges[$0].lowerBound].allSatisfy(\.isWhitespace) })
             else { continue }
             let word = timed[i]
-            guard !Self.protectsMeaning(heard[i]), !Self.containsProtectedReading(acoustic.words[readings[i].raw]),
-                  Self.validTarget(acoustic.words, range: readings[i].raw, duration: duration),
+            guard Self.validTarget(acoustic.words, range: readings[i].raw, duration: duration),
                   word.end - word.start <= 2.5,
                   (i == 0 || timed[i - 1].end <= word.start + 0.05),
                   (i + 1 == timed.count || timed[i + 1].start >= word.end - 0.05) else { continue }
@@ -728,15 +549,14 @@ struct MeetingTermRecovery {
         let sourcePositions = Self.positions(source), literals = Self.literalFlags(text, ranges: ranges)
         var result: [Proposal] = []
         for i in source.indices where Self.isMixed(source[i]) {
-            guard !literals[i], !explicit.contains(source[i]), !Self.protectsMeaning(source[i]), !Self.isEnding(String(text[ranges[i]])),
+            guard !literals[i], !explicit.contains(source[i]), !Self.isEnding(String(text[ranges[i]])),
                   String(text[ranges[i]]).allSatisfy(\.isLetter),
                   let match = Self.aligned(i..<(i + 1), source: source, other: heard,
                       positions: positions, sourcePositions: sourcePositions), match.count == 1,
                   let j = match.first, Self.isSpokenWord(heard[j]), !Self.isMixed(heard[j]),
                   !ambiguousReadings.contains(heard[j]),
                   heard[j].unicodeScalars.contains(where: { (0x400...0x52f).contains($0.value) }),
-                  !explicit.contains(heard[j]), !Self.containsProtectedReading(acoustic.words[readings[j].raw]),
-                  Self.validTarget(acoustic.words, range: readings[j].raw, duration: duration),
+                  !explicit.contains(heard[j]), Self.validTarget(acoustic.words, range: readings[j].raw, duration: duration),
                   timed[j].end - timed[j].start <= 2.5 else { continue }
             result.append(Proposal(source: text, range: ranges[i], replacement: timed[j].text,
                 audio: max(0, timed[j].start - 0.08)..<min(duration, timed[j].end + 0.08), repeatedName: false))
@@ -755,8 +575,8 @@ struct MeetingTermRecovery {
         let ranges = Self.tokenRanges(text), source = ranges.map { Self.key(String(text[$0])) }
         let mixed = ranges.indices.filter { Self.isMixed(source[$0]) }
         guard ranges.count <= 8, mixed.count == 1, let i = mixed.first,
-              !source.contains(where: Self.protectsNegation),
-              !explicit.contains(source[i]), !Self.protectsMeaning(source[i]), !Self.literalFlags(text, ranges: ranges)[i],
+              !source.contains(where: { ["не", "нет", "ни", "нельзя", "без"].contains($0) }),
+              !explicit.contains(source[i]), !Self.literalFlags(text, ranges: ranges)[i],
               !Self.isEnding(String(text[ranges[i]])),
               Self.validTarget(acoustic.words, range: 0..<1, duration: duration) else { return [] }
         let raw = String(text[ranges[i]])
@@ -769,7 +589,7 @@ struct MeetingTermRecovery {
               !protectedLatinStems.contains(prefix), !hasCatalogLatinStem(prefix),
               suffix.unicodeScalars.allSatisfy({ (0x430...0x44f).contains($0.value) || $0.value == 0x451 }) else { return [] }
         let word = acoustic.words[0], candidate = Self.key(word.text)
-        guard word.end - word.start <= 2.5, !explicit.contains(candidate), !Self.protectsMeaning(candidate),
+        guard word.end - word.start <= 2.5, !explicit.contains(candidate),
               candidate.unicodeScalars.allSatisfy({ (0x430...0x44f).contains($0.value) || $0.value == 0x451 }),
               candidate.hasSuffix(suffix), candidate.count > suffix.count else { return [] }
         let head = String(candidate.dropLast(suffix.count))
@@ -779,128 +599,11 @@ struct MeetingTermRecovery {
             audio: max(0, word.start - 0.08)..<min(duration, word.end + 0.08), repeatedName: false)]
     }
 
-    private static let correspondingNo: Set<String> = ["нет", "не", "но", "ну"]
-
-    private static func russianWord(_ text: String) -> Bool {
-        !text.isEmpty && text.unicodeScalars.allSatisfy { (0x430...0x44f).contains($0.value) || $0.value == 0x451 }
-    }
-
-    private static func latinWord(_ text: String) -> Bool {
-        !text.isEmpty && text.utf8.allSatisfy { (97...122).contains($0) }
-    }
-
-    private static func uniquePair(_ first: String, _ second: String, in words: [String]) -> Int? {
-        var hit: Int?
-        for i in words.indices.dropLast() where words[i] == first && words[i + 1] == second {
-            guard hit == nil else { return nil }
-            hit = i
-        }
-        return hit
-    }
-
-    /// A punctuation-heavy Latin run adjoining one broken mixed token may be a
-    /// false language switch. Cut out only the span heard by the independent
-    /// Russian recognizer, with stable contiguous words beyond the cut.
-    private func foreignSwitchProposal(text: String, acoustic: RecognitionAcousticResult, duration: Double) -> Proposal? {
-        let ranges = Self.tokenRanges(text)
-        let raw = ranges.map { String(text[$0]) }
-        let source = raw.map(Self.key)
-        let mixed = source.indices.filter { Self.isMixed(source[$0]) }
-        guard mixed.count == 1, let split = mixed.first, split + 2 < source.count,
-              raw[split].allSatisfy(\.isLetter), !Self.isEnding(raw[split]) else { return nil }
-        var lower = split
-        while lower > 0 && Self.latinWord(source[lower - 1]) { lower -= 1 }
-        guard (3...7).contains(split - lower) else { return nil }
-        let span = lower..<(split + 1)
-        let literals = Self.literalFlags(text, ranges: ranges)
-        guard span.allSatisfy({ !literals[$0] && !explicit.contains(source[$0]) && !localNames.contains(source[$0])
-            && !RecognitionNegation.isEnglish(source[$0]) && !hasCatalogLatinStem(source[$0]) }),
-              span.dropFirst().allSatisfy({ raw[$0] == source[$0] }),
-              raw[lower] == source[lower] || raw[lower].dropFirst() == source[lower].dropFirst() else { return nil }
-        let latinParts = source[split].split(whereSeparator: { !$0.isASCII || !$0.isLetter })
-        guard !latinParts.contains(where: {
-            let part = String($0)
-            return self.protectedLatinStems.contains(part) || self.localNames.contains(part) || self.hasCatalogLatinStem(part)
-        }) else { return nil }
-
-        var commas = 0
-        for i in span.dropFirst() {
-            let gap = text[ranges[i - 1].upperBound..<ranges[i].lowerBound].trimmingCharacters(in: .whitespaces)
-            if gap == "," { commas += 1 }
-            else if !gap.isEmpty { return nil }
-        }
-        let after = text[ranges[split].upperBound..<ranges[span.upperBound].lowerBound]
-        guard commas >= 2, ["", ","].contains(after.trimmingCharacters(in: .whitespaces)) else { return nil }
-
-        let heard = acoustic.words.map { Self.key($0.text) }
-        func anchor(at i: Int) -> Int? {
-            let first = source[i], second = source[i + 1]
-            guard Self.russianWord(first), Self.russianWord(second),
-                  max(first.count, second.count) >= 4, Self.uniquePair(first, second, in: source) == i else { return nil }
-            return Self.uniquePair(first, second, in: heard)
-        }
-        guard let end = anchor(at: span.upperBound) else { return nil }
-        let start: Int
-        if lower == 0 {
-            guard text[..<ranges[lower].lowerBound].allSatisfy(\.isWhitespace),
-                  acoustic.words.first?.start ?? .infinity <= 0.6 else { return nil }
-            start = 0
-        } else {
-            guard lower >= 2, let before = anchor(at: lower - 2),
-                  text[ranges[lower - 1].upperBound..<ranges[lower].lowerBound].allSatisfy({ $0.isWhitespace || ",.!?…".contains($0) })
-            else { return nil }
-            start = before + 2
-        }
-        guard end > start else { return nil }
-        let target = start..<end
-        guard (2...8).contains(target.count), abs(target.count - span.count) <= 2,
-              heard[target].allSatisfy({ Self.russianWord($0) && !explicit.contains($0) }),
-              !heard[target].contains(where: RecognitionNumeral.isProtected),
-              heard[target].filter({
-                  $0.count >= 4 && TranscriptTerms.isCommonRussianWord($0.replacingOccurrences(of: "ё", with: "е"))
-              }).count >= 2,
-              Self.validTarget(acoustic.words, range: target, duration: duration) else { return nil }
-
-        let no = span.filter { source[$0] == "no" }.map { start + $0 - lower }
-        let negative = target.filter { RecognitionNegation.isRussian(heard[$0]) }
-        guard no.count <= 1, negative.allSatisfy(no.contains),
-              no.allSatisfy({ target.contains($0) && Self.correspondingNo.contains(heard[$0]) }) else { return nil }
-
-        let first = acoustic.words[start], last = acoustic.words[end - 1]
-        let beforeAudio = start > 0 ? acoustic.words[start - 1].end : 0
-        let afterAudio = acoustic.words[end].start
-        guard first.start >= beforeAudio, last.end <= afterAudio,
-              last.end - first.start >= 0.45, last.end - first.start <= 3.6,
-              target.dropFirst().allSatisfy({ acoustic.words[$0].start - acoustic.words[$0 - 1].end <= 0.25 }) else { return nil }
-        let numerals = span.filter { RecognitionNumeral.isProtected(source[$0]) }
-        guard numerals.count <= 1, numerals.allSatisfy({ index in
-            let aligned = start + index - lower
-            return target.contains(aligned) && RecognitionNumeral.isEnglish(source[index])
-                && TranscriptTerms.isCommonRussianWord(heard[aligned])
-                && SpokenVocabulary.matchesExactEnglishPronunciation(source[index], cyrillic: heard[aligned])
-        }) else { return nil }
-        let evidenceRanges = Self.tokenRanges(acoustic.text)
-        guard evidenceRanges.count == heard.count, evidenceRanges[target].map({ Self.key(String(acoustic.text[$0])) })
-            .elementsEqual(heard[target]) else { return nil }
-        let reading = acoustic.text[evidenceRanges[start].lowerBound..<evidenceRanges[end - 1].upperBound]
-        guard reading.allSatisfy({ $0.isLetter || $0.isWhitespace || $0 == "," }) else { return nil }
-        let startsSentence = lower == 0 || text[ranges[lower - 1].upperBound..<ranges[lower].lowerBound]
-            .contains(where: { ".!?…".contains($0) })
-        let replacement = startsSentence ? reading.prefix(1).uppercased() + reading.dropFirst() : String(reading)
-        // For a possible number homophone, let the independent verifier hear
-        // all the disputed audio before the first acoustic token.
-        let audioStart = numerals.isEmpty ? max(beforeAudio, first.start - 0.05) : beforeAudio
-        return Proposal(source: text, range: ranges[lower].lowerBound..<ranges[split].upperBound,
-            replacement: replacement, audio: audioStart..<min(afterAudio, last.end + 0.05),
-            repeatedName: false, requiresRussianConfirmation: true)
-    }
-
     /// Production gate: no regex/timing alignment for ordinary Russian turns.
     /// Existing word readings index the only names that can be investigated.
     func mayPropose(text: String, acoustic: RecognitionAcousticResult) -> Bool {
         if Self.hasMixedToken(text) { return true }
         var seen: Set<String> = [], source: [String] = [], positions: [String: [Int]] = [:]
-        var independentCounts: [String: Int]?
         var prepared = false
         for word in acoustic.words {
             let first = word.text.lowercased()
@@ -911,14 +614,13 @@ struct MeetingTermRecovery {
                 prepared = true
             }
             for spelling in spellings {
-                let written = Self.nameCount(spelling, in: source, positions: positions)
-                if written == 0 { return true }
-                if independentCounts == nil {
-                    independentCounts = Self.canonicalWords(acoustic.words, aliases: localAliases).reduce(into: [:]) {
-                        $0[Self.key($1.text), default: 0] += 1
-                    }
+                let parts = spelling.lowercased().split(separator: " ").map(String.init)
+                guard let firstPart = parts.first else { continue }
+                let hits = positions[firstPart, default: []]
+                let present = hits.contains { i in
+                    parts.count == 1 || (parts.count == 2 && i + 1 < source.count && source[i + 1] == parts[1])
                 }
-                if independentCounts?[Self.key(spelling), default: 0] ?? 0 > written { return true }
+                if !present { return true }
             }
         }
         return false

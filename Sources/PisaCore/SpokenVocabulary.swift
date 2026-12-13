@@ -1651,10 +1651,6 @@ struct SpokenVocabulary {
         return nil
     }()
 
-    static func matchesExactEnglishPronunciation(_ english: String, cyrillic: String) -> Bool {
-        bundledPhones?.pronunciations(for: english)?.contains(cyrillic) == true
-    }
-
     private static func parsePhones(_ text: String, needed: Set<String>) -> [String: [String]] {
         var phones: [String: [String]] = [:]
         for line in text.split(whereSeparator: \.isNewline) {
