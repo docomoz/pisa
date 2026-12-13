@@ -163,6 +163,7 @@ struct TermReview: View {
     @State private var lastReplacement: (source: String, label: String?, correctedSource: String)?
     @State private var dictionary: TranscriptTerms.DictionaryAdditions?
     @State private var dictionaryTerms: [String] = []
+    @State private var dictionaryTermSet: Set<String> = []
 
     init(meeting: Meeting, candidateList: CandidateList? = nil) {
         self.meeting = meeting
@@ -180,10 +181,23 @@ struct TermReview: View {
     }
     private var term: String { replacement.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var suggestions: [String] {
+    private var matchingSuggestions: [String] {
         let term = self.term
-        guard suggestionSelection.isOpen, let query = WordPrefixQuery(term) else { return [] }
+        guard let query = WordPrefixQuery(term) else { return [] }
         return dictionaryTerms.filter { $0 != term && query.matches($0) }
+    }
+    private var isExactDictionaryMatch: Bool {
+        let term = self.term
+        return !term.isEmpty && replacement.last?.isWhitespace != true && dictionaryTermSet.contains(term)
+    }
+    private var hasCollapsedSuggestions: Bool {
+        isExactDictionaryMatch && !matchingSuggestions.isEmpty && !suggestionSelection.isOpen
+    }
+    private var showsSuggestionToggle: Bool {
+        isExactDictionaryMatch && !matchingSuggestions.isEmpty
+    }
+    private var suggestions: [String] {
+        suggestionSelection.isOpen ? matchingSuggestions : []
     }
 
     private struct ReplacementPlan {
@@ -277,10 +291,17 @@ struct TermReview: View {
         .popupCanvas()
         .frame(width: 940, height: 660)
         .background(TabOrderRegion(order: tabOrder, role: .installer))
-        .background(ClickToUnfocus(onEscape: {
-            guard replacementFocused else { return false }
-            return suggestionSelection.dismiss(matches: suggestions)
-        }))
+        .backgroundPreferenceValue(FormSuggestionOverlayBounds.self) { bounds in
+            GeometryReader { geometry in
+                ClickToUnfocus(
+                    excludedRect: bounds.dismissalExcluded.map { geometry[$0] },
+                    onEscape: {
+                        guard replacementFocused else { return false }
+                        return suggestionSelection.dismiss(matches: suggestions)
+                    }
+                )
+            }
+        }
         .background(TermReviewUndoShortcut(
             isEnabled: currentMeeting.map { state.canUndoTermReplacement(meetingID: $0.id) } ?? false,
             onUndo: undo
@@ -290,6 +311,7 @@ struct TermReview: View {
             dictionary = TranscriptTerms.DictionaryAdditions(vocabulary)
             var seen: Set<String> = []
             dictionaryTerms = VocabularyDictionary.entries(in: vocabulary).map(\.text).filter { seen.insert($0).inserted }
+            dictionaryTermSet = seen
             suggestionSelection.close()
         }
         .task(id: request) { await refreshMatches(request) }
@@ -488,11 +510,18 @@ struct TermReview: View {
         .overlay(alignment: .bottom) {
             floatingStatusBanner(canUndo: canUndo)
         }
-        .overlayPreferenceValue(FormSuggestionFieldBounds.self, alignment: .topLeading) { anchor in
-            FormSuggestionOverlay(anchor: anchor, matches: suggestions, selection: $suggestionSelection,
-                                  element: InterfaceLayoutElement.termSuggestion, choose: chooseSuggestion,
-                                  keyboardFocus: $suggestionListFocused, onListCommand: handleSuggestionCommand,
-                                  tabOrder: tabOrder)
+        .overlayPreferenceValue(FormSuggestionOverlayBounds.self, alignment: .topLeading) { bounds in
+            FormSuggestionOverlay(
+                anchor: bounds.field,
+                dismissalExcludedAnchor: bounds.dismissalExcluded,
+                matches: suggestions,
+                selection: $suggestionSelection,
+                element: InterfaceLayoutElement.termSuggestion,
+                choose: chooseSuggestion,
+                keyboardFocus: $suggestionListFocused,
+                onListCommand: handleSuggestionCommand,
+                tabOrder: tabOrder
+            )
         }
     }
 
@@ -535,17 +564,66 @@ struct TermReview: View {
 
     private var replacementEditor: some View {
         // Update the suggestions in the native edit callback before any arrow or Return event.
-        FormTextField(title: "Слово", text: Binding(get: { replacement }, set: { text in
+        let text = Binding(get: { replacement }, set: { text in
             replacement = text
             suggestionListFocused = false
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let exact = !trimmed.isEmpty && text.last?.isWhitespace != true && dictionaryTermSet.contains(trimmed)
+            if exact {
+                suggestionSelection.close()
+            } else {
+                suggestionSelection.open()
+            }
+        })
+        return HStack(spacing: PisaDesign.Spacing.inline) {
+            SingleLineTextField(
+                title: "Слово",
+                text: text,
+                isFocused: $replacementFocused,
+                accessibilityTitle: "Правильное написание",
+                onSubmit: submitReplacement,
+                onCommand: handleReplacementCommand,
+                caretEndRequest: caretEndRequest
+            )
+            if showsSuggestionToggle {
+                TermSuggestionToggle(
+                    count: matchingSuggestions.count,
+                    isOpen: suggestionSelection.isOpen,
+                    action: toggleSuggestions
+                )
+                .anchorPreference(key: FormSuggestionOverlayBounds.self, value: .bounds) {
+                    FormSuggestionOverlayBounds.Value(dismissalExcluded: $0)
+                }
+                .measuredForInterfaceTest(.termSuggestionToggle)
+            }
+        }
+        .padding(.horizontal, PisaDesign.Spacing.related)
+        .frame(minHeight: PisaDesign.Metrics.regularHeight)
+        .background(PisaDesign.Colors.secondary,
+                    in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+        .transformAnchorPreference(key: FormSuggestionOverlayBounds.self, value: .bounds) { value, anchor in
+            value.field = anchor
+        }
+        .measuredForInterfaceTest(.termReplacement)
+    }
+
+    private func toggleSuggestions() {
+        if suggestionSelection.isOpen {
+            suggestionSelection.close()
+        } else {
             suggestionSelection.open()
-        }), isFocused: $replacementFocused, accessibilityTitle: "Правильное написание",
-                      onSubmit: submitReplacement, onCommand: handleReplacementCommand, caretEndRequest: caretEndRequest)
-            .anchorPreference(key: FormSuggestionFieldBounds.self, value: .bounds) { $0 }
-            .measuredForInterfaceTest(.termReplacement)
+        }
+        suggestionListFocused = false
+        caretEndRequest = UUID()
+        replacementFocused = true
     }
 
     private func handleReplacementCommand(_ command: Selector) -> Bool {
+        if command == #selector(NSResponder.moveDown(_:)), hasCollapsedSuggestions {
+            suggestionSelection.open()
+            _ = suggestionSelection.activate(matches: matchingSuggestions)
+            return true
+        }
         let matches = suggestions
         if command == #selector(NSResponder.insertTab(_:)), suggestionSelection.activate(matches: matches) {
             suggestionListFocused = true
@@ -795,6 +873,45 @@ struct TermReview: View {
             noticeIsError = true
             notice = error.localizedDescription
         }
+    }
+}
+
+private struct TermSuggestionToggle: View {
+    let count: Int
+    let isOpen: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    private var fill: Color {
+        if isOpen { return Color.moss.opacity(0.12) }
+        return hovered ? PisaDesign.Colors.secondaryHover : .clear
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+        Button(action: action) {
+            HStack(spacing: PisaDesign.Spacing.compact) {
+                screenText("В словаре · ещё \(count)")
+                    .textStyle(PisaDesign.Typography.caption)
+                    .lineLimit(1)
+                Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                    .font(PisaDesign.Typography.Icon.disclosure)
+            }
+            .foregroundStyle((hovered || isOpen) ? Color.ink : Color.mutedInk)
+            .padding(.horizontal, PisaDesign.Spacing.inline)
+            .padding(.vertical, PisaDesign.Spacing.compact)
+            .background(fill, in: shape)
+            .contentShape(shape)
+        }
+        .shapeAwarePlainButton(shape)
+        .fixedSize(horizontal: true, vertical: false)
+        .onHover { hovered = $0 }
+        .screenHelp("Слово уже есть в словаре. Нажмите или используйте стрелку вниз, чтобы открыть похожие записи.")
+        .accessibilityLabel(typographicText(
+            isOpen
+                ? "Скрыть похожие записи словаря: ещё \(count)"
+                : "Открыть похожие записи словаря: ещё \(count)"
+        ))
     }
 }
 

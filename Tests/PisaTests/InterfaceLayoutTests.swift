@@ -1319,6 +1319,7 @@ enum InterfaceLayoutTests {
             }
             if runTermReview {
                 try suite.checkTermSuggestions(state: AppState(rootURL: root.appendingPathComponent("term-suggestions")))
+                try suite.checkTermExactMatchSuggestions(state: AppState(rootURL: root.appendingPathComponent("term-exact-match")))
                 // Run in AppKit's event loop so the candidate and occurrence tasks can resume.
                 if !runTermReplacement(state: AppState(rootURL: root.appendingPathComponent("term-review")), app: app) {
                     return 1
@@ -6558,6 +6559,208 @@ private final class LayoutSuite {
         }
     }
 
+    func checkTermExactMatchSuggestions(state: AppState) throws {
+        let entries = ["Сбер", "Сбер2В", "Сбербанк", "Сбер ID", "СберАвто", "СберТревел"]
+        state.preferences.vocabulary = entries.joined(separator: "\n")
+        let sberRow = InterfaceLayoutElement.termSuggestion("Сбер")
+        let sber2vRow = InterfaceLayoutElement.termSuggestion("Сбер2В")
+        let sberbankRow = InterfaceLayoutElement.termSuggestion("Сбербанк")
+        let sberIDRow = InterfaceLayoutElement.termSuggestion("Сбер ID")
+
+        for scale: CGFloat in [1, 1.2] {
+            let percent = Int((scale * 100).rounded())
+            scenario = "term exact match suggestions, \(percent)%"
+            var meeting = Meeting(title: "Разметка терминов — точное совпадение", source: "Тест интерфейса")
+            meeting.status = .ready
+            meeting.segments = [TranscriptSegment(start: 0, end: 3, speaker: "Анна",
+                                                  text: "Обсудили сбер и Сбербанк для команды.")]
+            state.update(meeting)
+
+            let host = LayoutHost(TermReview(meeting: meeting).environmentObject(state),
+                                  size: CGSize(width: 940, height: 660), scale: scale,
+                                  acceptsInactiveClicks: true)
+            defer { host.close() }
+
+            guard let search = host.field(in: .zero, placeholder: "Слово или фраза"),
+                  host.type("сбер", into: search) else {
+                check(false, "exact match fixture search accepts query")
+                continue
+            }
+            host.pressReturn()
+            check(host.wait { host.frames[.termReplacement] != nil },
+                  "exact match fixture opens the correction form")
+            guard let field = host.field(in: .zero, placeholder: "Слово") else {
+                check(false, "exact match fixture exposes the replacement field")
+                continue
+            }
+
+            check(host.type("Сбе", into: field), "typing prefix 'Сбе' succeeds")
+            check(host.wait {
+                host.frames[sberRow] != nil && host.frames[sber2vRow] != nil && host.frames[sberbankRow] != nil
+            }, "typing 'Сбе' opens dictionary suggestions")
+            check(host.frames[.termSuggestionToggle] == nil,
+                  "suggestion toggle stays hidden before exact match")
+
+            host.pressKey("р", keyCode: 15)
+            check(host.wait {
+                field.currentEditor()?.string == "Сбер" &&
+                    host.frames[sberbankRow] == nil &&
+                    host.frames[sberRow] == nil &&
+                    host.frames[.termSuggestionToggle] != nil
+            }, "completing exact match 'Сбер' collapses suggestions and shows the inline toggle")
+            if let fieldFrame = host.frames[.termReplacement],
+               let toggleFrame = host.frames[.termSuggestionToggle],
+               let applyFrame = host.frames[.termApply] {
+                check(fieldFrame.contains(toggleFrame),
+                      "inline suggestion toggle stays inside the replacement field frame")
+                check(applyFrame.minY >= fieldFrame.maxY && !toggleFrame.intersects(applyFrame),
+                      "collapsed suggestions do not cover the Apply button")
+            } else {
+                check(false, "replacement, toggle and Apply frames exist on exact match")
+            }
+            try saveScreenshot("term-exact-match-collapsed-\(percent)", in: host)
+
+            checkFieldOrigin(.termReplacement, placeholder: false, field: field, host: host)
+            if let toggleFrame = host.frames[.termSuggestionToggle],
+               let textBounds = host.glyphRegion(for: field) {
+                check(!toggleFrame.intersects(textBounds),
+                      "inline suggestion toggle does not overlap the replacement text")
+            }
+
+            check(host.focus(field), "focusing replacement field with exact match succeeds")
+            host.pressKey("\u{f701}", keyCode: 125)
+            check(host.wait {
+                host.frames[sber2vRow] != nil &&
+                    host.frames[sberbankRow] != nil &&
+                    host.frames[.termSuggestionToggle] != nil
+            }, "Down arrow expands derived dictionary suggestions on exact match")
+            check(host.frames[sberRow] == nil, "expanded suggestions exclude the exact typed term")
+            try saveScreenshot("term-exact-match-expanded-\(percent)", in: host)
+
+            host.pressKey("\u{1b}", keyCode: 53)
+            check(host.wait {
+                host.frames[sber2vRow] == nil &&
+                    host.frames[.termSuggestionToggle] != nil &&
+                    host.isEditing(field)
+            }, "Escape collapses suggestions and keeps focus in the replacement field")
+
+            if let toggleFrame = host.frames[.termSuggestionToggle] {
+                let fieldWidthBefore = host.frames[.termReplacement]?.width
+                host.click(toggleFrame.center, throughApplication: true, queueReleaseForTracking: false)
+                check(host.wait {
+                    host.frames[sber2vRow] != nil &&
+                        host.frames[sberbankRow] != nil &&
+                        host.frames[.termSuggestionToggle] != nil &&
+                        host.isEditing(field)
+                }, "clicking the inline toggle expands derived suggestions")
+                if let fieldWidthBefore, let openFieldWidth = host.frames[.termReplacement]?.width {
+                    equal(openFieldWidth, fieldWidthBefore,
+                          "expanding suggestions via toggle preserves replacement field width")
+                }
+                if let openToggleFrame = host.frames[.termSuggestionToggle] {
+                    host.click(openToggleFrame.center, throughApplication: true, queueReleaseForTracking: false)
+                    check(host.wait {
+                        host.frames[sber2vRow] == nil &&
+                            host.frames[.termSuggestionToggle] != nil &&
+                            host.isEditing(field)
+                    }, "clicking the inline toggle again closes suggestions without reopening")
+
+                    host.click(openToggleFrame.center, throughApplication: true, queueReleaseForTracking: false)
+                    check(host.wait { host.frames[sber2vRow] != nil && host.isEditing(field) },
+                          "clicking the inline toggle reopens suggestions before testing field outside click")
+                    host.click(host.center(of: field), throughApplication: true)
+                    check(host.wait {
+                        host.frames[sber2vRow] == nil && host.isEditing(field)
+                    }, "clicking the text area outside the toggle still dismisses suggestions")
+                }
+            } else {
+                check(false, "inline suggestion toggle frame is available for click test")
+            }
+
+            host.pressKey(" ", keyCode: 49)
+            check(host.wait {
+                field.currentEditor()?.string == "Сбер " &&
+                    host.frames[sberbankRow] != nil &&
+                    host.frames[sberIDRow] != nil &&
+                    host.frames[.termSuggestionToggle] == nil
+            }, "appending a trailing space opens multi-word suggestions and hides the toggle")
+
+            host.pressKey("\u{7f}", keyCode: 51)
+            check(host.wait {
+                field.currentEditor()?.string == "Сбер" &&
+                    host.frames[sberbankRow] == nil &&
+                    host.frames[.termSuggestionToggle] != nil
+            }, "deleting the trailing space collapses suggestions back and restores the toggle")
+
+            check(host.type("сбер", into: field), "typing lowercase 'сбер' succeeds")
+            check(host.wait {
+                host.frames[sberRow] != nil &&
+                    host.frames[sberbankRow] != nil &&
+                    host.frames[.termSuggestionToggle] == nil
+            }, "case mismatch keeps suggestions open with the exact dictionary casing")
+
+            check(host.type("Сбер", into: field), "typing exact match 'Сбер' before Tab check succeeds")
+            check(host.wait {
+                host.frames[.termSuggestionToggle] != nil && host.frames[sberbankRow] == nil
+            }, "toggle is visible and dropdown is collapsed before Tab check")
+
+            if !WindowTabOrder.disabledForTesting {
+                host.blur()
+                let beforeToggle = host.snapshotBitmap()
+                check(host.focus(field), "focusing replacement field before Tab sequence succeeds")
+                host.tab()
+                check(host.wait { host.focusedElement == .termSuggestionToggle },
+                      "Tab from replacement field focuses the inline suggestion toggle")
+                try host.requireFocus(.termSuggestionToggle, line: #line)
+                try host.requireFocusFill(.termSuggestionToggle, from: beforeToggle)
+
+                host.tab()
+                check(host.wait { host.focusedElement == .termApply },
+                      "Tab from inline suggestion toggle focuses Apply")
+                try host.requireFocus(.termApply, line: #line)
+
+                host.tab()
+                check(host.wait { host.focusedElement == .termDone },
+                      "Tab from Apply skips disabled Add and focuses Done")
+                try host.requireFocus(.termDone, line: #line)
+
+                host.tab(backwards: true)
+                check(host.wait { host.focusedElement == .termApply },
+                      "Shift-Tab from Done returns to Apply")
+                try host.requireFocus(.termApply, line: #line)
+
+                host.tab(backwards: true)
+                check(host.wait { host.focusedElement == .termSuggestionToggle },
+                      "Shift-Tab from Apply returns to inline suggestion toggle")
+                try host.requireFocus(.termSuggestionToggle, line: #line)
+
+                host.tab(backwards: true)
+                check(host.wait { host.focusedElement == .termReplacement && host.isEditing(field) },
+                      "Shift-Tab from inline suggestion toggle returns to replacement field")
+                try host.requireFocus(.termReplacement, line: #line)
+
+                host.pressKey("\u{f701}", keyCode: 125)
+                check(host.wait { host.frames[sber2vRow] != nil },
+                      "Down arrow opens suggestions before testing Tab out of expanded list")
+                host.tab()
+                check(host.wait { host.isSuggestionListFocused },
+                      "first Tab from field enters expanded suggestion list")
+                host.tab()
+                check(host.wait {
+                    !host.isSuggestionListFocused &&
+                        host.frames[sber2vRow] == nil &&
+                        host.focusedElement == .termSuggestionToggle
+                }, "second Tab leaves expanded suggestions cleanly to the inline toggle")
+                try host.requireFocus(.termSuggestionToggle, line: #line)
+            }
+
+            check(host.focus(field), "focusing replacement field before Return replacement check succeeds")
+            host.pressReturn()
+            check(host.wait { state.canUndoTermReplacement(meetingID: meeting.id) },
+                  "Return on collapsed exact match applies replacement immediately")
+        }
+    }
+
     private var settingsSidebarFocusOrder: [InterfaceLayoutElement] {
         SettingsSection.allCases.map { .settingsTab($0.rawValue) } + [.settingsVersionButton]
     }
@@ -8604,7 +8807,8 @@ private final class LayoutHost {
         at location: CGPoint,
         in targetWindow: NSWindow,
         clickCount: Int = 1,
-        throughApplication: Bool = false
+        throughApplication: Bool = false,
+        queueReleaseForTracking: Bool = true
     ) {
         func mouseEvent(_ type: NSEvent.EventType) -> NSEvent? {
             NSEvent.mouseEvent(
@@ -8621,12 +8825,18 @@ private final class LayoutHost {
         }
         guard let down = mouseEvent(.leftMouseDown), let up = mouseEvent(.leftMouseUp) else { return }
         if throughApplication {
-            // Exercise app-local event monitors and let native controls track the mouse release.
-            NSApp.postEvent(up, atStart: true)
-            NSApp.sendEvent(down)
-            if NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false) === up,
-               let pending = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
-                NSApp.sendEvent(pending)
+            if queueReleaseForTracking {
+                // Exercise app-local event monitors and let native controls track the mouse release.
+                NSApp.postEvent(up, atStart: true)
+                NSApp.sendEvent(down)
+                if NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: false) === up,
+                   let pending = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) {
+                    NSApp.sendEvent(pending)
+                }
+            } else {
+                // Exercise app-local monitors on down and deliver release directly for SwiftUI buttons.
+                NSApp.sendEvent(down)
+                NSApp.sendEvent(up)
             }
         } else {
             targetWindow.sendEvent(down)
@@ -8643,8 +8853,14 @@ private final class LayoutHost {
         return seen
     }
 
-    func click(_ point: CGPoint, throughApplication: Bool = false) {
-        Self.sendMouseClick(at: windowPoint(for: point), in: window, clickCount: 1, throughApplication: throughApplication)
+    func click(_ point: CGPoint, throughApplication: Bool = false, queueReleaseForTracking: Bool = true) {
+        Self.sendMouseClick(
+            at: windowPoint(for: point),
+            in: window,
+            clickCount: 1,
+            throughApplication: throughApplication,
+            queueReleaseForTracking: queueReleaseForTracking
+        )
         settle()
     }
 

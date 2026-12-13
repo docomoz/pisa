@@ -3,28 +3,37 @@ import AppKit
 
 /// Let a click on non-editable content end field editing without consuming the click.
 struct ClickToUnfocus: NSViewRepresentable {
+    var excludedRect: CGRect? = nil
     var onEscape: (() -> Bool)?
 
     func makeNSView(context: Context) -> FocusObserver { FocusObserver() }
-    func updateNSView(_ nsView: FocusObserver, context: Context) { nsView.onEscape = onEscape }
+    func updateNSView(_ nsView: FocusObserver, context: Context) {
+        nsView.excludedRect = excludedRect
+        nsView.onEscape = onEscape
+    }
 
     final class FocusObserver: NSView {
+        var excludedRect: CGRect?
         var onEscape: (() -> Bool)?
         private var monitor: Any?
+        // Match SwiftUI's top-down GeometryReader coordinates for excludedRect.
+        override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
-                guard let window = self?.window, event.window === window else { return event }
+                guard let self, let window = self.window, event.window === window else { return event }
                 if event.type == .keyDown {
                     if event.keyCode == 53, window.firstResponder is NSTextView {
-                        if self?.onEscape?() != true { window.makeFirstResponder(nil) }
+                        if self.onEscape?() != true { window.makeFirstResponder(nil) }
                         return nil
                     }
                     return event
                 }
+                let point = convert(event.locationInWindow, from: nil)
+                if excludedRect?.contains(point) == true { return event }
                 var hit = window.contentView?.hitTest(event.locationInWindow)
                 while let view = hit {
                     if view is NSTextField || (view as? NSTextView)?.isEditable == true { return event }
@@ -493,6 +502,21 @@ struct FormSuggestionFieldBounds: PreferenceKey {
     }
 }
 
+struct FormSuggestionOverlayBounds: PreferenceKey {
+    struct Value {
+        var field: Anchor<CGRect>?
+        var dismissalExcluded: Anchor<CGRect>?
+    }
+
+    static var defaultValue: Value { Value() }
+
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        value.field = next.field ?? value.field
+        value.dismissalExcluded = next.dismissalExcluded ?? value.dismissalExcluded
+    }
+}
+
 /// An explicit keyboard target for a list entered from an AppKit field editor.
 struct ListKeyboardFocus: NSViewRepresentable {
     @Binding var isFocused: Bool
@@ -600,6 +624,7 @@ struct ListKeyboardFocus: NSViewRepresentable {
 
 struct FormSuggestionOverlay: View {
     let anchor: Anchor<CGRect>?
+    var dismissalExcludedAnchor: Anchor<CGRect>? = nil
     let matches: [String]
     @Binding var selection: FormSuggestionSelection
     let element: (String) -> InterfaceLayoutElement
@@ -615,10 +640,19 @@ struct FormSuggestionOverlay: View {
                 let top = field.maxY + PisaDesign.Spacing.compact
                 let availableHeight = geometry.size.height - top - 2 * PisaDesign.Spacing.compact
                 if field.minY >= 0, availableHeight >= PisaDesign.Metrics.regularHeight {
+                    let excludedRectInList = dismissalExcludedAnchor.map { excludedAnchor in
+                        let excluded = geometry[excludedAnchor]
+                        return CGRect(
+                            x: excluded.minX - field.minX,
+                            y: excluded.minY - top,
+                            width: excluded.width,
+                            height: excluded.height
+                        )
+                    }
                     list(maxContentHeight: availableHeight)
                         .frame(width: field.width)
                         .background {
-                            SuggestionClickDismissal {
+                            SuggestionClickDismissal(excludedRect: excludedRectInList) {
                                 selection.close()
                                 keyboardFocus?.wrappedValue = false
                             }
@@ -673,15 +707,22 @@ struct FormSuggestionOverlay: View {
 
 /// Observe clicks without taking them away from the input or surrounding controls.
 private struct SuggestionClickDismissal: NSViewRepresentable {
+    var excludedRect: CGRect? = nil
     let dismiss: () -> Void
 
     func makeNSView(context: Context) -> Observer { Observer() }
-    func updateNSView(_ view: Observer, context: Context) { view.dismiss = dismiss }
+    func updateNSView(_ view: Observer, context: Context) {
+        view.excludedRect = excludedRect
+        view.dismiss = dismiss
+    }
 
     final class Observer: NSView {
+        var excludedRect: CGRect?
         var dismiss: (() -> Void)?
         private var monitor: Any?
 
+        // Match SwiftUI's top-down GeometryReader coordinates for excludedRect.
+        override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
@@ -691,7 +732,10 @@ private struct SuggestionClickDismissal: NSViewRepresentable {
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
                 guard let self, let window, event.window === window else { return event }
                 let point = convert(event.locationInWindow, from: nil)
-                if !bounds.intersection(visibleRect).contains(point) { dismiss?() }
+                if !bounds.intersection(visibleRect).contains(point),
+                   excludedRect?.contains(point) != true {
+                    dismiss?()
+                }
                 return event
             }
         }
