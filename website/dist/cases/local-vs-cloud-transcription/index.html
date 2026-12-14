@@ -246,34 +246,54 @@
       <div class="mcp-connect">
         <div class="mcp-connect-head">
           <p class="mcp-connect-title">Подключается одной командой&nbsp;— сервер уже внутри приложения</p>
-          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source">Все инструменты MCP <span aria-hidden="true">→</span></a>
+          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source"><span class="mcp-doc-label">Все инструменты MCP</span> <span aria-hidden="true">→</span></a>
         </div>
         <div class="code code-surface">
           <code>claude mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
-        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, примеры для других клиентов есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Сервер запускается локально по&nbsp;stdio только на&nbsp;чтение, не&nbsp;открывает портов и&nbsp;не&nbsp;передаёт аудио.</p>
+        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>&#8288;. Примеры для&nbsp;других клиентов есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Сервер запускается локально по&nbsp;stdio только на&nbsp;чтение, не&nbsp;открывает портов и&nbsp;не&nbsp;передаёт аудио.</p>
       </div>
     </section>
 
     <section class="section wrap" aria-labelledby="faq-title">
       <h2 id="faq-title">Частые вопросы</h2>
       <div class="faq-grid">
-        <article class="faq-card">
-          <h3>Уступает ли локальная расшифровка в&nbsp;Pisa по&nbsp;качеству крупным облачным сервисам?</h3>
+        <article class="faq-card faq-item is-open">
+          <h3>
+            <button type="button" class="faq-toggle" aria-expanded="true">
+              <span class="faq-question">Уступает ли локальная расшифровка в&nbsp;Pisa по&nbsp;качеству крупным облачным сервисам?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
           <p>Pisa работает локально на&nbsp;Apple Silicon и&nbsp;перепроверяет сложные участки несколькими моделями, а&nbsp;встроенный справочник и&nbsp;«Словарь» сохраняют английские <span class="nowrap">ИТ-термины</span> и&nbsp;ваши названия. Для&nbsp;чистых записей с&nbsp;микрофона и&nbsp;системного звука качество сравнимо с&nbsp;облаком, а&nbsp;при&nbsp;сильном шуме или&nbsp;плохой связи ссылка <code>pisa://</code> сразу открывает нужную секунду в&nbsp;синхронном плеере с&nbsp;волной.</p>
         </article>
-        <article class="faq-card">
-          <h3>Остаются ли данные полностью локальными, если подключить к&nbsp;Pisa облачную LLM по&nbsp;MCP?</h3>
+        <article class="faq-card faq-item">
+          <h3>
+            <button type="button" class="faq-toggle" aria-expanded="false">
+              <span class="faq-question">Остаются ли данные полностью локальными, если подключить к&nbsp;Pisa облачную LLM по&nbsp;MCP?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
           <p>Аудиофайлы, локальная база и&nbsp;голосовые эмбеддинги никогда не&nbsp;покидают ваш Mac. Текст реплик Pisa передаёт подключённому локальному <span class="nowrap">MCP-клиенту</span>, поэтому сохранение данных строго внутри контура зависит не&nbsp;только от&nbsp;выбора локальной или&nbsp;корпоративной модели, но&nbsp;и&nbsp;от&nbsp;маршрутизации, синхронизации истории и&nbsp;настроек логирования самого клиента.</p>
         </article>
-        <article class="faq-card">
-          <h3>Есть ли у&nbsp;Pisa версии для&nbsp;Windows, Linux или&nbsp;iPhone?</h3>
+        <article class="faq-card faq-item">
+          <h3>
+            <button type="button" class="faq-toggle" aria-expanded="false">
+              <span class="faq-question">Есть ли у&nbsp;Pisa версии для&nbsp;Windows, Linux или&nbsp;iPhone?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
           <p>Нет, Pisa сделана нативно для&nbsp;Mac на&nbsp;Apple Silicon с&nbsp;macOS 15 и&nbsp;новее. При&nbsp;этом вы можете перенести на&nbsp;Mac уже записанные файлы M4A, WAV или&nbsp;MP3 с&nbsp;диктофона, телефона или&nbsp;другого компьютера и&nbsp;расшифровать их в&nbsp;Pisa.</p>
         </article>
-        <article class="faq-card">
-          <h3>Сколько места и&nbsp;ресурсов на&nbsp;Mac занимает локальная транскрибация?</h3>
+        <article class="faq-card faq-item">
+          <h3>
+            <button type="button" class="faq-toggle" aria-expanded="false">
+              <span class="faq-question">Сколько места и&nbsp;ресурсов на&nbsp;Mac занимает локальная транскрибация?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
           <p>Приложение бесплатное и&nbsp;подходит для&nbsp;Mac на&nbsp;Apple Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM с&nbsp;macOS 15 или&nbsp;новее, включая базовые MacBook Air. Модели распознавания занимают на&nbsp;диске около 5,5&nbsp;ГБ и&nbsp;загружаются один раз при&nbsp;первой настройке. На&nbsp;Mac с&nbsp;объёмом памяти меньше 12&nbsp;ГБ (включая модели на&nbsp;8&nbsp;ГБ) живая расшифровка во&nbsp;время записи и&nbsp;турборежим отключены для&nbsp;снижения нагрузки на&nbsp;память, и&nbsp;распознавание автоматически начинается сразу после остановки записи.</p>
         </article>
       </div>
@@ -293,7 +313,7 @@
         </a>
         <a class="case-card-link" href="/cases/ai-assistant-mcp/">
           <span class="case-badge">ИИ и база знаний</span>
-          <h3><span class="nowrap">ИИ-ассистент</span> и MCP</h3>
+          <h3>ИИ-ассистент и MCP</h3>
           <p>Локальный MCP по&nbsp;stdio внутри Pisa.app, пять инструментов поиска и&nbsp;ссылки <code>pisa://</code> на&nbsp;точные реплики</p>
           <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
         </a>

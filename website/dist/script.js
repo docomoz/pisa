@@ -368,21 +368,23 @@ if (hubFilters) {
   }
 }
 
-// Mobile-only feature accordion in #features (<= 640px).
-const featureToggles = [...document.querySelectorAll('.feature-toggle')];
-if (featureToggles.length) {
-  const isMobileAccordion = () => Boolean(window.matchMedia?.('(max-width: 640px)')?.matches);
-  const setFeatureOpen = (toggle, open) => {
+// Mobile-only accordions in #features and .faq-grid (<= 640px).
+const isMobileAccordion = () => Boolean(window.matchMedia?.('(max-width: 640px)')?.matches);
+const wireMobileAccordion = (toggles, itemSelector) => {
+  if (!toggles.length) return;
+  const setOpen = (toggle, open) => {
     toggle.setAttribute('aria-expanded', String(open));
-    toggle.closest?.('article')?.classList?.toggle('is-open', open);
+    (toggle.closest?.(itemSelector) || toggle.closest?.('article'))?.classList?.toggle('is-open', open);
   };
-  featureToggles.forEach(toggle => {
+  toggles.forEach(toggle => {
     toggle.addEventListener('click', () => {
       if (!isMobileAccordion()) return;
       const shouldOpen = toggle.getAttribute('aria-expanded') !== 'true';
-      featureToggles.forEach(other => {
-        setFeatureOpen(other, other === toggle ? shouldOpen : false);
+      toggles.forEach(other => {
+        setOpen(other, other === toggle ? shouldOpen : false);
       });
     });
   });
-}
+};
+wireMobileAccordion([...document.querySelectorAll('.feature-toggle')], 'article');
+wireMobileAccordion([...document.querySelectorAll('.faq-grid .faq-toggle')], '.faq-item');

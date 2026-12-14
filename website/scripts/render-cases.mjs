@@ -29,6 +29,7 @@ function categoryFilterLabelFor(category) {
 
 function escapeHtml(value) {
   return String(value ?? '')
+    .replace(/&#8209;|\u2011/gi, '-')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -84,6 +85,7 @@ function normalizeBodyHyphens(html) {
 
 function serializeJsonLd(data) {
   return JSON.stringify(data)
+    .replace(/&#8209;|\u2011/gi, '-')
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e')
     .replace(/&/g, '\\u0026');
@@ -374,7 +376,7 @@ function stripHtml(value) {
   return String(value ?? '')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/gi, '\u00a0')
-    .replace(/&#8209;/gi, '\u2011')
+    .replace(/&#8209;|\u2011/gi, '-')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
@@ -606,22 +608,27 @@ ${prompts.map(({ label, text }) => `          <div class="prompt-card">
       <div class="mcp-connect">
         <div class="mcp-connect-head">
           <p class="mcp-connect-title">Подключается одной командой&nbsp;— сервер уже внутри приложения</p>
-          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source">Все инструменты MCP <span aria-hidden="true">→</span></a>
+          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source"><span class="mcp-doc-label">Все инструменты MCP</span> <span aria-hidden="true">→</span></a>
         </div>
         <div class="code code-surface">
           <code>${MCP_COMMAND}</code>
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
-        <p class="fine mcp-fine">Для Codex выполните <code>${CODEX_MCP_COMMAND}</code>, примеры для других клиентов есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Сервер запускается локально по&nbsp;stdio только на&nbsp;чтение, не&nbsp;открывает портов и&nbsp;не&nbsp;передаёт аудио.</p>
+        <p class="fine mcp-fine">Для Codex выполните <code>${CODEX_MCP_COMMAND}</code>&#8288;. Примеры для&nbsp;других клиентов есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Сервер запускается локально по&nbsp;stdio только на&nbsp;чтение, не&nbsp;открывает портов и&nbsp;не&nbsp;передаёт аудио.</p>
       </div>
     </section>
 
     <section class="section wrap" aria-labelledby="faq-title">
       <h2 id="faq-title">Частые вопросы</h2>
       <div class="faq-grid">
-${faqs.map(({ q, a }) => `        <article class="faq-card">
-          <h3>${typographicHtml(q)}</h3>
+${faqs.map(({ q, a }, index) => `        <article class="faq-card faq-item${index === 0 ? ' is-open' : ''}">
+          <h3>
+            <button type="button" class="faq-toggle" aria-expanded="${index === 0 ? 'true' : 'false'}">
+              <span class="faq-question">${typographicHtml(q)}</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
           <p>${typographicHtml(a)}</p>
         </article>`).join('\n')}
       </div>

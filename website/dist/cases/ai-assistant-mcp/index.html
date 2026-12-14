@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/analytics.js" defer></script>
   <script src="/script.js" defer></script>
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://getpisa.app/"},{"@type":"ListItem","position":2,"name":"Сценарии","item":"https://getpisa.app/cases/"},{"@type":"ListItem","position":3,"name":"ИИ‑ассистент и MCP","item":"https://getpisa.app/cases/ai-assistant-mcp/"}]},{"@type":"TechArticle","headline":"Подключение встреч к Claude Code, Cursor и Codex по MCP — Pisa","description":"Локальный MCP-сервер (stdio) внутри Pisa даёт Claude Code, Codex, Cursor, BB и Hermes доступ только на чтение к расшифровкам встреч со ссылками pisa://.","inLanguage":"ru","mainEntityOfPage":{"@type":"WebPage","@id":"https://getpisa.app/cases/ai-assistant-mcp/"},"image":"https://getpisa.app/assets/settings-mcp.png","about":{"@type":"SoftwareApplication","name":"Pisa","applicationCategory":"BusinessApplication","operatingSystem":"macOS 15+","url":"https://getpisa.app/"},"publisher":{"@type":"Organization","name":"Pisa","url":"https://getpisa.app/"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Какие именно инструменты MCP есть в Pisa?","acceptedAnswer":{"@type":"Answer","text":"Внутри доступны пять инструментов только на чтение: list_folders, list_meetings, search_meetings, search_transcripts и read_transcript. Агент может фильтровать выдачу по папке, участнику и датам в формате ISO 8601."}},{"@type":"Question","name":"Открывает ли pisa-mcp сетевой порт на компьютере?","acceptedAnswer":{"@type":"Answer","text":"Нет, сервер работает локально по стандартному вводу-выводу stdio без сетевого порта. Доступ в любой момент отзывается одним переключателем в настройках Pisa в разделе «Экспорт и MCP»."}},{"@type":"Question","name":"Передаются ли аудиофайлы или образцы голосов в ИИ-агента?","acceptedAnswer":{"@type":"Answer","text":"Нет, в ответах MCP никогда нет аудио, локальных путей к файлам или голосовых эмбеддингов. Передаётся только сохранённый текст реплик, имена спикеров, метаданные качества и ссылки pisa://."}},{"@type":"Question","name":"Что будет с данными, если подключить облачную LLM?","acceptedAnswer":{"@type":"Answer","text":"Pisa передаёт прочитанные фрагменты подключённому локальному MCP-клиенту. Если клиент использует облачную модель, текст может уйти её провайдеру, а для удержания данных внутри контура важны также настройки маршрутизации, синхронизации истории и логирования самого клиента."}}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Главная","item":"https://getpisa.app/"},{"@type":"ListItem","position":2,"name":"Сценарии","item":"https://getpisa.app/cases/"},{"@type":"ListItem","position":3,"name":"ИИ-ассистент и MCP","item":"https://getpisa.app/cases/ai-assistant-mcp/"}]},{"@type":"TechArticle","headline":"Подключение встреч к Claude Code, Cursor и Codex по MCP — Pisa","description":"Локальный MCP-сервер (stdio) внутри Pisa даёт Claude Code, Codex, Cursor, BB и Hermes доступ только на чтение к расшифровкам встреч со ссылками pisa://.","inLanguage":"ru","mainEntityOfPage":{"@type":"WebPage","@id":"https://getpisa.app/cases/ai-assistant-mcp/"},"image":"https://getpisa.app/assets/settings-mcp.png","about":{"@type":"SoftwareApplication","name":"Pisa","applicationCategory":"BusinessApplication","operatingSystem":"macOS 15+","url":"https://getpisa.app/"},"publisher":{"@type":"Organization","name":"Pisa","url":"https://getpisa.app/"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Какие именно инструменты MCP есть в Pisa?","acceptedAnswer":{"@type":"Answer","text":"Внутри доступны пять инструментов только на чтение: list_folders, list_meetings, search_meetings, search_transcripts и read_transcript. Агент может фильтровать выдачу по папке, участнику и датам в формате ISO 8601."}},{"@type":"Question","name":"Открывает ли pisa-mcp сетевой порт на компьютере?","acceptedAnswer":{"@type":"Answer","text":"Нет, сервер работает локально по стандартному вводу-выводу stdio без сетевого порта. Доступ в любой момент отзывается одним переключателем в настройках Pisa в разделе «Экспорт и MCP»."}},{"@type":"Question","name":"Передаются ли аудиофайлы или образцы голосов в ИИ-агента?","acceptedAnswer":{"@type":"Answer","text":"Нет, в ответах MCP никогда нет аудио, локальных путей к файлам или голосовых эмбеддингов. Передаётся только сохранённый текст реплик, имена спикеров, метаданные качества и ссылки pisa://."}},{"@type":"Question","name":"Что будет с данными, если подключить облачную LLM?","acceptedAnswer":{"@type":"Answer","text":"Pisa передаёт прочитанные фрагменты подключённому локальному MCP-клиенту. Если клиент использует облачную модель, текст может уйти её провайдеру, а для удержания данных внутри контура важны также настройки маршрутизации, синхронизации истории и логирования самого клиента."}}]}]}</script>
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -68,7 +68,7 @@
       <span class="breadcrumbs-sep" aria-hidden="true">/</span>
       <a href="/cases/">Сценарии</a>
       <span class="breadcrumbs-sep" aria-hidden="true">/</span>
-      <span aria-current="page"><span class="nowrap">ИИ-ассистент</span> и MCP</span>
+      <span aria-current="page">ИИ-ассистент и MCP</span>
     </nav>
 
     <section class="case-hero wrap" aria-labelledby="case-hero-title">
@@ -82,7 +82,7 @@
       </div>
       <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
       <figure class="case-shot">
-        <a data-lightbox data-caption="В разделе «Экспорт и MCP» включается доступ для ИИ‑клиентов и лежит готовый путь к серверу" href="/assets/settings-mcp.png" aria-label="Открыть снимок экрана в полном размере">
+        <a data-lightbox data-caption="В разделе «Экспорт и MCP» включается доступ для ИИ-клиентов и лежит готовый путь к серверу" href="/assets/settings-mcp.png" aria-label="Открыть снимок экрана в полном размере">
           <img src="/assets/settings-mcp.png" width="1920" height="1320" fetchpriority="high" alt="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">
           <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
         </a>
@@ -138,7 +138,7 @@
         </li>
       </ol>
       <figure class="case-shot">
-        <a data-lightbox data-caption="Библиотека с папками и сквозным поиском у вас в окне, а через MCP те же встречи и реплики читает ваш ИИ‑агент" href="/assets/search.png" aria-label="Открыть снимок экрана в полном размере">
+        <a data-lightbox data-caption="Библиотека с папками и сквозным поиском у вас в окне, а через MCP те же встречи и реплики читает ваш ИИ-агент" href="/assets/search.png" aria-label="Открыть снимок экрана в полном размере">
           <img src="/assets/search.png" width="2960" height="1800" loading="lazy" decoding="async" alt="Поиск по библиотеке встреч Pisa. Слева папки и найденные встречи со сниппетами, в центре подсвеченные совпадения в репликах.">
           <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
         </a>
@@ -223,34 +223,54 @@
       <div class="mcp-connect">
         <div class="mcp-connect-head">
           <p class="mcp-connect-title">Подключается одной командой&nbsp;— сервер уже внутри приложения</p>
-          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source">Все инструменты MCP <span aria-hidden="true">→</span></a>
+          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source"><span class="mcp-doc-label">Все инструменты MCP</span> <span aria-hidden="true">→</span></a>
         </div>
         <div class="code code-surface">
           <code>claude mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
-        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, примеры для других клиентов есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Сервер запускается локально по&nbsp;stdio только на&nbsp;чтение, не&nbsp;открывает портов и&nbsp;не&nbsp;передаёт аудио.</p>
+        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>&#8288;. Примеры для&nbsp;других клиентов есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Сервер запускается локально по&nbsp;stdio только на&nbsp;чтение, не&nbsp;открывает портов и&nbsp;не&nbsp;передаёт аудио.</p>
       </div>
     </section>
 
     <section class="section wrap" aria-labelledby="faq-title">
       <h2 id="faq-title">Частые вопросы</h2>
       <div class="faq-grid">
-        <article class="faq-card">
-          <h3>Какие именно инструменты MCP есть в&nbsp;Pisa?</h3>
+        <article class="faq-card faq-item is-open">
+          <h3>
+            <button type="button" class="faq-toggle" aria-expanded="true">
+              <span class="faq-question">Какие именно инструменты MCP есть в&nbsp;Pisa?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
           <p>Внутри доступны пять инструментов только на&nbsp;чтение: list_folders, list_meetings, search_meetings, search_transcripts и&nbsp;read_transcript. Агент может фильтровать выдачу по&nbsp;папке, участнику и&nbsp;датам в&nbsp;формате ISO 8601.</p>
         </article>
-        <article class="faq-card">
-          <h3>Открывает ли <span class="nowrap">pisa-mcp</span> сетевой порт на&nbsp;компьютере?</h3>
+        <article class="faq-card faq-item">
+          <h3>
+            <button type="button" class="faq-toggle" aria-expanded="false">
+              <span class="faq-question">Открывает ли <span class="nowrap">pisa-mcp</span> сетевой порт на&nbsp;компьютере?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
           <p>Нет, сервер работает локально по&nbsp;стандартному <span class="nowrap">вводу-выводу</span> stdio без сетевого порта. Доступ в&nbsp;любой момент отзывается одним переключателем в&nbsp;настройках Pisa в&nbsp;разделе «Экспорт и&nbsp;MCP».</p>
         </article>
-        <article class="faq-card">
-          <h3>Передаются ли аудиофайлы или&nbsp;образцы голосов в&nbsp;<span class="nowrap">ИИ-агента</span>?</h3>
+        <article class="faq-card faq-item">
+          <h3>
+            <button type="button" class="faq-toggle" aria-expanded="false">
+              <span class="faq-question">Передаются ли аудиофайлы или&nbsp;образцы голосов в&nbsp;<span class="nowrap">ИИ-агента</span>?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
           <p>Нет, в&nbsp;ответах MCP никогда нет аудио, локальных путей к&nbsp;файлам или&nbsp;голосовых эмбеддингов. Передаётся только сохранённый текст реплик, имена спикеров, метаданные качества и&nbsp;ссылки <code>pisa://</code>.</p>
         </article>
-        <article class="faq-card">
-          <h3>Что будет с&nbsp;данными, если подключить облачную LLM?</h3>
+        <article class="faq-card faq-item">
+          <h3>
+            <button type="button" class="faq-toggle" aria-expanded="false">
+              <span class="faq-question">Что будет с&nbsp;данными, если подключить облачную LLM?</span>
+              <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </h3>
           <p>Pisa передаёт прочитанные фрагменты подключённому локальному <span class="nowrap">MCP-клиенту</span>. Если клиент использует облачную модель, текст может уйти её провайдеру, а&nbsp;для&nbsp;удержания данных внутри контура важны также настройки маршрутизации, синхронизации истории и&nbsp;логирования самого клиента.</p>
         </article>
       </div>
@@ -270,7 +290,7 @@
         </a>
         <a class="case-card-link" href="/cases/it-meetings/">
           <span class="case-badge">IT и разработка</span>
-          <h3><span class="nowrap">IT-встречи</span> и дейли</h3>
+          <h3>IT-встречи и дейли</h3>
           <p>Английские <span class="nowrap">ИТ-термины</span> без искажений, словарь команды и&nbsp;сверка решений с&nbsp;кодом через&nbsp;MCP</p>
           <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
         </a>

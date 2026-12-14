@@ -353,11 +353,11 @@ test('#features renders 6 .feature-toggle accordion items (1st open) and #privac
   assert.equal(facts.length, 3);
 });
 
-test('script.js toggles .feature-toggle accordion items only on mobile (<= 640px)', async () => {
+test('script.js toggles .feature-toggle and .faq-toggle accordion items only on mobile (<= 640px)', async () => {
   const script = await readFile(new URL('../dist/script.js', import.meta.url), 'utf8');
-  const makeFeature = open => {
+  const makeAccordionItem = (itemClass, open) => {
     const classes = new Set(open ? ['is-open'] : []);
-    const article = {
+    const item = {
       classList: {
         toggle: (name, force) => {
           const next = force === undefined ? !classes.has(name) : Boolean(force);
@@ -373,45 +373,48 @@ test('script.js toggles .feature-toggle accordion items only on mobile (<= 640px
     const toggle = {
       getAttribute: name => attrs[name] ?? null,
       setAttribute: (name, value) => { attrs[name] = String(value); },
-      closest: sel => (sel === 'article' ? article : null),
+      closest: sel => (sel === itemClass ? item : null),
       addEventListener: (type, fn) => { listeners[type] = fn; },
       click: () => listeners.click?.(),
     };
-    return { article, toggle };
+    return { item, toggle };
   };
-  const items = [makeFeature(true), makeFeature(false), makeFeature(false)];
-  let mobile = false;
-  const document = {
-    querySelectorAll: sel => (sel === '.feature-toggle' ? items.map(item => item.toggle) : []),
-    querySelector: () => null,
-    getElementById: () => null,
-    documentElement: { classList: { add() {}, remove() {}, contains: () => false } },
-  };
-  runInNewContext(script, {
-    document,
-    window: {
-      matchMedia: query => ({ matches: query === '(max-width: 640px)' ? mobile : false }),
-      setTimeout() {},
-      clearTimeout() {},
-      location: { origin: 'https://getpisa.app' },
-    },
-    navigator: {},
-  });
 
-  items[1].toggle.click();
-  assert.equal(items[0].toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(items[0].article.classList.contains('is-open'), true);
-  assert.equal(items[1].toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(items[1].article.classList.contains('is-open'), false);
+  for (const [selector, itemSelector] of [['.feature-toggle', 'article'], ['.faq-grid .faq-toggle', '.faq-item']]) {
+    const items = [makeAccordionItem(itemSelector, true), makeAccordionItem(itemSelector, false), makeAccordionItem(itemSelector, false)];
+    let mobile = false;
+    const document = {
+      querySelectorAll: sel => (sel === selector ? items.map(entry => entry.toggle) : []),
+      querySelector: () => null,
+      getElementById: () => null,
+      documentElement: { classList: { add() {}, remove() {}, contains: () => false } },
+    };
+    runInNewContext(script, {
+      document,
+      window: {
+        matchMedia: query => ({ matches: query === '(max-width: 640px)' ? mobile : false }),
+        setTimeout() {},
+        clearTimeout() {},
+        location: { origin: 'https://getpisa.app' },
+      },
+      navigator: {},
+    });
 
-  mobile = true;
-  items[1].toggle.click();
-  assert.equal(items[0].toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(items[0].article.classList.contains('is-open'), false);
-  assert.equal(items[1].toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(items[1].article.classList.contains('is-open'), true);
+    items[1].toggle.click();
+    assert.equal(items[0].toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(items[0].item.classList.contains('is-open'), true);
+    assert.equal(items[1].toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(items[1].item.classList.contains('is-open'), false);
 
-  items[1].toggle.click();
-  assert.equal(items[1].toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(items[1].article.classList.contains('is-open'), false);
+    mobile = true;
+    items[1].toggle.click();
+    assert.equal(items[0].toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(items[0].item.classList.contains('is-open'), false);
+    assert.equal(items[1].toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(items[1].item.classList.contains('is-open'), true);
+
+    items[1].toggle.click();
+    assert.equal(items[1].toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(items[1].item.classList.contains('is-open'), false);
+  }
 });

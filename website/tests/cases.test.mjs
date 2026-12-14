@@ -463,19 +463,45 @@ test('cases hub and pages reflect updated RAM requirements, MCP guidance, and re
   assert.match(comparisonHtml, /Оформленный PDF/);
 });
 
-test('cases hub and pages wire mobile is-mobile detection, copy-link buttons, and omit &#8209;', async () => {
+test('cases hub and pages wire mobile is-mobile detection, copy-link buttons, and omit &#8209; and U+2011', async () => {
   const hubHtml = await (await get('/cases/')).text();
   assert.match(hubHtml, /documentElement\.classList\.add\('is-mobile'\)/);
-  assert.doesNotMatch(hubHtml, /&#8209;/);
+  assert.doesNotMatch(hubHtml, /&#8209;|\u2011/);
   assert.equal((hubHtml.match(/data-copy-link="https:\/\/getpisa\.app"/g) ?? []).length, 2);
 
   for (const slug of SLUGS) {
     const route = `/cases/${slug}/`;
     const html = await (await get(route)).text();
     assert.match(html, /documentElement\.classList\.add\('is-mobile'\)/);
-    assert.doesNotMatch(html, /&#8209;/, `Unexpected &#8209; in ${route}`);
+    assert.doesNotMatch(html, /&#8209;|\u2011/, `Unexpected &#8209; or U+2011 in ${route}`);
     assert.match(html, /data-copy-link="https:\/\/getpisa\.app"/, `Expected header copy link on ${route}`);
     const canonicalCopyPattern = new RegExp(`data-copy-link="https://getpisa\\.app/cases/${slug}/"`, 'g');
     assert.equal((html.match(canonicalCopyPattern) ?? []).length, 2, `Expected hero and CTA canonical copy buttons on ${route}`);
+  }
+});
+
+test('case pages render .faq-toggle accordion markup (1st open) and .mcp-doc-label', async () => {
+  for (const slug of SLUGS) {
+    const route = `/cases/${slug}/`;
+    const html = await (await get(route)).text();
+    const faqSection = html.match(/<div class="faq-grid">([\s\S]*?)<\/div>\s*<\/section>/)?.[1] ?? '';
+    assert.ok(faqSection, `Expected .faq-grid on ${route}`);
+    const articles = [...faqSection.matchAll(/<article\b([^>]*)>([\s\S]*?)<\/article>/g)];
+    assert.equal(articles.length, 4, `Expected 4 FAQ items on ${route}`);
+    articles.forEach(([, attrs, body], index) => {
+      assert.match(attrs, /\bfaq-item\b/, `Expected .faq-item on ${route} #${index + 1}`);
+      const toggleMatch = body.match(/<button\b[^>]*class="faq-toggle"[^>]*aria-expanded="(true|false)"[^>]*>/);
+      assert.ok(toggleMatch, `Missing .faq-toggle in FAQ #${index + 1} on ${route}`);
+      assert.match(body, /class="faq-question"/, `Missing .faq-question on ${route}`);
+      assert.match(body, /class="faq-chevron"/, `Missing .faq-chevron on ${route}`);
+      if (index === 0) {
+        assert.match(attrs, /\bis-open\b/, `Expected 1st FAQ item open on ${route}`);
+        assert.equal(toggleMatch[1], 'true');
+      } else {
+        assert.doesNotMatch(attrs, /\bis-open\b/, `Expected FAQ #${index + 1} closed on ${route}`);
+        assert.equal(toggleMatch[1], 'false');
+      }
+    });
+    assert.match(html, /<a class="text-link mcp-doc-link"[^>]*><span class="mcp-doc-label">Все инструменты MCP<\/span>/, `Expected .mcp-doc-label on ${route}`);
   }
 });
