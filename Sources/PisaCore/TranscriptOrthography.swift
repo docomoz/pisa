@@ -96,6 +96,40 @@ public enum TranscriptOrthography {
         #"(?m)\p{N}\h*[-‐‑–‒]\h*(?=[+−-]?\p{N})|(?<![\p{L}\p{N}])[–‒](?=\p{N})|([–‒―]|(?:^|(?<=\h))[-‐‑]{1,2}(?=\h|$)|(?<=\p{L})--(?=\p{L}))"#)
     private static let numericSpacing = try! NSRegularExpression(pattern:
         #"\p{Nd}(\h+)%(?![0-9A-Fa-f]{2})|(?<=[А-Яа-яЁё])(\$\h*)\p{Nd}|(?<![^\s(\[{])\$(\h+)\p{Nd}"#)
+    private static let uppercaseSto = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{N}_/\\@\-‐‑])СТО(?![\p{L}\p{N}_/\\@\-‐‑'’])"#
+    )
+    private static let twoGisLocative = try! NSRegularExpression(
+        pattern: #"(?<![\p{L}\p{N}_/\\@\-‐‑])([Вв][Оо]?|[Нн][Аа])\p{Zs}+(2(?:ГИС|GIS))['’]?и(?![\p{L}\p{N}_/\\@\-‐‑'’])"#
+    )
+    private static let stoQuantifierPrefixes = [
+        "процент", "тысяч", "миллион", "миллиард", "триллион", "рубл",
+        "доллар", "копе", "грамм", "килограмм", "метр", "километр",
+        "минут", "секунд", "балл", "штук", "человек"
+    ]
+    private static let stoExactQuantifiers: Set<String> = [
+        "тыс", "млн", "млрд", "евро", "раз", "лет", "дней", "часов"
+    ]
+    private static let russianNumeralWords: Set<String> = [
+        "ноль", "нуль", "один", "одна", "одно", "одного", "два", "две", "двух", "три", "трех", "четыре", "четырех",
+        "пять", "пяти", "шесть", "шести", "семь", "семи", "восемь", "восьми", "девять", "девяти", "десять", "десяти",
+        "одиннадцать", "двенадцать", "тринадцать", "четырнадцать", "пятнадцать",
+        "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать",
+        "двадцать", "двадцати", "тридцать", "тридцати", "сорок", "сорока",
+        "пятьдесят", "пятидесяти", "шестьдесят", "шестидесяти",
+        "семьдесят", "семидесяти", "восемьдесят", "восьмидесяти", "девяносто", "девяноста",
+        "двести", "двухсот", "триста", "трехсот", "четыреста", "четырехсот",
+        "пятьсот", "пятисот", "шестьсот", "шестисот", "семьсот", "семисот",
+        "восемьсот", "восьмисот", "девятьсот", "девятисот",
+        "тысяча", "тысячи", "тысяч",
+        "первый", "второй", "третий", "четвертый", "пятый", "шестой", "седьмой", "восьмой", "девятый", "десятый"
+    ]
+    private static let stoNumericLeadIns: Set<String> = [
+        "не", "около", "примерно", "почти", "ровно",
+        "более", "менее", "больше", "меньше", "или", "чем", "порядка"
+    ]
+    private static let stoClauseBreaksBefore = ".!?…\n\r,:;—–"
+    private static let stoClauseBreaksAfter = ".!?…\n\r:;—–"
 
     // Each protected form starts with a quote/fence or contains one of these
     // link markers. Ordinary turns can skip the more expensive full matcher.
@@ -171,7 +205,15 @@ public enum TranscriptOrthography {
 
     private static func normalizeSpelling(in text: String, vocabulary: String) -> String {
         let phrases = glossaryRanges(in: text, vocabulary: vocabulary, range: NSRange(text.startIndex..., in: text), minimumWordCount: 2)
-        let text = RecognitionVocabulary.abbreviationFamilies(for: vocabulary).normalize(in: text, includeInferred: true, protecting: phrases)
+        var text = RecognitionVocabulary.abbreviationFamilies(for: vocabulary).normalize(in: text, includeInferred: true, protecting: phrases)
+        if text.contains("СТО") {
+            let protectedSto = literalRanges(in: text) + glossaryRanges(in: text, vocabulary: vocabulary, range: NSRange(text.startIndex..., in: text), minimumWordCount: 2)
+            text = normalizeNumericSto(in: text, protecting: protectedSto)
+        }
+        if text.contains("2ГИС") || text.contains("2GIS") {
+            let protectedLoc = literalRanges(in: text) + glossaryRanges(in: text, vocabulary: vocabulary, range: NSRange(text.startIndex..., in: text), minimumWordCount: 2)
+            text = normalizeTwoGisLocative(in: text, protecting: protectedLoc)
+        }
         let entireText = NSRange(text.startIndex..<text.endIndex, in: text)
         let matches = candidates.matches(in: text, range: entireText).filter { match in
             guard let word = Range(match.range(at: 3), in: text) else { return true }
@@ -301,6 +343,106 @@ public enum TranscriptOrthography {
             result.replaceCharacters(in: match.range, with: capitalize ? spelling.prefix(1).uppercased() + spelling.dropFirst() : spelling)
         }
         return result as String
+    }
+
+    static func normalizeNumericSto(in text: String, protecting protected: [NSRange]) -> String {
+        guard text.contains("СТО") else { return text }
+        let full = NSRange(text.startIndex..., in: text)
+        let matches = uppercaseSto.matches(in: text, range: full)
+        guard !matches.isEmpty else { return text }
+        let result = NSMutableString(string: text)
+        var changed = false
+        for match in matches.reversed() where !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+            guard let range = Range(match.range, in: text) else { continue }
+            let afterSlice = text[range.upperBound...]
+            let afterSpaces = afterSlice.drop(while: { $0 == " " || $0 == "\t" || $0 == "\u{00A0}" })
+            var isNumeric = afterSpaces.first == "%"
+            if !isNumeric, !afterSpaces.isEmpty,
+               let firstChar = afterSpaces.first, firstChar.isLetter || firstChar.isNumber {
+                let nextWord = String(afterSpaces.prefix(while: { $0.isLetter || $0.isNumber }))
+                    .lowercased().replacingOccurrences(of: "ё", with: "е")
+                if stoExactQuantifiers.contains(nextWord)
+                    || stoQuantifierPrefixes.contains(where: { nextWord.hasPrefix($0) })
+                    || russianNumeralWords.contains(nextWord) {
+                    isNumeric = true
+                }
+            }
+            let beforeSlice = text[..<range.lowerBound]
+            let prevWords = beforeSlice.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            let prevWord = prevWords.last.map { String($0).lowercased().replacingOccurrences(of: "ё", with: "е") }
+            let trailingGapBeforeSto = beforeSlice.reversed().prefix(while: { !$0.isLetter && !$0.isNumber })
+            let immediatelyPrecededByPrevWord = !trailingGapBeforeSto.isEmpty && trailingGapBeforeSto.allSatisfy(\.isWhitespace)
+            if !isNumeric, immediatelyPrecededByPrevWord, prevWord == "от", !afterSpaces.isEmpty {
+                let nextToken = afterSpaces.prefix(while: { $0.isLetter || $0.isNumber })
+                if nextToken.lowercased() == "до" {
+                    let afterDo = afterSpaces.dropFirst(nextToken.count).drop(while: { $0 == " " || $0 == "\t" || $0 == "\u{00A0}" })
+                    let afterDoWord = String(afterDo.prefix(while: { $0.isLetter || $0.isNumber }))
+                        .lowercased().replacingOccurrences(of: "ё", with: "е")
+                    if !afterDoWord.isEmpty,
+                       russianNumeralWords.contains(afterDoWord) || afterDoWord.allSatisfy(\.isNumber) {
+                        isNumeric = true
+                    }
+                }
+            }
+            if !isNumeric {
+                let hasNumericLeadIn = immediatelyPrecededByPrevWord
+                    && prevWord.map { stoNumericLeadIns.contains($0) } == true
+                if hasNumericLeadIn {
+                    let windowEnd = text.index(range.upperBound, offsetBy: 48, limitedBy: text.endIndex) ?? text.endIndex
+                    let clauseAfter = text[range.upperBound..<windowEnd].prefix(while: { !stoClauseBreaksAfter.contains($0) })
+                    let windowStart = text.index(range.lowerBound, offsetBy: -32, limitedBy: text.startIndex) ?? text.startIndex
+                    let clauseBefore = String(text[windowStart..<range.lowerBound].reversed().prefix(while: { !stoClauseBreaksBefore.contains($0) }).reversed())
+                    let beforeWords = clauseBefore.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                        .map { String($0).lowercased().replacingOccurrences(of: "ё", with: "е") }
+                    let commaParts = clauseAfter.split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false)
+                    let beforeCommaWords = commaParts.first?.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                        .map { String($0).lowercased().replacingOccurrences(of: "ё", with: "е") } ?? []
+                    var afterHasNumeral = beforeCommaWords.contains(where: { russianNumeralWords.contains($0) || $0.allSatisfy(\.isNumber) })
+                    if !afterHasNumeral, commaParts.count >= 2 {
+                        let postCommaWords = commaParts[1].split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                            .prefix(2)
+                            .map { String($0).lowercased().replacingOccurrences(of: "ё", with: "е") }
+                        if let firstPost = postCommaWords.first {
+                            if russianNumeralWords.contains(firstPost) || firstPost.allSatisfy(\.isNumber) {
+                                afterHasNumeral = true
+                            } else if ["а", "или", "но"].contains(firstPost),
+                                      postCommaWords.count >= 2,
+                                      russianNumeralWords.contains(postCommaWords[1]) || postCommaWords[1].allSatisfy(\.isNumber) {
+                                afterHasNumeral = true
+                            }
+                        }
+                    }
+                    if afterHasNumeral
+                        || beforeWords.contains(where: { russianNumeralWords.contains($0) || $0.allSatisfy(\.isNumber) }) {
+                        isNumeric = true
+                    }
+                }
+            }
+            guard isNumeric else { continue }
+            let line = text[..<range.lowerBound].reversed().prefix { $0 != "\n" && $0 != "\r" }.reversed()
+            let preceding = line.last { !$0.isWhitespace && !"«“\"'([—".contains($0) }
+            let atSentenceStart = preceding == nil || preceding.map({ ".!?…".contains($0) }) == true
+            result.replaceCharacters(in: match.range, with: atSentenceStart ? "Сто" : "сто")
+            changed = true
+        }
+        return changed ? (result as String) : text
+    }
+
+    static func normalizeTwoGisLocative(in text: String, protecting protected: [NSRange]) -> String {
+        guard text.contains("2ГИС") || text.contains("2GIS") else { return text }
+        let full = NSRange(text.startIndex..., in: text)
+        let matches = twoGisLocative.matches(in: text, range: full)
+        guard !matches.isEmpty else { return text }
+        let ns = text as NSString
+        let result = NSMutableString(string: text)
+        var changed = false
+        for match in matches.reversed() where !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+            let prep = ns.substring(with: match.range(at: 1))
+            let base = ns.substring(with: match.range(at: 2))
+            result.replaceCharacters(in: match.range, with: prep + " " + base + "'е")
+            changed = true
+        }
+        return changed ? (result as String) : text
     }
 
     private static func normalizeDashes(in text: String, vocabulary: String) -> String {

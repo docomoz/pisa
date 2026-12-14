@@ -37,6 +37,19 @@ struct TechnologyVocabulary {
     private static let attached = "_/@\\"
     private static let hyphens = "-‐‑"
     private static let dataAmountNouns: Set<String> = ["данных", "памяти", "трафика", "места", "информации"]
+    private static let cxCountingPrefixes = [
+        "тысяч", "миллион", "миллиард", "триллион", "минут", "процент", "клиент", "рубл"
+    ]
+    private static let cxCountingExact: Set<String> = [
+        "человек", "штук", "раз", "лет", "дней", "часов", "тыс", "млн", "млрд"
+    ]
+    private static let spreadsheetCuePrefixes = ["таблиц", "файл", "формул", "выгруз", "ячейк"]
+    private static let sizeLeadIns: Set<String> = [
+        "уровня", "размер", "размера", "размеры", "размеров", "размеру", "размере", "размером"
+    ]
+    private static let sizeTokens: Set<String> = ["XS", "XXS", "XXL", "XXXL", "S", "M", "L", "XL"]
+    private static let twoGisLocativePrepositions: Set<String> = ["в", "во", "на"]
+    private static let twoGisFusedTokens: Set<String> = ["2g'се", "2g’се", "2g'сё", "2g’сё", "2gсе", "2gсё"]
     private static let dockerCue = try! NSRegularExpression(pattern:
         #"(?i)\b(?:кубернетес[а-яё]*|kubernetes|dockerfile|podman|депло[яй][а-яё]*|образ[а-яё]*\p{Zs}+контейнер[а-яё]*|контейнеризац[а-яё]*|кластер[а-яё]*|микросервис[а-яё]*|бэкенд[а-яё]*|сервис[а-яё]*|запусти[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*|поднял[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*|собра[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*|крутит[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*)\b"#)
     private static let redisCue = try! NSRegularExpression(pattern:
@@ -200,6 +213,8 @@ struct TechnologyVocabulary {
             guard let range = Range(match.range, in: text) else { return nil }
             return (range, String(text[range]))
         }
+        let tokenStrings = tokens.map(\.1)
+        let twoGisSpellings = preferredNumericSpellings["2ГИС"] ?? []
         var found: [Match] = []
         var index = 0
         while index < tokens.count {
@@ -238,7 +253,7 @@ struct TechnologyVocabulary {
                 }
                 guard tokens[index..<lastIndex].map({ $0.1.lowercased() }).elementsEqual(pattern.words.dropLast()) else { continue }
                 let lastToken = tokens[lastIndex].1.lowercased()
-                let ending: String
+                var ending: String
                 if !pattern.vowelStem && lastToken == pattern.words.last {
                     ending = ""
                 } else if pattern.inflectable {
@@ -273,6 +288,34 @@ struct TechnologyVocabulary {
                             continue
                         }
                     }
+                    if pattern.term == "CX", Self.isCXCountingFollower(in: tokens, after: lastIndex, text: text) {
+                        continue
+                    }
+                    if pattern.term == "WhatsApp" {
+                        let prevWord = index > 0 ? tokens[index - 1].1 : nil
+                        let gapBefore = index > 0 ? text[tokens[index - 1].0.upperBound..<first] : ""
+                        let nextTok = lastIndex + 1 < tokens.count ? tokens[lastIndex + 1] : nil
+                        let gapAfter = nextTok.map { text[last..<$0.0.lowerBound] } ?? ""
+                        let nextFollowedByHyphen = nextTok.flatMap { text[$0.0.upperBound...].first }.map(Self.hyphens.contains) == true
+                        if !nextFollowedByHyphen,
+                           Self.isWhatsAppConjunctionSlip(prevWord: prevWord, gapBefore: gapBefore, nextWord: nextTok?.1, gapAfter: gapAfter) {
+                            continue
+                        }
+                    }
+                    if pattern.term == "2ГИС" {
+                        let isGesA = pattern.words.last == "гес" && ending == "а"
+                        let isGesaya = pattern.words.last == "гесая"
+                        if isGesA || isGesaya {
+                            let hasLocativePrep = index > 0
+                                && Self.twoGisLocativePrepositions.contains(tokens[index - 1].1.lowercased())
+                                && text[tokens[index - 1].0.upperBound..<first].allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\u{00A0}" })
+                            if hasLocativePrep {
+                                ending = "е"
+                            } else if isGesaya {
+                                continue
+                            }
+                        }
+                    }
                 } else if !Self.writtenMatch(base, spelling: pattern.spelling) { continue }
 
                 let range = NSRange(first..<last, in: text)
@@ -288,17 +331,27 @@ struct TechnologyVocabulary {
                 guard !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
                       !personalKeys.contains(Self.key(source)), !personalKeys.contains(Self.key(base)),
                       personalFamilies.known(source) == nil else { continue }
-                guard !pattern.requiresContext
-                    || (!Self.requiresNearbyContext(pattern.term) && preferredSpellings[Self.key(pattern.term)] != nil)
-                    || Self.hasCue(for: pattern.term, in: text, near: range, protecting: protected) else { continue }
+                if pattern.term == "XL" {
+                    guard Self.isSizeRangeContext(tokens: tokenStrings, startIndex: index, endIndex: lastIndex) else { continue }
+                } else {
+                    guard !pattern.requiresContext
+                        || (!Self.requiresNearbyContext(pattern.term) && preferredSpellings[Self.key(pattern.term)] != nil)
+                        || Self.hasCue(for: pattern.term, in: text, near: range, protecting: protected) else { continue }
+                }
                 guard !pattern.requiresCompanyCue || Self.hasPrecedingCompanyCue(in: text, before: range, protecting: protected)
                     || (pattern.inflectable && ending == "е" && Self.hasPlatformPreposition(in: text, before: range, protecting: protected)) else { continue }
+                if pattern.term == "Excel", pattern.spoken, ending.isEmpty,
+                   Self.isSizeRangeContext(tokens: tokenStrings, startIndex: index, endIndex: lastIndex) {
+                    let match = Match(term: "XL", range: range, ending: "", replacement: "XL")
+                    choices.append((match, pattern.words.count, pattern.spoken))
+                    continue
+                }
                 // A personal entry chooses the spelling; it must not disable
                 // the curated pronunciations and written aliases of that term.
                 let term = resolvedNumeric ?? preferredSpellings[Self.key(pattern.term)] ?? pattern.term
                 // Abbreviations keep apostrophe + Russian ending (API'шкой, 2ГИС'ом);
                 // non-abbreviation Latin brands stay in invariant base form (в Jira, из Kafka, на HeadHunter).
-                let canonical = ending.isEmpty || !AbbreviationFamilies.isBase(term) ? term : term + "'" + ending
+                let canonical = ending.isEmpty || !AbbreviationFamilies.isBase(term) ? term : AbbreviationFamilies.Form(base: term, ending: ending).text
                 let replacement = pattern.spoken || !ending.isEmpty || pattern.spelling != pattern.term ? canonical : nil
                 let match = Match(term: term, range: range, ending: ending, replacement: replacement)
                 choices.append((match, pattern.words.count, pattern.spoken))
@@ -316,6 +369,19 @@ struct TechnologyVocabulary {
                     index += choice.width
                     continue
                 }
+            }
+            if !twoGisSpellings.isEmpty,
+               let special = Self.matchSpecialTwoGis(
+                in: text,
+                tokens: tokens,
+                at: index,
+                spellings: twoGisSpellings,
+                protected: protected,
+                personalKeys: personalKeys
+               ) {
+                found.append(special.match)
+                index += special.width
+                continue
             }
             index += 1
         }
@@ -480,6 +546,158 @@ struct TechnologyVocabulary {
 
     static func curatedSpokenAliases(for term: String) -> [String] {
         allCuratedSpokenAliasesByKey[term.lowercased().replacingOccurrences(of: "ё", with: "е")] ?? []
+    }
+
+    private static func isCXCountingFollower(in tokens: [(Range<String.Index>, String)], after lastIndex: Int, text: String) -> Bool {
+        let tail = text[tokens[lastIndex].0.upperBound...].drop(while: { $0 == " " || $0 == "\t" || $0 == "\u{00A0}" })
+        if tail.first == "%" { return true }
+        guard lastIndex + 1 < tokens.count else { return false }
+        let gap = text[tokens[lastIndex].0.upperBound..<tokens[lastIndex + 1].0.lowerBound]
+        guard gap.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\u{00A0}" }) else { return false }
+        let next = tokens[lastIndex + 1].1.lowercased().replacingOccurrences(of: "ё", with: "е")
+        return cxCountingExact.contains(next) || cxCountingPrefixes.contains(where: { next.hasPrefix($0) })
+    }
+
+    static func isSizeRangeContext(tokens: [String], startIndex: Int, endIndex: Int) -> Bool {
+        let windowStart = max(0, startIndex - 6)
+        let windowEnd = min(tokens.count, endIndex + 7)
+        for idx in windowStart..<windowEnd {
+            let lower = tokens[idx].lowercased().replacingOccurrences(of: "ё", with: "е")
+            if spreadsheetCuePrefixes.contains(where: { lower.hasPrefix($0) }) {
+                return false
+            }
+        }
+        if startIndex > 0 {
+            let prev = tokens[startIndex - 1].lowercased().replacingOccurrences(of: "ё", with: "е")
+            if sizeLeadIns.contains(prev) { return true }
+        }
+        for idx in windowStart..<windowEnd where idx < startIndex || idx > endIndex {
+            if sizeTokens.contains(tokens[idx]) {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func isWhatsAppConjunctionSlip(
+        prevWord: String?,
+        gapBefore: Substring,
+        nextWord: String?,
+        gapAfter: Substring
+    ) -> Bool {
+        guard let prevWord, prevWord.lowercased().replacingOccurrences(of: "ё", with: "е") == "если",
+              gapBefore.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\u{00A0}" }),
+              let nextWord, nextWord.lowercased().replacingOccurrences(of: "ё", with: "е") == "что",
+              gapAfter.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\u{00A0}" || $0 == "," }) else {
+            return false
+        }
+        return true
+    }
+
+    private static func resolvedTwoGisCanonical(spellings: [String], preferCyrillic: Bool) -> String? {
+        guard !spellings.isEmpty else { return nil }
+        if spellings.count == 1 { return spellings[0] }
+        if preferCyrillic {
+            if let cyr = spellings.first(where: {
+                $0.unicodeScalars.contains { (0x410...0x44F).contains($0.value) || $0.value == 0x401 || $0.value == 0x451 }
+            }) {
+                return cyr
+            }
+        }
+        return spellings.first
+    }
+
+    private static func matchSpecialTwoGis(
+        in text: String,
+        tokens: [(Range<String.Index>, String)],
+        at index: Int,
+        spellings: [String],
+        protected: [NSRange],
+        personalKeys: Set<String>
+    ) -> (match: Match, width: Int)? {
+        let first = tokens[index].0.lowerBound
+        let start = tokens[index].1.lowercased()
+        // 1) "2G-сё" / "2G-се" (two tokens separated by hyphen/apostrophe) or "2G'се" / "2Gсе" (single token)
+        if start == "2g", index + 1 < tokens.count {
+            let gap = text[tokens[index].0.upperBound..<tokens[index + 1].0.lowerBound]
+            let nextLower = tokens[index + 1].1.lowercased()
+            if gap.count == 1, let sep = gap.first, ("'’" + Self.hyphens).contains(sep),
+               nextLower == "се" || nextLower == "сё" {
+                let last = tokens[index + 1].0.upperBound
+                let after = text[last...].first
+                if after.map({ !Self.isWordCharacter($0) && !Self.attached.contains($0) && !"+#&'’".contains($0) && !Self.hyphens.contains($0) }) != false {
+                    let range = NSRange(first..<last, in: text)
+                    let source = String(text[first..<last])
+                    if !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
+                       !personalKeys.contains(Self.key(source)),
+                       let canonical = resolvedTwoGisCanonical(spellings: spellings, preferCyrillic: true) {
+                        return (Match(term: canonical, range: range, ending: "е", replacement: canonical + "'е"), 2)
+                    }
+                }
+            }
+        }
+        if twoGisFusedTokens.contains(start) {
+            let last = tokens[index].0.upperBound
+            let after = text[last...].first
+            if after.map({ !Self.isWordCharacter($0) && !Self.attached.contains($0) && !"+#&'’".contains($0) && !Self.hyphens.contains($0) }) != false {
+                let range = NSRange(first..<last, in: text)
+                let source = String(text[first..<last])
+                if !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
+                   !personalKeys.contains(Self.key(source)),
+                   let canonical = resolvedTwoGisCanonical(spellings: spellings, preferCyrillic: true) {
+                    return (Match(term: canonical, range: range, ending: "е", replacement: canonical + "'е"), 1)
+                }
+            }
+        }
+        // 2) "вдвагиз" / "вдвагис" (+ regular case endings)
+        if start.hasPrefix("вдвагис") || start.hasPrefix("вдвагиз") {
+            let last = tokens[index].0.upperBound
+            let after = text[last...].first
+            if after.map({ !Self.isWordCharacter($0) && !Self.attached.contains($0) && !"+#&'’".contains($0) && !Self.hyphens.contains($0) }) != false {
+                let rest = String(start.dropFirst())
+                var resolvedEnding: String?
+                if rest == "двагис" || rest == "двагиз" {
+                    resolvedEnding = ""
+                } else {
+                    for (stem, suffix) in Self.declinedForms(rest, includeDerived: false) where stem == "двагис" || stem == "двагиз" {
+                        resolvedEnding = suffix
+                        break
+                    }
+                }
+                if let ending = resolvedEnding {
+                    let range = NSRange(first..<last, in: text)
+                    let source = String(text[first..<last])
+                    if !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
+                       !personalKeys.contains(Self.key(source)),
+                       let canonical = resolvedTwoGisCanonical(spellings: spellings, preferCyrillic: true) {
+                        let prep = tokens[index].1.first?.isUppercase == true ? "В " : "в "
+                        let form = AbbreviationFamilies.Form(base: canonical, ending: ending).text
+                        return (Match(term: canonical, range: range, ending: ending, replacement: prep + form), 1)
+                    }
+                }
+            }
+        }
+        // 3) "над вагистой" / "над вагисте" -> "на 2ГИС'е"
+        if start == "над", index + 1 < tokens.count {
+            let gap = text[tokens[index].0.upperBound..<tokens[index + 1].0.lowerBound]
+            let nextLower = tokens[index + 1].1.lowercased()
+            if !gap.isEmpty, gap.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\u{00A0}" }),
+               nextLower == "вагистой" || nextLower == "вагисте" {
+                let last = tokens[index + 1].0.upperBound
+                let after = text[last...].first
+                if after.map({ !Self.isWordCharacter($0) && !Self.attached.contains($0) && !"+#&'’".contains($0) && !Self.hyphens.contains($0) }) != false {
+                    let range = NSRange(first..<last, in: text)
+                    let source = String(text[first..<last])
+                    if !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
+                       !personalKeys.contains(Self.key(source)),
+                       let canonical = resolvedTwoGisCanonical(spellings: spellings, preferCyrillic: true) {
+                        let prep = tokens[index].1.first?.isUppercase == true ? "На " : "на "
+                        return (Match(term: canonical, range: range, ending: "е", replacement: prep + canonical + "'е"), 2)
+                    }
+                }
+            }
+        }
+        return nil
     }
 
     private static func resolvedNumericTerm(for pattern: Pattern, spellings: [String]) -> String? {
@@ -994,6 +1212,9 @@ struct TermComponents {
 
     private static func componentMatchesBoundaryFunctionWord(_ comp: Component, token: String) -> Bool {
         if comp.folded == token { return true }
+        if comp.kind == .numeric {
+            return numericMatchesTokens(comp.folded, tokens: [token][0..<1])
+        }
         guard comp.kind == .initialism, let firstChar = comp.folded.first else { return false }
         if String(firstChar) == token { return true }
         if let eng = SpokenVocabulary.letterNames[firstChar], eng == token { return true }

@@ -971,4 +971,83 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertTrue(hints.contains("Mindbox"), "\(hints)")
         XCTAssertTrue(hints.contains("Retail Rocket"), "\(hints)")
     }
+
+    func testEntrenchedRussianNounsAndRoleHomophonesStayProtectedFromSingleLatinTerms() {
+        let vocab = SpokenVocabulary(
+            "Product, Contact, Service, Model, Plan, Team",
+            pronunciations: "product P R AA1 D AH0 K T\ncontact K AA1 N T AE2 K T\nservice S ER1 V AH0 S\nmodel M AA1 D AH0 L\nplan P L AE1 N\nteam T IY1 M"
+        )
+        let protected = "Обсудили продукт и наш продакт сказал про продакта, контакт, сервис, модель и план. Продукт готов."
+        XCTAssertEqual(vocab.apply(to: protected), protected)
+        XCTAssertEqual(vocab.promptHypothesis(protected), protected)
+        XCTAssertEqual(vocab.relevantTerms(in: [protected]), "")
+
+        XCTAssertEqual(vocab.apply(to: "Открыли Product и Contact, собрали тим для релиза."),
+                       "Открыли Product и Contact, собрали Team для релиза.")
+    }
+
+    func testCXRejectsSingleCyrillicTokensAndCountingFollowers() {
+        let cx = SpokenVocabulary("CX")
+        let protected = "Сикс, секс, шесть, шести, си икс тысяч, си икс клиентов, си икс минут, си икс процентов."
+        XCTAssertEqual(cx.apply(to: protected), protected)
+        XCTAssertEqual(cx.promptHypothesis(protected), protected)
+        XCTAssertEqual(cx.relevantTerms(in: [protected]), "")
+        XCTAssertEqual(cx.apply(to: "Внедрили си икс и цэ икс."), "Внедрили CX и CX.")
+    }
+
+    func testLoanwordsFollowUpClickOutFinModelStayProtectedAgainstGlossaryTerms() {
+        let vocab = SpokenVocabulary(
+            "FuelUp, ClickHouse, Фид-модели",
+            pronunciations: "fuel F Y UW1 AH0 L\nup AH1 P\nclick K L IH1 K\nhouse HH AW1 S"
+        )
+        let protected = "Пришлю фоллоу-ап, фоллоу ап, фолоуап и кликаут по финмодели."
+        XCTAssertEqual(vocab.apply(to: protected), protected)
+        XCTAssertEqual(vocab.promptHypothesis(protected), protected)
+        XCTAssertEqual(vocab.relevantTerms(in: [protected]), "")
+
+        XCTAssertEqual(vocab.apply(to: "Проверили Fuy Lap и подключили кликхаус."),
+                       "Проверили FuelUp и подключили ClickHouse.")
+        XCTAssertEqual(vocab.promptHypothesis("Fullab и Фуйлабом"), "FuelUp и FuelUp")
+    }
+
+    func testExtendedTwoGisDistortionsAndPrepositionalLocative() {
+        let twoGis = SpokenVocabulary("2ГИС")
+        XCTAssertEqual(
+            twoGis.apply(to: "2G-сё, 2G-се, вдвагиз, вдвагис, над вагистой, в два геса, в два гесая, 2 гист, 2 гидс, 2 гриз, в 2ГИС'и, на 2ГИСи."),
+            "2ГИС'е, 2ГИС'е, в 2ГИС, в 2ГИС, на 2ГИС'е, в 2ГИС'е, в 2ГИС'е, 2ГИС, 2ГИС, 2ГИС, в 2ГИС'е, на 2ГИС'е."
+        )
+        XCTAssertEqual(
+            SpokenVocabulary("2GIS").apply(to: "2G-сё и 2G-се, вдвагис и над вагистой."),
+            "2GIS'е и 2GIS'е, в 2GIS и на 2GIS'е."
+        )
+        for untouched in ["2G, 2Gе, 5G, 3ГИС", "2 ги данных", "два гида", "2 гидростанции"] {
+            XCTAssertEqual(twoGis.apply(to: untouched), untouched, untouched)
+        }
+    }
+
+    func testCDPThreeTokenVariantsAndLeadingPrepositionsBeforeMultiComponentBrands() {
+        let cdp = SpokenVocabulary("CDP")
+        XCTAssertEqual(cdp.apply(to: "Внедрили С Д Пи, Си Ди Пи и C D P."), "Внедрили CDP, CDP и CDP.")
+        XCTAssertEqual(cdp.apply(to: "работаем с ДП и с др и с другом"), "работаем с ДП и с др и с другом")
+        XCTAssertEqual(cdp.apply(to: "С ДП согласовали детали"), "С ДП согласовали детали")
+
+        let cyrBrands = SpokenVocabulary("М.Видео, РокетДата")
+        XCTAssertEqual(
+            cyrBrands.apply(to: "Зашли под им видео, в им видео, на им видео и для им видео. Поехали по уроке даты и работали срокет даты."),
+            "Зашли под М.Видео, в М.Видео, на М.Видео и для М.Видео. Поехали по РокетДате и работали с РокетДатой."
+        )
+        for untouched in ["Сроки, даты уточнили.", "Указали сроки и даты.", "Указали сроки даты отгрузки.", "Согласовали сроки даты."] {
+            XCTAssertEqual(cyrBrands.apply(to: untouched), untouched, untouched)
+        }
+        XCTAssertEqual(cyrBrands.promptHypothesis("Работали сроки даты."), "Работали с РокетДатой.")
+
+        let altBrands = SpokenVocabulary("МВидео, RocketData")
+        XCTAssertEqual(
+            altBrands.apply(to: "Заказали под им видео и по уроке даты, работали срокет даты."),
+            "Заказали под МВидео и по RocketData, работали с RocketData."
+        )
+        XCTAssertEqual(altBrands.apply(to: "Согласовали сроки даты отгрузки."), "Согласовали сроки даты отгрузки.")
+        XCTAssertEqual(altBrands.promptHypothesis("Работали сроки даты."), "Работали с RocketData.")
+        XCTAssertEqual(SpokenVocabulary("Mindbox").apply(to: "В мае box закрыли."), "В мае box закрыли.")
+    }
 }

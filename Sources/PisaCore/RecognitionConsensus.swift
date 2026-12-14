@@ -286,6 +286,145 @@ enum RecognitionConsensus {
                             vocabulary: vocabulary, kind: .split)
     }
 
+    /// Collapse an intra-segment phrase loop (`A [0..N bridge] A`) when both
+    /// independent reads (`acoustic` and `verified`)—or, when `verified` is
+    /// unavailable, `acoustic` matching the entire kept text across 0..3 bridge
+    /// words—confirm the >= 4-word phrase was spoken once. Preserves casing,
+    /// `ё`, and surrounding punctuation from `original`.
+    static func collapsingConfirmedPhraseLoop(original: String, acoustic: String,
+                                              verified: String?, vocabulary: String = "") -> String? {
+        guard MeetingSpeechText.accepts(original), MeetingSpeechText.accepts(acoustic) else { return nil }
+        if let verified {
+            guard MeetingSpeechText.accepts(verified) else { return nil }
+        }
+        let source = tokens(original)
+        let evidence = tokens(acoustic)
+        let origKeys = source.map(\.key)
+        let acKeys = evidence.map(\.key)
+        guard origKeys.count >= 8,
+              origKeys.filter(isRussian).count * 2 > origKeys.count,
+              acKeys.filter(isRussian).count * 2 > acKeys.count,
+              let loop = RussianRecognition.confirmedPhraseLoopRange(originalWords: origKeys, acousticWords: acKeys) else {
+            return nil
+        }
+        let firstRange = loop.firstRange
+        let secondRange = loop.secondRange
+        let bridgeRange = firstRange.upperBound..<secondRange.lowerBound
+        let fullLoopRange = wordRange(firstRange.lowerBound..<secondRange.upperBound, tokens: source)
+        guard !intersectsLiteral(fullLoopRange, in: original) else { return nil }
+
+        let phrase = Array(origKeys[firstRange])
+        func occurrences(of sub: [String], in keys: [String]) -> [Int] {
+            guard !sub.isEmpty, keys.count >= sub.count else { return [] }
+            var hits: [Int] = []
+            var cursor = 0
+            while cursor + sub.count <= keys.count {
+                if keys[cursor..<(cursor + sub.count)].elementsEqual(sub) {
+                    hits.append(cursor)
+                    cursor += sub.count
+                } else {
+                    cursor += 1
+                }
+            }
+            return hits
+        }
+
+        let acHits = occurrences(of: phrase, in: acKeys)
+        guard acHits.count == 1, let acHit = acHits.first else { return nil }
+        let protected = protectedWords(in: origKeys, vocabulary: vocabulary)
+        func protectedInBridgeLost(in extraKeys: [String]?) -> Bool {
+            for span in protected where span.overlaps(bridgeRange) {
+                let termKeys = Array(origKeys[span])
+                if !occurrences(of: termKeys, in: acKeys).isEmpty { return true }
+                if let extraKeys, !occurrences(of: termKeys, in: extraKeys).isEmpty { return true }
+            }
+            return false
+        }
+
+        func spliceKeepingFirst() -> String {
+            let cutStart = source[firstRange.upperBound - 1].range.upperBound
+            if secondRange.upperBound == source.count {
+                let trailing = original[source[secondRange.upperBound - 1].range.upperBound...]
+                if trailing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let gapPunct = original[cutStart..<source[firstRange.upperBound].range.lowerBound]
+                        .prefix(while: { ".!?…".contains($0) })
+                    return String(original[..<cutStart]) + String(gapPunct)
+                }
+                return String(original[..<cutStart]) + String(trailing)
+            }
+            let resume = source[secondRange.upperBound - 1].range.upperBound
+            return String(original[..<cutStart]) + String(original[resume...])
+        }
+
+        func spliceKeepingSecond() -> String {
+            if firstRange.lowerBound == 0 {
+                var tail = String(original[source[secondRange.lowerBound].range.lowerBound...])
+                if original[source[0].range].first?.isUppercase == true,
+                   let firstLetter = tail.firstIndex(where: \.isLetter),
+                   tail[firstLetter].isLowercase {
+                    let nextIdx = tail.index(after: firstLetter)
+                    tail = String(tail[..<firstLetter]) + tail[firstLetter].uppercased() + tail[nextIdx...]
+                }
+                return tail
+            }
+            let cutStart = source[firstRange.lowerBound].range.lowerBound
+            let resume = source[secondRange.lowerBound].range.lowerBound
+            return String(original[..<cutStart]) + String(original[resume...])
+        }
+
+        if let verified {
+            let verTokens = tokens(verified)
+            let verKeys = verTokens.map(\.key)
+            guard verKeys.filter(isRussian).count * 2 > verKeys.count else { return nil }
+            let verHits = occurrences(of: phrase, in: verKeys)
+            guard verHits.count == 1, let verHit = verHits.first,
+                  !protectedInBridgeLost(in: verKeys) else { return nil }
+
+            let leftOuter = Array(origKeys[..<firstRange.lowerBound].suffix(2))
+            let rightOuter = Array(origKeys[secondRange.upperBound...].prefix(2))
+
+            func anchorsMatch(in keys: [String], hit: Int, requireLeft: Bool, requireRight: Bool) -> Bool {
+                if requireLeft {
+                    if leftOuter.isEmpty {
+                        if hit != 0 { return false }
+                    } else {
+                        guard hit >= leftOuter.count,
+                              keys[(hit - leftOuter.count)..<hit].elementsEqual(leftOuter) else { return false }
+                    }
+                }
+                if requireRight {
+                    let afterHit = hit + phrase.count
+                    if rightOuter.isEmpty {
+                        if afterHit != keys.count { return false }
+                    } else {
+                        guard afterHit + rightOuter.count <= keys.count,
+                              keys[afterHit..<(afterHit + rightOuter.count)].elementsEqual(rightOuter) else { return false }
+                    }
+                }
+                return true
+            }
+
+            if anchorsMatch(in: acKeys, hit: acHit, requireLeft: true, requireRight: true)
+                && anchorsMatch(in: verKeys, hit: verHit, requireLeft: true, requireRight: true) {
+                return spliceKeepingFirst()
+            }
+            return nil
+        }
+
+        // Unverified fallback (Qwen unavailable): strictly require 0..3 bridge words
+        // and full alignment of the kept text with acoustic across left and right anchors.
+        guard bridgeRange.count <= 3, !protectedInBridgeLost(in: nil) else { return nil }
+        let keptFirst = Array(origKeys[..<firstRange.upperBound] + origKeys[secondRange.upperBound...])
+        if keptFirst == acKeys {
+            return spliceKeepingFirst()
+        }
+        let keptSecond = Array(origKeys[..<firstRange.lowerBound] + origKeys[secondRange.lowerBound...])
+        if keptSecond == acKeys {
+            return spliceKeepingSecond()
+        }
+        return nil
+    }
+
     private static func revisedAnchoredText(original: String, candidate: String, corroboration: String,
                                             vocabulary: String, kind: AnchoredEditKind) -> String? {
         guard MeetingSpeechText.accepts(candidate) else { return nil }

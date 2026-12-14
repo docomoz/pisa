@@ -808,11 +808,61 @@ enum RussianRecognition {
         return CyrillicSpellingRepair(text: result as String, confirmedByRepetition: allRepeated, confirmation: .letters(changedWords: Set(changed)))
     }
 
+    struct PhraseLoopMatch: Equatable {
+        let firstRange: Range<Int>
+        let secondRange: Range<Int>
+    }
+
+    /// Detects an intra-segment Parakeet-TDT phrase loop in O(W): a folded
+    /// n-gram of >= 4 words (with >= 3 distinct words) repeated non-overlappingly
+    /// within <= 12 words in `originalWords`, while occurring at most once in
+    /// the independent `acousticWords`.
+    static func confirmedPhraseLoopRange(originalWords: [String], acousticWords: [String]) -> PhraseLoopMatch? {
+        guard originalWords.count >= 8 else { return nil }
+        var lastSeenByFourGram: [String: Int] = [:]
+        lastSeenByFourGram.reserveCapacity(originalWords.count - 3)
+        for i in 0...(originalWords.count - 4) {
+            let gram = originalWords[i] + "\u{0}" + originalWords[i + 1] + "\u{0}" + originalWords[i + 2] + "\u{0}" + originalWords[i + 3]
+            if let prev = lastSeenByFourGram[gram], prev + 4 <= i {
+                var len = 4
+                while prev + len < i, i + len < originalWords.count,
+                      originalWords[prev + len] == originalWords[i + len] {
+                    len += 1
+                }
+                let gap = i - (prev + len)
+                if gap <= 12, Set(originalWords[prev..<(prev + len)]).count >= 3 {
+                    let phrase = originalWords[prev..<(prev + len)]
+                    var acousticCount = 0
+                    var cursor = 0
+                    while cursor + len <= acousticWords.count {
+                        if acousticWords[cursor..<(cursor + len)].elementsEqual(phrase) {
+                            acousticCount += 1
+                            if acousticCount > 1 { break }
+                            cursor += len
+                        } else {
+                            cursor += 1
+                        }
+                    }
+                    if acousticCount <= 1 {
+                        return PhraseLoopMatch(firstRange: prev..<(prev + len), secondRange: i..<(i + len))
+                    }
+                }
+            }
+            lastSeenByFourGram[gram] = i
+        }
+        return nil
+    }
+
+    static func hasConfirmedPhraseLoop(in original: String, acoustic: String) -> Bool {
+        confirmedPhraseLoopRange(originalWords: words(original), acousticWords: words(acoustic)) != nil
+    }
+
     static func shouldRecheck(language: String?, duration: Double, original: String, alternative: String) -> Bool {
         guard language?.lowercased() == "russian", duration >= 2,
               MeetingSpeechText.accepts(alternative) else { return false }
         let first = words(original), second = words(alternative)
-        return !first.isEmpty && first != second && similarLength(first, second)
+        return !first.isEmpty && first != second
+            && (similarLength(first, second) || confirmedPhraseLoopRange(originalWords: first, acousticWords: second) != nil)
     }
 
     static func hasSuspiciousGarbledRussianWord(in text: String, vocabulary: String) -> Bool {
@@ -1033,9 +1083,13 @@ enum RussianRecognition {
             return true
         }
         // Path 6: RecognitionConsensus.revisedText (anchored 0..4 word edit or island-anchored phrase repair).
-        return RecognitionConsensus.hasRepairableDisagreement(
+        if RecognitionConsensus.hasRepairableDisagreement(
             original: original, corroboration: corroboration, vocabulary: vocabulary,
-            dictionaryCorroboration: canonical)
+            dictionaryCorroboration: canonical) {
+            return true
+        }
+        // Path 7: intra-segment phrase loop (Parakeet-TDT repetition confirmed absent in acoustic).
+        return hasConfirmedPhraseLoop(in: original, acoustic: corroboration)
     }
 
     private static func hasGlossaryAnchoredCandidate(original: String, canonical: String,
@@ -1322,12 +1376,21 @@ enum RussianRecognition {
             return revised == original ? nil : revised
         }
         if acoustic != original { return acoustic }
-        guard accepts(candidate: candidate, original: original, vocabulary: vocabulary),
-              preservesCorroboratedPhrases(candidate: candidate, original: original, corroboration: corroboration) else { return nil }
-        let canonical = dictionaryCorroboration ?? cachedNormalizer(for: vocabulary).apply(to: corroboration)
-        return RecognitionConsensus.revisedText(original: original, candidate: rawCandidate ?? candidate,
-            corroboration: corroboration, vocabulary: vocabulary, dictionaryCorroboration: canonical,
-            isShortCrop: isShortCrop)
+        if accepts(candidate: candidate, original: original, vocabulary: vocabulary),
+           preservesCorroboratedPhrases(candidate: candidate, original: original, corroboration: corroboration) {
+            let canonical = dictionaryCorroboration ?? cachedNormalizer(for: vocabulary).apply(to: corroboration)
+            if let consensus = RecognitionConsensus.revisedText(original: original, candidate: rawCandidate ?? candidate,
+                corroboration: corroboration, vocabulary: vocabulary, dictionaryCorroboration: canonical,
+                isShortCrop: isShortCrop) {
+                return consensus
+            }
+        }
+        return RecognitionConsensus.collapsingConfirmedPhraseLoop(
+            original: original,
+            acoustic: corroboration,
+            verified: rawCandidate ?? candidate,
+            vocabulary: vocabulary
+        )
     }
 
     private static func preservesCorroboratedPhrases(candidate: String, original: String, corroboration: String) -> Bool {

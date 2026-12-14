@@ -1178,4 +1178,141 @@ final class RecognitionConsensusTests: XCTestCase {
         ))
     }
 
+    func testCollapsingConfirmedPhraseLoopHandlesVerifiedAndAcousticOnlyAndProtectsShortRepeats() {
+        let looped = "...Юрий я на радостях позвонил в пятницу ещё. Легке Прайс у на радостях позвонил в пятницу ещё."
+        let acoustic = "юрий я на радостях позвонил в пятницу еще"
+        let verified = "Юрий, я на радостях позвонил в пятницу ещё."
+        let expected = "...Юрий я на радостях позвонил в пятницу ещё."
+
+        XCTAssertEqual(
+            RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                original: looped,
+                acoustic: acoustic,
+                verified: verified,
+                vocabulary: ""
+            ),
+            expected
+        )
+        XCTAssertEqual(
+            RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                original: looped,
+                acoustic: acoustic,
+                verified: nil,
+                vocabulary: ""
+            ),
+            expected
+        )
+
+        // Interior loop with trailing context and <= 3 bridge words.
+        let interior = "Мы вчера на радостях позвонили в пятницу утром, Легке Прайс на радостях позвонили в пятницу утром и обсудили итоги."
+        let interiorClean = "Мы вчера на радостях позвонили в пятницу утром и обсудили итоги."
+        XCTAssertEqual(
+            RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                original: interior,
+                acoustic: "мы вчера на радостях позвонили в пятницу утром и обсудили итоги",
+                verified: nil,
+                vocabulary: ""
+            ),
+            interiorClean
+        )
+
+        // Unverified fallback rejects > 3 bridge words.
+        let wideBridge = "Мы вчера на радостях позвонили в пятницу утром. А тут еще какие лишние слова на радостях позвонили в пятницу утром."
+        XCTAssertNil(
+            RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                original: wideBridge,
+                acoustic: "мы вчера на радостях позвонили в пятницу утром",
+                verified: nil,
+                vocabulary: ""
+            )
+        )
+
+        // Spoken repetition present twice in acoustic must NEVER collapse.
+        XCTAssertNil(
+            RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                original: "Мы будем проверять это сегодня и мы будем проверять это сегодня.",
+                acoustic: "мы будем проверять это сегодня и мы будем проверять это сегодня",
+                verified: "Мы будем проверять это сегодня и мы будем проверять это сегодня.",
+                vocabulary: ""
+            )
+        )
+
+        // Short 1-2 word repeats must NEVER collapse.
+        for shortRepeat in [
+            "Мы передали данные данные в систему сразу.",
+            "Это было очень-очень важно для нас.",
+            "Да, да, мы всё проверили вчера.",
+            "Да, да, да, да, мы всё проверили вчера."
+        ] {
+            XCTAssertNil(
+                RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                    original: shortRepeat,
+                    acoustic: "мы проверили",
+                    verified: nil,
+                    vocabulary: ""
+                ),
+                shortRepeat
+            )
+        }
+    }
+
+    func testFirstPassCropMergesFourCloseIslandsWithinBudget() throws {
+        // 22-second clip with 4 disagreement islands separated by short 2-word bridges (> 2.0s each).
+        let origWords = [
+            "Сегодня", "утром", "команда", "старый", "собрала", "все",
+            "отчёты", "крупный", "клиентов", "перед", "важной", "встречей",
+            "и", "далее", "подробно", "быстрый", "сверила", "главные",
+            "метрики", "плохой", "релизом", "для", "команды", "аналитики"
+        ]
+        let audWords = [
+            "сегодня", "утром", "команда", "новый", "собрала", "все",
+            "отчеты", "крупных", "клиентов", "перед", "важной", "встречей",
+            "и", "далее", "подробно", "быстро", "сверила", "главные",
+            "метрики", "плохим", "релизом", "для", "команды", "аналитики"
+        ]
+        // Place each word at 0.68s stride in a 25s clip:
+        // Island 0 (idx 3) and Island 1 (idx 7) -> 3-word bridge (~2.52s > 2.0s)
+        // Island 2 (idx 15) and Island 3 (idx 19) -> 3-word bridge (~2.52s > 2.0s)
+        // Merging both pairs yields 2 windows (~7.75s + ~8.10s <= 16.25s = 65% of 25s, each <= 8.5s).
+        let timed: [RecognitionTimedWord] = audWords.enumerated().map { idx, w in
+            let s = Double(idx) * 0.68 + 0.2
+            return RecognitionTimedWord(text: w, start: s, end: s + 0.20)
+        }
+        let acoustic = RecognitionAcousticResult(text: audWords.joined(separator: " "), words: timed)
+        let windows = try XCTUnwrap(
+            FirstPassCrop.plan(original: origWords.joined(separator: " "), canonicalAcoustic: acoustic, duration: 25.0)
+        )
+        XCTAssertTrue((1...3).contains(windows.count))
+        let total = windows.reduce(0.0) { $0 + ($1.audioRange.upperBound - $1.audioRange.lowerBound) }
+        XCTAssertLessThanOrEqual(total, 25.0 * 0.65 + 1e-6)
+        for window in windows {
+            XCTAssertLessThanOrEqual(window.audioRange.upperBound - window.audioRange.lowerBound, 8.5 + 1e-6)
+        }
+
+        // Negative control: 4 widely separated islands (6+ anchor words and > 2.0s apart) still return nil.
+        let wideOrig = [
+            "Первый", "остров", "ошибка1", "слово", "два", "три", "четыре", "пять", "шесть",
+            "второй", "ошибка2", "семь", "восемь", "девять", "десять", "одиннадцать", "двенадцать",
+            "третий", "ошибка3", "тринадцать", "четырнадцать", "пятнадцать", "шестнадцать", "семнадцать", "восемнадцать",
+            "четвёртый", "ошибка4", "конец", "встречи", "сегодня"
+        ]
+        let wideAud = [
+            "первый", "остров", "верно1", "слово", "два", "три", "четыре", "пять", "шесть",
+            "второй", "верно2", "семь", "восемь", "девять", "десять", "одиннадцать", "двенадцать",
+            "третий", "верно3", "тринадцать", "четырнадцать", "пятнадцать", "шестнадцать", "семнадцать", "восемнадцать",
+            "четвертый", "верно4", "конец", "встречи", "сегодня"
+        ]
+        let wideTimed = wideAud.enumerated().map { idx, w in
+            let s = Double(idx) * 0.8 + 0.1
+            return RecognitionTimedWord(text: w, start: s, end: s + 0.4)
+        }
+        XCTAssertNil(
+            FirstPassCrop.plan(
+                original: wideOrig.joined(separator: " "),
+                canonicalAcoustic: RecognitionAcousticResult(text: wideAud.joined(separator: " "), words: wideTimed),
+                duration: 25.0
+            )
+        )
+    }
+
 }

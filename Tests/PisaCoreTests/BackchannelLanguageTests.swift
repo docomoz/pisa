@@ -1652,4 +1652,52 @@ final class BackchannelLanguageTests: XCTestCase {
         XCTAssertNil(BackchannelLanguage.agreedShortRussianReply("Угу", corroboration: "Ага"))
         XCTAssertNil(BackchannelLanguage.agreedShortRussianReply("Понял завтра.", corroboration: "Понял сегодня."))
     }
+
+    func testShortNonEnglishNoiseTurnsDoNotStayRawInRussianConversation() {
+        let russianBefore = segment(8, "Сейчас мы обсудим оставшиеся вопросы проекта.", mic: false)
+        let russianAfter = segment(14, "И потом вернёмся к итоговому отчёту.", mic: false)
+        let englishContext = segment(8, "Please send the updated report before Friday.", mic: false)
+
+        for noise in ["Bah bah ouais.", "Como"] {
+            let turn = segment(11, noise, mic: false)
+            XCTAssertTrue(BackchannelLanguage.shouldVerifyTimedClause(noise, duration: 1.0, vocabulary: ""), noise)
+            XCTAssertEqual(
+                BackchannelLanguage.resolve([russianBefore, turn, russianAfter], alternatives: [:], preceding: []).map(\.text),
+                [russianBefore.text, "Неразборчиво", russianAfter.text],
+                noise
+            )
+            XCTAssertEqual(
+                BackchannelLanguage.resolve([turn], alternatives: [:], preceding: [englishContext]),
+                [turn],
+                noise
+            )
+            XCTAssertEqual(
+                BackchannelLanguage.resolve([turn], alternatives: [:], preceding: []),
+                [turn],
+                noise
+            )
+            XCTAssertEqual(
+                BackchannelLanguage.resolve([russianBefore, turn, russianAfter], alternatives: [:], preceding: [], vocabulary: noise)[1],
+                turn,
+                noise
+            )
+            var longer = turn
+            longer.end = longer.start + 2.5
+            XCTAssertEqual(
+                BackchannelLanguage.resolve([russianBefore, longer, russianAfter], alternatives: [:], preceding: [])[1],
+                longer,
+                noise
+            )
+        }
+        let quoted = segment(11, "«Como»", mic: false)
+        XCTAssertEqual(
+            BackchannelLanguage.resolve([russianBefore, quoted, russianAfter], alternatives: [:], preceding: [])[1],
+            quoted
+        )
+        let englishWord = segment(11, "Focus.", mic: false)
+        XCTAssertEqual(
+            BackchannelLanguage.resolve([russianBefore, englishWord, russianAfter], alternatives: [:], preceding: [])[1],
+            englishWord
+        )
+    }
 }

@@ -454,17 +454,85 @@ enum FirstPassCrop {
         guard !islands.isEmpty else { return nil }
 
         // Closely spaced disagreements need one window with shared outer anchors.
+        func islandStartTime(_ island: RawIsland) -> Double {
+            if island.audStart < island.audEnd {
+                return timed[island.audStart].start
+            }
+            return island.audStart < timed.count ? timed[island.audStart].start : duration
+        }
+        func islandEndTime(_ island: RawIsland) -> Double {
+            if island.audStart < island.audEnd {
+                return timed[island.audEnd - 1].end
+            }
+            return island.audEnd > 0 ? timed[min(timed.count - 1, island.audEnd - 1)].end : 0.0
+        }
         var merged: [RawIsland] = [islands[0]]
         for island in islands.dropFirst() {
             let prev = merged[merged.count - 1]
-            let prevEndTime = timed[min(timed.count - 1, max(0, prev.audEnd - 1))].end
-            let nextStartTime = timed[min(timed.count - 1, max(0, island.audStart))].start
+            let prevEndTime = islandEndTime(prev)
+            let nextStartTime = islandStartTime(island)
             if nextStartTime - prevEndTime <= 2.0
                 || island.srcStart - prev.srcEnd < 2 || island.audStart - prev.audEnd < 2 {
                 merged[merged.count - 1].srcEnd = island.srcEnd
                 merged[merged.count - 1].audEnd = island.audEnd
             } else {
                 merged.append(island)
+            }
+        }
+        if merged.count > 3 {
+            // Before giving up on > 3 islands, merge adjacent islands separated
+            // by a short bridge (<= 3 anchor words or <= 2.0 s) while keeping each
+            // resulting window within the 8.5 s single-crop limit. Continue
+            // merging down to <= 2 windows if another short-bridge merge also
+            // reduces total padded crop duration (eliminating overlapping padding).
+            func estimatedWindowDuration(_ island: RawIsland) -> Double {
+                let estStartIdx = min(timed.count - 1, max(0, island.audStart - 1))
+                let estEndIdx = min(timed.count - 1, max(0, island.audEnd))
+                let estStart = island.audStart == 0 ? 0.0 : max(0.0, timed[estStartIdx].start - 0.35)
+                let estEnd = island.audEnd == timed.count ? duration : min(duration, timed[estEndIdx].end + 0.35)
+                return estEnd - estStart
+            }
+            func estimatedBaseDuration(_ island: RawIsland) -> Double {
+                let estStartIdx = max(0, island.audStart - 3)
+                let estEndIdx = min(timed.count - 1, island.audEnd + 2)
+                let estStart = island.audStart == 0 ? 0.0 : max(0.0, timed[estStartIdx].start - 0.55)
+                let estEnd = island.audEnd == timed.count ? duration : min(duration, timed[estEndIdx].end + 0.55)
+                return estEnd - estStart
+            }
+            while merged.count > 2 {
+                let mustMerge = merged.count > 3
+                var bestMerge: (index: Int, wordGap: Int, timeGap: Double, estDuration: Double)?
+                for idx in 0..<(merged.count - 1) {
+                    let left = merged[idx]
+                    let right = merged[idx + 1]
+                    let srcGap = right.srcStart - left.srcEnd
+                    let audGap = right.audStart - left.audEnd
+                    let wordGap = max(srcGap, audGap)
+                    let timeGap = islandStartTime(right) - islandEndTime(left)
+                    guard (srcGap <= 3 && audGap <= 3) || timeGap <= 2.0 else { continue }
+                    let combined = RawIsland(srcStart: left.srcStart, srcEnd: right.srcEnd,
+                                             audStart: left.audStart, audEnd: right.audEnd)
+                    let estDuration = estimatedWindowDuration(combined)
+                    guard estDuration <= 8.5 else { continue }
+                    if !mustMerge {
+                        let baseCombined = estimatedBaseDuration(combined)
+                        let baseSum = estimatedBaseDuration(left) + estimatedBaseDuration(right)
+                        guard baseCombined <= 8.5, baseCombined < baseSum else { continue }
+                    }
+                    if let currentBest = bestMerge {
+                        if wordGap < currentBest.wordGap
+                            || (wordGap == currentBest.wordGap && timeGap < currentBest.timeGap)
+                            || (wordGap == currentBest.wordGap && abs(timeGap - currentBest.timeGap) <= 1e-9 && estDuration < currentBest.estDuration) {
+                            bestMerge = (idx, wordGap, timeGap, estDuration)
+                        }
+                    } else {
+                        bestMerge = (idx, wordGap, timeGap, estDuration)
+                    }
+                }
+                guard let chosen = bestMerge else { break }
+                merged[chosen.index].srcEnd = merged[chosen.index + 1].srcEnd
+                merged[chosen.index].audEnd = merged[chosen.index + 1].audEnd
+                merged.remove(at: chosen.index + 1)
             }
         }
         guard (1...3).contains(merged.count) else { return nil }

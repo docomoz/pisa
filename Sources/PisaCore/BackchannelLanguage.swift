@@ -17,6 +17,11 @@ enum BackchannelLanguage {
         "sorry": "сорри",
     ]
     private static let englishDiscourseMarkers: Set<String> = ["well", "no", "so", "right", "what", "and"]
+    private static let nonEnglishNoiseWords: Set<String> = [
+        "ouais", "panie", "zermou", "como", "bueno", "gracias", "merci", "danke",
+        "alors", "voilà", "voila", "então", "entao", "obrigado", "proszę", "prosze", "cześć", "czesc",
+    ]
+    private static let nonEnglishInterjectionTokens: Set<String> = nonEnglishNoiseWords.union(["bah"])
     private static let leadingDiscourseOrFillerTokens: Set<String> = latinVocalizations
         .union(englishAffirmatives)
         .union(fillerSpellings.keys)
@@ -210,7 +215,9 @@ enum BackchannelLanguage {
               tokens.dropFirst().allSatisfy({ $0.first?.isLowercase == true }) else { return false }
         if tokens.count == 1 {
             return isLatinSpeech(text) && tokens[0].count >= 4
-                && (!tokens[0].allSatisfy(\.isASCII) || independentLanguage == false)
+                && (!tokens[0].allSatisfy(\.isASCII)
+                    || independentLanguage == false
+                    || nonEnglishNoiseWords.contains(tokens[0].lowercased()))
         }
         return shouldRecheckLexical(text, duration: duration, vocabulary: vocabulary)
             || (shouldVerifyShortScript(text, duration: duration, vocabulary: vocabulary)
@@ -1194,8 +1201,15 @@ enum BackchannelLanguage {
         }
         var replacements: [UUID: String] = [:]
         for segment in segments {
-            let audio = shouldRecheck(segment.text, duration: segment.end - segment.start) ? alternatives[segment.id] : nil
-            let fallback = localizedFiller(segment.text) ?? (unconfirmed.contains(segment.id) ? "Неразборчиво" : nil)
+            let duration = segment.end - segment.start
+            let audio = shouldRecheck(segment.text, duration: duration) ? alternatives[segment.id] : nil
+            let filler = localizedFiller(segment.text)
+            let noiseUnclear = verifiedLexical[segment.id] == nil
+                && audio == nil
+                && filler == nil
+                && !unconfirmed.contains(segment.id)
+                && isNonEnglishShortNoiseTurn(segment.text, duration: duration, vocabulary: vocabulary)
+            let fallback = filler ?? ((unconfirmed.contains(segment.id) || noiseUnclear) ? "Неразборчиво" : nil)
             if let replacement = verifiedLexical[segment.id] ?? audio ?? fallback,
                preservesLexicalVocabulary(candidate: replacement, original: segment.text, vocabulary: vocabulary) {
                 replacements[segment.id] = replacement
@@ -1278,6 +1292,18 @@ enum BackchannelLanguage {
             }
             return revised
         }
+    }
+
+    private static func isNonEnglishShortNoiseTurn(_ text: String, duration: Double, vocabulary: String) -> Bool {
+        guard (0...2).contains(duration), isLatinSpeech(text), !containsLiteralMarks(text),
+              !isStandaloneLatinTerm(text),
+              text.rangeOfCharacter(from: lexicalLiteralMarks.union(.decimalDigits)) == nil,
+              preservesLexicalVocabulary(candidate: "", original: text, vocabulary: vocabulary) else { return false }
+        let words = RussianRecognition.words(text)
+        guard (1...4).contains(words.count),
+              words.allSatisfy(nonEnglishInterjectionTokens.contains) else { return false }
+        return words.contains(where: nonEnglishNoiseWords.contains)
+            || (words.count >= 2 && words.allSatisfy { $0 == "bah" })
     }
 
     private static func isNeutralVocalization(_ text: String) -> Bool {

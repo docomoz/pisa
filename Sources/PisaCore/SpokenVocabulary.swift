@@ -41,6 +41,7 @@ struct SpokenVocabulary {
         var pronunciations: Set<String>
         var initialism: Bool
         var cyrillicSpelling: String?
+        var protectsEntrenchedRussianNouns: Bool
     }
     private struct Word {
         var text: String
@@ -48,7 +49,9 @@ struct SpokenVocabulary {
 
         var isOrdinaryRussian: Bool {
             let lower = text.lowercased().replacingOccurrences(of: "ё", with: "е")
-            return AbbreviationFamilies.isRussianFunctionWord(lower) || TranscriptTerms.isCommonRussianWord(lower)
+            return AbbreviationFamilies.isRussianFunctionWord(lower)
+                || TranscriptTerms.isCommonRussianWord(lower)
+                || TranscriptTerms.isProtectedRoleNoun(lower)
         }
     }
     private static let vowelDeclensionEndings = ["ами", "ам", "ах", "ою", "ой", "ею", "ей", "ы", "и", "е", "у", "ю"]
@@ -96,6 +99,20 @@ struct SpokenVocabulary {
         let first: Character
         let length: Int
     }
+    private struct MultiComponentBrand {
+        let term: String
+        let isCyrillic: Bool
+        let cyrillicStem: String?
+        let cyrillicEndings: Set<String>
+        let comp0Folded: String
+        let comp0IsSingleLetter: Bool
+        let comp0SoundKeys: [String]
+        let comp0EndsInStop: Bool
+        let comp1Folded: String
+        let comp1StartsWithConsonant: Bool
+        let comp1SoundKeys: [String]
+        let comp1InflectedForms: Set<String>
+    }
     private struct SuggestionKeyTarget {
         let entryIndex: Int
         let keyInfo: KeyInfo
@@ -122,6 +139,7 @@ struct SpokenVocabulary {
     private let termVerificationInfo: [TermVerificationInfo]
     private let twoConsonantTermsBySkel: [String: [Int]]
     private let longArticulatoryInfosByFirst: [Character: [Int]]
+    private let multiComponentBrandsByComp1First: [Character: [MultiComponentBrand]]
     private let entries: [Entry]
     private let entriesByKey: [String: [Int]]
     private let entriesByVowelStemKey: [String: [Int]]
@@ -163,6 +181,23 @@ struct SpokenVocabulary {
         "тыс", "млн", "млрд", "трлн", "руб", "коп", "чел", "экз", "стр", "рис",
         "табл", "обл", "им", "ул", "кв", "пл", "корп"
     ]
+    private static let cxCountingPrefixes = [
+        "тысяч", "миллион", "миллиард", "триллион", "минут", "процент", "клиент", "рубл"
+    ]
+    private static let cxCountingExact: Set<String> = [
+        "человек", "штук", "раз", "лет", "дней", "часов", "тыс", "млн", "млрд"
+    ]
+    private static let multiComponentLeadingPrepositions: Set<String> = [
+        "в", "во", "на", "по", "под", "из", "от", "к", "ко", "у", "за", "про", "для", "с", "со", "о", "об"
+    ]
+    private static let stopConsonants: Set<Character> = ["т", "д", "к", "г", "п", "б", "t", "d", "k", "g", "p", "b"]
+    private static let allVowels: Set<Character> = Set("аеёиоуыэюяaeiouy")
+    private static let spokenInitialismTrailingLetterNames: Set<String> = {
+        var names = Set(letterNames.values.filter { $0.count >= 2 })
+        names.formUnion(cyrillicConsonantLetterNames.values)
+        names.insert("аш")
+        return names
+    }()
     private static let plainWordRegex = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+"#)
 
     private static let cyrillicConsonantScalarValues: Set<UInt32> = [
@@ -222,9 +257,9 @@ struct SpokenVocabulary {
             guard let range = Range(match.range, in: result) else { continue }
             let token = String(result[range])
             let lower = token.lowercased()
-            let isLeadingSingleUpper = allowLeadingUppercaseConsonant && idx == 0 && matches.count >= 2
-                && token.count == 1 && token == token.uppercased() && token != token.lowercased()
-            guard (isLeadingSingleUpper || (2...4).contains(lower.count)),
+            let isSingleConsonantInInitialismSpan = allowLeadingUppercaseConsonant && matches.count >= 2
+                && token.count == 1 && (idx == 0 || (token == token.uppercased() && token != token.lowercased()))
+            guard (isSingleConsonantInInitialismSpan || (2...4).contains(lower.count)),
                   !explicitTerms.contains(lower),
                   !nonInitialismCyrillicContractions.contains(lower),
                   lower.allSatisfy({ cyrillicConsonantLetterNames[$0] != nil }) else { continue }
@@ -280,7 +315,7 @@ struct SpokenVocabulary {
             // Keep the hint compact and in the glossary's list format. A
             // separate, exhaustive paradigm can bias short audio decodes.
             for ending in AbbreviationFamilies.promptEndings {
-                let form = term + "'" + ending
+                let form = AbbreviationFamilies.Form(base: term, ending: ending).text
                 if seen.insert(key(form)).inserted { forms.append(form) }
             }
         }
@@ -596,8 +631,15 @@ struct SpokenVocabulary {
                 let sc = Self.scalarArray(k)
                 return KeyInfo(key: k, scalars: sc, mask: Self.letterMask(sc))
             }
+            let protectsEntrenched = !initialism && !term.contains(where: \.isWhitespace)
+                && term.unicodeScalars.allSatisfy({ $0.value < 0x80 })
+                && sounds.contains { pron in
+                    let f = pron.lowercased().replacingOccurrences(of: "ё", with: "е")
+                    return TranscriptTerms.isEntrenchedRussianNoun(f) || TranscriptTerms.isEntrenchedRussianNoun(f + "ь")
+                }
             return Entry(term: term, keys: keys, keyInfos: keyInfoList, vowelStemKeys: vowelStemKeys,
-                         pronunciations: Set(sounds), initialism: initialism, cyrillicSpelling: spelling)
+                         pronunciations: Set(sounds), initialism: initialism, cyrillicSpelling: spelling,
+                         protectsEntrenchedRussianNouns: protectsEntrenched)
         }
         pronunciationsByTermFolded = Dictionary(
             self.entries.map { ($0.term.lowercased().replacingOccurrences(of: "ё", with: "е"), Array($0.pronunciations)) },
@@ -666,6 +708,67 @@ struct SpokenVocabulary {
         }
         twoConsonantTermsBySkel = twoConsonantMap
         longArticulatoryInfosByFirst = longArticMap
+
+        var multiBrandsMap: [Character: [MultiComponentBrand]] = [:]
+        for term in terms {
+            guard !TechnologyVocabulary.requiresCompanyContext(term),
+                  !TechnologyVocabulary.requiresNearbyContext(term),
+                  !AbbreviationFamilies.isBase(term),
+                  let (c0, c1) = Self.multiComponentBrandSplit(for: term) else { continue }
+            let c0Folded = c0.lowercased().replacingOccurrences(of: "ё", with: "е")
+            let c1Folded = c1.lowercased().replacingOccurrences(of: "ё", with: "е")
+            let c0Single = c0.count == 1 && c0.first?.isUppercase == true
+            var c0Keys: [String] = []
+            if c0Single, let ch = c0Folded.first {
+                if let rus = Self.cyrillicConsonantLetterNames[ch] {
+                    c0Keys.append(Self.key(rus))
+                } else if let eng = Self.letterNames[ch] {
+                    c0Keys.append(Self.key(eng))
+                } else {
+                    c0Keys.append(Self.key(c0Folded))
+                }
+            } else {
+                c0Keys = Self.wordSoundKeys(for: c0, phones: phones)
+                let direct = Self.key(c0Folded)
+                if !direct.isEmpty, !c0Keys.contains(direct) { c0Keys.append(direct) }
+            }
+            var c1Keys = Self.wordSoundKeys(for: c1, phones: phones)
+            let direct1 = Self.key(c1Folded)
+            if !direct1.isEmpty, !c1Keys.contains(direct1) { c1Keys.append(direct1) }
+            let isCyrillicBrand = !term.unicodeScalars.contains { (65...90).contains($0.value) || (97...122).contains($0.value) }
+            let cyrForm: (stem: String, endings: [String])? = isCyrillicBrand
+                ? (RecognitionVocabulary.cyrillicForm(term) ?? RecognitionVocabulary.cyrillicForm(c1).map { (c0 + "." + $0.stem, $0.endings) })
+                : nil
+            let c1Inflected = Set([c1Folded] + Array(RecognitionVocabulary.cyrillicInflectedForms(for: c1)))
+            let brand = MultiComponentBrand(
+                term: term,
+                isCyrillic: isCyrillicBrand,
+                cyrillicStem: cyrForm?.stem,
+                cyrillicEndings: Set(cyrForm?.endings ?? []),
+                comp0Folded: c0Folded,
+                comp0IsSingleLetter: c0Single,
+                comp0SoundKeys: c0Keys,
+                comp0EndsInStop: c0Folded.last.map(Self.stopConsonants.contains) == true,
+                comp1Folded: c1Folded,
+                comp1StartsWithConsonant: c1Folded.first.map { !Self.allVowels.contains($0) } == true,
+                comp1SoundKeys: c1Keys,
+                comp1InflectedForms: c1Inflected
+            )
+            var bucketChars: Set<Character> = []
+            for k in c1Keys {
+                if let first = k.first {
+                    bucketChars.insert(first)
+                    if let voiced = Self.cyrillicVoicedFirst(String(first)) { bucketChars.insert(voiced) }
+                    for (v, u) in [("б","п"), ("в","ф"), ("г","к"), ("д","т"), ("ж","ш"), ("з","с")] {
+                        if String(first) == u, let vc = v.first { bucketChars.insert(vc) }
+                    }
+                }
+            }
+            for ch in bucketChars {
+                multiBrandsMap[ch, default: []].append(brand)
+            }
+        }
+        multiComponentBrandsByComp1First = multiBrandsMap
     }
 
     private func cyrillicSplitFunctionWordMatch(_ firstWord: String, _ secondWord: String) -> String? {
@@ -697,11 +800,12 @@ struct SpokenVocabulary {
 
     func apply(to text: String) -> String {
         let original = RecognitionVocabulary.apply(to: text, vocabulary: vocabulary)
-        guard !entries.isEmpty || !cyrillicFormsByFolded.isEmpty || terms.contains(where: Self.isRussianWord) else {
+        guard !entries.isEmpty || !cyrillicFormsByFolded.isEmpty || !multiComponentBrandsByComp1First.isEmpty || terms.contains(where: Self.isRussianWord) else {
             return technologyVocabulary.apply(to: original)
         }
         let ns = original as NSString
         let words = Self.words(original)
+        let wordTexts = words.map(\.text)
         let hasCyrillicWordInTurn = words.contains { Self.isRussianWord($0.text) }
         let protected = TranscriptOrthography.literalRanges(in: original)
         var replacements: [(NSRange, String)] = []
@@ -787,13 +891,41 @@ struct SpokenVocabulary {
                         }
                         if hasLowercaseCommonRussian && hasLatinWord { return nil }
                     }
+                    if entry.term.uppercased() == "CX", Self.isCXCountingFollower(in: words, after: index + count - 1, text: original) {
+                        return nil
+                    }
+                    if entry.term == "WhatsApp", Self.isRussianWord(source) {
+                        let prevWord = index > 0 ? words[index - 1] : nil
+                        let gapBefore = prevWord.map { ns.substring(with: NSRange(location: NSMaxRange($0.range), length: max(0, range.location - NSMaxRange($0.range)))) } ?? ""
+                        let nextWord = index + count < words.count ? words[index + count] : nil
+                        let gapAfter = nextWord.map { ns.substring(with: NSRange(location: NSMaxRange(range), length: max(0, $0.range.location - NSMaxRange(range)))) } ?? ""
+                        let nextFollowedByHyphen = nextWord.flatMap { Range($0.range, in: original) }.flatMap { original[$0.upperBound...].first }.map(AbbreviationFamilies.hyphens.contains) == true
+                        if !nextFollowedByHyphen,
+                           TechnologyVocabulary.isWhatsAppConjunctionSlip(
+                            prevWord: prevWord?.text,
+                            gapBefore: Substring(gapBefore),
+                            nextWord: nextWord?.text,
+                            gapAfter: Substring(gapAfter)
+                           ) {
+                            return nil
+                        }
+                    }
                     if count == 1, !entry.initialism, Self.isRussianWord(source) {
                         let foldedSource = source.lowercased().replacingOccurrences(of: "ё", with: "е")
                         // Russian function words and common short pronouns («тем», «сам»,
                         // «нет», «про», «под») must never be phonetically replaced by a
                         // non-initialism glossary term.
                         if AbbreviationFamilies.isRussianFunctionWord(foldedSource)
+                            || AbbreviationFamilies.isRussianNumeralHomograph(foldedSource)
                             || Self.protectedShortRussianWords.contains(foldedSource) { return nil }
+                        if TranscriptTerms.isProtectedRoleNoun(foldedSource)
+                            || (entry.protectsEntrenchedRussianNouns && TranscriptTerms.isEntrenchedRussianNoun(foldedSource)) {
+                            return nil
+                        }
+                        if entry.term.lowercased() == "excel",
+                           TechnologyVocabulary.isSizeRangeContext(tokens: wordTexts, startIndex: index, endIndex: index) {
+                            return nil
+                        }
                         if (source.first?.isLowercase == true || atSentenceStart),
                            TranscriptTerms.isCommonRussianWord(foldedSource),
                            (!TechnologyVocabulary.isCuratedTerm(entry.term)
@@ -846,6 +978,10 @@ struct SpokenVocabulary {
                 }
                 if !gluedLeadingHyphen, count <= 2, let articulatory = articulatoryMatch(span: span, source: source, hasCyrillicWordInTurn: hasCyrillicWordInTurn, soundKey: soundKey) {
                     found = (range, articulatory, count); break
+                }
+                if !gluedLeadingHyphen, count == 2, !multiComponentBrandsByComp1First.isEmpty,
+                   let multiComp = multiComponentPrepositionMatch(span: span, index: index, words: words, text: original, ns: ns, soundKey: soundKey, allowFusedCommonNearMiss: false) {
+                    found = (range, multiComp, count); break
                 }
                 if !gluedLeadingHyphen, count == 1, let cyrillicReplacement = cyrillicFuzzyMatch(word: source, range: range, in: original, atSentenceStart: atSentenceStart) {
                     found = (range, cyrillicReplacement, count); break
@@ -1703,6 +1839,19 @@ struct SpokenVocabulary {
                     cyrillicSites.append(range)
                     found = (range, suggestion, count); break
                 }
+                if count == 2, !source.contains(where: \.isNewline), !multiComponentBrandsByComp1First.isEmpty,
+                   let multiComp = multiComponentPrepositionMatch(
+                    span: words[index..<(index + 2)],
+                    index: index,
+                    words: words,
+                    text: normalized,
+                    ns: ns,
+                    soundKey: cachedSoundKey,
+                    allowFusedCommonNearMiss: true
+                   ) {
+                    cyrillicSites.append(range)
+                    found = (range, multiComp, count); break
+                }
                 if count == 1 && wordIsOrdinary[index] && !words[index].text.contains("'") && !words[index].text.contains("’") {
                     continue
                 }
@@ -1994,7 +2143,9 @@ struct SpokenVocabulary {
         if Self.isRussianWord(source) {
             if explicitInflectedTerms.contains(foldedSource)
                 || TranscriptTerms.isCommonRussianWord(foldedSource)
+                || TranscriptTerms.isProtectedRoleNoun(foldedSource)
                 || AbbreviationFamilies.isRussianFunctionWord(foldedSource)
+                || AbbreviationFamilies.isRussianNumeralHomograph(foldedSource)
                 || TranscriptTerms.isKnownEntityForm(source)
                 || TranscriptTerms.isKnownEntityForm(foldedSource)
                 || TranscriptTerms.hasRussianSurnameEnding(foldedSource) {
@@ -2054,8 +2205,13 @@ struct SpokenVocabulary {
                     let entry = entries[entryIndex]
                     if hasAmpersand, entry.term.split(whereSeparator: \.isWhitespace).count < 2 { continue }
                     if sourceWords.count == 1,
-                       isExplicitFormOfAnotherTerm(foldedSource, excluding: entry.term)
+                       (entry.protectsEntrenchedRussianNouns && TranscriptTerms.isEntrenchedRussianNoun(foldedSource))
+                        || isExplicitFormOfAnotherTerm(foldedSource, excluding: entry.term)
                         || TechnologyVocabulary.matchesIndependentCatalogForm(foldedSource, excluding: entry.term) {
+                        continue
+                    }
+                    if entry.term.lowercased() == "fuelup",
+                       foldedSource.hasPrefix("фол") || foldedSource.hasPrefix("follow") {
                         continue
                     }
                     let target = item.keyInfo
@@ -2281,12 +2437,28 @@ struct SpokenVocabulary {
                     let foldedSource = source.lowercased().replacingOccurrences(of: "ё", with: "е")
                     let foldedLiteral = literal.replacingOccurrences(of: "ё", with: "е")
                     if !source.contains(where: \.isWhitespace) {
+                        if Self.isRussianWord(source) && (
+                            TranscriptTerms.isProtectedRoleNoun(foldedSource)
+                                || TranscriptTerms.isProtectedRoleNoun(foldedLiteral)
+                                || (entry.protectsEntrenchedRussianNouns && (
+                                    TranscriptTerms.isEntrenchedRussianNoun(foldedSource)
+                                        || TranscriptTerms.isEntrenchedRussianNoun(foldedLiteral)
+                                ))
+                        ) {
+                            return nil
+                        }
                         if isExplicitFormOfAnotherTerm(foldedSource, excluding: entry.term)
                             || isExplicitFormOfAnotherTerm(foldedLiteral, excluding: entry.term) {
                             return nil
                         }
                         if TechnologyVocabulary.matchesIndependentCatalogForm(foldedSource, excluding: entry.term) {
                             return nil
+                        }
+                    }
+                    if entry.term.lowercased() == "fuelup" {
+                        let foldedStem = stem.lowercased().replacingOccurrences(of: "ё", with: "е")
+                        if foldedStem.hasPrefix("фол") || foldedStem.hasPrefix("follow") {
+                            continue
                         }
                     }
                     guard TermComponents.spanConfirmsAddedComponents(
@@ -2317,7 +2489,15 @@ struct SpokenVocabulary {
                        TranscriptTerms.isCommonRussianWord(lower), TranscriptTerms.isCommonRussianWord(literal) { continue }
                     // In a short name or two-letter code, folding vowels can
                     // erase the only distinction between an acronym and a word.
-                    if directKeyMatch, key.count <= 3, !entry.initialism || entry.term.count <= 2 || entry.term.contains(where: \.isNumber),
+                    // Additionally, a 2-letter Latin initialism (e.g. CX) must not
+                    // absorb an unrelated single-word Cyrillic token (e.g. сикс/секс/шесть).
+                    let isSingleCyrillicForTwoLetterLatin = entry.initialism && entry.term.count == 2
+                        && entry.term.unicodeScalars.allSatisfy({ $0.value < 0x80 })
+                        && !source.contains(where: \.isWhitespace)
+                        && !source.contains("-")
+                        && Self.isRussianWord(source)
+                    if directKeyMatch,
+                       isSingleCyrillicForTwoLetterLatin || (key.count <= 3 && (!entry.initialism || entry.term.count <= 2 || entry.term.contains(where: \.isNumber))),
                        !entry.pronunciations.contains(Self.sound(stem, phones: phones)) { continue }
                 }
                 if literal != entry.term.lowercased(), BackchannelLanguage.russianSpelling(ofFiller: source) != nil { continue }
@@ -2947,6 +3127,7 @@ struct SpokenVocabulary {
             !spelling.isEmpty
                 && !TranscriptTerms.isCommonRussianWord(spelling)
                 && !AbbreviationFamilies.isRussianFunctionWord(spelling)
+                && !AbbreviationFamilies.isRussianNumeralHomograph(spelling)
                 && !nonInitialismCyrillicContractions.contains(spelling)
                 && !TranscriptTerms.isKnownEntityForm(spelling)
         }
@@ -3139,16 +3320,205 @@ struct SpokenVocabulary {
             let text = word.text
             guard (1...3).contains(text.count) else { return false }
             let lower = text.lowercased()
-            guard lower.allSatisfy({ Self.cyrillicConsonantLetterNames[$0] != nil }),
+            let isConsonants = lower.allSatisfy({ Self.cyrillicConsonantLetterNames[$0] != nil })
+            let isSpokenLetter = span.count == 3 && Self.spokenInitialismTrailingLetterNames.contains(lower)
+            guard isConsonants || isSpokenLetter,
                   !explicitTerms.contains(lower),
                   !Self.nonInitialismCyrillicContractions.contains(lower),
                   !TechnologyVocabulary.isCuratedTerm(text),
                   !TechnologyVocabulary.isCuratedTerm(text.uppercased()) else { return false }
-            if text.count >= 2 && text == text.uppercased() && text != text.lowercased() && atSentenceStart {
+            if isConsonants && text.count >= 2 && text == text.uppercased() && text != text.lowercased() && atSentenceStart {
                 return false
             }
         }
         return true
+    }
+
+    private static func isCXCountingFollower(in words: [Word], after lastIndex: Int, text: String) -> Bool {
+        guard let swiftRange = Range(words[lastIndex].range, in: text) else { return false }
+        let tail = text[swiftRange.upperBound...].drop(while: { $0 == " " || $0 == "\t" || $0 == "\u{00A0}" })
+        if tail.first == "%" { return true }
+        guard lastIndex + 1 < words.count,
+              let nextSwift = Range(words[lastIndex + 1].range, in: text) else { return false }
+        let gap = text[swiftRange.upperBound..<nextSwift.lowerBound]
+        guard gap.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\u{00A0}" }) else { return false }
+        let next = words[lastIndex + 1].text.lowercased().replacingOccurrences(of: "ё", with: "е")
+        return cxCountingExact.contains(next) || cxCountingPrefixes.contains(where: { next.hasPrefix($0) })
+    }
+
+    private static func multiComponentBrandSplit(for term: String) -> (String, String)? {
+        let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(whereSeparator: { $0.isWhitespace || ".‐‑-/".contains($0) }).map(String.init)
+        if parts.count == 2, parts[0].count >= 1, parts[1].count >= 3 {
+            return (parts[0], parts[1])
+        }
+        guard parts.count == 1 else { return nil }
+        let chars = Array(parts[0])
+        if chars.count >= 4, chars[0].isUppercase, chars[1].isUppercase, chars[2].isLowercase,
+           !chars.dropFirst(2).contains(where: \.isUppercase) {
+            return (String(chars[0]), String(chars[1...]))
+        }
+        var transitions: [Int] = []
+        for i in 1..<chars.count where chars[i - 1].isLowercase && chars[i].isUppercase {
+            transitions.append(i)
+        }
+        if transitions.count == 1 {
+            let split = transitions[0]
+            if split >= 2 && (chars.count - split) >= 3 {
+                return (String(chars[..<split]), String(chars[split...]))
+            }
+        }
+        return nil
+    }
+
+    private func multiComponentPrepositionMatch(
+        span: ArraySlice<Word>,
+        index: Int,
+        words: [Word],
+        text: String,
+        ns: NSString,
+        soundKey: (String) -> String,
+        allowFusedCommonNearMiss: Bool
+    ) -> String? {
+        guard span.count == 2 else { return nil }
+        let w0 = words[index].text
+        let w1 = words[index + 1].text
+        let lettersCount = w0.filter(\.isLetter).count + w1.filter(\.isLetter).count
+        guard lettersCount >= 7, Self.isRussianWord(w0) else { return nil }
+        let gapBetween = ns.substring(with: NSRange(
+            location: NSMaxRange(words[index].range),
+            length: max(0, words[index + 1].range.location - NSMaxRange(words[index].range))
+        ))
+        guard !gapBetween.isEmpty, gapBetween.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\u{00A0}" }) else { return nil }
+        let w0Folded = w0.lowercased().replacingOccurrences(of: "ё", with: "е")
+        let w1Folded = w1.lowercased().replacingOccurrences(of: "ё", with: "е")
+        let spanFolded = w0Folded + " " + w1Folded
+        guard !explicitTerms.contains(w0.lowercased()), !explicitTerms.contains(w1.lowercased()),
+              !explicitTerms.contains(spanFolded) else { return nil }
+
+        let preposition: String
+        let fusedPrefix: String
+        let w0CandFolded: String
+        if index > 0 {
+            let gapBefore = ns.substring(with: NSRange(
+                location: NSMaxRange(words[index - 1].range),
+                length: max(0, words[index].range.location - NSMaxRange(words[index - 1].range))
+            ))
+            guard !gapBefore.isEmpty, gapBefore.allSatisfy({ $0 == " " || $0 == "\t" || $0 == "\u{00A0}" }) else { return nil }
+            let prevFolded = words[index - 1].text.lowercased().replacingOccurrences(of: "ё", with: "е")
+            if Self.multiComponentLeadingPrepositions.contains(prevFolded) {
+                preposition = prevFolded
+                fusedPrefix = ""
+                w0CandFolded = w0Folded
+            } else if w0Folded.hasPrefix("с"), w0Folded.count >= 4 {
+                preposition = "с"
+                fusedPrefix = "с "
+                w0CandFolded = String(w0Folded.dropFirst())
+            } else {
+                return nil
+            }
+        } else {
+            return nil
+        }
+
+        let w1SoundKey = soundKey(w1Folded)
+        guard let w1First = w1SoundKey.first,
+              let candidates = multiComponentBrandsByComp1First[w1First] else { return nil }
+        let w0SoundKey = soundKey(w0CandFolded)
+
+        var matches: [(brand: MultiComponentBrand, score: Int)] = []
+        for brand in candidates {
+            // Component 1 check
+            let comp1Dist: Int
+            if brand.comp1InflectedForms.contains(w1Folded) {
+                comp1Dist = 0
+            } else {
+                var best1 = Self.distance(w1Folded, brand.comp1Folded)
+                for ck in brand.comp1SoundKeys {
+                    let d = Self.distance(w1SoundKey, ck)
+                    if d < best1 { best1 = d }
+                }
+                comp1Dist = best1
+            }
+            guard comp1Dist <= 1 else { continue }
+
+            // Component 0 check
+            let comp0Dist: Int
+            if brand.comp0IsSingleLetter {
+                guard brand.comp0SoundKeys.contains(w0SoundKey) else { continue }
+                comp0Dist = 0
+            } else {
+                var best0 = Self.distance(w0CandFolded, brand.comp0Folded)
+                for ck in brand.comp0SoundKeys {
+                    let d = Self.distance(w0SoundKey, ck)
+                    if d < best0 { best0 = d }
+                }
+                if best0 > 1, brand.comp0EndsInStop, brand.comp1StartsWithConsonant,
+                   w0CandFolded.count >= 4, let firstV = w0CandFolded.first, Self.russianVowels.contains(firstV) {
+                    let dropped = String(w0CandFolded.dropFirst())
+                    let droppedKey = soundKey(dropped)
+                    var dBest = Self.distance(dropped, brand.comp0Folded)
+                    for ck in brand.comp0SoundKeys {
+                        let d = Self.distance(droppedKey, ck)
+                        if d < dBest { dBest = d }
+                    }
+                    if dBest <= 1 { best0 = dBest }
+                }
+                comp0Dist = best0
+            }
+            guard comp0Dist <= 1 else { continue }
+            if !fusedPrefix.isEmpty,
+               (comp0Dist > 0 || comp1Dist > 0),
+               !allowFusedCommonNearMiss,
+               TranscriptTerms.isCommonRussianWord(w0Folded),
+               TranscriptTerms.isCommonRussianWord(w1Folded) {
+                continue
+            }
+            matches.append((brand, comp0Dist + comp1Dist))
+        }
+        guard !matches.isEmpty else { return nil }
+        let minScore = matches.map(\.score).min()!
+        let bestMatches = matches.filter { $0.score == minScore }
+        let allCyrillicInput = Self.isRussianWord(w1)
+        let pool = allCyrillicInput && bestMatches.contains(where: { $0.brand.isCyrillic })
+            ? bestMatches.filter(\.brand.isCyrillic)
+            : bestMatches
+        guard Set(pool.map(\.brand.term)).count == 1, let winner = pool.first?.brand else { return nil }
+        let rendered = Self.renderMultiComponentBrand(winner, preposition: preposition, w0CandFolded: w0CandFolded, w1Folded: w1Folded)
+        return fusedPrefix + rendered
+    }
+
+    private static func renderMultiComponentBrand(
+        _ brand: MultiComponentBrand,
+        preposition: String,
+        w0CandFolded: String,
+        w1Folded: String
+    ) -> String {
+        guard brand.isCyrillic, let stem = brand.cyrillicStem, brand.cyrillicEndings.count > 1 else {
+            return brand.term
+        }
+        if preposition == "с" || preposition == "со" {
+            if brand.term.hasSuffix("а"), brand.cyrillicEndings.contains("ой") { return stem + "ой" }
+            if brand.term.hasSuffix("я"), brand.cyrillicEndings.contains("ей") { return stem + "ей" }
+            if brand.term.hasSuffix("ь"), brand.cyrillicEndings.contains("ью") { return stem + "ью" }
+            if brand.cyrillicEndings.contains("ом") { return stem + "ом" }
+        }
+        if ["по", "к", "ко", "в", "во", "на", "о", "об", "при"].contains(preposition),
+           brand.cyrillicEndings.contains("е"),
+           (w0CandFolded.hasSuffix("е") || w1Folded.hasSuffix("е") || ["по", "к", "ко", "о", "об", "при"].contains(preposition)) {
+            return stem + "е"
+        }
+        if ["из", "от", "у", "для"].contains(preposition) {
+            if brand.term.hasSuffix("а"), brand.cyrillicEndings.contains("ы") { return stem + "ы" }
+            if brand.term.hasSuffix("я"), brand.cyrillicEndings.contains("и") { return stem + "и" }
+            if brand.cyrillicEndings.contains("а") { return stem + "а" }
+        }
+        for ending in brand.cyrillicEndings.sorted(by: { $0.count > $1.count })
+        where !ending.isEmpty && w1Folded.hasSuffix(ending) {
+            return stem + ending
+        }
+        return brand.term
     }
 
     private func articulatoryMatch(span: ArraySlice<Word>, source: String, hasCyrillicWordInTurn: Bool,
@@ -3191,9 +3561,11 @@ struct SpokenVocabulary {
                 let folded = word.text.lowercased().replacingOccurrences(of: "ё", with: "е")
                 if span.count == 1 && explicitInflectedTerms.contains(folded) { return nil }
                 guard !TranscriptTerms.isCommonRussianWord(folded),
+                      !TranscriptTerms.isProtectedRoleNoun(folded),
                       !TranscriptTerms.isKnownEntityForm(folded),
                       !TranscriptTerms.hasRussianSurnameEnding(folded),
                       !AbbreviationFamilies.isRussianFunctionWord(folded),
+                      !AbbreviationFamilies.isRussianNumeralHomograph(folded),
                       !Self.protectedShortRussianWords.contains(folded) else { return nil }
             }
         }
@@ -3237,7 +3609,8 @@ struct SpokenVocabulary {
         for entryIndex in candidateIndices {
             let entry = entries[entryIndex]
             if span.count == 1,
-               TechnologyVocabulary.matchesIndependentCatalogForm(foldedSource, excluding: entry.term) {
+               (entry.protectsEntrenchedRussianNouns && TranscriptTerms.isEntrenchedRussianNoun(foldedSource))
+                || TechnologyVocabulary.matchesIndependentCatalogForm(foldedSource, excluding: entry.term) {
                 continue
             }
             var bestForEntry = Double.infinity

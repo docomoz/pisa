@@ -133,6 +133,7 @@ public enum TranscriptTerms {
                 let letters = token.filter(\.isLetter)
                 guard !letters.isEmpty, letters.contains(where: \.isUppercase) else { return false }
                 guard !AbbreviationFamilies.isRussianFunctionWord(token),
+                      !(AbbreviationFamilies.isRussianNumeralHomograph(token) && token != token.uppercased()),
                       !TechnologyVocabulary.isHiddenFromCandidates(token),
                       !isDescriptiveCompound(token),
                       !isSpokenFiller(token),
@@ -342,7 +343,7 @@ public enum TranscriptTerms {
                 if eligibleForms[token] == nil {
                     // A lowercase or sentence-case function word can otherwise
                     // join an uppercase acronym through the case-folded key.
-                    let plainFunctionWord = AbbreviationFamilies.isRussianFunctionWord(token) && token != token.uppercased()
+                    let plainFunctionWord = (AbbreviationFamilies.isRussianFunctionWord(token) || AbbreviationFamilies.isRussianNumeralHomograph(token)) && token != token.uppercased()
                     if (2...48).contains(token.count), token.contains(where: \.isLetter),
                        !plainFunctionWord, !known.contains(key(token)), families.known(token) == nil,
                        !TechnologyVocabulary.isHiddenFromCandidates(token),
@@ -750,6 +751,29 @@ public enum TranscriptTerms {
 
     private static let knownEntityFormCache = BoundedCache<String, Bool>(countLimit: 4096)
     private static let commonRussianWordCache = BoundedCache<String, Bool>(countLimit: 4096)
+    private static let entrenchedRussianNounCache = BoundedCache<String, Bool>(countLimit: 4096)
+    private static let additionalCommonRussianForms: Set<String> = {
+        var forms: Set<String> = [
+            "финмодель", "финмодели", "финмоделью", "финмоделей", "финмоделям", "финмоделями", "финмоделях"
+        ]
+        for stem in ["фоллоу-ап", "фолоу-ап", "фоллоуап", "фолоуап", "кликаут", "клик-аут"] {
+            for suffix in ["", "а", "у", "ом", "е", "ы", "ов", "ам", "ами", "ах"] {
+                forms.insert(stem + suffix)
+            }
+        }
+        return forms
+    }()
+    private static let protectedRoleHomophoneNouns: Set<String> = Set(
+        ["", "а", "у", "ом", "е", "ы", "ов", "ам", "ами", "ах"].map { "продакт" + $0 }
+    )
+    private static let nounAdjSuffixes = [
+        "ный", "ная", "ное", "ные", "ного", "ной",
+        "овый", "овая", "овое", "овые",
+        "евый", "евая", "евое", "евые",
+        "ский", "ская", "ское", "ские",
+        "ьный", "ьная", "ьное", "ьные",
+        "ивный", "ивная", "ивное"
+    ]
 
     static func isKnownEntityForm(_ word: String) -> Bool {
         guard !word.isEmpty else { return false }
@@ -870,6 +894,51 @@ public enum TranscriptTerms {
         }
     }
 
+    static func isProtectedRoleNoun(_ foldedWord: String) -> Bool {
+        protectedRoleHomophoneNouns.contains(foldedWord)
+    }
+
+    static func isEntrenchedRussianNoun(_ foldedWord: String) -> Bool {
+        guard !foldedWord.isEmpty,
+              foldedWord.unicodeScalars.allSatisfy({ (0x430...0x44F).contains($0.value) || $0.value == 0x2D }) else {
+            return false
+        }
+        if protectedRoleHomophoneNouns.contains(foldedWord) { return true }
+        guard !foldedWord.contains("-") else { return false }
+        return entrenchedRussianNounCache.value(forKey: foldedWord) {
+            guard containsCommonForm(foldedWord) else { return false }
+            for stem in RecognitionVocabulary.cyrillicBaseStems(for: foldedWord) {
+                guard containsCommonForm(stem) else { continue }
+                let derivStem: String
+                let caseEndings: [String]
+                if stem.hasSuffix("а") {
+                    derivStem = String(stem.dropLast())
+                    caseEndings = ["ы", "е", "у", "ой", "ами"]
+                } else if stem.hasSuffix("я") {
+                    derivStem = String(stem.dropLast())
+                    caseEndings = ["и", "е", "ю", "ей", "ями"]
+                } else if stem.hasSuffix("ь") {
+                    derivStem = String(stem.dropLast())
+                    caseEndings = ["и", "е", "ю", "ей", "ью"]
+                } else {
+                    derivStem = stem
+                    caseEndings = ["а", "у", "ом", "е", "ы", "ов"]
+                }
+                guard derivStem.count >= 3 else { continue }
+                var caseHits = 0
+                for ending in caseEndings where containsCommonForm(derivStem + ending) {
+                    caseHits += 1
+                    if caseHits >= 3 { break }
+                }
+                guard caseHits >= 3 else { continue }
+                if nounAdjSuffixes.contains(where: { containsCommonForm(derivStem + $0) }) {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
     private static func isCommonHyphenatedPhrase(_ word: String) -> Bool {
         let parts = word.split(separator: "-", omittingEmptySubsequences: false)
         return parts.count > 1 && parts.allSatisfy { !$0.isEmpty && isCommonRussianWord(String($0)) }
@@ -923,7 +992,7 @@ public enum TranscriptTerms {
     }
 
     private static func containsCommonForm(_ word: String) -> Bool {
-        containsSortedLine(word, in: commonForms)
+        additionalCommonRussianForms.contains(word) || containsSortedLine(word, in: commonForms)
     }
 
     private static func containsSortedLine(_ word: String, in data: Data) -> Bool {

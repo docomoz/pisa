@@ -445,6 +445,13 @@ public enum RecognitionTimedWords {
                 clampedGiga.append(RecognitionTimedWord(text: gw.text, start: s, end: e))
             }
 
+            let primaryKeyBuckets = primaryWordBuckets.map { $0.map { key($0.text) } }
+            func lexicallyMatches(_ a: String, _ b: String) -> Bool {
+                if a == b { return true }
+                guard a.count >= 5, b.count >= 5 else { return false }
+                return zip(a, b).prefix { $0 == $1 }.count >= 4
+            }
+
             var lastGigaTurn = 0
             for gw in clampedGiga {
                 let gwMid = 0.5 * (gw.start + gw.end)
@@ -452,37 +459,56 @@ public enum RecognitionTimedWords {
                 var chosen: Int?
                 for k in lastGigaTurn..<(turns.count - 1) {
                     let gap = turns[k + 1].lowerBound - turns[k].upperBound
-                    guard gap <= 0.15 else { continue }
-                    let straddlesJunction = gw.start < turns[k].upperBound && gw.end > turns[k + 1].lowerBound
-                    let touchesJunction = gw.start <= turns[k].upperBound + 0.05 && gw.end >= turns[k + 1].lowerBound - 0.05
-                    guard straddlesJunction || touchesJunction else { continue }
+                    guard gap <= 0.18 else { continue }
+                    if turns[k].upperBound - gw.end > 0.35 { break }
+                    let junctionMid = 0.5 * (turns[k].upperBound + turns[k + 1].lowerBound)
+                    let nearJunction = abs(gwMid - junctionMid) <= 0.28
+                        || (gw.start <= turns[k + 1].lowerBound + 0.28
+                            && gw.end >= turns[k].upperBound - 0.28
+                            && min(abs(gw.start - turns[k].upperBound), abs(gw.end - turns[k + 1].lowerBound)) <= 0.28)
+                    guard nearJunction else { continue }
 
-                    var bestKeyMatch: (turn: Int, dist: Double)?
-                    var bestProximityMatch: (turn: Int, dist: Double)?
-                    for pi in primaryWords.indices {
-                        let pTurn = assignedTurns[pi]
-                        guard pTurn == k || pTurn == k + 1 else { continue }
-                        let pw = primaryWords[pi]
-                        let pwStraddles = pw.start < turns[k].upperBound && pw.end > turns[k + 1].lowerBound
-                        let pwNearBoundary = pw.end >= turns[k].upperBound - 0.20 && pw.start <= turns[k + 1].lowerBound + 0.20
-                        guard pwStraddles || pwNearBoundary else { continue }
-                        let pwMid = 0.5 * (pw.start + pw.end)
-                        let midDist = abs(gwMid - pwMid)
-                        let intervalClose = pw.start <= gw.end + 0.20 && gw.start <= pw.end + 0.20
-                        guard midDist <= 0.20 || intervalClose else { continue }
-                        if key(pw.text) == gwKey {
-                            if bestKeyMatch == nil || midDist < bestKeyMatch!.dist {
-                                bestKeyMatch = (pTurn, midDist)
-                            }
-                        } else if straddlesJunction && pwStraddles {
+                    let leftPW = primaryWordBuckets[k].last
+                    let rightPW = primaryWordBuckets[k + 1].first
+                    let leftNear = leftPW.map { $0.end >= turns[k].upperBound - 0.35 } ?? false
+                    let rightNear = rightPW.map { $0.start <= turns[k + 1].lowerBound + 0.35 } ?? false
+                    let matchesLeft = leftNear && (primaryKeyBuckets[k].last.map { lexicallyMatches(gwKey, $0) } ?? false)
+                    let matchesRight = rightNear && (primaryKeyBuckets[k + 1].first.map { lexicallyMatches(gwKey, $0) } ?? false)
+
+                    if matchesLeft && !matchesRight {
+                        chosen = k
+                        break
+                    }
+                    if matchesRight && !matchesLeft {
+                        chosen = k + 1
+                        break
+                    }
+                    if matchesLeft && matchesRight, let leftPW, let rightPW {
+                        let leftDist = abs(gwMid - 0.5 * (leftPW.start + leftPW.end))
+                        let rightDist = abs(gwMid - 0.5 * (rightPW.start + rightPW.end))
+                        chosen = leftDist <= rightDist ? k : (k + 1)
+                        break
+                    }
+
+                    let straddlesJunction = gw.start < turns[k].upperBound && gw.end > turns[k + 1].lowerBound
+                    if straddlesJunction {
+                        var bestProximityMatch: (turn: Int, dist: Double)?
+                        for (pTurn, pwOpt) in [(k, leftPW), (k + 1, rightPW)] {
+                            guard let pw = pwOpt else { continue }
+                            let pwStraddles = pw.start < turns[k].upperBound && pw.end > turns[k + 1].lowerBound
+                            guard pwStraddles else { continue }
+                            let pwMid = 0.5 * (pw.start + pw.end)
+                            let midDist = abs(gwMid - pwMid)
+                            let intervalClose = pw.start <= gw.end + 0.20 && gw.start <= pw.end + 0.20
+                            guard midDist <= 0.20 || intervalClose else { continue }
                             if bestProximityMatch == nil || midDist < bestProximityMatch!.dist {
                                 bestProximityMatch = (pTurn, midDist)
                             }
                         }
-                    }
-                    if let match = bestKeyMatch ?? bestProximityMatch {
-                        chosen = match.turn
-                        break
+                        if let match = bestProximityMatch {
+                            chosen = match.turn
+                            break
+                        }
                     }
                 }
                 let turnIndex = chosen ?? bestTurnIndex(start: gw.start, end: gw.end, minIndex: lastGigaTurn)

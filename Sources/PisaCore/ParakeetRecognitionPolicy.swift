@@ -110,6 +110,35 @@ enum MeetingRecognitionLanguage {
     private static let englishGrammar: Set<String> = [
         "the", "this", "these", "those", "they", "their", "we", "your", "would", "should", "please", "let's",
     ]
+    private static let englishFunctionWords: Set<String> = [
+        "i", "you", "he", "she", "it", "we", "they",
+        "me", "him", "her", "us", "them",
+        "my", "your", "his", "its", "our", "their",
+        "this", "that", "these", "those",
+        "a", "an", "the",
+        "am", "is", "are", "was", "were", "be", "been", "being",
+        "do", "does", "did",
+        "have", "has", "had",
+        "can", "could", "will", "would", "shall", "should", "may", "might", "must",
+        "to", "of", "in", "on", "at", "by", "for", "with", "from", "as", "into", "about",
+        "and", "or", "but", "so", "if", "then", "than", "not", "no", "just", "there",
+    ]
+    private static let englishSubjectPronouns: Set<String> = [
+        "i", "you", "he", "she", "it", "we", "they", "there",
+    ]
+    private static let englishConjunctionStarters: Set<String> = [
+        "but", "so", "and", "or", "if", "that", "then",
+    ]
+    private static let englishVerbTriggers: Set<String> = [
+        "can", "could", "would", "should", "will", "shall", "may", "might", "must",
+        "are", "were", "was", "is", "am", "have", "has", "had", "do", "does", "did",
+    ]
+    private static let safeEnglishFunctionCollocations: Set<String> = [
+        "as is", "to be", "in all", "at all", "by default", "on call", "on hold", "to do",
+    ]
+    private static let nonEnglishLatinNoiseMarkers: Set<String> = [
+        "ouais", "panie", "zermou", "voilà", "alors", "merci", "gracias", "bueno", "então", "obrigado", "proszę", "cześć",
+    ]
 
     private struct Word {
         let range: NSRange
@@ -174,19 +203,24 @@ enum MeetingRecognitionLanguage {
         let full = NSRange(location: 0, length: source.length)
         let matches = word.matches(in: text, range: full)
         func classifyWords(protecting protected: [NSRange]) -> [Word] {
+            var isProtected = [Bool]()
+            isProtected.reserveCapacity(matches.count)
             var words = matches.map { match in
-                if protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+                let hit = protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 })
+                isProtected.append(hit)
+                if hit {
                     return Word(range: match.range, script: nil, suspect: false)
                 }
                 return inspect(source.substring(with: match.range), range: match.range)
             }
+            var runs: [(range: Range<Int>, script: Script)] = []
             var start = 0
             while start < words.count {
                 let script = words[start].script
                 var end = start + 1
                 // Punctuation and a switch of script bound the language evidence.
                 // One foreign sentence cannot remove a neighboring Russian turn.
-                if script == .latin || script == .cyrillic {
+                if let script, script == .latin || script == .cyrillic {
                     while end < words.count, words[end].script == script {
                         let after = NSMaxRange(words[end - 1].range)
                         let gap = source.substring(with: NSRange(location: after, length: words[end].range.location - after))
@@ -194,9 +228,11 @@ enum MeetingRecognitionLanguage {
                         end += 1
                     }
                     classify(&words, from: start, to: end, in: source)
+                    runs.append((start..<end, script))
                 }
                 start = end
             }
+            markCrossRunNoise(&words, runs: runs, protected: isProtected, in: source)
             return words
         }
         var words = classifyWords(protecting: [])
@@ -224,17 +260,201 @@ enum MeetingRecognitionLanguage {
 
     private static let nonRussianCyrillicLetters = CharacterSet(charactersIn: "іїєґўѓќџљњјІЇЄҐЎЃЌЏЉЊЈ")
     private static let ukrainianLexicalMarkers: Set<String> = [
-        "що", "це", "шо", "якщо", "щоб", "щоби", "нема", "треба", "дуже", "трохи",
+        "що", "це", "шо", "якщо", "щоб", "щоби", "нема", "немає", "треба", "дуже", "трохи",
         "мабуть", "зараз", "вже", "також", "навіть", "лише", "який", "яка", "яке",
-        "які", "цього", "цьому", "цих", "цим", "мені", "тобі"
+        "які", "цього", "цьому", "цих", "цим", "мені", "тобі",
+        "чому", "вони", "його", "дякую"
     ]
     private static let slavicAmbiguousBlockers: Set<String> = [
-        "ми", "чи", "але", "був", "була", "були", "едов"
+        "ми", "чи", "але", "був", "була", "були", "едов", "ти", "буде", "може"
     ]
+    private static let ukrainianApostrophePrev: Set<Character> = Set("бпвмфгкхжчшр")
+    private static let ukrainianApostropheNext: Set<Character> = Set("яюєї")
+
+    private static func isUkrainianReflexiveVerb(_ lower: String) -> Bool {
+        lower.count >= 5 && (lower.hasSuffix("ються") || lower.hasSuffix("ється"))
+    }
+
+    private static func hasUkrainianApostrophe(_ raw: String) -> Bool {
+        guard let apostrophe = raw.firstIndex(where: { $0 == "'" || $0 == "’" }),
+              apostrophe > raw.startIndex else { return false }
+        let after = raw.index(after: apostrophe)
+        guard after < raw.endIndex else { return false }
+        let stem = raw[..<apostrophe]
+        let tail = raw[after...]
+        guard !stem.contains(where: { $0 == "'" || $0 == "’" }),
+              !tail.contains(where: { $0 == "'" || $0 == "’" }),
+              stem.dropFirst().allSatisfy(\.isLowercase),
+              tail.allSatisfy(\.isLowercase),
+              stem.unicodeScalars.allSatisfy({ (0x410...0x44f).contains($0.value) || $0.value == 0x401 || $0.value == 0x451 }),
+              tail.unicodeScalars.allSatisfy({ (0x430...0x44f).contains($0.value) || $0.value == 0x451 || "єї".unicodeScalars.contains($0) }),
+              let prev = stem.last.flatMap({ $0.lowercased().first }),
+              let next = tail.first else { return false }
+        return ukrainianApostrophePrev.contains(prev) && ukrainianApostropheNext.contains(next)
+    }
+
+    private static func isPortugueseMouVerb(_ raw: String) -> Bool {
+        raw.count >= 5
+            && raw.allSatisfy({ $0.isASCII && $0.isLetter && $0.isLowercase })
+            && raw.hasSuffix("mou")
+    }
+
+    private static func markCrossRunNoise(
+        _ words: inout [Word],
+        runs: [(range: Range<Int>, script: Script)],
+        protected: [Bool],
+        in source: NSString
+    ) {
+        func isWhitespaceGap(_ index: Int) -> Bool {
+            let after = NSMaxRange(words[index].range)
+            let gap = source.substring(with: NSRange(location: after, length: words[index + 1].range.location - after))
+            return gap.unicodeScalars.allSatisfy(CharacterSet.whitespaces.contains)
+        }
+        func markSuspect<R: Sequence>(_ indices: R) where R.Element == Int {
+            for idx in indices where !protected[idx] {
+                words[idx].suspect = true
+            }
+        }
+        // Portuguese "em ... dele" even across an uppercase acronym (e.g. "em SEMA dele").
+        for i in words.indices {
+            guard words[i].script == .latin,
+                  source.substring(with: words[i].range).lowercased() == "em" else { continue }
+            let limit = min(words.count - 1, i + 3)
+            guard i + 1 <= limit else { continue }
+            for j in (i + 1)...limit {
+                guard isWhitespaceGap(j - 1) else { break }
+                if words[j].script == .cyrillic { break }
+                let rawJ = source.substring(with: words[j].range)
+                let isAllCapsJ = rawJ.count >= 2 && rawJ == rawJ.uppercased() && rawJ != rawJ.lowercased()
+                if words[j].script == .latin, !isAllCapsJ, rawJ.lowercased() == "dele" {
+                    markSuspect(i...j)
+                    break
+                }
+            }
+        }
+        // Romance "que" immediately adjacent to Cyrillic (e.g. "Excel que это").
+        for run in runs where run.script == .latin {
+            let hasQue = run.range.contains { i in
+                let raw = source.substring(with: words[i].range)
+                let isAllCaps = raw.count >= 2 && raw == raw.uppercased() && raw != raw.lowercased()
+                return !isAllCaps && raw.lowercased() == "que"
+            }
+            guard hasQue else { continue }
+            let cyrillicBefore = run.range.lowerBound > 0
+                && isWhitespaceGap(run.range.lowerBound - 1)
+                && words[run.range.lowerBound - 1].script == .cyrillic
+            let cyrillicAfter = run.range.upperBound < words.count
+                && isWhitespaceGap(run.range.upperBound - 1)
+                && words[run.range.upperBound].script == .cyrillic
+            if cyrillicBefore || cyrillicAfter {
+                markSuspect(run.range)
+            }
+        }
+        func isPureEnglishFunctionRun(_ range: Range<Int>) -> Bool {
+            !range.isEmpty && range.allSatisfy { i in
+                let raw = source.substring(with: words[i].range)
+                return words[i].script == .latin
+                    && englishFunctionWords.contains(raw.lowercased())
+                    && !TechnologyVocabulary.isCanonical(raw)
+            }
+        }
+        func hasLowercaseCommonRussianWord(_ range: Range<Int>) -> Bool {
+            range.contains { i in
+                let raw = source.substring(with: words[i].range)
+                let key = raw.lowercased().replacingOccurrences(of: "ё", with: "е")
+                return words[i].script == .cyrillic
+                    && raw.first?.isLowercase == true
+                    && TranscriptTerms.isCommonRussianWord(key)
+            }
+        }
+        // Broken English function-word splices wrapping or preceding common Russian words
+        // (e.g. "So you can работа to you"), without touching IT collocations ("as is", "for you").
+        for runIndex in runs.indices {
+            let left = runs[runIndex]
+            guard left.script == .latin, runIndex + 1 < runs.count else { continue }
+            let middle = runs[runIndex + 1]
+            guard middle.script == .cyrillic,
+                  left.range.upperBound == middle.range.lowerBound,
+                  isWhitespaceGap(left.range.upperBound - 1),
+                  isPureEnglishFunctionRun(left.range),
+                  hasLowercaseCommonRussianWord(middle.range) else { continue }
+            let leftTokens = left.range.map { source.substring(with: words[$0].range).lowercased() }
+            let leftPhrase = leftTokens.joined(separator: " ")
+            guard !safeEnglishFunctionCollocations.contains(leftPhrase) else { continue }
+            let hasSubjectVerb = zip(leftTokens, leftTokens.dropFirst()).contains {
+                englishSubjectPronouns.contains($0) && englishVerbTriggers.contains($1)
+            }
+            if runIndex + 2 < runs.count {
+                let right = runs[runIndex + 2]
+                if right.script == .latin,
+                   middle.range.upperBound == right.range.lowerBound,
+                   isWhitespaceGap(middle.range.upperBound - 1),
+                   isPureEnglishFunctionRun(right.range),
+                   left.range.count + right.range.count >= 3 {
+                    let rightPhrase = right.range.map { source.substring(with: words[$0].range).lowercased() }.joined(separator: " ")
+                    if !safeEnglishFunctionCollocations.contains(rightPhrase),
+                       hasSubjectVerb || leftTokens.contains(where: englishSubjectPronouns.contains) {
+                        markSuspect(left.range)
+                        markSuspect(right.range)
+                        continue
+                    }
+                }
+            }
+            let hasConjunctionSubject = leftTokens.count >= 2
+                && englishConjunctionStarters.contains(leftTokens[leftTokens.count - 2])
+                && englishSubjectPronouns.contains(leftTokens[leftTokens.count - 1])
+            if hasSubjectVerb || hasConjunctionSubject {
+                markSuspect(left.range)
+            }
+        }
+    }
     private static let russianInterjectionsAndParticles: Set<String> = [
         "да", "нет", "ну", "а", "ага", "угу", "ого", "э", "ээ", "эм", "мм", "окей", "ок", "сорри", "вот", "же", "ли", "бы"
     ]
     private static let edgeConfirmationParticles: Set<String> = ["да", "ну", "а", "угу", "вот"]
+    private static let russianCompoundPrefixes: Set<String> = [
+        "бизнес", "онлайн", "офлайн", "контент", "веб", "медиа", "промо",
+        "кросс", "мульти", "авто", "микро", "супер", "мини", "фин", "гео",
+    ]
+    private static let russianSolidPrefixes: [String] = [
+        "авто", "микро", "мульти", "супер", "гипер", "медиа", "промо",
+        "кросс", "онлайн", "видео", "аудио", "нейро", "кибер",
+    ]
+    private static let russianLoanDigitalEndings: Set<String> = [
+        "", "а", "у", "ом", "е", "ы", "ов", "ам", "ами", "ах",
+    ]
+
+    private static func isKnownRussianCompoundOrLoan(_ key: String) -> Bool {
+        guard !key.isEmpty,
+              !ukrainianLexicalMarkers.contains(key),
+              !slavicAmbiguousBlockers.contains(key),
+              key.unicodeScalars.allSatisfy({
+                  (0x430...0x44f).contains($0.value) || $0.value == 0x2D || $0.value == 0x2010 || $0.value == 0x2011
+              }) else { return false }
+        if key.contains(where: { "-‐‑".contains($0) }) {
+            let parts = key.split(whereSeparator: { "-‐‑".contains($0) })
+            guard parts.count >= 2, parts.allSatisfy({ $0.count >= 2 }) else { return false }
+            var hasCommonPart = false
+            for part in parts {
+                let word = String(part)
+                let common = TranscriptTerms.isCommonRussianWord(word)
+                if common { hasCommonPart = true }
+                guard common || russianCompoundPrefixes.contains(word) else { return false }
+            }
+            return hasCommonPart
+        }
+        if key.hasPrefix("диджитал") {
+            let ending = String(key.dropFirst("диджитал".count))
+            if russianLoanDigitalEndings.contains(ending) { return true }
+        }
+        for prefix in russianSolidPrefixes where key.hasPrefix(prefix) {
+            let rest = String(key.dropFirst(prefix.count))
+            if rest.count >= 4 && TranscriptTerms.isCommonRussianWord(rest) {
+                return true
+            }
+        }
+        return false
+    }
 
     private static func hasDistinctForeignLetters(_ text: String) -> Bool {
         if text.rangeOfCharacter(from: nonRussianCyrillicLetters) != nil { return true }
@@ -273,12 +493,26 @@ enum MeetingRecognitionLanguage {
         let first = words[start]
         if count == 1, first.suspect, first.script == .latin,
            englishLoans.contains(source.substring(with: first.range).lowercased()) { words[start].suspect = false }
+        if first.script == .latin {
+            for i in run {
+                let raw = source.substring(with: words[i].range)
+                let isAllCaps = raw.count >= 2 && raw == raw.uppercased() && raw != raw.lowercased()
+                let lower = raw.lowercased()
+                if !isAllCaps && (nonEnglishLatinNoiseMarkers.contains(lower) || isPortugueseMouVerb(raw)) {
+                    for j in run { words[j].suspect = true }
+                    return
+                }
+            }
+        }
         if first.script == .cyrillic {
             for i in run {
                 let raw = source.substring(with: words[i].range)
                 let isAllCaps = raw.count >= 2 && raw == raw.uppercased() && raw != raw.lowercased()
-                let key = raw.lowercased().replacingOccurrences(of: "ё", with: "е")
-                if !isAllCaps && ukrainianLexicalMarkers.contains(key) {
+                let lower = raw.lowercased()
+                let key = lower.replacingOccurrences(of: "ё", with: "е")
+                if !isAllCaps && (ukrainianLexicalMarkers.contains(key)
+                    || isUkrainianReflexiveVerb(lower)
+                    || hasUkrainianApostrophe(raw)) {
                     for j in run { words[j].suspect = true }
                     return
                 }
@@ -290,6 +524,7 @@ enum MeetingRecognitionLanguage {
         let unknownCyrillic = count == 1 && first.script == .cyrillic && !first.suspect && first.range.length >= 5
             && !TranscriptTerms.isCommonRussianWord(firstKey)
             && !russianInterjectionsAndParticles.contains(firstKey)
+            && !isKnownRussianCompoundOrLoan(firstKey)
         guard count >= 2 || unknownCyrillic else { return }
         let span = NSUnionRange(first.range, words[end - 1].range)
         guard count == 1 || span.length >= 10 else { return }
@@ -311,6 +546,7 @@ enum MeetingRecognitionLanguage {
                     !AbbreviationFamilies.isRussianFunctionWord(key)
                         && !TranscriptTerms.isCommonRussianWord(key)
                         && !russianInterjectionsAndParticles.contains(key)
+                        && !isKnownRussianCompoundOrLoan(key)
                 }.count
                 if unknownCount == 0 { return }
             }
@@ -412,6 +648,16 @@ enum MeetingRecognitionLanguage {
         }
     }
 
+    private static func isSubsequence(_ needle: [String], in haystack: [String]) -> Bool {
+        guard !needle.isEmpty else { return true }
+        var index = 0
+        for item in haystack where item == needle[index] {
+            index += 1
+            if index == needle.count { return true }
+        }
+        return false
+    }
+
     /// Both arguments are unprompted readings of the same audio from
     /// independent models. Exact agreement supplies every replacement word.
     static func confirmedText(_ candidate: String, corroboration: String?, original: String, vocabulary: String) -> String? {
@@ -419,11 +665,41 @@ enum MeetingRecognitionLanguage {
         let candidate = candidate.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
         let original = original.precomposedStringWithCanonicalMapping
         guard let damage = damage(in: original, vocabulary: vocabulary),
-              damage.whole || damage.spans.count == 1,
-              unclearText(for: candidate, vocabulary: vocabulary) == nil else { return nil }
+              damage.whole || !damage.spans.isEmpty,
+              Self.damage(in: candidate, vocabulary: vocabulary) == nil else { return nil }
         let heard = Reading(candidate), checked = Reading(corroboration.precomposedStringWithCanonicalMapping)
         guard !heard.keys.isEmpty, heard.literalValues == checked.literalValues else { return nil }
-        let old = Reading(original), disputed = damage.spans[0]
+        let old = Reading(original)
+        if !damage.whole && damage.spans.count >= 2 {
+            let exactAgreement = heard.keys == checked.keys
+            if !exactAgreement {
+                let hasForeign = damage.spans.contains { hasDistinctForeignLetters(old.source.substring(with: $0)) }
+                guard !hasForeign,
+                      ParakeetRecognitionPolicy.hasRussianTextEvidence(candidate),
+                      ParakeetRecognitionPolicy.hasRussianTextEvidence(corroboration),
+                      agreesApartFromEdgeParticles(heard.keys[...], checked.keys[...]) else { return nil }
+            }
+            guard heard.keys.contains(where: {
+                $0 != "неразборчиво" && $0.contains { $0.isLetter || $0.isNumber }
+            }) else { return nil }
+            let undamaged = old.ranges.indices.compactMap { i -> String? in
+                damage.spans.contains { NSIntersectionRange($0, old.ranges[i]).length > 0 } ? nil : old.keys[i]
+            }
+            let requiredLiterals = undamaged.filter { key in
+                key.contains { $0.isNumber || (!$0.isLetter && !"-‐‑".contains($0)) }
+            }
+            guard isSubsequence(old.literalValues, in: heard.literalValues),
+                  isSubsequence(requiredLiterals, in: heard.keys) else { return nil }
+            let preservesAnchors = isSubsequence(undamaged, in: heard.keys)
+                && (exactAgreement || isSubsequence(undamaged, in: checked.keys))
+            guard preservesAnchors || (
+                exactAgreement
+                    && ParakeetRecognitionPolicy.hasRussianTextEvidence(candidate)
+                    && ParakeetRecognitionPolicy.hasRussianTextEvidence(corroboration)
+            ) else { return nil }
+            return candidate
+        }
+        let disputed = damage.spans[0]
         let prefix = damage.whole ? 0 : old.ranges.prefix { NSMaxRange($0) <= disputed.location }.count
         let suffix = damage.whole ? 0 : old.ranges.reversed().prefix { $0.location >= NSMaxRange(disputed) }.count
         guard heard.keys.count > prefix + suffix,

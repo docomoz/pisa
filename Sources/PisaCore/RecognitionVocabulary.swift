@@ -173,11 +173,13 @@ enum RecognitionVocabulary {
             let digits: String
             let numericAcronym: Bool
             let isMultiWord: Bool
+            let preserveLowercaseMidSentence: Bool
             let expression: NSRegularExpression
             let requiredSubstrings: [String] // any-of substrings in lowercased ё->е text
         }
         struct CyrillicRule {
             let stem: String
+            let preserveLowercaseMidSentence: Bool
             let expression: NSRegularExpression
             let prefixKey: String
             let suffixKey: String
@@ -217,8 +219,12 @@ enum RecognitionVocabulary {
                 }
                 guard let expression = RecognitionVocabulary.expression(for: #"(?<![\p{L}\p{N}])(?:"# + pattern + #")(?![\p{L}\p{N}])"#) else { continue }
                 let isMultiWord = !numericAcronym && term.contains(where: \.isWhitespace)
+                let preserveLowercaseMidSentence = !numericAcronym && !isMultiWord
+                    && RecognitionVocabulary.preservesLowercaseCommonNoun(term)
                 direct.append(DirectRule(term: term, digits: digits, numericAcronym: numericAcronym,
-                                         isMultiWord: isMultiWord, expression: expression, requiredSubstrings: required))
+                                         isMultiWord: isMultiWord,
+                                         preserveLowercaseMidSentence: preserveLowercaseMidSentence,
+                                         expression: expression, requiredSubstrings: required))
             }
             directRules = direct
             multiWordRules = direct.filter(\.isMultiWord)
@@ -245,7 +251,9 @@ enum RecognitionVocabulary {
                 let lastPart = String(parts.last ?? Substring(foldedStem))
                 let prefixKey = String(firstPart.prefix(min(3, firstPart.count)))
                 let suffixKey = String(lastPart.suffix(min(3, lastPart.count)))
-                cyrillic.append(CyrillicRule(stem: stem, expression: expression, prefixKey: prefixKey, suffixKey: suffixKey))
+                let preserveLowercaseMidSentence = RecognitionVocabulary.preservesLowercaseCommonNoun(term)
+                cyrillic.append(CyrillicRule(stem: stem, preserveLowercaseMidSentence: preserveLowercaseMidSentence,
+                                             expression: expression, prefixKey: prefixKey, suffixKey: suffixKey))
             }
             cyrillicRules = cyrillic
         }
@@ -278,7 +286,7 @@ enum RecognitionVocabulary {
         init?(term: String) {
             let body: String
             let acronym = AbbreviationFamilies.isBase(term)
-            let requiresExactCase = acronym && AbbreviationFamilies.isRussianFunctionWord(term)
+            let requiresExactCase = acronym && (AbbreviationFamilies.isRussianFunctionWord(term) || AbbreviationFamilies.isRussianNumeralHomograph(term))
             var exactAny: [String] = []
             var foldedAny: [String] = []
             var foldedAll: [String] = []
@@ -424,7 +432,12 @@ enum RecognitionVocabulary {
             } else {
                 for match in matches.reversed()
                 where !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
-                    output.replaceCharacters(in: match.range, with: sentenceCase(rule.term, replacing: match.range, in: result))
+                    output.replaceCharacters(in: match.range, with: sentenceCase(
+                        rule.term,
+                        replacing: match.range,
+                        in: result,
+                        preserveLowercaseMidSentence: rule.preserveLowercaseMidSentence
+                    ))
                     changed = true
                 }
             }
@@ -433,7 +446,18 @@ enum RecognitionVocabulary {
                 folded = fold(result)
             }
         }
-        return normalizeCyrillicSpelling(in: result, folded: folded, rules: vocab.cyrillicRules, multiWordRules: vocab.multiWordRules)
+        result = normalizeCyrillicSpelling(in: result, folded: folded, rules: vocab.cyrillicRules, multiWordRules: vocab.multiWordRules)
+        if result.contains("СТО") {
+            let protectedSto = TranscriptOrthography.literalRanges(in: result)
+                + multiWordRanges(in: result, folded: fold(result), rules: vocab.multiWordRules)
+            result = TranscriptOrthography.normalizeNumericSto(in: result, protecting: protectedSto)
+        }
+        if result.contains("2ГИС") || result.contains("2GIS") {
+            let protectedLoc = TranscriptOrthography.literalRanges(in: result)
+                + multiWordRanges(in: result, folded: fold(result), rules: vocab.multiWordRules)
+            result = TranscriptOrthography.normalizeTwoGisLocative(in: result, protecting: protectedLoc)
+        }
+        return result
     }
 
     private static let cardinalForms = [
@@ -485,7 +509,12 @@ enum RecognitionVocabulary {
             where !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
                 let ending = match.range(at: 1)
                 let suffix = ending.location == NSNotFound ? "" : ns.substring(with: ending).lowercased()
-                output.replaceCharacters(in: match.range, with: sentenceCase(rule.stem + suffix, replacing: match.range, in: result))
+                output.replaceCharacters(in: match.range, with: sentenceCase(
+                    rule.stem + suffix,
+                    replacing: match.range,
+                    in: result,
+                    preserveLowercaseMidSentence: rule.preserveLowercaseMidSentence
+                ))
                 changed = true
             }
             if changed {
@@ -661,12 +690,57 @@ enum RecognitionVocabulary {
                 ? ["ами", "ам", "ах", "ов", "ом", "а", "у", "е", "ы", "и", ""] : [""])
     }
 
-    private static func sentenceCase(_ spelling: String, replacing range: NSRange, in text: String) -> String {
-        guard spelling.first?.isLowercase == true, cyrillicForm(spelling) != nil,
-              let source = Range(range, in: text), text[source].first?.isUppercase == true else { return spelling }
-        let line = text[..<source.lowerBound].reversed().prefix { $0 != "\n" && $0 != "\r" }.reversed()
+    private static let commonITNounStems: Set<String> = [
+        "пуш", "фич", "бриф", "релиз", "спринт", "таск", "баг", "фикс",
+        "деплой", "мердж", "стейдж", "бэклог", "беклог", "стендап", "митап",
+        "оффер", "онбординг", "промпт", "токен", "продакт", "проджект",
+        "апдейт", "роутер", "хедер", "кеш", "кэш", "лид", "тренд", "скрипт",
+        "сервер", "клиент"
+    ]
+
+    private static func preservesLowercaseCommonNoun(_ term: String) -> Bool {
+        guard term.count >= 3,
+              term.first?.isUppercase == true,
+              term.dropFirst().allSatisfy(\.isLowercase),
+              term.unicodeScalars.allSatisfy({ (0x410...0x44F).contains($0.value) || $0.value == 0x401 || $0.value == 0x451 }) else {
+            return false
+        }
+        let folded = fold(term)
+        guard !TranscriptTerms.isKnownEntityForm(folded),
+              !TranscriptTerms.hasRussianSurnameEnding(folded) else {
+            return false
+        }
+        if TranscriptTerms.isCommonRussianWord(folded) || commonITNounStems.contains(folded) {
+            return true
+        }
+        if let (stem, _) = cyrillicForm(term) {
+            if commonITNounStems.contains(fold(stem)) { return true }
+        }
+        return false
+    }
+
+    private static func isAtSentenceStart(_ index: String.Index, in text: String) -> Bool {
+        let line = text[..<index].reversed().prefix { $0 != "\n" && $0 != "\r" }.reversed()
         let preceding = line.last { !$0.isWhitespace && !"«“\"'([—".contains($0) }
-        guard preceding == nil || preceding.map({ ".!?…".contains($0) }) == true else { return spelling }
+        return preceding == nil || preceding.map({ ".!?…".contains($0) }) == true
+    }
+
+    private static func sentenceCase(
+        _ spelling: String,
+        replacing range: NSRange,
+        in text: String,
+        preserveLowercaseMidSentence: Bool = false
+    ) -> String {
+        guard let source = Range(range, in: text) else { return spelling }
+        if spelling.first?.isUppercase == true {
+            guard preserveLowercaseMidSentence,
+                  text[source].first?.isLowercase == true,
+                  !isAtSentenceStart(source.lowerBound, in: text) else { return spelling }
+            return spelling.prefix(1).lowercased() + spelling.dropFirst()
+        }
+        guard spelling.first?.isLowercase == true, cyrillicForm(spelling) != nil,
+              text[source].first?.isUppercase == true,
+              isAtSentenceStart(source.lowerBound, in: text) else { return spelling }
         return spelling.prefix(1).uppercased() + spelling.dropFirst()
     }
 

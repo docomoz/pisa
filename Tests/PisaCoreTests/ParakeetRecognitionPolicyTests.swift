@@ -442,6 +442,182 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
         )
     }
 
+    func testConfirmedTextRecoversMultiSpanDamagedUtterances() {
+        let multiMaskSource = "Bah bah ouais. Panie, от em SEMA dele."
+        XCTAssertEqual(MeetingRecognitionLanguage.unclearText(for: multiMaskSource, vocabulary: ""), "… …, от …")
+        XCTAssertEqual(MeetingRecognitionLanguage.unclearText(for: "Panie zermou, от em dele.", vocabulary: ""), "…, от …")
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.confirmedText(
+                "Ну вот, от этого зависит.",
+                corroboration: "ну вот от этого зависит",
+                original: multiMaskSource,
+                vocabulary: ""
+            ),
+            "Ну вот, от этого зависит."
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.confirmedText(
+                "Ну вот оттуда и идём.",
+                corroboration: "ну вот оттуда и идем",
+                original: multiMaskSource,
+                vocabulary: ""
+            ),
+            "Ну вот оттуда и идём."
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.confirmedText(
+                "Ну, работа тут есть.",
+                corroboration: "ну работа тут есть",
+                original: "So you can работа to you.",
+                vocabulary: ""
+            ),
+            "Ну, работа тут есть."
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.confirmedText(
+                "Договорились. Мы всё проверили. До завтра. Девять.",
+                corroboration: "договорились мы все проверили до завтра девять",
+                original: "Договорились. Nous avons beaucoup de choses importantes en commun. До завтра. Devět.",
+                vocabulary: ""
+            ),
+            "Договорились. Мы всё проверили. До завтра. Девять."
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.confirmedText(
+                "Да, мы проверили, от него делаем.",
+                corroboration: "мы проверили от него делаем",
+                original: "Мы, Дякую за розмову, от, що, делаем.",
+                vocabulary: ""
+            ),
+            "Да, мы проверили, от него делаем."
+        )
+
+        // Отрицательные контроли для многоспанового восстановления
+        XCTAssertNil(
+            MeetingRecognitionLanguage.confirmedText(
+                "Ну вот, от этого зависит.",
+                corroboration: "ну вот от другого зависит",
+                original: multiMaskSource,
+                vocabulary: ""
+            )
+        )
+        XCTAssertNil(
+            MeetingRecognitionLanguage.confirmedText(
+                "Ну вот, от його зависит.",
+                corroboration: "ну вот от його зависит",
+                original: multiMaskSource,
+                vocabulary: ""
+            )
+        )
+        XCTAssertNil(
+            MeetingRecognitionLanguage.confirmedText(
+                "Обсудим от них.",
+                corroboration: "обсудим от них",
+                original: "За $37 обсудим Devět, от Číslo.",
+                vocabulary: ""
+            )
+        )
+        XCTAssertNil(
+            MeetingRecognitionLanguage.confirmedText(
+                "They are fine.",
+                corroboration: "they are fine",
+                original: "Мы Devět, от Číslo.",
+                vocabulary: ""
+            )
+        )
+        XCTAssertNil(
+            MeetingRecognitionLanguage.confirmedText(
+                "Ну вот, от этого зависит.",
+                corroboration: nil,
+                original: multiMaskSource,
+                vocabulary: ""
+            )
+        )
+    }
+
+    func testHiddenUkrainianismsWithoutDistinctLettersAreCaughtAndRussianFormsPreserved() {
+        for ukrainian in [
+            "Вони внизу отображаються.",
+            "його нет.",
+            "Чому",
+            "Картинки збираються там.",
+            "П'ять хвилин.",
+            "Немає доступу.",
+            "Може вони завтра прийдуть.",
+        ] {
+            XCTAssertEqual(MeetingRecognitionLanguage.unclearText(for: ukrainian, vocabulary: ""), "Неразборчиво", ukrainian)
+        }
+        XCTAssertEqual(MeetingRecognitionLanguage.unclearText(for: "Макс, ти на зам'ють.", vocabulary: ""), "Макс, …")
+        XCTAssertNil(MeetingRecognitionLanguage.unclearText(for: "Макс, ти на зам'ють.", vocabulary: "зам'ють"))
+
+        for validRussian in [
+            "у моего друга",
+            "Ну може мы завтра созвонимся.",
+            "Бизнес-аккаунты открываются сразу.",
+            "В автонаборов добавили сценарий.",
+            "В диджитале там три коллеги.",
+            "Контент-продукт и онлайн-запись готовы.",
+            "2ГИС'е",
+            "В 2ГИС'е всё работает.",
+            "ЛПР'ов",
+            "Спросим у ЛПР'ов.",
+            "LLM'ки",
+            "Проверяем LLM'ки.",
+        ] {
+            XCTAssertNil(MeetingRecognitionLanguage.unclearText(for: validRussian, vocabulary: ""), validRussian)
+        }
+    }
+
+    func testNoisyMixedAndPseudoForeignHallucinationsAreMaskedWithoutBreakingTechCodeSwitching() {
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.unclearText(for: "But they zermou чёрный черты.", vocabulary: ""),
+            "… чёрный черты."
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.unclearText(for: "So you can работа to you.", vocabulary: ""),
+            "… работа …"
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.unclearText(for: "Bah bah ouais.", vocabulary: ""),
+            "Неразборчиво"
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.unclearText(for: "em SEMA dele.", vocabulary: ""),
+            "Неразборчиво"
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.unclearText(for: "em SEMA dele.", vocabulary: "SEMA"),
+            "… SEMA …"
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.unclearText(for: "Excel que это.", vocabulary: ""),
+            "… это."
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.unclearText(for: "Excel que это.", vocabulary: "Excel"),
+            "Excel … это."
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.unclearText(for: "Panie …", vocabulary: ""),
+            "Неразборчиво"
+        )
+
+        for legitimateCodeSwitching in [
+            "задеплоили в production",
+            "сделали feature toggle",
+            "перешли на Kubernetes",
+            "сценарий CrossOver",
+            "доставка, collect, бронь",
+            "Мы обсудили this and that.",
+            "Оставляем модель as is и катим в прод.",
+            "Этот фикс for you подходит.",
+            "Эта задача on it висит.",
+            "Надо сделать to be готовым.",
+        ] {
+            XCTAssertNil(MeetingRecognitionLanguage.unclearText(for: legitimateCodeSwitching, vocabulary: ""), legitimateCodeSwitching)
+        }
+    }
+
 }
 
 final class MicrophoneLanguageTests: XCTestCase {

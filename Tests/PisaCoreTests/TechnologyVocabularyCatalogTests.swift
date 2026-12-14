@@ -126,4 +126,40 @@ final class TechnologyVocabularyCatalogTests: XCTestCase {
         XCTAssertEqual(vocabulary.apply(to: ordinary), ordinary)
         XCTAssertTrue(vocabulary.observedTerms(in: [ordinary], limit: 8).isEmpty)
     }
+
+    func testCXBlocksCountingWordsWhilePreservingSpokenInitialism() {
+        let counting = "Си икс тысяч, си икс миллионов, си икс минут, си икс процентов, си икс %, си икс клиентов, си икс человек, си икс штук, си икс раз, си икс рублей, си икс лет, си икс дней, си икс часов."
+        XCTAssertEqual(vocabulary.apply(to: counting), counting)
+        XCTAssertTrue(vocabulary.observedTerms(in: [counting], limit: 8).isEmpty)
+        XCTAssertEqual(vocabulary.apply(to: "Сверили си икс и цэ икс в отчёте."), "Сверили CX и CX в отчёте.")
+    }
+
+    func testExcelVsXLSizeRangeContext() {
+        XCTAssertEqual(
+            vocabulary.apply(to: "Размеры XS, S, M, L, эксель, XXL и размер икс эль."),
+            "Размеры XS, S, M, L, XL, XXL и размер XL."
+        )
+        XCTAssertEqual(
+            vocabulary.apply(to: "Футболка размера эксель и уровня эксель."),
+            "Футболка размера XL и уровня XL."
+        )
+        XCTAssertEqual(
+            vocabulary.apply(to: "В таблице размера эксель сверили формулы и ячейки."),
+            "В таблице размера Excel сверили формулы и ячейки."
+        )
+        XCTAssertEqual(
+            vocabulary.apply(to: "В экселе, в аутлуке и в майндбоксе."),
+            "В Excel, в Outlook и в Mindbox."
+        )
+    }
+
+    func testWhatsAppConjunctionSlipAndCDPSpacedLatin() {
+        let protected = "Если вотсап, что делать дальше? Если ватсап что пошло не так."
+        XCTAssertEqual(vocabulary.apply(to: protected), protected)
+        XCTAssertEqual(
+            vocabulary.apply(to: "Если вотсап ответил, что готово, и если вотсап что-то прислал."),
+            "Если WhatsApp ответил, что готово, и если WhatsApp что-то прислал."
+        )
+        XCTAssertEqual(vocabulary.apply(to: "Настроили C D P и Си Ди Пи."), "Настроили CDP и CDP.")
+    }
 }

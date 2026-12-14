@@ -1114,4 +1114,36 @@ final class RussianRecognitionTests: XCTestCase {
         }
     }
 
+    func testPhraseLoopDetectionTriggersRecheckAndCanReviseWithoutTouchingShortRepeats() {
+        let looped = "...Юрий я на радостях позвонил в пятницу ещё. Легке Прайс у на радостях позвонил в пятницу ещё."
+        let acoustic = "юрий я на радостях позвонил в пятницу еще"
+        let verified = "Юрий, я на радостях позвонил в пятницу ещё."
+
+        XCTAssertTrue(RussianRecognition.hasConfirmedPhraseLoop(in: looped, acoustic: acoustic))
+        XCTAssertTrue(RussianRecognition.shouldRecheck(language: "Russian", duration: 6.0, original: looped, alternative: acoustic))
+        XCTAssertTrue(RussianRecognition.canRevise(original: looped, corroboration: acoustic, hypothesis: acoustic, vocabulary: ""))
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: looped,
+                candidate: verified,
+                corroboration: acoustic,
+                hypothesis: acoustic,
+                vocabulary: "",
+                usesCyrillicHints: false
+            ),
+            "...Юрий я на радостях позвонил в пятницу ещё."
+        )
+
+        // Negative controls: spoken repetition in both reads and short 1-2 word repeats stay untouched.
+        let spokenRepeat = "Мы будем проверять это сегодня и мы будем проверять это сегодня."
+        XCTAssertFalse(RussianRecognition.hasConfirmedPhraseLoop(in: spokenRepeat, acoustic: spokenRepeat))
+        for short in [
+            "Мы передали данные данные в систему сразу.",
+            "Да, да, да, да, мы всё проверили вчера.",
+            "Очень, очень хороший результат сегодня."
+        ] {
+            XCTAssertFalse(RussianRecognition.hasConfirmedPhraseLoop(in: short, acoustic: "мы все проверили"), short)
+        }
+    }
+
 }

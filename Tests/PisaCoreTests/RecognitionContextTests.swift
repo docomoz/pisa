@@ -2360,4 +2360,150 @@ final class RecognitionContextTests: XCTestCase {
         )
     }
 
+    func testEstablishedElidableInitialismPlansAndRepairsVowelElisionHomophones() throws {
+        // 1. "то MCP" -> "то Сибирь" when MCP is established within ±45s.
+        let mcpVocab = "MCP, PNL, ClickHouse"
+        let mcpSpoken = SpokenVocabulary(mcpVocab)
+        let mcpContextSeg = segment(10, 16, "Вчера мы настроили MCP на новом сервере.")
+        let mcpTargetText = "В целом то Сибирь сегодня обновили."
+        let mcpTarget = segment(40, 46, mcpTargetText)
+        let mcpIndependent = "в целом то сибирь сегодня обновили"
+        let mcpRetry = try XCTUnwrap(
+            RecognitionContext(segments: [mcpContextSeg, mcpTarget]).plan(
+                for: mcpTarget,
+                independent: mcpIndependent,
+                vocabulary: mcpVocab,
+                spokenVocabulary: mcpSpoken
+            )
+        )
+        XCTAssertTrue(mcpRetry.established.contains("MCP"))
+        XCTAssertTrue(mcpRetry.glossaryNearMissTerms.contains("MCP"))
+        let mcpSpans = mcpRetry.targetSpans(in: mcpTargetText, corroboration: mcpIndependent)
+        XCTAssertTrue(mcpSpans.contains { mcpTargetText[$0] == "Сибирь" })
+        let mcpExpected = "В целом то MCP сегодня обновили."
+        XCTAssertEqual(
+            RecognitionContext.revisedText(
+                original: mcpTargetText,
+                candidate: mcpExpected,
+                corroboration: mcpIndependent,
+                retry: mcpRetry,
+                vocabulary: mcpVocab,
+                candidateIsAcoustic: true
+            ),
+            mcpExpected
+        )
+        XCTAssertNil(
+            RecognitionContext.revisedText(
+                original: mcpTargetText,
+                candidate: mcpExpected,
+                corroboration: mcpIndependent,
+                retry: mcpRetry,
+                vocabulary: mcpVocab,
+                candidateIsAcoustic: false
+            )
+        )
+
+        // 2. "с этими ЛПРами" -> "с этими порами" when ЛПР is established within ±45s.
+        let lprVocab = "ЛПР, MCP"
+        let lprSpoken = SpokenVocabulary(lprVocab)
+        let lprContextSeg = segment(15, 22, "Нужно согласовать бюджет с ЛПР до пятницы.")
+        let lprTargetText = "С этими порами мы договорились встретиться."
+        let lprTarget = segment(50, 56, lprTargetText)
+        let lprIndependent = "с этими порами мы договорились встретиться"
+        let lprRetry = try XCTUnwrap(
+            RecognitionContext(segments: [lprContextSeg, lprTarget]).plan(
+                for: lprTarget,
+                independent: lprIndependent,
+                vocabulary: lprVocab,
+                spokenVocabulary: lprSpoken
+            )
+        )
+        XCTAssertTrue(lprRetry.established.contains("ЛПР"))
+        XCTAssertTrue(lprRetry.glossaryNearMissTerms.contains("ЛПР"))
+        let lprSpans = lprRetry.targetSpans(in: lprTargetText, corroboration: lprIndependent)
+        XCTAssertTrue(lprSpans.contains { lprTargetText[$0] == "порами" })
+        for candidateForm in ["ЛПР'ами", "ЛПРами"] {
+            let lprExpected = "С этими \(candidateForm) мы договорились встретиться."
+            XCTAssertEqual(
+                RecognitionContext.revisedText(
+                    original: lprTargetText,
+                    candidate: lprExpected,
+                    corroboration: lprIndependent,
+                    retry: lprRetry,
+                    vocabulary: lprVocab,
+                    candidateIsAcoustic: true
+                ),
+                lprExpected
+            )
+            XCTAssertNil(
+                RecognitionContext.revisedText(
+                    original: lprTargetText,
+                    candidate: lprExpected,
+                    corroboration: lprIndependent,
+                    retry: lprRetry,
+                    vocabulary: lprVocab,
+                    candidateIsAcoustic: false
+                )
+            )
+        }
+
+        // Negative controls:
+        // a) Outside ±45s (or unestablished) -> must NOT schedule "Сибирь" or "порами".
+        let farMcp = segment(10, 16, "Вчера мы настроили MCP на новом сервере.")
+        let farTarget = segment(120, 126, mcpTargetText)
+        let farPlan = RecognitionContext(segments: [farMcp, farTarget]).plan(
+            for: farTarget,
+            independent: mcpIndependent,
+            vocabulary: mcpVocab,
+            spokenVocabulary: mcpSpoken
+        )
+        XCTAssertTrue(farPlan?.glossaryNearMissTerms.isEmpty ?? true)
+
+        let unestablishedLprPlan = RecognitionContext(segments: [lprTarget]).plan(
+            for: lprTarget,
+            independent: lprIndependent,
+            vocabulary: lprVocab,
+            spokenVocabulary: lprSpoken
+        )
+        XCTAssertTrue(unestablishedLprPlan?.glossaryNearMissTerms.isEmpty ?? true)
+
+        // b) Ordinary words / non-matching entities stay protected even when MCP & ЛПР are established nearby.
+        for safeText in [
+            "Проверь верхнюю панель для нового отчёта.",
+            "Ребёнок забыл школьный пенал на первом уроке.",
+            "Эти клиенты просили перенести встречу на завтра.",
+            "В целом то Сочи сегодня обновили.",
+            "С этими делами мы договорились встретиться."
+        ] {
+            let safeSeg = segment(45, 51, safeText)
+            let safePlan = RecognitionContext(segments: [mcpContextSeg, lprContextSeg, safeSeg]).plan(
+                for: safeSeg,
+                independent: safeText,
+                vocabulary: "MCP, ЛПР, PNL, ClickHouse",
+                spokenVocabulary: SpokenVocabulary("MCP, ЛПР, PNL, ClickHouse")
+            )
+            XCTAssertTrue(safePlan?.glossaryNearMissTerms.isEmpty ?? true, "Unexpected near-miss for: \(safeText)")
+        }
+
+        // c) Short 2-letter initialisms (ML -> "на мели") and agreed short (< 5 letter) lowercase common
+        // words (SDK -> "на токе", SLA -> "по силе") must NOT schedule Qwen calls.
+        let shortInitVocab = "ML, SDK, SLA"
+        let shortInitSpoken = SpokenVocabulary(shortInitVocab)
+        let shortInitContext = segment(20, 26, "Мы настроили ML, подключили SDK и проверили SLA вчера.")
+        for (text, independent) in [
+            ("Корабль оказался на мели около берега.", "корабль оказался на мели около берега"),
+            ("Сервис остановился на токе при проверке.", "сервис остановился на токе при проверке"),
+            ("Мы действуем по силе своих возможностей.", "мы действуем по силе своих возможностей")
+        ] {
+            let seg = segment(42, 48, text)
+            let plan = RecognitionContext(segments: [shortInitContext, seg]).plan(
+                for: seg,
+                independent: independent,
+                vocabulary: shortInitVocab,
+                spokenVocabulary: shortInitSpoken
+            )
+            XCTAssertTrue(plan?.glossaryNearMissTerms.isEmpty ?? true, "Unexpected elided trigger for: \(text)")
+        }
+    }
+
 }

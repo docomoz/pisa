@@ -995,7 +995,7 @@ actor Transcriber {
             }
 
             if replacements.isEmpty {
-                return updated
+                return RecognitionOverlapFilter.filter(updated)
             }
             var result: [TranscriptSegment] = []
             result.reserveCapacity(updated.count + replacements.count)
@@ -1006,7 +1006,7 @@ actor Transcriber {
                     result.append(updated[idx])
                 }
             }
-            return result
+            return RecognitionOverlapFilter.filter(result)
         } catch {
             if error is CancellationError { return segments }
             Self.transcriptionLog.error("Live microphone finalization skipped: \(error.localizedDescription, privacy: .public)")
@@ -3544,6 +3544,20 @@ actor Transcriber {
                     }
                 }
 
+                // Skip Phase B prep and Phase C verifier calls for phantom nested remote
+                // microsegments whose audio is >= 85% covered by an already-clean parent turn.
+                let preFilterPhantomIDs = RecognitionOverlapFilter.phaseBPhantomSegmentIDs(in: firstPass.segments)
+                if !preFilterPhantomIDs.isEmpty {
+                    firstPass.removeSegments(withIDs: preFilterPhantomIDs)
+                    deferredJobs.removeAll { preFilterPhantomIDs.contains($0.segmentID) }
+                    committedSegmentCount = firstPass.segments.count
+                    if let checkpoint, let checkpointURL {
+                        try await ProtectedFileRead.waitForAccess(read: {
+                            try checkpoint.save(to: checkpointURL, force: true)
+                        }, onDenied: {})
+                    }
+                }
+
                 // Precompute targeted secondary Parakeet (GPU) and GigaAM (CPU) clips in
                 // parallel while both Phase B models are resident, avoiding filler churn
                 // and Phase C reloads of GigaAM/Parakeet on top of Qwen3-ASR.
@@ -4338,7 +4352,8 @@ actor Transcriber {
             }
             keepGenerated = true
         }
-        let finalSegments = (!live && profiles != nil) ? SpeakerClustering.assign(localized, profiles: profiles!) : localized
+        let clusteredSegments = (!live && profiles != nil) ? SpeakerClustering.assign(localized, profiles: profiles!) : localized
+        let finalSegments = RecognitionOverlapFilter.filter(clusteredSegments, preceding: live ? preceding : [])
         await reportUpdate(1, 1, "Расшифровка готова", false)
         return WindowPass(segments: finalSegments)
     }
@@ -5904,6 +5919,28 @@ actor Transcriber {
         try trackReader(for: url).samples(from: start, to: end)
     }
 
+    private static func hasValidRussianFallbackText(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !MeetingSpeechText.containsForeignLetters(trimmed),
+              !ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(trimmed) else { return false }
+        var cyrillicWordCount = 0
+        var hasCommonRussianWord = false
+        for token in trimmed.precomposedStringWithCanonicalMapping.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+            if token.unicodeScalars.contains(where: { (0x0400...0x04FF).contains($0.value) }) {
+                cyrillicWordCount += 1
+                if !hasCommonRussianWord {
+                    let folded = token.replacingOccurrences(of: "ё", with: "е")
+                    if TranscriptTerms.isCommonRussianWord(folded) {
+                        hasCommonRussianWord = true
+                    }
+                }
+                if cyrillicWordCount >= 2 && hasCommonRussianWord { return true }
+            }
+        }
+        return false
+    }
+
     private struct DeferredVerifier: Error {}
 
     private func recognize(_ samples: [Float], speechStart: Double, expandedSamples: [Float]?, model: ParakeetRecognitionSession, russian: RussianSpeechRecognizer?, vocabulary: String, duration: Double, isMic: Bool,
@@ -5973,7 +6010,19 @@ actor Transcriber {
         // Retain the interval for the final unprompted language check even if both
         // optional verifiers are unavailable. Dropping it here would lose the turn.
         if MeetingSpeechText.containsForeignLetters(result.text) {
-            return RecognizedSpeech(text: result.text, independentLanguage: false)
+            let foreignAcoustic = precomputedAcoustic ?? (
+                (allowVerifier || !model.memoryPolicy.prefersSequentialBatchModels)
+                    ? acousticRecognition(samples, using: russian, session: model)
+                    : nil
+            )
+            if !model.canVerify, let heard = foreignAcoustic, Self.hasValidRussianFallbackText(heard.text) {
+                return RecognizedSpeech(
+                    text: spokenVocabulary.apply(to: heard.text),
+                    independentLanguage: false,
+                    acoustic: heard
+                )
+            }
+            return RecognizedSpeech(text: result.text, independentLanguage: false, acoustic: foreignAcoustic)
         }
         var primaryText = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
         var spellingEvidence: RecognitionAcousticResult? = precomputedAcoustic
@@ -6040,8 +6089,57 @@ actor Transcriber {
         var text = BackchannelLanguage.sourceForLanguageCheck(primary: primaryText, formatted: spokenVocabulary.apply(to: primaryText),
             duration: duration, vocabulary: vocabulary)
         var uncertainLanguage = false
-        guard text.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains),
-              !MeetingSpeechText.containsForeignLetters(text) else { return nil }
+        guard text.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains) else { return nil }
+        if MeetingSpeechText.containsForeignLetters(text) {
+            let fallbackAcoustic = acoustic ?? spellingEvidence ?? (
+                (allowVerifier || !model.memoryPolicy.prefersSequentialBatchModels)
+                    ? acousticRecognition(samples, using: russian, session: model)
+                    : nil
+            )
+            if let heard = fallbackAcoustic, Self.hasValidRussianFallbackText(heard.text) {
+                if !allowVerifier {
+                    if model.canVerify { onVerifierNeeded() }
+                    return RecognizedSpeech(
+                        text: model.canVerify ? text : spokenVocabulary.apply(to: heard.text),
+                        independentLanguage: false,
+                        acoustic: heard
+                    )
+                }
+                if model.canVerify {
+                    do {
+                        let decoded = try await generate(language: nil, context: "")
+                        let decodedText = spokenVocabulary.apply(to: decoded.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                        let heardText = spokenVocabulary.apply(to: heard.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                        let rescued: String
+                        if let confirmed = MeetingRecognitionLanguage.confirmedText(
+                            decodedText, corroboration: heardText, original: text, vocabulary: vocabulary) {
+                            rescued = confirmed
+                        } else if Self.hasValidRussianFallbackText(decodedText),
+                                  decoded.language == nil || decoded.language?.lowercased() == "russian",
+                                  let agreed = BackchannelLanguage.agreedRussianText(decodedText, corroboration: heardText) {
+                            rescued = agreed
+                        } else if decoded.language?.lowercased() == "russian" {
+                            rescued = heardText
+                        } else {
+                            return RecognizedSpeech(text: text, independentLanguage: false, acoustic: heard)
+                        }
+                        return RecognizedSpeech(text: rescued, independentLanguage: false, acoustic: heard)
+                    } catch is ParakeetRecognitionSession.VerifierUnavailable {
+                        return RecognizedSpeech(
+                            text: spokenVocabulary.apply(to: heard.text),
+                            independentLanguage: false,
+                            acoustic: heard
+                        )
+                    }
+                }
+                return RecognizedSpeech(
+                    text: spokenVocabulary.apply(to: heard.text),
+                    independentLanguage: false,
+                    acoustic: heard
+                )
+            }
+            return nil
+        }
         let fillerSpelling = text.utf8.contains { (65...90).contains($0) || (97...122).contains($0) }
             ? BackchannelLanguage.russianSpelling(ofFiller: text) : nil
         var needsLexicalCheck = fillerSpelling == nil && BackchannelLanguage.shouldRecheckLexical(text, duration: duration, vocabulary: vocabulary)
@@ -6680,12 +6778,25 @@ actor Transcriber {
             let usesCyrillicHints = !cyrillicSites.isEmpty
             // Resolve unambiguous grammar, spelling and vocalized hesitations
             // strictly from already-heard forms before invoking Qwen3-ASR.
-            let localResolution = RecognitionConsensus.resolveLocalDisagreements(
+            var localResolution = RecognitionConsensus.resolveLocalDisagreements(
                 original: text, corroboration: canonical, vocabulary: vocabulary,
                 allowSlavicBareK: allowLocalSlavicBareK)
             if localResolution.localEdits > 0 {
                 text = localResolution.text
                 performanceDiagnostics?["localGrammarEdits", default: 0] += Double(localResolution.localEdits)
+            }
+            if let collapsed = RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                original: text, acoustic: canonical, verified: nil, vocabulary: vocabulary)
+                ?? (rawHypothesis != canonical ? RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                    original: text, acoustic: rawHypothesis, verified: nil, vocabulary: vocabulary) : nil) {
+                text = collapsed
+                localResolution = RecognitionConsensus.resolveLocalDisagreements(
+                    original: text, corroboration: canonical, vocabulary: vocabulary,
+                    allowSlavicBareK: allowLocalSlavicBareK)
+                if localResolution.localEdits > 0 {
+                    text = localResolution.text
+                    performanceDiagnostics?["localGrammarEdits", default: 0] += Double(localResolution.localEdits)
+                }
             }
             let agreedAfterNormalization = RecognitionConsensus.hasAgreedAfterNormalization(
                 text: text,
@@ -6949,7 +7060,11 @@ actor Transcriber {
                                 if let revised = RecognitionConsensus.revisedText(
                                     original: text, candidate: rawCandidate,
                                     corroboration: rawHypothesis, vocabulary: vocabulary,
-                                    dictionaryCorroboration: canonical) {
+                                    dictionaryCorroboration: canonical)
+                                    ?? RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                                        original: text, acoustic: rawHypothesis, verified: rawCandidate, vocabulary: vocabulary)
+                                    ?? (canonical != rawHypothesis ? RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                                        original: text, acoustic: canonical, verified: rawCandidate, vocabulary: vocabulary) : nil) {
                                     text = revised
                                 }
                             }
@@ -6963,7 +7078,9 @@ actor Transcriber {
                                 if let revised = RussianRecognition.revisedText(original: text, candidate: candidate,
                                     corroboration: rawHypothesis, hypothesis: hypothesis, vocabulary: vocabulary,
                                     usesCyrillicHints: usesCyrillicHints, dictionaryCorroboration: canonical,
-                                    rawCandidate: checked.text) {
+                                    rawCandidate: checked.text)
+                                    ?? (canonical != rawHypothesis ? RecognitionConsensus.collapsingConfirmedPhraseLoop(
+                                        original: text, acoustic: canonical, verified: candidate, vocabulary: vocabulary) : nil) {
                                     text = revised
                                 }
                             }

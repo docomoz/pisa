@@ -166,4 +166,67 @@ final class RecognitionTimedWordsTests: XCTestCase {
         XCTAssertTrue(projected[2].needsIndividualFallback)
         XCTAssertTrue(projected[2].primaryWords.isEmpty)
     }
+
+    func testProjectWindowToTurnsSyncsTightJunctionBoundaryWordsUpTo180ms() {
+        // Gap = 0.17s (<= 0.18s): GigaAM's estimated tail pushes "вариант" midpoint into turns[1],
+        // yet it lexically matches Parakeet's last word in turns[0] within ±0.28s of the junction.
+        let turns: [Range<Double>] = [0.0..<4.0, 4.17..<8.0]
+        let primaryText = "Мы взяли вариант дальше проверили."
+        let primaryWords: [RecognitionTimedWord] = [
+            .init(text: "Мы", start: 0.2, end: 0.4),
+            .init(text: "взяли", start: 0.5, end: 1.0),
+            .init(text: "вариант", start: 3.65, end: 4.02),
+            .init(text: "дальше", start: 4.22, end: 4.65),
+            .init(text: "проверили", start: 4.70, end: 5.30)
+        ]
+        let giga = RecognitionAcousticResult(
+            text: "мы взяли вариант дальше проверили",
+            words: [
+                .init(text: "мы", start: 0.2, end: 0.5),
+                .init(text: "взяли", start: 0.5, end: 1.0),
+                .init(text: "вариант", start: 3.96, end: 5.0),
+                .init(text: "дальше", start: 4.30, end: 4.70),
+                .init(text: "проверили", start: 4.75, end: 5.35)
+            ]
+        )
+        let projected = RecognitionTimedWords.projectWindowToTurns(
+            turns: turns,
+            primaryText: primaryText,
+            primaryWords: primaryWords,
+            acousticResult: giga,
+            windowDuration: 8.0
+        )
+        XCTAssertEqual(projected[0].primaryText, "Мы взяли вариант")
+        XCTAssertEqual(projected[1].primaryText, "дальше проверили.")
+        XCTAssertEqual(projected[0].gigaText, "мы взяли вариант")
+        XCTAssertEqual(projected[1].gigaText, "дальше проверили")
+
+        // Symmetric right-side junction sync with 4+ letter shared prefix ("проверил" vs "проверили").
+        let symTurns: [Range<Double>] = [0.0..<4.0, 4.16..<8.0]
+        let symPrimaryText = "Сегодня проверили отчёт."
+        let symPrimaryWords: [RecognitionTimedWord] = [
+            .init(text: "Сегодня", start: 3.45, end: 3.95),
+            .init(text: "проверили", start: 4.18, end: 4.75),
+            .init(text: "отчёт", start: 4.80, end: 5.20)
+        ]
+        let symGiga = RecognitionAcousticResult(
+            text: "сегодня проверил отчет",
+            words: [
+                .init(text: "сегодня", start: 3.45, end: 3.92),
+                .init(text: "проверил", start: 3.92, end: 4.22),
+                .init(text: "отчет", start: 4.80, end: 5.25)
+            ]
+        )
+        let symProjected = RecognitionTimedWords.projectWindowToTurns(
+            turns: symTurns,
+            primaryText: symPrimaryText,
+            primaryWords: symPrimaryWords,
+            acousticResult: symGiga,
+            windowDuration: 8.0
+        )
+        XCTAssertEqual(symProjected[0].primaryText, "Сегодня")
+        XCTAssertEqual(symProjected[1].primaryText, "проверили отчёт.")
+        XCTAssertEqual(symProjected[0].gigaText, "сегодня")
+        XCTAssertEqual(symProjected[1].gigaText, "проверил отчет")
+    }
 }

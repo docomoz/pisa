@@ -136,4 +136,36 @@ final class RecognitionVocabularyTests: XCTestCase {
         XCTAssertEqual(RecognitionVocabulary.apply(to: "в 2гис про и 2ГИС", vocabulary: vocabulary), "в 2ГИС Про и 2GIS")
         XCTAssertEqual(RecognitionVocabulary.apply(to: "в 2ГИС'е", vocabulary: vocabulary), "в 2GIS'е")
     }
+
+    func testTitleCaseCommonRussianAndITNounsPreserveMidSentenceLowercaseWhileProperNamesCapitalize() {
+        let vocabulary = "Пуш, Фича, Продукт, Бриф, Релиз, Спринт, Кинопоиск, Дёгтева, РокетДата"
+        let source = "Новые фичи и пуш готовы. Обсудили продукт, бриф, релиз и спринт. Открыли кинопоиск, позвали дегтеву и рокетдата. Пуш прошёл. Фичи работают."
+        let expected = "Новые фичи и пуш готовы. Обсудили продукт, бриф, релиз и спринт. Открыли Кинопоиск, позвали Дёгтеву и РокетДата. Пуш прошёл. Фичи работают."
+        XCTAssertEqual(RecognitionVocabulary.apply(to: source, vocabulary: vocabulary), expected)
+        XCTAssertEqual(RecognitionVocabulary.apply(to: expected, vocabulary: vocabulary), expected)
+        XCTAssertEqual(RecognitionVocabulary.apply(to: "Открыли Фичу.", vocabulary: vocabulary), "Открыли Фичу.")
+    }
+
+    func testTwoGisPrepositionalLocativeNormalizesOnlyAfterLocativePrepositions() {
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(to: "в 2ГИС'и, во 2ГИС'и и на 2ГИСи, а также в 2GIS'и.", vocabulary: "2ГИС"),
+            "в 2ГИС'е, во 2ГИС'е и на 2ГИС'е, а также в 2ГИС'е."
+        )
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(to: "в 2GIS'и и на 2ГИСи.", vocabulary: "2GIS"),
+            "в 2GIS'е и на 2GIS'е."
+        )
+        XCTAssertEqual(
+            TranscriptOrthography.normalize("в 2ГИС'и, во 2ГИС'и и на 2ГИСи, а также в 2GIS'и."),
+            "в 2ГИС'е, во 2ГИС'е и на 2ГИС'е, а также в 2GIS'е."
+        )
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(to: "у 2ГИС'и и 2ГИСи", vocabulary: "2ГИС"),
+            "у 2ГИС'и и 2ГИС'и"
+        )
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(to: "в 2 ГИС'а", vocabulary: "2GIS"),
+            "в 2GIS'а"
+        )
+    }
 }

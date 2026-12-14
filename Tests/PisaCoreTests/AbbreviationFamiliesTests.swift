@@ -205,4 +205,35 @@ final class AbbreviationFamiliesTests: XCTestCase {
         }
         XCTAssertEqual(SpokenVocabulary("7АБВ, 7АБГ").promptHypothesis("С СемиАБДом."), "С СемиАБДом.")
     }
+
+    func testIndeclinableVowelFinalCyrillicAcronymsDropSpuriousApostropheCases() {
+        let vocab = "ФИБИ, ДЗО, РКО, МГУ, УЗИ, СМИ, ПО, AI"
+        let source = "У ФИБИ'а, к ФИБИ'у и в ФИБИ'е. В ДЗО'ом, по РКО'а, из МГУ'у, на УЗИ'е, в СМИ'а. Работали с ПО'ки и AI'а."
+        let expected = "У ФИБИ, к ФИБИ и в ФИБИ. В ДЗО, по РКО, из МГУ, на УЗИ, в СМИ. Работали с ПО'ки и AI'а."
+        XCTAssertEqual(AbbreviationFamilies(vocab).normalize(in: source), expected)
+        XCTAssertEqual(RecognitionVocabulary.apply(to: source, vocabulary: vocab), expected)
+        XCTAssertEqual(TranscriptOrthography.normalize(source, vocabulary: vocab), expected)
+        XCTAssertEqual(TranscriptOrthography.normalize("У ФИБИ'а и СМИ'ы."), "У ФИБИ и СМИ.")
+    }
+
+    func testNumeralHomographStoRemainsLowercaseAndNumericStoNormalizes() {
+        let vocab = "СТО"
+        XCTAssertEqual(
+            AbbreviationFamilies(vocab).normalize(in: "сто процентов, не сто там, по СТО и СТОшки."),
+            "сто процентов, не сто там, по СТО и СТО'шки."
+        )
+        XCTAssertFalse(RecognitionVocabulary.contains("СТО", in: "сто процентов"))
+        XCTAssertTrue(RecognitionVocabulary.contains("СТО", in: "по СТО"))
+        XCTAssertEqual(
+            TranscriptOrthography.normalize("Там СТО процентов и не СТО там, семьдесят пять, а не СТО, семьдесят пять и от СТО тысяч до СТО три рубля. По СТО и СТО'шки.", vocabulary: vocab),
+            "Там сто процентов и не сто там, семьдесят пять, а не сто, семьдесят пять и от сто тысяч до сто три рубля. По СТО и СТО'шки."
+        )
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(to: "СТО тысяч и СТО% на счету, а не СТО, пятьдесят.", vocabulary: vocab),
+            "Сто тысяч и сто% на счету, а не сто, пятьдесят."
+        )
+        for spatial in ["Доехать до СТО 3 минуты.", "У нас 2 филиала: от СТО на Ленина.", "Там 50, не СТО на Ленина."] {
+            XCTAssertEqual(TranscriptOrthography.normalize(spatial, vocabulary: vocab), spatial, spatial)
+        }
+    }
 }

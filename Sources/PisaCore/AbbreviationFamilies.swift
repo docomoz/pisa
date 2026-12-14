@@ -8,6 +8,10 @@ struct AbbreviationFamilies {
         let ending: String
         var text: String {
             guard !ending.isEmpty else { return base }
+            if AbbreviationFamilies.isIndeclinableCyrillicAcronym(base),
+               AbbreviationFamilies.isCaseEnding(ending) {
+                return base
+            }
             return base + "'" + ending
         }
     }
@@ -29,6 +33,8 @@ struct AbbreviationFamilies {
     static let hyphens = "-‐‑"
     private static let apostrophes = "'’"
     private static let derivedEndingSet = Set(derivedEndings)
+    private static let caseEndingSet = Set(caseEndings)
+    private static let cyrillicUppercaseVowels: Set<Character> = Set("АЕЁИОУЫЭЮЯ")
     private static let derivedEndingsByLastLetter = Dictionary(
         grouping: derivedEndings.sorted { $0.count > $1.count }, by: \.last
     )
@@ -46,6 +52,9 @@ struct AbbreviationFamilies {
         "пусть", "ради", "разве", "с", "сверх", "сквозь", "словно", "со",
         "согласно", "среди", "так", "типа", "то", "у", "уж", "хоть", "хотя",
         "через", "чем", "что", "чтобы"
+    ]
+    private static let russianNumeralHomographs: Set<String> = [
+        "сто", "два", "три", "пять", "семь"
     ]
     private struct Entry {
         let base: String
@@ -92,14 +101,35 @@ struct AbbreviationFamilies {
         return lower.contains("’") ? lower.replacingOccurrences(of: "’", with: "'") : lower
     }
 
+    static func isCaseEnding(_ ending: String) -> Bool {
+        caseEndingSet.contains(ending.lowercased())
+    }
+
+    static func isIndeclinableCyrillicAcronym(_ base: String) -> Bool {
+        guard isBase(base), base.filter(\.isLetter).count >= 2 else { return false }
+        var hasCyrillic = false
+        for scalar in base.unicodeScalars {
+            if (65...90).contains(scalar.value) { return false }
+            if (0x410...0x42F).contains(scalar.value) || scalar.value == 0x401 {
+                hasCyrillic = true
+            }
+        }
+        guard hasCyrillic, let last = base.last else { return false }
+        return cyrillicUppercaseVowels.contains(last)
+    }
+
     static func isRussianFunctionWord(_ token: String) -> Bool {
         russianFunctionWords.contains(token.lowercased())
+    }
+
+    static func isRussianNumeralHomograph(_ token: String) -> Bool {
+        russianNumeralHomographs.contains(token.lowercased())
     }
 
     /// A known base such as ПО needs explicit acronym casing because
     /// its lowercase and sentence-case spellings are ordinary Russian.
     private static func matchesBaseCasing(_ source: String, as base: String) -> Bool {
-        source == base || !isRussianFunctionWord(base)
+        source == base || (!isRussianFunctionWord(base) && !isRussianNumeralHomograph(base))
     }
 
     static func ending(_ raw: String, numeric: Bool, separator: Character? = nil) -> String? {
