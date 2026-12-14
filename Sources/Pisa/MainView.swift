@@ -1863,20 +1863,12 @@ private struct TranscriptionProgress: View {
         return HStack(spacing: PisaDesign.Spacing.related) {
             GeometryReader { geometry in
                 let width = geometry.size.width
-                Capsule().fill(Color.moss.opacity(0.12))
+                Capsule().fill(PisaDesign.Colors.secondaryAction)
                     .overlay(alignment: .leading) {
                         if let fraction {
-                            let fillWidth = fraction > 0 ? min(width, max(6, width * fraction)) : 0
-                            let showsMotion = active && !reduceMotion && fraction > 0 && fraction < 1
-                            Capsule().fill(Color.brandAccent)
+                            let fillWidth = fraction > 0 ? min(width, max(PisaDesign.Metrics.progressHeight, width * fraction)) : 0
+                            Capsule().fill(Color.moss)
                                 .frame(width: fillWidth)
-                                .overlay {
-                                    if showsMotion && fillWidth > 0 {
-                                        progressHighlight
-                                            .measuredForInterfaceTest(.transcriptionProgressHighlight)
-                                    }
-                                }
-                                .clipShape(Capsule())
                                 .measuredForInterfaceTest(.transcriptionProgressFill)
                                 .animation(active && !reduceMotion && fraction < 1 ? .linear(duration: 0.10) : nil, value: fraction)
                         } else {
@@ -1885,7 +1877,7 @@ private struct TranscriptionProgress: View {
                             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: paused)) { context in
                                 let cycle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
                                 let offset = paused ? (width - segmentWidth) / 2 : (width + segmentWidth) * cycle - segmentWidth
-                                Capsule().fill(Color.brandAccent).frame(width: segmentWidth).offset(x: offset)
+                                Capsule().fill(Color.moss).frame(width: segmentWidth).offset(x: offset)
                             }
                         }
                     }
@@ -1906,38 +1898,6 @@ private struct TranscriptionProgress: View {
         .accessibilityRepresentation {
             ProgressView(value: fraction).accessibilityLabel(label)
         }
-    }
-
-    private var progressHighlight: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            let bandWidth = min(90, max(8, width * 0.44))
-            let edgeWidth = min(width, geometry.size.height * 2)
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-                let period = 1.95
-                let cycle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
-                let glow = 0.19 + 0.08 * (1 - cos(2 * .pi * cycle))
-                ZStack(alignment: .leading) {
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .white.opacity(0.12), location: 0.26),
-                            .init(color: .white.opacity(0.34), location: 0.54),
-                            .init(color: .white.opacity(0.13), location: 0.76),
-                            .init(color: .clear, location: 1),
-                        ],
-                        startPoint: .leading, endPoint: .trailing
-                    )
-                    .frame(width: bandWidth)
-                    .offset(x: (width + bandWidth) * cycle - bandWidth)
-
-                    LinearGradient(colors: [.clear, .white.opacity(glow)], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: edgeWidth)
-                        .frame(width: width, alignment: .trailing)
-                }
-            }
-        }
-        .allowsHitTesting(false)
     }
 }
 

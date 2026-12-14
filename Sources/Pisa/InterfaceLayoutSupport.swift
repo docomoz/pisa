@@ -9,7 +9,7 @@ enum InterfaceLayoutElement: Hashable {
     case updateFooterLink, updateFooterIcon
     case transcriptionStatusHeading, transcriptionStatusAction, transcriptionStoppingAction
     case transcriptionProgressCaption, transcriptionProgressRow
-    case transcriptionProgressTrack, transcriptionProgressFill, transcriptionProgressHighlight
+    case transcriptionProgressTrack, transcriptionProgressFill
     case savedAudioTranscriptionAction(String)
     case audioToggleLabel
     case savedAudioFollow(Bool), savedAudioTimecodes, waveformHover

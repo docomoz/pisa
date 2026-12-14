@@ -95,7 +95,7 @@ enum PisaDesign {
         static let labelIconWidth: CGFloat = 24
         static let elapsedWidth: CGFloat = 58
         static let elapsedHeight: CGFloat = 15
-        static let progressHeight: CGFloat = 10
+        static let progressHeight: CGFloat = 6
         static let progressValueWidth: CGFloat = 46
     }
     enum Spacing {
