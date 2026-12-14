@@ -1372,6 +1372,18 @@ actor Transcriber {
                                         embeddingExclusions: input?.exclusions ?? [], embeddingRange: input?.range)
                                 }
                             }
+                            struct LiveRegionItem {
+                                let region: VoiceRegion
+                                let lower: Int
+                                let upper: Int
+                                let regionSamples: [Float]
+                                let speech: Range<Double>
+                                let speechStart: Double
+                                let duration: Double
+                                let expandedSamples: [Float]?
+                            }
+                            var liveItems: [LiveRegionItem] = []
+                            liveItems.reserveCapacity(regions.count)
                             for (index, region) in regions.enumerated() {
                                 try Task.checkCancellation()
                                 let previous = regions[..<index].filter { !$0.recoveredSpeech }.map(\.end).max() ?? 0
@@ -1418,18 +1430,44 @@ actor Transcriber {
                                         sampleCount: samples.count, maximumPadding: 8000)
                                     expandedSamples = expanded.map { Array(samples[$0]) }
                                 } else { expandedSamples = nil }
-                                let inferenceStarted = ContinuousClock.now
-                                var scriptReading: IsolatedScriptReading?
-                                let recognized = try await recognize(regionSamples, speechStart: region.start - Double(lower) / 16000,
-                                    expandedSamples: expandedSamples, model: model,
-                                    russian: russian, vocabulary: recognitionVocabulary, duration: region.end - region.start, isMic: isMic,
-                                    performance: performance,
-                                    diagnostic: collectDiagnostics ? (speech.lowerBound, url.lastPathComponent) : nil,
-                                    saveScriptReading: { scriptReading = $0 })
-                                try await pace(performance, after: inferenceStarted)
-                                guard let recognized else { continue }
+                                liveItems.append(LiveRegionItem(
+                                    region: region, lower: lower, upper: upper, regionSamples: regionSamples,
+                                    speech: speech, speechStart: region.start - Double(lower) / 16000,
+                                    duration: region.end - region.start, expandedSamples: expandedSamples
+                                ))
+                            }
+
+                            let liveWindows: [SpeechChunking.AcousticWindowGroup]
+                            if !isMic && liveItems.count > 1 {
+                                liveWindows = SpeechChunking.acousticWindows(liveItems.map {
+                                    SpeechChunking.AcousticWindowTurn(
+                                        sampleLower: $0.lower,
+                                        sampleUpper: $0.upper,
+                                        speechStart: $0.region.start,
+                                        speechEnd: $0.region.end
+                                    )
+                                })
+                            } else {
+                                liveWindows = liveItems.indices.map {
+                                    SpeechChunking.AcousticWindowGroup(
+                                        indices: $0..<($0 + 1),
+                                        sampleLower: liveItems[$0].lower,
+                                        sampleUpper: liveItems[$0].upper
+                                    )
+                                }
+                            }
+
+                            func commitLiveItem(
+                                _ item: LiveRegionItem,
+                                recognized: RecognizedSpeech?,
+                                scriptReading: IsolatedScriptReading?,
+                                boundsLower: Int,
+                                boundsUpper: Int
+                            ) async {
+                                guard let recognized else { return }
+                                let region = item.region
                                 let speaker = isMic ? "Я" : TranscriptSegment.unidentifiedSpeaker
-                                var segment = TranscriptSegment(start: speech.lowerBound, end: speech.upperBound, speaker: speaker, text: recognized.text)
+                                var segment = TranscriptSegment(start: item.speech.lowerBound, end: item.speech.upperBound, speaker: speaker, text: recognized.text)
                                 segment.independentRecognitionLanguage = recognized.independentLanguage
                                 segment.audioFile = url.lastPathComponent
                                 segment.embedding = region.embedding
@@ -1445,14 +1483,14 @@ actor Transcriber {
                                 }
                                 recognized.recordEvidence(for: segment.id, in: firstPass)
                                 firstPass.scriptReadings[segment.id] = scriptReading
-                                firstPass.bounds[segment.id] = (start + Double(lower) / 16000)..<(start + Double(upper) / 16000)
+                                firstPass.bounds[segment.id] = (start + Double(boundsLower) / 16000)..<(start + Double(boundsUpper) / 16000)
                                 if let gap = region.recoveryRange {
                                     firstPass.recoveredAudio[segment.id] = .init(
                                         gap: (start + Double(gap.lowerBound) / 16000)..<(start + Double(gap.upperBound) / 16000),
                                         evidence: (start + region.start)..<(start + region.end))
                                 }
                                 firstPass.segments.append(segment)
-                                let regionEndSample = min(total, readRange.lowerBound + upper)
+                                let regionEndSample = min(total, readRange.lowerBound + boundsUpper)
                                 let regionAudioFraction = (Double(fileIndex) + Double(regionEndSample) / Double(max(1, total))) / Double(max(1, preparedFiles.count))
                                 let rangeEndFraction = (Double(fileIndex) + Double(readRange.upperBound) / Double(max(1, total))) / Double(max(1, preparedFiles.count))
                                 let regionProgress = progressScale.interpolate(progressScale.recognitionRange, unit: regionAudioFraction)
@@ -1460,6 +1498,112 @@ actor Transcriber {
                                     stepEnd: progressScale.interpolate(progressScale.recognitionRange, unit: rangeEndFraction),
                                     stageRange: progressScale.recognitionRange)
                                 await reportUpdate(regionProgress, regionCeiling, "Распознаю · \(timecode(start + region.end))", true)
+                            }
+
+                            for win in liveWindows {
+                                try Task.checkCancellation()
+                                if win.indices.count == 1 {
+                                    let item = liveItems[win.indices.lowerBound]
+                                    let inferenceStarted = ContinuousClock.now
+                                    var scriptReading: IsolatedScriptReading?
+                                    let recognized = try await recognize(item.regionSamples, speechStart: item.speechStart,
+                                        expandedSamples: item.expandedSamples, model: model,
+                                        russian: russian, vocabulary: recognitionVocabulary, duration: item.duration, isMic: isMic,
+                                        performance: performance,
+                                        diagnostic: collectDiagnostics ? (item.speech.lowerBound, url.lastPathComponent) : nil,
+                                        saveScriptReading: { scriptReading = $0 })
+                                    try await pace(performance, after: inferenceStarted)
+                                    await commitLiveItem(item, recognized: recognized, scriptReading: scriptReading,
+                                                         boundsLower: item.lower, boundsUpper: item.upper)
+                                } else {
+                                    let windowSamples = Array(samples[win.sampleLower..<win.sampleUpper])
+                                    let normWindow = AudioClipNormalization.normalizeForRecognition(windowSamples)
+                                    let windowDuration = Double(windowSamples.count) / 16_000.0
+                                    let inferenceStarted = ContinuousClock.now
+                                    let primaryTimed = measureRecognition("parakeet") { model.generateTimed(normWindow) }
+                                    let rawWindowAcoustic = acousticRecognition(windowSamples, using: russian, session: model)
+                                    let usableWindowAcoustic: RecognitionAcousticResult?
+                                    if let rwa = rawWindowAcoustic,
+                                       rwa.words.isEmpty && !rwa.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        usableWindowAcoustic = nil
+                                    } else {
+                                        usableWindowAcoustic = rawWindowAcoustic
+                                    }
+                                    var localTurns: [Range<Double>] = []
+                                    localTurns.reserveCapacity(win.indices.count)
+                                    var prevTurnEnd = 0.0
+                                    for itemIdx in win.indices {
+                                        let item = liveItems[itemIdx]
+                                        let rawStart = Double(item.lower - win.sampleLower) / 16_000.0 + item.speechStart
+                                        let tStart = min(windowDuration, max(prevTurnEnd, rawStart))
+                                        let tEnd = min(windowDuration, max(tStart, tStart + item.duration))
+                                        localTurns.append(tStart..<tEnd)
+                                        prevTurnEnd = tEnd
+                                    }
+                                    let projected = RecognitionTimedWords.projectWindowToTurns(
+                                        turns: localTurns,
+                                        primaryText: primaryTimed.output.text,
+                                        primaryWords: primaryTimed.words,
+                                        acousticResult: usableWindowAcoustic,
+                                        windowDuration: windowDuration
+                                    )
+                                    for (offsetIdx, itemIdx) in win.indices.enumerated() {
+                                        try Task.checkCancellation()
+                                        let item = liveItems[itemIdx]
+                                        let proj = projected[offsetIdx]
+                                        var scriptReading: IsolatedScriptReading?
+                                        if proj.needsIndividualFallback {
+                                            let turnStarted = ContinuousClock.now
+                                            let recognized = try await recognize(item.regionSamples, speechStart: item.speechStart,
+                                                expandedSamples: item.expandedSamples, model: model,
+                                                russian: russian, vocabulary: recognitionVocabulary, duration: item.duration, isMic: isMic,
+                                                performance: performance,
+                                                diagnostic: collectDiagnostics ? (item.speech.lowerBound, url.lastPathComponent) : nil,
+                                                saveScriptReading: { scriptReading = $0 })
+                                            try await pace(performance, after: turnStarted)
+                                            await commitLiveItem(item, recognized: recognized, scriptReading: scriptReading,
+                                                                 boundsLower: item.lower, boundsUpper: item.upper)
+                                        } else {
+                                            let firstWordSample = win.sampleLower + Int((proj.primaryWords.first!.start * 16_000.0).rounded(.down))
+                                            let lastWordSample = win.sampleLower + Int((proj.primaryWords.last!.end * 16_000.0).rounded(.up))
+                                            let effectiveLower = max(win.sampleLower, min(item.lower, firstWordSample - 4000))
+                                            let effectiveUpper = min(win.sampleUpper, max(item.upper, lastWordSample + 4000))
+                                            let effectiveSamples = Array(samples[effectiveLower..<effectiveUpper])
+                                            let effectiveSpeechStart = max(0, item.speechStart + Double(item.lower - effectiveLower) / 16_000.0)
+                                            let localOffset = Double(effectiveLower - win.sampleLower) / 16_000.0
+                                            let effectiveDuration = Double(effectiveSamples.count) / 16_000.0
+                                            let rebasedAcoustic: RecognitionAcousticResult?
+                                            if usableWindowAcoustic != nil {
+                                                let rebasedWords = proj.gigaWords.map { gw in
+                                                    let s = min(effectiveDuration, max(0, gw.start - localOffset))
+                                                    let e = min(effectiveDuration, max(s, gw.end - localOffset))
+                                                    return RecognitionTimedWord(text: gw.text, start: s, end: e)
+                                                }
+                                                rebasedAcoustic = RecognitionAcousticResult(text: proj.gigaText, words: rebasedWords)
+                                            } else {
+                                                rebasedAcoustic = nil
+                                            }
+                                            if collectDiagnostics {
+                                                contextDiagnostics.append(["kind": "primary", "engine": "parakeet-tdt-v3",
+                                                    "start": String(item.speech.lowerBound), "track": url.lastPathComponent,
+                                                    "source": proj.primaryText])
+                                            }
+                                            let recognized = try await recognize(effectiveSamples, speechStart: effectiveSpeechStart,
+                                                expandedSamples: item.expandedSamples, model: model,
+                                                russian: russian, vocabulary: recognitionVocabulary, duration: item.duration, isMic: isMic,
+                                                performance: performance,
+                                                diagnostic: collectDiagnostics ? (item.speech.lowerBound, url.lastPathComponent) : nil,
+                                                saveScriptReading: { scriptReading = $0 },
+                                                precomputedPrimary: STTOutput(text: proj.primaryText, segments: nil, language: nil),
+                                                precomputedAcoustic: rebasedAcoustic)
+                                            if offsetIdx == win.indices.count - 1 {
+                                                try await pace(performance, after: inferenceStarted)
+                                            }
+                                            await commitLiveItem(item, recognized: recognized, scriptReading: scriptReading,
+                                                                 boundsLower: effectiveLower, boundsUpper: effectiveUpper)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1482,9 +1626,9 @@ actor Transcriber {
                 let isMic: Bool
                 let windowStartSample: Int
                 let windowSampleCount: Int
-                let sampleLower: Int
-                let sampleUpper: Int
-                let speechStart: Double
+                var sampleLower: Int
+                var sampleUpper: Int
+                var speechStart: Double
                 let speech: Range<Double>
                 let duration: Double
                 let recoveredSpeech: Bool
@@ -2417,7 +2561,7 @@ actor Transcriber {
                                         requiresSpeakerSimilarity: !next.isMic || hasSpeakerModels
                                     )
                                 ]
-                                if SpeechChunking.coherentTurnGroups(pair, maxPause: 0.8, maxDuration: 22.0,
+                                if SpeechChunking.coherentTurnGroups(pair, maxPause: 0.8, maxDuration: 26.0,
                                                                      minSpeakerSimilarity: 0.75).count == 1 {
                                     let bestEmb = (prev.embeddingDuration ?? 0) >= (next.embeddingDuration ?? 0)
                                         ? (prev.embedding, prev.embeddingDuration)
@@ -2483,6 +2627,165 @@ actor Transcriber {
 
             var deferredJobs: [DeferredFirstPassJob] = []
             if needsPrimary {
+                struct BatchAcousticWindowPlan {
+                    let url: URL
+                    let jobs: [BatchRegionJob]
+                    let sampleLower: Int
+                    let sampleUpper: Int
+                    var isMultiTurn: Bool { jobs.count > 1 }
+                }
+                func buildWindowPlans(for ranges: ArraySlice<BatchRangePlan>) -> [BatchAcousticWindowPlan] {
+                    var windows: [BatchAcousticWindowPlan] = []
+                    for range in ranges {
+                        guard !range.jobs.isEmpty else { continue }
+                        if range.jobs[0].isMic {
+                            for job in range.jobs {
+                                windows.append(BatchAcousticWindowPlan(
+                                    url: job.url, jobs: [job],
+                                    sampleLower: job.sampleLower, sampleUpper: job.sampleUpper
+                                ))
+                            }
+                        } else {
+                            let turns = range.jobs.map {
+                                SpeechChunking.AcousticWindowTurn(
+                                    sampleLower: $0.sampleLower,
+                                    sampleUpper: $0.sampleUpper,
+                                    speechStart: $0.speech.lowerBound,
+                                    speechEnd: $0.speech.upperBound
+                                )
+                            }
+                            for group in SpeechChunking.acousticWindows(turns) {
+                                let slice = Array(range.jobs[group.indices])
+                                windows.append(BatchAcousticWindowPlan(
+                                    url: slice[0].url, jobs: slice,
+                                    sampleLower: group.sampleLower, sampleUpper: group.sampleUpper
+                                ))
+                            }
+                        }
+                    }
+                    return windows
+                }
+                func resolveAcousticWindows(
+                    windowPlans: [BatchAcousticWindowPlan],
+                    windowClips: [[Float]],
+                    windowPrimaryResults: [ParakeetRecognitionSession.PrimaryTimedOutput],
+                    windowAcousticOutputs: [RecognitionAcousticResult?],
+                    primaryEngine: ParakeetModel
+                ) async throws -> (
+                    jobs: [BatchRegionJob],
+                    clips: [[Float]],
+                    primaryOutputs: [STTOutput],
+                    acousticOutputs: [RecognitionAcousticResult?],
+                    precomputedKeysToRemove: [String]
+                ) {
+                    var resolvedJobs: [BatchRegionJob] = []
+                    var resolvedClips: [[Float]] = []
+                    var resolvedPrimary: [STTOutput] = []
+                    var resolvedAcoustic: [RecognitionAcousticResult?] = []
+                    var precomputedKeysToRemove: [String] = []
+                    let totalJobCount = windowPlans.reduce(0) { $0 + $1.jobs.count }
+                    resolvedJobs.reserveCapacity(totalJobCount)
+                    resolvedClips.reserveCapacity(totalJobCount)
+                    resolvedPrimary.reserveCapacity(totalJobCount)
+                    resolvedAcoustic.reserveCapacity(totalJobCount)
+                    precomputedKeysToRemove.reserveCapacity(windowPlans.count)
+
+                    for wIdx in windowPlans.indices {
+                        try Task.checkCancellation()
+                        let win = windowPlans[wIdx]
+                        let windowClip = windowClips[wIdx]
+                        precomputedKeysToRemove.append(AudioFingerprint(windowClip).storageKey)
+                        if !win.isMultiTurn {
+                            resolvedJobs.append(win.jobs[0])
+                            resolvedClips.append(windowClip)
+                            resolvedPrimary.append(windowPrimaryResults[wIdx].output)
+                            resolvedAcoustic.append(windowAcousticOutputs[wIdx])
+                            continue
+                        }
+                        let windowDuration = Double(windowClip.count) / 16_000.0
+                        let usableWindowAcoustic: RecognitionAcousticResult?
+                        if let rawWinAcoustic = windowAcousticOutputs[wIdx],
+                           rawWinAcoustic.words.isEmpty && !rawWinAcoustic.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            usableWindowAcoustic = nil
+                        } else {
+                            usableWindowAcoustic = windowAcousticOutputs[wIdx]
+                        }
+                        var localTurns: [Range<Double>] = []
+                        localTurns.reserveCapacity(win.jobs.count)
+                        var prevEnd = 0.0
+                        for job in win.jobs {
+                            let rawStart = Double(job.sampleLower - win.sampleLower) / 16_000.0 + job.speechStart
+                            let tStart = min(windowDuration, max(prevEnd, rawStart))
+                            let tEnd = min(windowDuration, max(tStart, tStart + job.duration))
+                            localTurns.append(tStart..<tEnd)
+                            prevEnd = tEnd
+                        }
+                        let projected = RecognitionTimedWords.projectWindowToTurns(
+                            turns: localTurns,
+                            primaryText: windowPrimaryResults[wIdx].output.text,
+                            primaryWords: windowPrimaryResults[wIdx].words,
+                            acousticResult: usableWindowAcoustic,
+                            windowDuration: windowDuration
+                        )
+                        for (k, job) in win.jobs.enumerated() {
+                            try Task.checkCancellation()
+                            let proj = projected[k]
+                            if proj.needsIndividualFallback {
+                                let reader = try trackReader(for: job.url)
+                                let indivClip = reader.samples(at: Int64(job.sampleLower), count: job.sampleUpper - job.sampleLower)
+                                let normIndiv = AudioClipNormalization.normalizeForRecognition(indivClip)
+                                let indivPrimary: STTOutput
+                                if job.isMic && job.duration <= 1.5 {
+                                    indivPrimary = try await decodeShortMicrophone(primaryEngine, samples: indivClip)
+                                } else {
+                                    indivPrimary = measureRecognition("parakeet") { model.generate(normIndiv) }
+                                }
+                                let indivAcoustic: RecognitionAcousticResult?
+                                if let cached = precomputedAcoustic[AudioFingerprint(indivClip)] {
+                                    indivAcoustic = cached
+                                } else {
+                                    indivAcoustic = acousticRecognition(indivClip, using: russian, session: model)
+                                }
+                                precomputedKeysToRemove.append(AudioFingerprint(indivClip).storageKey)
+                                resolvedJobs.append(job)
+                                resolvedClips.append(indivClip)
+                                resolvedPrimary.append(indivPrimary)
+                                resolvedAcoustic.append(indivAcoustic)
+                            } else {
+                                let firstWordSample = win.sampleLower + Int((proj.primaryWords.first!.start * 16_000.0).rounded(.down))
+                                let lastWordSample = win.sampleLower + Int((proj.primaryWords.last!.end * 16_000.0).rounded(.up))
+                                let effectiveLower = max(win.sampleLower, min(job.sampleLower, firstWordSample - 4000))
+                                let effectiveUpper = min(win.sampleUpper, max(job.sampleUpper, lastWordSample + 4000))
+                                let sliceStart = max(0, effectiveLower - win.sampleLower)
+                                let sliceEnd = min(windowClip.count, max(sliceStart, effectiveUpper - win.sampleLower))
+                                let effectiveClip = Array(windowClip[sliceStart..<sliceEnd])
+                                let effectiveSpeechStart = max(0, job.speechStart + Double(job.sampleLower - effectiveLower) / 16_000.0)
+                                let localOffset = Double(effectiveLower - win.sampleLower) / 16_000.0
+                                let effectiveDuration = Double(effectiveClip.count) / 16_000.0
+                                let rebasedAcoustic: RecognitionAcousticResult?
+                                if usableWindowAcoustic != nil {
+                                    let rebasedWords = proj.gigaWords.map { gw in
+                                        let s = min(effectiveDuration, max(0, gw.start - localOffset))
+                                        let e = min(effectiveDuration, max(s, gw.end - localOffset))
+                                        return RecognitionTimedWord(text: gw.text, start: s, end: e)
+                                    }
+                                    rebasedAcoustic = RecognitionAcousticResult(text: proj.gigaText, words: rebasedWords)
+                                } else {
+                                    rebasedAcoustic = nil
+                                }
+                                var effectiveJob = job
+                                effectiveJob.sampleLower = effectiveLower
+                                effectiveJob.sampleUpper = effectiveLower + effectiveClip.count
+                                effectiveJob.speechStart = effectiveSpeechStart
+                                resolvedJobs.append(effectiveJob)
+                                resolvedClips.append(effectiveClip)
+                                resolvedPrimary.append(STTOutput(text: proj.primaryText, segments: nil, language: nil))
+                                resolvedAcoustic.append(rebasedAcoustic)
+                            }
+                        }
+                    }
+                    return (resolvedJobs, resolvedClips, resolvedPrimary, resolvedAcoustic, precomputedKeysToRemove)
+                }
                 // On constrained-memory Macs (8 GB), run Pass B1 (CPU GigaAM) completely
                 // before loading GPU Parakeet so both models never coexist in unified RAM.
                 if sequentialModels, let gigaModel = russian {
@@ -2592,41 +2895,52 @@ actor Transcriber {
                                 jobCount: { trackPlan.ranges[$0].jobs.count },
                                 stitchedWithNext: { trackPlan.ranges[$0].stitchedWithNext }
                             )
-                            let groupJobs = trackPlan.ranges[rCursor..<groupEnd].flatMap(\.jobs)
+                            let groupRanges = trackPlan.ranges[rCursor..<groupEnd]
+                            let groupWindows = buildWindowPlans(for: groupRanges)
                             rCursor = groupEnd
-                            guard !groupJobs.isEmpty else { continue }
+                            guard !groupWindows.isEmpty else { continue }
                             let batchStarted = ContinuousClock.now
                             var clipsToRun: [[Float]] = []
+                            var batchJobWeights: [Int] = []
                             var batchSeen: Set<AudioFingerprint> = []
-                            clipsToRun.reserveCapacity(groupJobs.count)
-                            for job in groupJobs {
-                                let reader = try trackReader(for: job.url)
-                                let rawClip = reader.samples(at: Int64(job.sampleLower), count: job.sampleUpper - job.sampleLower)
-                                guard !rawClip.isEmpty else { continue }
+                            clipsToRun.reserveCapacity(groupWindows.count)
+                            batchJobWeights.reserveCapacity(groupWindows.count)
+                            var skippedJobs = 0
+                            for win in groupWindows {
+                                let reader = try trackReader(for: win.url)
+                                let rawClip = reader.samples(at: Int64(win.sampleLower), count: win.sampleUpper - win.sampleLower)
+                                guard !rawClip.isEmpty else {
+                                    skippedJobs += win.jobs.count
+                                    continue
+                                }
                                 if rawClip.count > 16_000 * 30 {
                                     precomputedAcoustic.updateValue(nil, forKey: AudioFingerprint(rawClip))
+                                    skippedJobs += win.jobs.count
                                     continue
                                 }
                                 let key = AudioFingerprint(rawClip)
                                 if precomputedAcoustic[key] == nil, batchSeen.insert(key).inserted {
                                     clipsToRun.append(rawClip)
+                                    batchJobWeights.append(win.jobs.count)
+                                } else {
+                                    skippedJobs += win.jobs.count
                                 }
                             }
-                            let skippedCount = groupJobs.count - clipsToRun.count
-                            if skippedCount > 0 {
+                            if skippedJobs > 0 {
                                 let done = b1JobsDone.withLock { count -> Int in
-                                    count += skippedCount
+                                    count += skippedJobs
                                     return count
                                 }
                                 let f = progressScale.interpolate(b1Range, unit: Double(done) / Double(b1TotalJobs))
                                 let nextF = progressScale.interpolate(b1Range, unit: Double(min(done + 1, b1TotalJobs)) / Double(b1TotalJobs))
                                 await reportUpdate(f, progressScale.ceiling(from: f, stepEnd: nextF,
                                                                             stageRange: progressScale.recognitionRange, cap: uncommittedCap),
-                                                   "Распознаю · \(timecode(groupJobs.first?.speech.lowerBound ?? 0))", true)
+                                                   "Распознаю · \(timecode(groupWindows.first?.jobs.first?.speech.lowerBound ?? 0))", true)
                             }
                             if !clipsToRun.isEmpty {
                                 let batchClips = clipsToRun
-                                let batchTimestamp = groupJobs.first?.speech.lowerBound ?? 0
+                                let weights = batchJobWeights
+                                let batchTimestamp = groupWindows.first?.jobs.first?.speech.lowerBound ?? 0
                                 let gigaCancelled = Mutex(false)
                                 let gigaTask = Task.detached(priority: gigaPriority) { () -> ([RecognitionAcousticResult?], TimeInterval, Int) in
                                     guard !gigaCancelled.withLock({ $0 }) else {
@@ -2637,9 +2951,10 @@ actor Transcriber {
                                         return ([RecognitionAcousticResult?](repeating: nil, count: batchClips.count), 0, 0)
                                     }
                                     let t0 = ProcessInfo.processInfo.systemUptime
-                                    let out = gigaModel.recognizeBatch(decoderClips, isCancelled: { gigaCancelled.withLock { $0 } }) { _, _ in
+                                    let out = gigaModel.recognizeBatch(decoderClips, isCancelled: { gigaCancelled.withLock { $0 } }) { clipIdx, _ in
+                                        let weight = clipIdx < weights.count ? weights[clipIdx] : 1
                                         let done = b1JobsDone.withLock { count -> Int in
-                                            count += 1
+                                            count += weight
                                             return count
                                         }
                                         let f = progressScale.interpolate(b1Range, unit: Double(done) / Double(b1TotalJobs))
@@ -2688,7 +3003,8 @@ actor Transcriber {
                 func commitFirstPassGroup(ranges: ArraySlice<BatchRangePlan>, jobs: [BatchRegionJob],
                                           clips: [[Float]], primaryOutputs: [STTOutput],
                                           acousticOutputs: [RecognitionAcousticResult?],
-                                          groupEndProgress: Double) async throws {
+                                          groupEndProgress: Double,
+                                          precomputedKeysToRemove: [String] = []) async throws {
                     for idx in jobs.indices {
                         try Task.checkCancellation()
                         let job = jobs[idx]
@@ -2741,7 +3057,10 @@ actor Transcriber {
                             checkpoint.rangesCompleted[lastRange.track] = lastRange.rangeIndex + 1
                             checkpoint.progress = max(checkpoint.progress, recognitionProgress)
                             if !checkpoint.precomputedAcoustic.isEmpty {
-                                checkpoint.removePrecomputedAcoustic(forKeys: clips.map { AudioFingerprint($0).storageKey })
+                                let keys = precomputedKeysToRemove.isEmpty
+                                    ? clips.map { AudioFingerprint($0).storageKey }
+                                    : precomputedKeysToRemove
+                                checkpoint.removePrecomputedAcoustic(forKeys: keys)
                             }
                             committedSegmentCount = firstPass.segments.count
                             try await ProtectedFileRead.waitForAccess(read: {
@@ -2775,6 +3094,7 @@ actor Transcriber {
                             )
                             let groupRanges = trackPlan.ranges[rCursor..<groupEnd]
                             let groupJobs = groupRanges.flatMap(\.jobs)
+                            let groupWindows = buildWindowPlans(for: groupRanges)
                             rCursor = groupEnd
 
                             let groupStartProgress = reportedProgress.withLock { $0 }
@@ -2793,13 +3113,13 @@ actor Transcriber {
                             let uncommittedCap: Double? = (checkpoint != nil && committedSegmentCount == 0 && checkpoint?.rangesCompleted.isEmpty == true)
                                 ? BatchProgressScale.uncommittedFirstRangeCeiling : nil
 
-                            if !groupJobs.isEmpty {
+                            if !groupWindows.isEmpty {
                                 let batchStarted = ContinuousClock.now
-                                var clips: [[Float]] = []
-                                clips.reserveCapacity(groupJobs.count)
-                                for job in groupJobs {
-                                    let reader = try trackReader(for: job.url)
-                                    clips.append(reader.samples(at: Int64(job.sampleLower), count: job.sampleUpper - job.sampleLower))
+                                var windowClips: [[Float]] = []
+                                windowClips.reserveCapacity(groupWindows.count)
+                                for win in groupWindows {
+                                    let reader = try trackReader(for: win.url)
+                                    windowClips.append(reader.samples(at: Int64(win.sampleLower), count: win.sampleUpper - win.sampleLower))
                                 }
                                 let totalBatchUnits = groupJobs.count
                                 let batchUnitsDone = Mutex(0)
@@ -2811,7 +3131,10 @@ actor Transcriber {
                                                    progressScale.ceiling(from: initialUnitFraction, stepEnd: initialStepEnd,
                                                                          stageRange: progressScale.recognitionRange, cap: uncommittedCap),
                                                    batchStartCaption, true)
-                                var primaryOutputs = [STTOutput](repeating: STTOutput(text: "", segments: nil, language: nil), count: groupJobs.count)
+                                var windowPrimaryResults = [ParakeetRecognitionSession.PrimaryTimedOutput](
+                                    repeating: .init(output: STTOutput(text: "", segments: nil, language: nil), words: []),
+                                    count: groupWindows.count
+                                )
                                 let primaryEngine: ParakeetModel
                                 if !model.isPrimaryLoaded {
                                     primaryEngine = try measureRecognition("parakeetLoad") {
@@ -2820,37 +3143,51 @@ actor Transcriber {
                                 } else {
                                     primaryEngine = try model.primaryModel()
                                 }
-                                for idx in groupJobs.indices {
+                                for wIdx in groupWindows.indices {
                                     try Task.checkCancellation()
                                     let clipStarted = ContinuousClock.now
-                                    let job = groupJobs[idx]
-                                    let clip = clips[idx]
-                                    if job.isMic && job.duration <= 1.5 {
-                                        primaryOutputs[idx] = try await decodeShortMicrophone(primaryEngine, samples: clip)
+                                    let win = groupWindows[wIdx]
+                                    let clip = windowClips[wIdx]
+                                    if !win.isMultiTurn, let job = win.jobs.first, job.isMic && job.duration <= 1.5 {
+                                        let out = try await decodeShortMicrophone(primaryEngine, samples: clip)
+                                        windowPrimaryResults[wIdx] = .init(output: out, words: [])
+                                    } else if win.isMultiTurn {
+                                        let decoderSamples = AudioClipNormalization.normalizeForRecognition(clip)
+                                        windowPrimaryResults[wIdx] = measureRecognition("parakeet") { model.generateTimed(decoderSamples) }
                                     } else {
                                         let decoderSamples = AudioClipNormalization.normalizeForRecognition(clip)
-                                        primaryOutputs[idx] = measureRecognition("parakeet") { model.generate(decoderSamples) }
+                                        let out = measureRecognition("parakeet") { model.generate(decoderSamples) }
+                                        windowPrimaryResults[wIdx] = .init(output: out, words: [])
                                     }
                                     drainMemoryPressureCacheFlush()
                                     try await paceClip(performance, after: clipStarted)
                                     let done = batchUnitsDone.withLock { count -> Int in
-                                        count += 1
+                                        count += win.jobs.count
                                         return count
                                     }
                                     let raw = groupStartProgress + batchSpan * Double(done) / Double(max(1, totalBatchUnits))
                                     let nextRaw = groupStartProgress + batchSpan * Double(min(done + 1, totalBatchUnits)) / Double(max(1, totalBatchUnits))
                                     let clamped = min(uncommittedCap ?? 1, raw)
                                     let nextClamped = min(uncommittedCap ?? 1, nextRaw)
+                                    let endSpeech = win.jobs.last?.speech.upperBound ?? 0
                                     await reportUpdate(clamped,
                                                        progressScale.ceiling(from: clamped, stepEnd: nextClamped,
                                                                              stageRange: progressScale.recognitionRange, cap: uncommittedCap),
-                                                       "Распознаю · \(timecode(job.speech.upperBound))", true)
+                                                       "Распознаю · \(timecode(endSpeech))", true)
                                 }
                                 try Task.checkCancellation()
-                                let acousticOutputs = clips.map { precomputedAcoustic[AudioFingerprint($0)] ?? nil }
-                                try await commitFirstPassGroup(ranges: groupRanges, jobs: groupJobs, clips: clips,
-                                                               primaryOutputs: primaryOutputs, acousticOutputs: acousticOutputs,
-                                                               groupEndProgress: groupEndProgress)
+                                let windowAcousticOutputs = windowClips.map { precomputedAcoustic[AudioFingerprint($0)] ?? nil }
+                                let resolved = try await resolveAcousticWindows(
+                                    windowPlans: groupWindows,
+                                    windowClips: windowClips,
+                                    windowPrimaryResults: windowPrimaryResults,
+                                    windowAcousticOutputs: windowAcousticOutputs,
+                                    primaryEngine: primaryEngine
+                                )
+                                try await commitFirstPassGroup(ranges: groupRanges, jobs: resolved.jobs, clips: resolved.clips,
+                                                               primaryOutputs: resolved.primaryOutputs, acousticOutputs: resolved.acousticOutputs,
+                                                               groupEndProgress: groupEndProgress,
+                                                               precomputedKeysToRemove: resolved.precomputedKeysToRemove)
                                 try await pace(performance, after: batchStarted)
                             } else {
                                 try await commitFirstPassGroup(ranges: groupRanges, jobs: [], clips: [],
@@ -2865,16 +3202,17 @@ actor Transcriber {
                         let track: String
                         let ranges: ArraySlice<BatchRangePlan>
                         let jobs: [BatchRegionJob]
+                        let windows: [BatchAcousticWindowPlan]
                         let completesTrack: Bool
                     }
                     struct PreparedGroupAudio {
                         let plan: ActiveGroupPlan
-                        let clips: [[Float]]
-                        let normalizedClips: [[Float]]
+                        let windowClips: [[Float]]
+                        let windowNormalizedClips: [[Float]]
                     }
                     struct PrefetchedGroupPrimary {
                         let audio: PreparedGroupAudio
-                        let primaryOutputs: [STTOutput]
+                        let primaryResults: [ParakeetRecognitionSession.PrimaryTimedOutput]
                     }
 
                     var activeGroups: [ActiveGroupPlan] = []
@@ -2898,11 +3236,13 @@ actor Transcriber {
                             )
                             let groupRanges = trackPlan.ranges[rCursor..<groupEnd]
                             let groupJobs = groupRanges.flatMap(\.jobs)
+                            let groupWindows = buildWindowPlans(for: groupRanges)
                             rCursor = groupEnd
                             activeGroups.append(ActiveGroupPlan(
                                 track: trackPlan.track,
                                 ranges: groupRanges,
                                 jobs: groupJobs,
+                                windows: groupWindows,
                                 completesTrack: rCursor == trackPlan.ranges.count
                             ))
                         }
@@ -2911,19 +3251,22 @@ actor Transcriber {
                     func prepareGroupAudio(_ plan: ActiveGroupPlan) throws -> PreparedGroupAudio {
                         try Task.checkCancellation()
                         var clips: [[Float]] = []
-                        clips.reserveCapacity(plan.jobs.count)
-                        for job in plan.jobs {
-                            let reader = try trackReader(for: job.url)
-                            clips.append(reader.samples(at: Int64(job.sampleLower), count: job.sampleUpper - job.sampleLower))
+                        clips.reserveCapacity(plan.windows.count)
+                        for win in plan.windows {
+                            let reader = try trackReader(for: win.url)
+                            clips.append(reader.samples(at: Int64(win.sampleLower), count: win.sampleUpper - win.sampleLower))
                         }
                         let normalizedClips = clips.map { AudioClipNormalization.normalizeForRecognition($0) }
-                        return PreparedGroupAudio(plan: plan, clips: clips, normalizedClips: normalizedClips)
+                        return PreparedGroupAudio(plan: plan, windowClips: clips, windowNormalizedClips: normalizedClips)
                     }
 
                     func runParakeetPrimary(for audio: PreparedGroupAudio,
-                                            onProgress: ((Int, Double) async -> Void)?) async throws -> [STTOutput] {
-                        guard !audio.plan.jobs.isEmpty else { return [] }
-                        var outputs = [STTOutput](repeating: STTOutput(text: "", segments: nil, language: nil), count: audio.plan.jobs.count)
+                                            onProgress: ((Int, Double) async -> Void)?) async throws -> [ParakeetRecognitionSession.PrimaryTimedOutput] {
+                        guard !audio.plan.windows.isEmpty else { return [] }
+                        var outputs = [ParakeetRecognitionSession.PrimaryTimedOutput](
+                            repeating: .init(output: STTOutput(text: "", segments: nil, language: nil), words: []),
+                            count: audio.plan.windows.count
+                        )
                         let primaryEngine: ParakeetModel
                         if !model.isPrimaryLoaded {
                             primaryEngine = try measureRecognition("parakeetLoad") {
@@ -2934,35 +3277,43 @@ actor Transcriber {
                         }
                         var shortMicIndices: [Int] = []
                         var batchableIndices: [Int] = []
-                        shortMicIndices.reserveCapacity(audio.plan.jobs.count)
-                        batchableIndices.reserveCapacity(audio.plan.jobs.count)
-                        for idx in audio.plan.jobs.indices {
-                            let job = audio.plan.jobs[idx]
-                            if job.isMic && job.duration <= 1.5 {
-                                shortMicIndices.append(idx)
+                        shortMicIndices.reserveCapacity(audio.plan.windows.count)
+                        batchableIndices.reserveCapacity(audio.plan.windows.count)
+                        for wIdx in audio.plan.windows.indices {
+                            let win = audio.plan.windows[wIdx]
+                            if !win.isMultiTurn, let job = win.jobs.first, job.isMic && job.duration <= 1.5 {
+                                shortMicIndices.append(wIdx)
                             } else {
-                                batchableIndices.append(idx)
+                                batchableIndices.append(wIdx)
                             }
                         }
-                        for idx in shortMicIndices {
+                        for wIdx in shortMicIndices {
                             try Task.checkCancellation()
                             let clipStarted = ContinuousClock.now
-                            outputs[idx] = try await decodeShortMicrophone(primaryEngine, samples: audio.clips[idx])
+                            let out = try await decodeShortMicrophone(primaryEngine, samples: audio.windowClips[wIdx])
+                            outputs[wIdx] = .init(output: out, words: [])
                             if memoryPolicy.isConstrained {
                                 drainMemoryPressureCacheFlush()
                                 try await paceClip(performance, after: clipStarted)
                             }
-                            await onProgress?(1, audio.plan.jobs[idx].speech.upperBound)
+                            let win = audio.plan.windows[wIdx]
+                            await onProgress?(win.jobs.count, win.jobs.last?.speech.upperBound ?? 0)
                         }
-                        for idx in batchableIndices {
+                        for wIdx in batchableIndices {
                             try Task.checkCancellation()
                             let clipStarted = ContinuousClock.now
-                            outputs[idx] = measureRecognition("parakeet") { model.generate(audio.normalizedClips[idx]) }
+                            let win = audio.plan.windows[wIdx]
+                            if win.isMultiTurn {
+                                outputs[wIdx] = measureRecognition("parakeet") { model.generateTimed(audio.windowNormalizedClips[wIdx]) }
+                            } else {
+                                let out = measureRecognition("parakeet") { model.generate(audio.windowNormalizedClips[wIdx]) }
+                                outputs[wIdx] = .init(output: out, words: [])
+                            }
                             if memoryPolicy.isConstrained {
                                 drainMemoryPressureCacheFlush()
                                 try await paceClip(performance, after: clipStarted)
                             }
-                            await onProgress?(1, audio.plan.jobs[idx].speech.upperBound)
+                            await onProgress?(win.jobs.count, win.jobs.last?.speech.upperBound ?? 0)
                         }
                         return outputs
                     }
@@ -2975,11 +3326,11 @@ actor Transcriber {
                             try Task.checkCancellation()
                             let plan = activeGroups[gIndex]
                             let currentAudio: PreparedGroupAudio
-                            let prefetchedOutputs: [STTOutput]?
+                            let prefetchedOutputs: [ParakeetRecognitionSession.PrimaryTimedOutput]?
                             if let pre = prefetchedNext {
                                 prefetchedNext = nil
                                 currentAudio = pre.audio
-                                prefetchedOutputs = pre.primaryOutputs
+                                prefetchedOutputs = pre.primaryResults
                             } else {
                                 currentAudio = try prepareGroupAudio(plan)
                                 prefetchedOutputs = nil
@@ -2995,9 +3346,10 @@ actor Transcriber {
                             let uncommittedCap: Double? = (checkpoint != nil && committedSegmentCount == 0 && checkpoint?.rangesCompleted.isEmpty == true)
                                 ? BatchProgressScale.uncommittedFirstRangeCeiling : nil
 
-                            if !plan.jobs.isEmpty {
+                            if !plan.windows.isEmpty {
                                 let batchStarted = ContinuousClock.now
-                                let gigaClips = currentAudio.normalizedClips
+                                let gigaClips = currentAudio.windowNormalizedClips
+                                let gigaWeights = plan.windows.map(\.jobs.count)
                                 let gigaModel = russian
                                 let gigaPriority = performance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)
                                 let totalBatchUnits = plan.jobs.count * (gigaModel == nil ? 1 : 2)
@@ -3020,9 +3372,10 @@ actor Transcriber {
                                         return ([RecognitionAcousticResult?](repeating: nil, count: gigaClips.count), 0, 0)
                                     }
                                     let t0 = ProcessInfo.processInfo.systemUptime
-                                    let out = gigaModel.recognizeBatch(gigaClips, isCancelled: { gigaCancelled.withLock { $0 } }) { _, _ in
+                                    let out = gigaModel.recognizeBatch(gigaClips, isCancelled: { gigaCancelled.withLock { $0 } }) { clipIdx, _ in
+                                        let weight = clipIdx < gigaWeights.count ? gigaWeights[clipIdx] : 1
                                         let done = batchUnitsDone.withLock { count -> Int in
-                                            count += 1
+                                            count += weight
                                             return count
                                         }
                                         let raw = groupStartProgress + batchSpan * Double(done) / Double(max(1, totalBatchUnits))
@@ -3042,11 +3395,11 @@ actor Transcriber {
                                 activeGigaTask = gigaTask
                                 activeGigaCancel = { gigaCancelled.withLock { $0 = true } }
 
-                                let primaryOutputs: [STTOutput]
+                                let primaryResults: [ParakeetRecognitionSession.PrimaryTimedOutput]
                                 if let prefetchedOutputs {
-                                    primaryOutputs = prefetchedOutputs
+                                    primaryResults = prefetchedOutputs
                                 } else {
-                                    primaryOutputs = try await runParakeetPrimary(for: currentAudio) { completedCount, maxSpeechEnd in
+                                    primaryResults = try await runParakeetPrimary(for: currentAudio) { completedCount, maxSpeechEnd in
                                         let done = batchUnitsDone.withLock { count -> Int in
                                             count += completedCount
                                             return count
@@ -3070,10 +3423,10 @@ actor Transcriber {
                                     let nextPlan = activeGroups[gIndex + 1]
                                     let nextAudio = try prepareGroupAudio(nextPlan)
                                     let nextPrimary = try await runParakeetPrimary(for: nextAudio, onProgress: nil)
-                                    prefetchedNext = PrefetchedGroupPrimary(audio: nextAudio, primaryOutputs: nextPrimary)
+                                    prefetchedNext = PrefetchedGroupPrimary(audio: nextAudio, primaryResults: nextPrimary)
                                 }
 
-                                let (acousticOutputs, gigaSeconds, gigaCalls) = await withTaskCancellationHandler {
+                                let (windowAcousticOutputs, gigaSeconds, gigaCalls) = await withTaskCancellationHandler {
                                     await gigaTask.value
                                 } onCancel: {
                                     gigaCancelled.withLock { $0 = true }
@@ -3087,9 +3440,18 @@ actor Transcriber {
                                     performanceDiagnostics?["gigaSeconds", default: 0] += gigaSeconds
                                 }
 
-                                try await commitFirstPassGroup(ranges: plan.ranges, jobs: plan.jobs, clips: currentAudio.clips,
-                                                               primaryOutputs: primaryOutputs, acousticOutputs: acousticOutputs,
-                                                               groupEndProgress: groupEndProgress)
+                                let primaryEngine = try model.primaryModel()
+                                let resolved = try await resolveAcousticWindows(
+                                    windowPlans: plan.windows,
+                                    windowClips: currentAudio.windowClips,
+                                    windowPrimaryResults: primaryResults,
+                                    windowAcousticOutputs: windowAcousticOutputs,
+                                    primaryEngine: primaryEngine
+                                )
+                                try await commitFirstPassGroup(ranges: plan.ranges, jobs: resolved.jobs, clips: resolved.clips,
+                                                               primaryOutputs: resolved.primaryOutputs, acousticOutputs: resolved.acousticOutputs,
+                                                               groupEndProgress: groupEndProgress,
+                                                               precomputedKeysToRemove: resolved.precomputedKeysToRemove)
                                 try await pace(performance, after: batchStarted)
                             } else {
                                 try await commitFirstPassGroup(ranges: plan.ranges, jobs: [], clips: [],
@@ -6462,20 +6824,19 @@ actor Transcriber {
                                     if let revised = RecognitionConsensus.revisedText(
                                         original: text, candidate: splicedCandidate,
                                         corroboration: rawHypothesis, vocabulary: vocabulary,
-                                        dictionaryCorroboration: canonical) {
+                                        dictionaryCorroboration: canonical, isShortCrop: true) {
                                         text = revised
-                                    }
-                                    if allWindowsClean {
+                                        if allWindowsClean {
+                                            handledByCrop = true
+                                            performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
+                                        }
+                                    } else if splicedCandidate == text && allWindowsClean {
                                         handledByCrop = true
                                         performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
                                     }
                                 }
                                 if !handledByCrop {
-                                    if allWindowsClean {
-                                        handledByCrop = true
-                                    } else {
-                                        performanceDiagnostics?["qwenFirstPassCropFallbacks", default: 0] += 1
-                                    }
+                                    performanceDiagnostics?["qwenFirstPassCropFallbacks", default: 0] += 1
                                 }
                             }
                         }
@@ -6489,14 +6850,15 @@ actor Transcriber {
                         }
                         var cropOutputs: [String] = []
                         cropOutputs.reserveCapacity(cropWindows.count)
-                        var allWindowsClean = true
+                        var windowClean: [Bool] = []
+                        windowClean.reserveCapacity(cropWindows.count)
                         var cropHasCyrillicHints = false
                         var cropPromptTermsByWindow: [[String]] = []
                         for window in cropWindows {
                             let lo = max(0, min(samples.count, Int((window.audioRange.lowerBound * 16_000).rounded())))
                             let hi = max(lo, min(samples.count, Int((window.audioRange.upperBound * 16_000).rounded())))
                             guard hi > lo else {
-                                allWindowsClean = false
+                                windowClean.append(false)
                                 cropOutputs.append("")
                                 cropPromptTermsByWindow.append([])
                                 continue
@@ -6505,17 +6867,8 @@ actor Transcriber {
                             let cropDur = Double(cropClip.count) / 16_000
                             let cropMaxTokens = min(64, max(32, Int(cropDur * 12) + 8))
                             let cropVocab = spokenVocabulary.verificationVocabulary(in: [window.cropSourceText, window.cropHeardText])
-                            let suppressCropHypothesis = spokenVocabulary.isAllKnownRussianWithoutNearMiss(
-                                in: window.cropSourceText, acoustic: window.cropHeardText
-                            )
-                            let cropHyp: String
-                            if suppressCropHypothesis {
-                                cropHyp = ""
-                            } else {
-                                let (hyp, hasCyrillicHints) = spokenVocabulary.promptResult(window.cropHeardText)
-                                cropHyp = hyp
-                                cropHasCyrillicHints = cropHasCyrillicHints || hasCyrillicHints
-                            }
+                            let (cropHyp, hasCyrillicHints) = spokenVocabulary.promptResult(window.cropHeardText)
+                            cropHasCyrillicHints = cropHasCyrillicHints || hasCyrillicHints
                             let cropPrompt = RussianRecognition.context(vocabulary: cropVocab, hypothesis: cropHyp)
                             performanceDiagnostics?["qwenFirstPassCropCalls", default: 0] += 1
                             let cropChecked = try await generate(language: nil, context: cropPrompt,
@@ -6525,17 +6878,20 @@ actor Transcriber {
                                 && cropChecked.generationTokens < cropMaxTokens
                                 && !RecognitionPromptEcho.isEcho(cropChecked.text, context: cropPrompt, vocabulary: cropVocab)
                             guard cleanWindow else {
-                                allWindowsClean = false
+                                windowClean.append(false)
                                 cropOutputs.append("")
                                 cropPromptTermsByWindow.append([])
                                 continue
                             }
+                            windowClean.append(true)
                             cropOutputs.append(cropChecked.text)
                             cropPromptTermsByWindow.append(promptTerms(cropVocab).filter { term in
                                 RecognitionVocabulary.contains(term, in: cropHyp) // perf-checked: existing tech debt — crop retry checks its acoustic text
                                     || RecognitionVocabulary.contains(term, in: window.cropSourceText) // perf-checked: existing tech debt — crop retry checks its source text
                             })
                         }
+                        let originalText = text
+                        var acceptedWindowIndices: Set<Int> = []
                         if let spliced = FirstPassCrop.spliceIndependentlyWithEvidence(original: text, windows: cropWindows,
                                 cropOutputs: cropOutputs, normalizeOutput: spokenVocabulary.apply(to:)) {
                             var cropPromptTerms: Set<String> = []
@@ -6553,19 +6909,26 @@ actor Transcriber {
                             if let revised = RussianRecognition.revisedText(original: text, candidate: spliced.normalized,
                                 corroboration: rawHypothesis, hypothesis: hypothesis, vocabulary: vocabulary,
                                 usesCyrillicHints: cropHasCyrillicHints, dictionaryCorroboration: canonical,
-                                rawCandidate: spliced.raw) {
+                                rawCandidate: spliced.raw, isShortCrop: true) {
                                 text = revised
+                                acceptedWindowIndices = Set(spliced.acceptedIndices)
+                            } else if spliced.normalized == originalText {
+                                acceptedWindowIndices = Set(spliced.acceptedIndices)
                             }
-                            if allWindowsClean && spliced.acceptedIndices.count == cropWindows.count {
-                                handledByCrop = true
-                                performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
-                            } else {
-                                handledByCrop = false
-                                performanceDiagnostics?["qwenFirstPassCropFallbacks", default: 0] += 1
-                            }
-                        } else if allWindowsClean {
-                            // All islands were cleanly decoded and verified on crops without truncation or echo.
+                        }
+                        let everyWindowHandled = cropWindows.indices.allSatisfy { idx in
+                            windowClean[idx] && (
+                                acceptedWindowIndices.contains(idx)
+                                || FirstPassCrop.cropConfirmsSource(
+                                    cropOutput: cropOutputs[idx],
+                                    sourceText: cropWindows[idx].cropSourceText,
+                                    normalizeOutput: spokenVocabulary.apply(to:)
+                                )
+                            )
+                        }
+                        if everyWindowHandled {
                             handledByCrop = true
+                            performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
                         } else {
                             handledByCrop = false
                             performanceDiagnostics?["qwenFirstPassCropFallbacks", default: 0] += 1

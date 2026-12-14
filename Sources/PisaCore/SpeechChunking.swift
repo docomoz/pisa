@@ -124,22 +124,17 @@ enum SpeechChunking {
     /// recovered speech, mixed speaker evidence, or distinct speakers when similarity is required.
     static func coherentTurnGroups(_ turns: [CoherentTurnInput],
                                    maxPause: Double = 1.2,
-                                   maxDuration: Double = 22.0,
+                                   maxDuration: Double = 26.0,
                                    minSpeakerSimilarity: Float = 0.72) -> [[Int]] {
         guard !turns.isEmpty else { return [] }
-        func cosine(_ a: [Float], _ b: [Float]) -> Float {
-            guard a.count == b.count, !a.isEmpty else { return -1 }
-            var dot: Float = 0, na: Float = 0, nb: Float = 0
-            for i in a.indices {
-                dot += a[i] * b[i]
-                na += a[i] * a[i]
-                nb += b[i] * b[i]
+        func hasOverlap(outside allowed: Set<Int>, start: Double, end: Double) -> Bool {
+            turns.indices.contains { other in
+                !allowed.contains(other) && turns[other].start < end && turns[other].end > start
             }
-            let denom = sqrt(na) * sqrt(nb)
-            return denom > 1e-6 ? dot / denom : -1
         }
         var groups: [[Int]] = [[0]]
-        for index in 1..<turns.count {
+        var index = 1
+        while index < turns.count {
             let candidate = turns[index]
             let group = groups[groups.count - 1]
             let first = turns[group[0]]
@@ -151,36 +146,119 @@ enum SpeechChunking {
                 && previous.speakerEvidenceIsMixed != true && candidate.speakerEvidenceIsMixed != true
                 && gap >= -0.02 && gap < maxPause
                 && combinedDuration <= maxDuration
-            guard canMergeBase else {
-                groups.append([index])
-                continue
-            }
-            let hasInterveningOverlap = turns.indices.contains { other in
-                other != index && !group.contains(other)
-                    && turns[other].start < candidate.end && turns[other].end > first.start
-            }
-            guard !hasInterveningOverlap else {
-                groups.append([index])
-                continue
-            }
-            if !first.requiresSpeakerSimilarity && !candidate.requiresSpeakerSimilarity {
-                groups[groups.count - 1].append(index)
-            } else {
-                // Require verified same-speaker embedding similarity when speaker separation is enabled.
-                let groupBest = group
-                    .compactMap { i -> (vector: [Float], duration: Double)? in
-                        guard let v = turns[i].embedding else { return nil }
-                        return (v, turns[i].embeddingDuration ?? (turns[i].end - turns[i].start))
-                    }
-                    .max(by: { $0.duration < $1.duration })?.vector
-                if let groupEmb = groupBest, let candEmb = candidate.embedding,
-                   cosine(groupEmb, candEmb) >= minSpeakerSimilarity {
+            let requiresSimilarity = first.requiresSpeakerSimilarity || candidate.requiresSpeakerSimilarity
+
+            if !requiresSimilarity {
+                if canMergeBase && !hasOverlap(outside: Set(group).union([index]), start: first.start, end: candidate.end) {
                     groups[groups.count - 1].append(index)
                 } else {
                     groups.append([index])
                 }
+                index += 1
+                continue
             }
+
+            let groupBest = group
+                .compactMap { i -> (vector: [Float], duration: Double)? in
+                    guard let v = turns[i].embedding else { return nil }
+                    return (v, turns[i].embeddingDuration ?? (turns[i].end - turns[i].start))
+                }
+                .max(by: { $0.duration < $1.duration })?.vector
+
+            if canMergeBase,
+               !hasOverlap(outside: Set(group).union([index]), start: first.start, end: candidate.end),
+               let groupEmb = groupBest, let candEmb = candidate.embedding,
+               VoiceMatcher.similarity(groupEmb, candEmb) >= minSpeakerSimilarity {
+                groups[groups.count - 1].append(index)
+                index += 1
+                continue
+            }
+
+            // Absorb a short (<1.5s) unembedded bridge between two verified same-speaker anchors.
+            if index + 1 < turns.count,
+               candidate.embedding == nil,
+               candidate.end - candidate.start < 1.5,
+               !previous.recoveredSpeech && !candidate.recoveredSpeech && !turns[index + 1].recoveredSpeech,
+               previous.speakerEvidenceIsMixed != true && candidate.speakerEvidenceIsMixed != true
+                && turns[index + 1].speakerEvidenceIsMixed != true {
+                let next = turns[index + 1]
+                let gap1 = candidate.start - previous.end
+                let gap2 = next.start - candidate.end
+                if first.isMic == candidate.isMic && first.isMic == next.isMic,
+                   gap1 >= -0.02 && gap1 <= 0.85,
+                   gap2 >= -0.02 && gap2 <= 0.85,
+                   (next.end - first.start) <= maxDuration,
+                   !hasOverlap(outside: Set(group).union([index, index + 1]), start: first.start, end: next.end),
+                   let groupEmb = groupBest, let nextEmb = next.embedding,
+                   VoiceMatcher.similarity(groupEmb, nextEmb) >= max(minSpeakerSimilarity, 0.75) {
+                    groups[groups.count - 1].append(index)
+                    groups[groups.count - 1].append(index + 1)
+                    index += 2
+                    continue
+                }
+            }
+
+            groups.append([index])
+            index += 1
         }
         return groups
+    }
+
+    struct AcousticWindowTurn: Equatable {
+        let sampleLower: Int
+        let sampleUpper: Int
+        let speechStart: Double
+        let speechEnd: Double
+
+        init(sampleLower: Int, sampleUpper: Int, speechStart: Double, speechEnd: Double) {
+            self.sampleLower = sampleLower
+            self.sampleUpper = sampleUpper
+            self.speechStart = speechStart
+            self.speechEnd = speechEnd
+        }
+    }
+
+    struct AcousticWindowGroup: Equatable {
+        let indices: Range<Int>
+        let sampleLower: Int
+        let sampleUpper: Int
+    }
+
+    /// Pack consecutive non-overlapping turns within one range/window into
+    /// bounded 20-28s acoustic windows so Parakeet and GigaAM see full sentence
+    /// context across brief pauses and tight diarization cuts.
+    static func acousticWindows(
+        _ turns: [AcousticWindowTurn],
+        maxPause: Double = 1.2,
+        maxWindowSamples: Int = Int(27.5 * 16_000)
+    ) -> [AcousticWindowGroup] {
+        guard !turns.isEmpty else { return [] }
+        var windows: [AcousticWindowGroup] = []
+        var startIndex = 0
+        var winLower = turns[0].sampleLower
+        var winUpper = turns[0].sampleUpper
+
+        for index in 1..<turns.count {
+            let prev = turns[index - 1]
+            let next = turns[index]
+            let pause = next.speechStart - prev.speechEnd
+            let proposedLower = min(winLower, next.sampleLower)
+            let proposedUpper = max(winUpper, next.sampleUpper)
+            let canGroup = pause >= -0.0001
+                && pause <= maxPause
+                && next.sampleLower >= prev.sampleLower
+                && proposedUpper - proposedLower <= maxWindowSamples
+            if canGroup {
+                winLower = proposedLower
+                winUpper = proposedUpper
+            } else {
+                windows.append(AcousticWindowGroup(indices: startIndex..<index, sampleLower: winLower, sampleUpper: winUpper))
+                startIndex = index
+                winLower = next.sampleLower
+                winUpper = next.sampleUpper
+            }
+        }
+        windows.append(AcousticWindowGroup(indices: startIndex..<turns.count, sampleLower: winLower, sampleUpper: winUpper))
+        return windows
     }
 }

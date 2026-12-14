@@ -40,4 +40,130 @@ final class RecognitionTimedWordsTests: XCTestCase {
         XCTAssertEqual(words.map(\.start), [0, 1])
         XCTAssertEqual(words.map(\.end), [1, 1])
     }
+
+    func testMapParakeetTokensHandlesMixedLanguageZeroDurationAndPauses() {
+        let mixed = RecognitionTimedWords.mapParakeetTokens(
+            text: "Enterprise ориентированный продукт!",
+            tokens: [
+                ("▁Enter", 0.10, 0.10),
+                ("prise", 0.10, 0.10),
+                ("▁ориентированный", 0.45, 0.90),
+                ("▁продукт", 2.10, 2.50),
+                ("!", 2.50, 2.52)
+            ],
+            duration: 3.0
+        )
+        XCTAssertEqual(mixed.map(\.text), ["Enterprise", "ориентированный", "продукт"])
+        XCTAssertEqual(mixed[0].start, 0.10, accuracy: 1e-6)
+        XCTAssertEqual(mixed[0].end, 0.14, accuracy: 1e-6)
+        XCTAssertEqual(mixed[1].start, 0.45, accuracy: 1e-6)
+        // Pause before "продукт" at 2.10 must NOT stretch "ориентированный" end beyond TDT end 0.90.
+        XCTAssertEqual(mixed[1].end, 0.90, accuracy: 1e-6)
+        XCTAssertEqual(mixed[2].start, 2.10, accuracy: 1e-6)
+        XCTAssertEqual(mixed[2].end, 2.50, accuracy: 1e-6)
+
+        let apostrophe = RecognitionTimedWords.mapParakeetTokens(
+            text: "Mindbox и Retail Rocket с 2ГИС'ом",
+            tokens: [
+                ("▁Mind", 0.1, 0.2), ("box", 0.2, 0.4),
+                ("▁и", 0.45, 0.50),
+                ("▁Retail", 0.55, 0.8),
+                ("▁Rocket", 0.85, 1.1),
+                ("▁с", 1.15, 1.2),
+                ("▁2", 1.25, 1.3), ("ГИС", 1.3, 1.5), ("'", 1.5, 1.5), ("ом", 1.5, 1.65)
+            ],
+            duration: 2.0
+        )
+        XCTAssertEqual(apostrophe.map(\.text), ["Mindbox", "и", "Retail", "Rocket", "с", "2ГИС'ом"])
+        XCTAssertEqual(apostrophe.last?.start ?? -1, 1.25, accuracy: 1e-6)
+        XCTAssertEqual(apostrophe.last?.end ?? -1, 1.65, accuracy: 1e-6)
+
+        // Same-frame zero-duration adjacent words keep monotonic bounds without exceeding nextWord.start.
+        let sameFrame = RecognitionTimedWords.mapParakeetTokens(
+            text: "а б",
+            tokens: [("▁а", 0.50, 0.50), ("▁б", 0.50, 0.50)],
+            duration: 1.0
+        )
+        XCTAssertEqual(sameFrame[0].start, 0.50, accuracy: 1e-6)
+        XCTAssertEqual(sameFrame[0].end, 0.50, accuracy: 1e-6)
+        XCTAssertEqual(sameFrame[1].start, 0.50, accuracy: 1e-6)
+        XCTAssertEqual(sameFrame[1].end, 0.54, accuracy: 1e-6)
+    }
+
+    func testProjectWindowToTurnsKeepsBoundaryWordWholeAndSyncsGigaAM() {
+        let turns: [Range<Double>] = [0.0..<4.0, 4.0..<8.0]
+        let primaryText = "Мы взяли вариант подороже и быстрее."
+        let primaryWords: [RecognitionTimedWord] = [
+            .init(text: "Мы", start: 0.2, end: 0.4),
+            .init(text: "взяли", start: 0.5, end: 1.0),
+            .init(text: "вариант", start: 1.1, end: 1.8),
+            // Straddles 4.0s cut: 0.30s left vs 0.25s right -> T_0.
+            .init(text: "подороже", start: 3.70, end: 4.25),
+            .init(text: "и", start: 4.35, end: 4.50),
+            .init(text: "быстрее", start: 4.55, end: 5.20)
+        ]
+        // GigaAM "подороже" slightly shifted right (0.22s left vs 0.30s right) on tight junction:
+        // must still bind to T_0 to stay in sync with Parakeet.
+        let giga = RecognitionAcousticResult(
+            text: "мы взяли вариант подороже и быстрее",
+            words: [
+                .init(text: "мы", start: 0.2, end: 0.5),
+                .init(text: "взяли", start: 0.5, end: 1.1),
+                .init(text: "вариант", start: 1.1, end: 3.78),
+                .init(text: "подороже", start: 3.78, end: 4.30),
+                .init(text: "и", start: 4.35, end: 4.55),
+                .init(text: "быстрее", start: 4.55, end: 5.25)
+            ]
+        )
+
+        let projected = RecognitionTimedWords.projectWindowToTurns(
+            turns: turns,
+            primaryText: primaryText,
+            primaryWords: primaryWords,
+            acousticResult: giga,
+            windowDuration: 8.0
+        )
+        XCTAssertEqual(projected.count, 2)
+        XCTAssertEqual(projected[0].primaryText, "Мы взяли вариант подороже")
+        XCTAssertEqual(projected[1].primaryText, "и быстрее.")
+        XCTAssertEqual(projected[0].gigaText, "мы взяли вариант подороже")
+        XCTAssertEqual(projected[1].gigaText, "и быстрее")
+        XCTAssertFalse(projected[0].needsIndividualFallback)
+        XCTAssertFalse(projected[1].needsIndividualFallback)
+    }
+
+    func testProjectWindowToTurnsClampsRNNTTailBeforePauseAndFlagsEmptyTurn() {
+        let turns: [Range<Double>] = [0.0..<2.5, 3.7..<6.0, 6.8..<8.5]
+        let primaryText = "Давайте проверим. Ответ простой."
+        let primaryWords: [RecognitionTimedWord] = [
+            .init(text: "Давайте", start: 0.2, end: 0.8),
+            .init(text: "проверим", start: 1.8, end: 2.3),
+            .init(text: "Ответ", start: 3.8, end: 4.3),
+            .init(text: "простой", start: 4.4, end: 5.0)
+        ]
+        // GigaAM RNNT stretched "проверим" end across the 1.2s pause to 3.8.
+        let giga = RecognitionAcousticResult(
+            text: "давайте проверим ответ простой",
+            words: [
+                .init(text: "давайте", start: 0.2, end: 1.8),
+                .init(text: "проверим", start: 1.8, end: 3.8),
+                .init(text: "ответ", start: 3.8, end: 4.4),
+                .init(text: "простой", start: 4.4, end: 5.1)
+            ]
+        )
+        let projected = RecognitionTimedWords.projectWindowToTurns(
+            turns: turns,
+            primaryText: primaryText,
+            primaryWords: primaryWords,
+            acousticResult: giga,
+            windowDuration: 8.5
+        )
+        XCTAssertEqual(projected.count, 3)
+        XCTAssertEqual(projected[0].primaryText, "Давайте проверим.")
+        XCTAssertEqual(projected[0].gigaWords.last?.end ?? 0, 1.8 + 0.13 * 8.0, accuracy: 1e-6)
+        XCTAssertEqual(projected[1].primaryText, "Ответ простой.")
+        XCTAssertEqual(projected[1].gigaText, "ответ простой")
+        XCTAssertTrue(projected[2].needsIndividualFallback)
+        XCTAssertTrue(projected[2].primaryWords.isEmpty)
+    }
 }

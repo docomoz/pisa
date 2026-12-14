@@ -312,7 +312,7 @@ enum MeetingRecognitionLanguage {
                         && !TranscriptTerms.isCommonRussianWord(key)
                         && !russianInterjectionsAndParticles.contains(key)
                 }.count
-                if unknownCount == 0 || (keys.count >= 3 && unknownCount <= 1) { return }
+                if unknownCount == 0 { return }
             }
         }
         let recognizer = NLLanguageRecognizer()

@@ -995,43 +995,47 @@ final class RecognitionConsensusTests: XCTestCase {
     }
 
     func testBoundedLocalRevisionRejectsOOVCommaMergesAndDistantCropHallucinationsWhileKeepingVocabRepairs() {
-        // 1. Обычное русское слово -> OOV-искажение ("близлежащих" -> "бездлежащих") запрещено.
+        // 1. Обычное русское слово -> OOV-искажение ("близлежащих" -> "бездлежащих") на кропе запрещено.
         XCTAssertNil(
             RecognitionConsensus.revisedText(
                 original: "Мы работаем в близлежащих странах уже давно.",
                 candidate: "Мы работаем в бездлежащих странах уже давно.",
                 corroboration: "мы работаем в бездлежащих странах уже давно",
-                vocabulary: ""
+                vocabulary: "",
+                isShortCrop: true
             )
         )
 
-        // 2. Склейка через запятую в OOV ("кстати, скан" -> "стискан") запрещена.
+        // 2. Склейка через запятую в OOV ("кстати, скан" -> "стискан") на кропе запрещена.
         XCTAssertNil(
             RecognitionConsensus.revisedText(
                 original: "У нас, кстати, скан уже готов.",
                 candidate: "У нас стискан уже готов.",
                 corroboration: "у нас стискан уже готов",
-                vocabulary: ""
+                vocabulary: "",
+                isShortCrop: true
             )
         )
 
-        // 3. Фонетически далёкая многословная фраза ("логистики" -> "фанатики будущего") запрещена.
+        // 3. Фонетически далёкая многословная фраза ("логистики" -> "фанатики будущего") на кропе запрещена.
         XCTAssertNil(
             RecognitionConsensus.revisedText(
                 original: "У нас с логистики мониторинг настроен вчера.",
                 candidate: "У нас с фанатики будущего мониторинг настроен вчера.",
                 corroboration: "у нас с фанатики будущего мониторинг настроен вчера",
-                vocabulary: ""
+                vocabulary: "",
+                isShortCrop: true
             )
         )
 
-        // 4. Фонетически далёкая разноразмерная замена ("у тебя" -> "здесь") запрещена.
+        // 4. Фонетически далёкая разноразмерная замена ("у тебя" -> "здесь") на кропе запрещена.
         XCTAssertNil(
             RecognitionConsensus.revisedText(
                 original: "А у тебя сегодня день рождения или завтра?",
                 candidate: "А здесь сегодня день рождения или завтра?",
                 corroboration: "а здесь сегодня день рождения или завтра",
-                vocabulary: ""
+                vocabulary: "",
+                isShortCrop: true
             )
         )
 
@@ -1070,6 +1074,108 @@ final class RecognitionConsensusTests: XCTestCase {
             ),
             "После обеления списка стало намного чище."
         )
+    }
+
+    func testFullSegmentConsensusResolvesSixLexicalRegressionsAndCropAllowsAcronymsAndColloquialForms() {
+        let fullSegmentCases: [(original: String, revised: String, heard: String)] = [
+            ("А там на индейце по сделке.", "А там НДС по сделке.", "а там ндс по сделке"),
+            ("Много хотя бы клиентов пришло сегодня.", "Много хотелок клиентов пришло сегодня.", "много хотелок клиентов пришло сегодня"),
+            ("У нас с фанатики будущего мониторинг настроен.", "У нас с логистики мониторинг настроен.", "у нас с логистики мониторинг настроен"),
+            ("А что здесь сегодня день рождения?", "А что у тебя сегодня день рождения?", "а что у тебя сегодня день рождения"),
+            ("У нас стискан уже готов давно.", "У нас, кстати, скан уже готов давно.", "у нас кстати скан уже готов давно"),
+            ("Это их задача по проекту сейчас.", "Это и в задачи по проекту сейчас.", "это и в задачи по проекту сейчас")
+        ]
+        for entry in fullSegmentCases {
+            XCTAssertTrue(
+                RussianRecognition.canRevise(
+                    original: entry.original,
+                    corroboration: entry.heard,
+                    hypothesis: entry.heard,
+                    vocabulary: ""
+                ),
+                entry.original
+            )
+            XCTAssertEqual(
+                RussianRecognition.revisedText(
+                    original: entry.original,
+                    candidate: entry.revised,
+                    corroboration: entry.heard,
+                    hypothesis: entry.heard,
+                    vocabulary: "",
+                    usesCyrillicHints: false
+                ),
+                entry.revised,
+                entry.original
+            )
+        }
+
+        // На кропе разрешены русские аббревиатуры (НДС, ФНС, РФ, ФЗ) и разговорные формы (хотелок, хотелки).
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: "А там на индейце по сделке.",
+                candidate: "А там НДС по сделке.",
+                corroboration: "а там ндс по сделке",
+                hypothesis: "а там ндс по сделке",
+                vocabulary: "",
+                usesCyrillicHints: false,
+                isShortCrop: true
+            ),
+            "А там НДС по сделке."
+        )
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: "Документы отправили в фон с проверкой.",
+                candidate: "Документы отправили в ФНС с проверкой.",
+                corroboration: "документы отправили в фнс с проверкой",
+                hypothesis: "документы отправили в фнс с проверкой",
+                vocabulary: "",
+                usesCyrillicHints: false,
+                isShortCrop: true
+            ),
+            "Документы отправили в ФНС с проверкой."
+        )
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: "Много хотя бы клиентов пришло сегодня.",
+                candidate: "Много хотелок клиентов пришло сегодня.",
+                corroboration: "много хотелок клиентов пришло сегодня",
+                hypothesis: "много хотелок клиентов пришло сегодня",
+                vocabulary: "",
+                usesCyrillicHints: false,
+                isShortCrop: true
+            ),
+            "Много хотелок клиентов пришло сегодня."
+        )
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: "Список всех ходили клиентов собрали.",
+                candidate: "Список всех хотелки клиентов собрали.",
+                corroboration: "список всех хотелки клиентов собрали",
+                hypothesis: "список всех хотелки клиентов собрали",
+                vocabulary: "",
+                usesCyrillicHints: false,
+                isShortCrop: true
+            ),
+            "Список всех хотелки клиентов собрали."
+        )
+
+        // Проверка подтверждения кропа относительно cropSourceText.
+        XCTAssertTrue(FirstPassCrop.cropConfirmsSource(
+            cropOutput: "у нас, кстати, скан уже.",
+            sourceText: "у нас кстати скан уже"
+        ))
+        XCTAssertFalse(FirstPassCrop.cropConfirmsSource(
+            cropOutput: "у нас, кстати, скан уже",
+            sourceText: "у нас стискан уже"
+        ))
+        XCTAssertFalse(FirstPassCrop.cropConfirmsSource(
+            cropOutput: "что у тебя сегодня день",
+            sourceText: "что здесь сегодня день"
+        ))
+        XCTAssertFalse(FirstPassCrop.cropConfirmsSource(
+            cropOutput: "и в задачи по проекту",
+            sourceText: "их задача по проекту"
+        ))
     }
 
 }

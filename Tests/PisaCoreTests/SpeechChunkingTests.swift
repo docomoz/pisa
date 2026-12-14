@@ -96,4 +96,51 @@ final class SpeechChunkingTests: XCTestCase {
         XCTAssertFalse(legacyMicTurns[0].requiresSpeakerSimilarity)
         XCTAssertEqual(SpeechChunking.coherentTurnGroups(legacyMicTurns), [[0, 1]])
     }
+
+    func testCoherentTurnGroupsAbsorbShortUnembeddedBridgeOnlyForSameSpeaker() {
+        let spkA: [Float] = [1, 0, 0, 0]
+        let spkANear: [Float] = [0.95, 0.31, 0, 0] // cosine ~ 0.95 >= 0.75
+        let spkB: [Float] = [0.35, 0.936, 0, 0]   // cosine ~ 0.35 < 0.75
+
+        // Same speaker across a 0.66s unembedded insert (e.g., short English phrase) merges into one turn.
+        let sameSpeakerTurns: [SpeechChunking.CoherentTurnInput] = [
+            .init(start: 0.0, end: 8.0, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: spkA, embeddingDuration: 8.0),
+            .init(start: 8.2, end: 8.86, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: nil, embeddingDuration: nil),
+            .init(start: 9.1, end: 18.0, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: spkANear, embeddingDuration: 8.9)
+        ]
+        XCTAssertEqual(SpeechChunking.coherentTurnGroups(sameSpeakerTurns), [[0, 1, 2]])
+
+        // Negative control: distinct speakers (similarity = 0.35) do NOT merge across the bridge.
+        let distinctSpeakerTurns: [SpeechChunking.CoherentTurnInput] = [
+            .init(start: 0.0, end: 8.0, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: spkA, embeddingDuration: 8.0),
+            .init(start: 8.2, end: 8.86, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: nil, embeddingDuration: nil),
+            .init(start: 9.1, end: 18.0, isMic: false, recoveredSpeech: false, speakerEvidenceIsMixed: false,
+                  embedding: spkB, embeddingDuration: 8.9)
+        ]
+        XCTAssertEqual(SpeechChunking.coherentTurnGroups(distinctSpeakerTurns), [[0], [1], [2]])
+    }
+
+    func testAcousticWindowsPackUpTo27Point5SecondsAndBreakOnLongPauseOrOverlap() {
+        let sr = 16_000
+        let turns: [SpeechChunking.AcousticWindowTurn] = [
+            .init(sampleLower: 0, sampleUpper: 10 * sr, speechStart: 0.0, speechEnd: 9.8),
+            .init(sampleLower: 10 * sr, sampleUpper: 20 * sr, speechStart: 10.2, speechEnd: 19.8),
+            .init(sampleLower: 20 * sr, sampleUpper: 27 * sr, speechStart: 20.5, speechEnd: 26.8),
+            // Would exceed 27.5s -> starts new window.
+            .init(sampleLower: 27 * sr, sampleUpper: 32 * sr, speechStart: 27.1, speechEnd: 31.8),
+            // Pause 1.5s > 1.2s -> starts new window (prevents cross-language LSTM bleed across long silence).
+            .init(sampleLower: 33 * sr + sr / 2, sampleUpper: 40 * sr, speechStart: 33.3, speechEnd: 39.8)
+        ]
+        let windows = SpeechChunking.acousticWindows(turns)
+        XCTAssertEqual(windows, [
+            .init(indices: 0..<3, sampleLower: 0, sampleUpper: 27 * sr),
+            .init(indices: 3..<4, sampleLower: 27 * sr, sampleUpper: 32 * sr),
+            .init(indices: 4..<5, sampleLower: 33 * sr + sr / 2, sampleUpper: 40 * sr)
+        ])
+    }
 }
