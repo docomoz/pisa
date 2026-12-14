@@ -267,7 +267,7 @@ final class BatchTranscriptionCheckpoint: Codable {
         if !force, let lastSaved, now - lastSaved < .seconds(3) { return }
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        try encoder.encode(self).write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        try ProtectedFileWrite.write(encoder.encode(self), to: url)
         lastSaved = now
     }
 }

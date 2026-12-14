@@ -356,6 +356,91 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
         }
     }
 
+    func testShortRussianUtterancesAvoidFalseUnclearWhileRealForeignSlavicIsCaught() {
+        for russianPhrase in [
+            "Да, конечно.",
+            "Ну давай тогда.",
+            "Понял, хорошо.",
+            "Наверное, да.",
+            "Всё нормально, угу.",
+            "Вот так вот."
+        ] {
+            XCTAssertNil(MeetingRecognitionLanguage.unclearText(for: russianPhrase, vocabulary: ""),
+                         russianPhrase)
+        }
+
+        for foreignSlavicWithoutDistinctLetters in [
+            "Дякую за розмову.",
+            "Дякую за увагу.",
+            "До побачення."
+        ] {
+            XCTAssertEqual(MeetingRecognitionLanguage.unclearText(for: foreignSlavicWithoutDistinctLetters, vocabulary: ""),
+                           "Неразборчиво",
+                           foreignSlavicWithoutDistinctLetters)
+        }
+
+        for shortRussian in [
+            "Проверю.",
+            "Можем.",
+            "Скинь ссылку.",
+            "Да.",
+            "Сорри."
+        ] {
+            XCTAssertNil(MeetingRecognitionLanguage.unclearText(for: shortRussian, vocabulary: ""),
+                         shortRussian)
+        }
+
+        for surzhyk in [
+            "Що по ми в рестораны",
+            "Це порядка двух едов Retail Rocket",
+            "Team, що ми находимся на тех стеки"
+        ] {
+            XCTAssertNotNil(MeetingRecognitionLanguage.unclearText(for: surzhyk, vocabulary: "Retail Rocket"),
+                            surzhyk)
+        }
+        XCTAssertEqual(MeetingRecognitionLanguage.unclearText(for: "Що по ми в рестораны", vocabulary: ""),
+                       "Неразборчиво")
+    }
+
+    func testConfirmedTextAcceptsEdgeRussianParticlesWithoutDistinctForeignLetters() {
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.confirmedText(
+                "Да, спасибо большое.",
+                corroboration: "Спасибо большое.",
+                original: "Дякую за розмову.",
+                vocabulary: ""
+            ),
+            "Да, спасибо большое."
+        )
+        XCTAssertEqual(
+            MeetingRecognitionLanguage.confirmedText(
+                "Понял, хорошо.",
+                corroboration: "Понял, хорошо, ну.",
+                original: "Дякую за увагу.",
+                vocabulary: ""
+            ),
+            "Понял, хорошо."
+        )
+
+        // Отрицательные контроли: отличительная иностранная буква или незнаменательное различие не принимаются.
+        XCTAssertNil(
+            MeetingRecognitionLanguage.confirmedText(
+                "Да, спасибо.",
+                corroboration: "Спасибо.",
+                original: "Дякую за зустріч.",
+                vocabulary: ""
+            )
+        )
+        XCTAssertNil(
+            MeetingRecognitionLanguage.confirmedText(
+                "Завтра спасибо.",
+                corroboration: "Спасибо.",
+                original: "Дякую за розмову.",
+                vocabulary: ""
+            )
+        )
+    }
+
 }
 
 final class MicrophoneLanguageTests: XCTestCase {

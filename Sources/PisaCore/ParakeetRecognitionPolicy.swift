@@ -222,6 +222,50 @@ enum MeetingRecognitionLanguage {
         return Damage(spans: spans, whole: whole)
     }
 
+    private static let nonRussianCyrillicLetters = CharacterSet(charactersIn: "іїєґўѓќџљњјІЇЄҐЎЃЌЏЉЊЈ")
+    private static let ukrainianLexicalMarkers: Set<String> = [
+        "що", "це", "шо", "якщо", "щоб", "щоби", "нема", "треба", "дуже", "трохи",
+        "мабуть", "зараз", "вже", "також", "навіть", "лише", "який", "яка", "яке",
+        "які", "цього", "цьому", "цих", "цим", "мені", "тобі"
+    ]
+    private static let slavicAmbiguousBlockers: Set<String> = [
+        "ми", "чи", "але", "був", "була", "були", "едов"
+    ]
+    private static let russianInterjectionsAndParticles: Set<String> = [
+        "да", "нет", "ну", "а", "ага", "угу", "ого", "э", "ээ", "эм", "мм", "окей", "ок", "сорри", "вот", "же", "ли", "бы"
+    ]
+    private static let edgeConfirmationParticles: Set<String> = ["да", "ну", "а", "угу", "вот"]
+
+    private static func hasDistinctForeignLetters(_ text: String) -> Bool {
+        if text.rangeOfCharacter(from: nonRussianCyrillicLetters) != nil { return true }
+        return text.unicodeScalars.contains { scalar in
+            guard CharacterSet.letters.contains(scalar) else { return false }
+            let v = scalar.value
+            let isASCII = (65...90).contains(v) || (97...122).contains(v)
+            let isRussianCyrillic = (0x410...0x44f).contains(v) || v == 0x401 || v == 0x451
+            return !isASCII && !isRussianCyrillic
+        }
+    }
+
+    private static func agreesApartFromEdgeParticles(_ heard: ArraySlice<String>, _ checked: ArraySlice<String>) -> Bool {
+        func trimEdges(_ slice: ArraySlice<String>) -> [String] {
+            var result = slice
+            while result.count > 1, let first = result.first, edgeConfirmationParticles.contains(first) {
+                result = result.dropFirst()
+            }
+            while result.count > 1, let last = result.last, edgeConfirmationParticles.contains(last) {
+                result = result.dropLast()
+            }
+            return Array(result)
+        }
+        let heardCore = trimEdges(heard)
+        let checkedCore = trimEdges(checked)
+        guard !heardCore.isEmpty, heardCore == checkedCore else { return false }
+        return heardCore.contains { word in
+            !edgeConfirmationParticles.contains(word) && ParakeetRecognitionPolicy.hasRussianTextEvidence(word)
+        }
+    }
+
     private static func classify(_ words: inout [Word], from start: Int, to end: Int, in source: NSString) {
         let run = start..<end
         let tokens = words[run]
@@ -229,21 +273,48 @@ enum MeetingRecognitionLanguage {
         let first = words[start]
         if count == 1, first.suspect, first.script == .latin,
            englishLoans.contains(source.substring(with: first.range).lowercased()) { words[start].suspect = false }
+        if first.script == .cyrillic {
+            for i in run {
+                let raw = source.substring(with: words[i].range)
+                let isAllCaps = raw.count >= 2 && raw == raw.uppercased() && raw != raw.lowercased()
+                let key = raw.lowercased().replacingOccurrences(of: "ё", with: "е")
+                if !isAllCaps && ukrainianLexicalMarkers.contains(key) {
+                    for j in run { words[j].suspect = true }
+                    return
+                }
+            }
+        }
+        let firstKey = first.script == .cyrillic
+            ? source.substring(with: first.range).lowercased().replacingOccurrences(of: "ё", with: "е")
+            : ""
         let unknownCyrillic = count == 1 && first.script == .cyrillic && !first.suspect && first.range.length >= 5
-            && !TranscriptTerms.isCommonRussianWord(source.substring(with: first.range).lowercased().replacingOccurrences(of: "ё", with: "е"))
+            && !TranscriptTerms.isCommonRussianWord(firstKey)
+            && !russianInterjectionsAndParticles.contains(firstKey)
         guard count >= 2 || unknownCyrillic else { return }
         let span = NSUnionRange(first.range, words[end - 1].range)
         guard count == 1 || span.length >= 10 else { return }
         if count > 1 && tokens.dropFirst().allSatisfy({ source.substring(with: $0.range).first?.isUppercase == true }) { return }
-        if first.script == .cyrillic && !unknownCyrillic && tokens.allSatisfy({ token in
-            guard !token.suspect else { return false }
-            let key = source.substring(with: token.range).lowercased().replacingOccurrences(of: "ё", with: "е")
-            return AbbreviationFamilies.isRussianFunctionWord(key) || TranscriptTerms.isCommonRussianWord(key)
-        }) { return }
         let hasAccent = tokens.contains(where: \.suspect)
         let english = first.script == .latin && tokens.contains { englishGrammar.contains(source.substring(with: $0.range).lowercased()) }
         if english && !hasAccent { return }
         let clause = source.substring(with: span)
+        if first.script == .cyrillic, !hasAccent,
+           clause.rangeOfCharacter(from: nonRussianCyrillicLetters) == nil {
+            let keys = tokens.map {
+                source.substring(with: $0.range).lowercased().replacingOccurrences(of: "ё", with: "е")
+            }
+            let hasBlocker = keys.contains {
+                ukrainianLexicalMarkers.contains($0) || slavicAmbiguousBlockers.contains($0)
+            }
+            if !hasBlocker {
+                let unknownCount = keys.filter { key in
+                    !AbbreviationFamilies.isRussianFunctionWord(key)
+                        && !TranscriptTerms.isCommonRussianWord(key)
+                        && !russianInterjectionsAndParticles.contains(key)
+                }.count
+                if unknownCount == 0 || (keys.count >= 3 && unknownCount <= 1) { return }
+            }
+        }
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(clause)
         let hypotheses = recognizer.languageHypotheses(withMaximum: 2)
@@ -351,12 +422,24 @@ enum MeetingRecognitionLanguage {
               damage.whole || damage.spans.count == 1,
               unclearText(for: candidate, vocabulary: vocabulary) == nil else { return nil }
         let heard = Reading(candidate), checked = Reading(corroboration.precomposedStringWithCanonicalMapping)
-        guard !heard.keys.isEmpty, heard.keys == checked.keys, heard.literalValues == checked.literalValues else { return nil }
+        guard !heard.keys.isEmpty, heard.literalValues == checked.literalValues else { return nil }
         let old = Reading(original), disputed = damage.spans[0]
         let prefix = damage.whole ? 0 : old.ranges.prefix { NSMaxRange($0) <= disputed.location }.count
         let suffix = damage.whole ? 0 : old.ranges.reversed().prefix { $0.location >= NSMaxRange(disputed) }.count
         guard heard.keys.count > prefix + suffix,
-              old.keys.prefix(prefix) == heard.keys.prefix(prefix), old.keys.suffix(suffix) == heard.keys.suffix(suffix) else { return nil }
+              checked.keys.count > prefix + suffix,
+              old.keys.prefix(prefix) == heard.keys.prefix(prefix), old.keys.suffix(suffix) == heard.keys.suffix(suffix),
+              old.keys.prefix(prefix) == checked.keys.prefix(prefix), old.keys.suffix(suffix) == checked.keys.suffix(suffix) else { return nil }
+        if heard.keys != checked.keys {
+            let sourceDisputed = damage.whole ? original : old.source.substring(with: disputed)
+            guard !hasDistinctForeignLetters(sourceDisputed),
+                  ParakeetRecognitionPolicy.hasRussianTextEvidence(candidate),
+                  ParakeetRecognitionPolicy.hasRussianTextEvidence(corroboration),
+                  agreesApartFromEdgeParticles(
+                      heard.keys[prefix..<(heard.keys.count - suffix)],
+                      checked.keys[prefix..<(checked.keys.count - suffix)]
+                  ) else { return nil }
+        }
         let newWords = prefix..<(heard.keys.count - suffix)
         guard newWords.contains(where: { index in
             heard.keys[index] != "неразборчиво" && heard.keys[index].contains { $0.isLetter || $0.isNumber }

@@ -1629,4 +1629,27 @@ final class BackchannelLanguageTests: XCTestCase {
         XCTAssertFalse(BackchannelLanguage.isUncertainShortDiscourseLatin("Well, I think.", decodedLanguage: "English", corroboration: "ну"))
         XCTAssertTrue(BackchannelLanguage.isUncertainShortDiscourseLatin("Well, I think.", decodedLanguage: "Russian", corroboration: "ну"))
     }
+
+    func testShortFillerRMSPreservationAndShortRussianReplyAgreement() {
+        let speechEnergy = [Float](repeating: 0.02, count: 1_600)
+        let silenceNoise = [Float](repeating: 0.0005, count: 1_600)
+        XCTAssertTrue(BackchannelLanguage.shouldPreserveUnconfirmedShortFiller(
+            fillerSpelling: "окей", speechSamples: speechEnergy, minimumRMS: 0.004))
+        XCTAssertFalse(BackchannelLanguage.shouldPreserveUnconfirmedShortFiller(
+            fillerSpelling: "окей", speechSamples: silenceNoise, minimumRMS: 0.004))
+        XCTAssertFalse(BackchannelLanguage.shouldPreserveUnconfirmedShortFiller(
+            fillerSpelling: nil, speechSamples: speechEnergy, minimumRMS: 0.004))
+
+        XCTAssertEqual(
+            BackchannelLanguage.agreedShortRussianReply("Да, понял.", corroboration: "понял"),
+            "Да, понял."
+        )
+        XCTAssertEqual(
+            BackchannelLanguage.agreedShortRussianReply("Ну, хорошо.", corroboration: "хорошо, вот"),
+            "Ну, хорошо."
+        )
+        XCTAssertNil(BackchannelLanguage.agreedShortRussianReply("Не понял.", corroboration: "понял"))
+        XCTAssertNil(BackchannelLanguage.agreedShortRussianReply("Угу", corroboration: "Ага"))
+        XCTAssertNil(BackchannelLanguage.agreedShortRussianReply("Понял завтра.", corroboration: "Понял сегодня."))
+    }
 }

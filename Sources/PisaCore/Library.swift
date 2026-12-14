@@ -114,7 +114,10 @@ public final class MeetingLibrary: @unchecked Sendable {
     }
     private func writeMeeting(_ meeting: Meeting) throws {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(meeting).write(to: meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json"), options: [.atomic, .completeFileProtectionUnlessOpen])
+        try ProtectedFileWrite.write(
+            encoder.encode(meeting),
+            to: meetingsDirectory.appendingPathComponent(meeting.id.uuidString + ".json")
+        )
     }
 
     public func save(_ meeting: Meeting) throws {

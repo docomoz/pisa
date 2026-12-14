@@ -112,6 +112,29 @@ public enum TranscriptOrthography {
     private static let leadingAffirmatives: Set<String> = ["yeah", "yep", "ok", "okay"]
 
     static func literalRanges(in text: String) -> [NSRange] {
+        // Fast UTF-8 cue precheck matching literalCue before NSRegularExpression.
+        var hasCue = false
+        let utf8 = text.utf8
+        var idx = utf8.startIndex
+        while idx < utf8.endIndex {
+            let b = utf8[idx]
+            if b == 0x22 || b == 0x27 || b == 0x40 || b == 0x60 || b == 0x7E || b == 0x3A || b == 0xC2 || b == 0xE2 {
+                hasCue = true
+                break
+            }
+            if b == 0x2E {
+                let next = utf8.index(after: idx)
+                if next < utf8.endIndex {
+                    let nb = utf8[next]
+                    if nb != 0x20 && nb != 0x0A && nb != 0x0D && nb != 0x09 {
+                        hasCue = true
+                        break
+                    }
+                }
+            }
+            idx = utf8.index(after: idx)
+        }
+        guard hasCue else { return [] }
         let range = NSRange(text.startIndex..., in: text)
         guard literalCue.firstMatch(in: text, range: range) != nil else { return [] }
         return quotedOrLinked.matches(in: text, range: range).map(\.range)

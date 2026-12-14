@@ -1191,11 +1191,18 @@ enum RussianRecognition {
                               canConsiderNonNumericCatch22(old: old, source: source, heard: heard, evidence: evidence,
                                                            sameForm: sameForm) else { continue }
                         let oldSkeletons = RecognitionContext.nearMissSkeletons(for: oldForm.text)
-                        let heardSkeletons = RecognitionContext.nearMissSkeletons(for: heardForm.text)
-                        guard !oldSkeletons.isEmpty, !heardSkeletons.isEmpty else { continue }
+                        let heardCoreText: String
+                        if width == 1, heard.count == 2, evidence[heard.lowerBound].key == "и" {
+                            heardCoreText = evidence[heard.lowerBound + 1].text
+                        } else {
+                            heardCoreText = heardForm.text
+                        }
+                        let heardCoreForm = GlossarySpan(heardCoreText)
+                        let heardSkeletons = RecognitionContext.nearMissSkeletons(for: heardCoreText)
                         if nonNumericTerms.contains(where: { entry in
                             matches.allows(entry.term)
-                                && isNonNumericCatch22Compatible(oldForm, heardForm, term: entry.term,
+                                && (!entry.skeletons.isEmpty ? (!oldSkeletons.isEmpty && !heardSkeletons.isEmpty) : true)
+                                && isNonNumericCatch22Compatible(oldForm, heardCoreForm, term: entry.term,
                                     formIndex: parsed.explicitFormIndex, termSkeletons: entry.skeletons,
                                     oldSkeletons: oldSkeletons, heardSkeletons: heardSkeletons)
                         }) {
@@ -1780,14 +1787,19 @@ enum RussianRecognition {
             for width in 1...2 where index + width <= retry.count {
                 let span = index..<(index + width)
                 let isEdge = index == 0 || index + width == retry.count
-                if isEdge && width != 1 { continue }
+                let candidateEndsAtSentence = index + width == retry.count
+                    && index >= 2
+                    && candidate.trimmingCharacters(in: .whitespacesAndNewlines).last.map({ ".!?…".contains($0) }) == true
                 var preposition: String?
+                var conjunction: String?
                 var genderModifier: String?
                 if width == 2 {
                     let separator = candidate[retry[index].range.upperBound..<retry[index + 1].range.lowerBound]
                     if separator.allSatisfy(\.isWhitespace), !separator.isEmpty {
                         if ["по", "с", "к", "в", "у"].contains(retry[index].key) {
                             preposition = retry[index].key
+                        } else if retry[index].key == "и" {
+                            conjunction = "и"
                         } else if ["это", "эта", "некое", "некая", "наше", "наша", "ваше", "ваша"].contains(retry[index].key) {
                             genderModifier = retry[index].key
                         } else {
@@ -1795,9 +1807,10 @@ enum RussianRecognition {
                         }
                     } else if separator != "'" && separator != "’" && separator != "-" { continue }
                 }
+                if isEdge && width != 1 && !(candidateEndsAtSentence && conjunction != nil) { continue }
                 let replacementRange = retry[index].range.lowerBound..<retry[span.upperBound - 1].range.upperBound
                 let replacement = String(candidate[replacementRange])
-                let termText = (preposition != nil || genderModifier != nil) ? retry[index + 1].text : replacement
+                let termText = (preposition != nil || conjunction != nil || genderModifier != nil) ? retry[index + 1].text : replacement
                 let termSpelling = GlossarySpan(termText)
                 let matchingTerms = terms.filter { matchesTerm($0, termSpelling) }
                 guard matchingTerms.count == 1, normalizer.apply(to: replacement) == replacement else { continue }
@@ -1806,8 +1819,9 @@ enum RussianRecognition {
                 if width == 2, candidate[retry[index].range.upperBound..<retry[index + 1].range.lowerBound] == "-",
                    words(targetTerm).count != 2 { continue }
                 let maxSourceWidth = genderModifier != nil ? 4 : 3
-                let old: Range<Int>
-                let heard: Range<Int>
+                var old: Range<Int> = 0..<0
+                var heard: Range<Int> = 0..<0
+                var sentenceBoundaryMatched = false
                 if !isEdge {
                     let left = retry[index - 1].key, right = retry[span.upperBound].key
                     let evidenceMatches = matches(evidence, left: left, right: right, maximum: 3)
@@ -1821,10 +1835,46 @@ enum RussianRecognition {
                     let anchor = leading ? [retry[1].key, retry[2].key] : [retry[index - 2].key, retry[index - 1].key]
                     let evidenceMatches = edgeMatches(evidence, anchor: anchor, leading: leading, maximum: 3)
                     let sourceMatches = edgeMatches(source, anchor: anchor, leading: leading, maximum: maxSourceWidth)
-                    guard edgeMatches(retry, anchor: anchor, leading: leading, maximum: 1) == [span],
-                          evidenceMatches.count == 1, let h = evidenceMatches.first,
-                          sourceMatches.count == 1, let s = sourceMatches.first else { continue }
-                    old = s; heard = h
+                    if edgeMatches(retry, anchor: anchor, leading: leading, maximum: width) == [span],
+                       evidenceMatches.count == 1, let h = evidenceMatches.first,
+                       sourceMatches.count == 1, let s = sourceMatches.first {
+                        old = s; heard = h
+                    } else if !leading, candidateEndsAtSentence, !numeric, preposition == nil, genderModifier == nil {
+                        let leftAnchor = anchor
+                        let leftStarts = (0...(retry.count - width - 2)).filter {
+                            retry[$0].key == leftAnchor[0] && retry[$0 + 1].key == leftAnchor[1]
+                        }
+                        let srcLeftEnds = source.count >= 4 ? (0...(source.count - 3)).compactMap { i -> Int? in
+                            (source[i].key == leftAnchor[0] && source[i + 1].key == leftAnchor[1]) ? i + 2 : nil
+                        } : []
+                        guard leftStarts == [index - 2], srcLeftEnds.count == 1, let oldStart = srcLeftEnds.first else { continue }
+                        var foundSentence: (old: Range<Int>, heard: Range<Int>)?
+                        for oldWidth in 1...min(2, source.count - oldStart) {
+                            let oldEnd = oldStart + oldWidth
+                            guard oldEnd + 2 <= source.count else { continue }
+                            let afterOld = original[source[oldEnd - 1].range.upperBound..<source[oldEnd].range.lowerBound]
+                            guard afterOld.contains(where: { ".!?…".contains($0) }) else { continue }
+                            let rightWord = source[oldEnd].key
+                            let rightNext = source[oldEnd + 1].key
+                            let srcMatches = matches(source, left: leftAnchor[1], right: rightWord, maximum: 2)
+                            let evMatches = matches(evidence, left: leftAnchor[1], right: rightWord, maximum: 3)
+                            if srcMatches == [oldStart..<oldEnd], evMatches.count == 1, let h = evMatches.first,
+                               h.lowerBound >= 2,
+                               evidence[h.lowerBound - 2].key == leftAnchor[0],
+                               evidence[h.lowerBound - 1].key == leftAnchor[1],
+                               h.upperBound + 1 < evidence.count,
+                               evidence[h.upperBound + 1].key == rightNext {
+                                foundSentence = (oldStart..<oldEnd, h)
+                                break
+                            }
+                        }
+                        guard let matched = foundSentence else { continue }
+                        old = matched.old
+                        heard = matched.heard
+                        sentenceBoundaryMatched = true
+                    } else {
+                        continue
+                    }
                 }
                 let heardRange = evidence[heard.lowerBound].range.lowerBound..<evidence[heard.upperBound - 1].range.upperBound
                 let heardText = String(hypothesis[heardRange])
@@ -1836,7 +1886,14 @@ enum RussianRecognition {
                 lazy var termSkeletons = RecognitionContext.vocabularyTermSkeletons(for: targetTerm)
                 lazy var oldSkeletons = RecognitionContext.nearMissSkeletons(for: oldText)
                 if !exactAgreement {
-                    let heardForm = GlossarySpan(heardText)
+                    let heardCoreText: String
+                    if conjunction == "и" {
+                        guard heard.count == 2, evidence[heard.lowerBound].key == "и" else { continue }
+                        heardCoreText = evidence[heard.lowerBound + 1].text
+                    } else {
+                        heardCoreText = heardText
+                    }
+                    let heardForm = GlossarySpan(heardCoreText)
                     guard !numeric, preposition == nil, genderModifier == nil,
                           isFreeGlossarySpan(oldForm, families: families),
                           isFreeGlossarySpan(heardForm, families: families),
@@ -1845,14 +1902,17 @@ enum RussianRecognition {
                                                        sameForm: oldForm.lower == heardForm.lower),
                           isNonNumericCatch22Compatible(oldForm, heardForm, term: targetTerm, formIndex: explicitFormIndex,
                               termSkeletons: termSkeletons, oldSkeletons: oldSkeletons,
-                              heardSkeletons: RecognitionContext.nearMissSkeletons(for: heardText)),
+                              heardSkeletons: RecognitionContext.nearMissSkeletons(for: heardCoreText)),
                           isStandalone(oldRange, in: original),
                           isStandalone(replacementRange, in: candidate),
                           isStandalone(heardRange, in: hypothesis) else { continue }
-                } else if isEdge {
-                    guard isStandalone(oldRange, in: original),
-                          isStandalone(replacementRange, in: candidate),
-                          isStandalone(heardRange, in: hypothesis) else { continue }
+                } else {
+                    guard conjunction == nil else { continue }
+                    if isEdge {
+                        guard isStandalone(oldRange, in: original),
+                              isStandalone(replacementRange, in: candidate),
+                              isStandalone(heardRange, in: hypothesis) else { continue }
+                    }
                 }
                 if let mod = genderModifier {
                     guard old.count >= 2,
@@ -1921,7 +1981,13 @@ enum RussianRecognition {
                               let phoneticNonEntity = !TranscriptTerms.isKnownEntityForm(token.key)
                                   && !TranscriptTerms.hasRussianSurnameEnding(token.key)
                                   && old.allSatisfy({ !TranscriptTerms.isKnownEntityForm(source[$0].key) && !TranscriptTerms.hasRussianSurnameEnding(source[$0].key) })
-                                  && isPhoneticTermMisrecognition(oldText, of: targetTerm)
+                                  && (isPhoneticTermMisrecognition(oldText, of: targetTerm)
+                                      || (!exactAgreement && RecognitionContext.isGlossaryNearMissMatch(
+                                          oldText,
+                                          term: targetTerm,
+                                          explicitInflectedTerms: explicitFormIndex.inflectedTerms,
+                                          explicitCanonicalByForm: explicitFormIndex.canonicalByForm
+                                      )))
                               return (isCyrillic(token.key) || allowLatinSpan) && !protected.contains(token.key)
                                   && (!isName || nearbyName || phoneticNonEntity || allowLatinSpan)
                                   && !inProtectedPhrase(i)
@@ -1931,8 +1997,9 @@ enum RussianRecognition {
                 guard safeContext(original, source, old, originalLiterals),
                       safeContext(candidate, retry, span, candidateLiterals),
                       safeContext(hypothesis, evidence, heard, evidenceLiterals),
-                      boundaries(original, source, old) == boundaries(candidate, retry, span),
-                      boundaries(original, source, old) == boundaries(hypothesis, evidence, heard) else { continue }
+                      sentenceBoundaryMatched || boundaries(original, source, old) == boundaries(candidate, retry, span),
+                      boundaries(original, source, old) == boundaries(hypothesis, evidence, heard)
+                          || !hypothesis.contains(where: { ".!?…".contains($0) }) else { continue }
                 edits.append((oldRange, replacement))
             }
         }
@@ -1956,7 +2023,7 @@ enum RussianRecognition {
         let eligible = terms.filter(isPhoneticRepairEligible)
         guard !eligible.isEmpty else { return nil }
         let normalizer = cachedNormalizer(for: vocabulary)
-        let families = AbbreviationFamilies(vocabulary)
+        let families = RecognitionVocabulary.abbreviationFamilies(for: vocabulary)
         let explicitFormIndex = RecognitionContext.explicitFormIndex(for: terms)
         let source = tokens(in: original), retry = tokens(in: candidate), evidence = tokens(in: hypothesis)
         guard retry.count >= 3, source.filter({ isCyrillic($0.key) }).count * 2 > source.count else { return nil }

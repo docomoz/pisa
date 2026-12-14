@@ -167,6 +167,94 @@ final class RecognitionScalingPerformanceTests: XCTestCase {
         }
     }
 
+    func testMultiComponentRussianDictionaryHotPathScaling() {
+        let multiComponentTerms: [String] = [
+            "Retail Rocket", "Mindbox", "SberAds", "Бронегис", "Геопэй",
+            "Яндекс Маркет", "Контур Толк", "App Store", "2ГИС", "СберПрайм",
+            "Google Play", "OpenAI API", "GitHub Actions", "Elastic Search", "Yandex Cloud",
+            "SberCloud", "2ГИС Про", "Яндекс Карты", "Яндекс Еда", "Яндекс Метрика",
+            "Яндекс Директ", "Тинькофф Бизнес", "Альфа Банк", "ВТБ Онлайн", "Озон Карта",
+            "Авито Недвижимость", "Авито Работа", "МТС Линк", "СберБизнес", "СберМаркет",
+            "VK Реклама", "VK Клипы", "Дзен Студия", "МойСклад Онлайн", "1С Бухгалтерия",
+            "1С Предприятие", "Битрикс 24", "Амо ЦРМ", "Google Analytics", "Apple Watch",
+            "Apple Pay", "Android Auto", "AirPods Pro", "MacBook Air", "MacBook Pro",
+            "Qwen3-ASR", "Parakeet TDT", "GigaAM v3", "DataLens BI", "Power BI",
+            "Superset BI", "Docker Compose", "Kubernetes Helm", "GitLab CI", "CI/CD",
+            "B2B SaaS", "B2C App", "AI Assistant", "ML Pipeline", "LLM Agent"
+        ]
+        var allTerms = multiComponentTerms
+        allTerms.append(contentsOf: Self.terms)
+        var seenLower: Set<String> = []
+        let dedupedTerms = allTerms.filter { seenLower.insert($0.lowercased()).inserted }
+        let terms200 = Array(dedupedTerms.prefix(200))
+        XCTAssertGreaterThanOrEqual(terms200.count, 180)
+        XCTAssertGreaterThanOrEqual(terms200.filter { TermComponents.cached(term: $0).isMultiComponent }.count, 50)
+        let vocabulary = terms200.joined(separator: ", ")
+
+        let parakeetTemplates = [
+            "Вчера команда подключила ритейло рокет и проверила выгрзку на основном стенде.",
+            "После обеда коллеги открыли майбокс и сверили рассылку по новой базе.",
+            "Сегодня утром отдел маркетинга запустил сберэдс для осенней кампании.",
+            "На прошлой неделе партнёры обсудили бронигис и геопий на общей встрече.",
+            "Мы передали отчёт из яндекс маркет в контур толк до вечера.",
+            "Релиз мобильного клиента уже отправили на проверку в эпп стор.",
+            "Команда 2ГИС обновила карточки заведений и подключила сберпрайм в регионе.",
+            "Позже аналитики сверили события кликхауса и обновили дашборды в графане.",
+            "Вчера мы приехали в навасибирск и сразу созвонились с отделом разработки.",
+            "После выкладки сервиса мы добавили фалбык и проверили логи на сервере."
+        ]
+        let gigaTemplates = [
+            "вчера команда подключила ритейл рокет и проверила выгрузку на основном стенде",
+            "после обеда коллеги открыли майндбокс и сверили рассылку по новой базе",
+            "сегодня утром отдел маркетинга запустил сбер эдс для осенней кампании",
+            "на прошлой неделе партнеры обсудили бронегис и геопэй на общей встрече",
+            "мы передали отчет из яндекс маркета в контур толк до вечера",
+            "релиз мобильного клиента уже отправили на проверку в апп стор",
+            "команда два гис обновила карточки заведений и подключила прайм в регионе",
+            "позже аналитики сверили события clickhouse и обновили дашборды в grafana",
+            "вчера мы приехали в новосибирск и сразу созвонились с отделом разработки",
+            "после выкладки сервиса мы добавили фолбэк и проверили логи на сервере"
+        ]
+
+        var pairs: [(segment: TranscriptSegment, parakeet: String, giga: String)] = []
+        pairs.reserveCapacity(40)
+        for idx in 0..<40 {
+            let p = parakeetTemplates[idx % parakeetTemplates.count]
+            let g = gigaTemplates[idx % gigaTemplates.count]
+            let start = Double(idx) * 6.0
+            let seg = TranscriptSegment(start: start, end: start + 5.5, speaker: "Спикер \(idx % 3 + 1)", text: p)
+            pairs.append((seg, p, g))
+        }
+
+        let spoken = SpokenVocabulary(vocabulary)
+        let context = RecognitionContext(segments: pairs.map(\.segment))
+        let elapsed = measureCPU {
+            for pair in pairs {
+                let canonical = spoken.apply(to: pair.giga)
+                let assessment = spoken.promptAssessment(canonical: canonical)
+                _ = spoken.hasUnresolvedNearMiss(in: pair.parakeet, acoustic: pair.giga)
+                _ = spoken.verificationVocabulary(in: [pair.parakeet, pair.giga])
+                _ = RussianRecognition.canRevise(
+                    original: pair.parakeet,
+                    corroboration: pair.giga,
+                    hypothesis: assessment.text,
+                    vocabulary: vocabulary,
+                    dictionaryCorroboration: canonical
+                )
+                _ = RussianLexicon.suspiciousGarbledWords(in: pair.parakeet, vocabulary: vocabulary)
+                _ = context.plan(
+                    for: pair.segment,
+                    independent: pair.giga,
+                    vocabulary: vocabulary,
+                    spokenVocabulary: spoken,
+                    normalizedAcoustic: canonical
+                )
+            }
+        }
+        print(String(format: "Recognition scaling CPU (40 multi-component segments): %.2f ms (%.6f s)", elapsed * 1000.0, elapsed))
+        XCTAssertLessThan(elapsed, 1.5, String(format: "Hot-path took %.3f s (>= 1.5 s)", elapsed))
+    }
+
     private func assertDictionaryScaling(_ name: String, limit: Double, makeWork: (String) -> () -> Void) {
         XCTAssertEqual(Set(Self.terms).count, 200)
         assertScaling(name, sizes: (50, 200), limit: limit) { count in

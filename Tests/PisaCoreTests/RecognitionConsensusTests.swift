@@ -895,4 +895,181 @@ final class RecognitionConsensusTests: XCTestCase {
         )
     }
 
+    func testResolveLocalDisagreementsResolvesIntroEdgeFillersAndEquivalentNumbersLocally() {
+        let fillers = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Ну, мы обсудим этот сервис, угу.",
+            corroboration: "а мы обсудим этот сервис вот",
+            vocabulary: ""
+        )
+        XCTAssertEqual(fillers.text, "Ну, мы обсудим этот сервис, угу.")
+        XCTAssertTrue(fillers.fullyResolved)
+
+        let numbers = RecognitionConsensus.resolveLocalDisagreements(
+            original: "Мы получили 2 отчёта и 75% прибыли.",
+            corroboration: "ну мы получили два отчета и семьдесят пять процентов прибыли эм",
+            vocabulary: ""
+        )
+        XCTAssertEqual(numbers.text, "Мы получили 2 отчёта и 75% прибыли.")
+        XCTAssertTrue(numbers.fullyResolved)
+
+        // Отрицательные контроли: отрицание, потеря знака %, разные числа, имена, термины и внутрифразовый союз «а».
+        for unresolved in [
+            ("Мы не проверили 2 отчёта.", "Мы проверили два отчёта."),
+            ("Мы набрали 75% роста.", "Мы набрали семьдесят пять роста."),
+            ("Мы получили 2 отчёта.", "Мы получили три отчёта."),
+            ("Встретимся с Иваном завтра.", "Встретимся с Дмитрием завтра."),
+            ("Мы пойдём, а вы останетесь.", "Мы пойдём вы останетесь.")
+        ] {
+            let res = RecognitionConsensus.resolveLocalDisagreements(
+                original: unresolved.0,
+                corroboration: unresolved.1,
+                vocabulary: "Иван, Дмитрий"
+            )
+            XCTAssertFalse(res.fullyResolved, unresolved.0)
+        }
+    }
+
+    func testHasAgreedAfterNormalizationAllowsCyrillicExactTermsWhileBlockingNearMisses() {
+        let vocab = SpokenVocabulary("Бронегис, Геопэй, Retail Rocket, Анжела")
+        let splitExactText = "На следующей встрече обсудим Бронегис и Анжелу."
+        let splitExactGiga = "на следующей встрече обсудим бронеги с и анжелу"
+        let splitCanonical = vocab.apply(to: splitExactGiga)
+        let splitAssessment = vocab.promptAssessment(canonical: splitCanonical)
+        let splitLocal = RecognitionConsensus.resolveLocalDisagreements(
+            original: splitExactText, corroboration: splitCanonical, vocabulary: "Бронегис, Геопэй, Retail Rocket, Анжела")
+        XCTAssertTrue(
+            RecognitionConsensus.hasAgreedAfterNormalization(
+                text: splitExactText,
+                canonical: splitCanonical,
+                hypothesis: splitAssessment.text,
+                rawHypothesis: splitExactGiga,
+                usesCyrillicHints: !splitAssessment.cyrillicSites.isEmpty,
+                localResolution: splitLocal,
+                spokenVocabulary: vocab
+            )
+        )
+
+        let exactText = "На следующей встрече обсудим Бронегис с Анжелой."
+        let exactGiga = "на следующей встрече обсудим бронегис санжилой"
+        let exactCanonical = vocab.apply(to: exactGiga)
+        let exactAssessment = vocab.promptAssessment(canonical: exactCanonical)
+        XCTAssertFalse(exactAssessment.cyrillicSites.isEmpty)
+        let exactLocal = RecognitionConsensus.resolveLocalDisagreements(
+            original: exactText, corroboration: exactCanonical, vocabulary: "Бронегис, Геопэй, Retail Rocket, Анжела")
+        XCTAssertTrue(
+            RecognitionConsensus.hasAgreedAfterNormalization(
+                text: exactText,
+                canonical: exactCanonical,
+                hypothesis: exactAssessment.text,
+                rawHypothesis: exactGiga,
+                usesCyrillicHints: !exactAssessment.cyrillicSites.isEmpty,
+                localResolution: exactLocal,
+                spokenVocabulary: vocab
+            )
+        )
+
+        // Словарные near-miss у обеих моделей НЕ должны пропускать Qwen.
+        for nearMiss in [
+            ("Обсудим геопий в четверг.", "обсудим геопий в четверг"),
+            ("Подключили ритейло руки вчера.", "подключили ритейло руки вчера"),
+            ("Встретимся бронигис завтра.", "встретимся бронигис завтра"),
+            ("Встретимся санжилой завтра.", "встретимся санжилой завтра")
+        ] {
+            let canonical = vocab.apply(to: nearMiss.1)
+            let assessment = vocab.promptAssessment(canonical: canonical)
+            let local = RecognitionConsensus.resolveLocalDisagreements(
+                original: nearMiss.0, corroboration: canonical, vocabulary: "Бронегис, Геопэй, Retail Rocket, Анжела")
+            XCTAssertFalse(
+                RecognitionConsensus.hasAgreedAfterNormalization(
+                    text: nearMiss.0,
+                    canonical: canonical,
+                    hypothesis: assessment.text,
+                    rawHypothesis: nearMiss.1,
+                    usesCyrillicHints: !assessment.cyrillicSites.isEmpty,
+                    localResolution: local,
+                    spokenVocabulary: vocab
+                ),
+                nearMiss.0
+            )
+        }
+    }
+
+    func testBoundedLocalRevisionRejectsOOVCommaMergesAndDistantCropHallucinationsWhileKeepingVocabRepairs() {
+        // 1. Обычное русское слово -> OOV-искажение ("близлежащих" -> "бездлежащих") запрещено.
+        XCTAssertNil(
+            RecognitionConsensus.revisedText(
+                original: "Мы работаем в близлежащих странах уже давно.",
+                candidate: "Мы работаем в бездлежащих странах уже давно.",
+                corroboration: "мы работаем в бездлежащих странах уже давно",
+                vocabulary: ""
+            )
+        )
+
+        // 2. Склейка через запятую в OOV ("кстати, скан" -> "стискан") запрещена.
+        XCTAssertNil(
+            RecognitionConsensus.revisedText(
+                original: "У нас, кстати, скан уже готов.",
+                candidate: "У нас стискан уже готов.",
+                corroboration: "у нас стискан уже готов",
+                vocabulary: ""
+            )
+        )
+
+        // 3. Фонетически далёкая многословная фраза ("логистики" -> "фанатики будущего") запрещена.
+        XCTAssertNil(
+            RecognitionConsensus.revisedText(
+                original: "У нас с логистики мониторинг настроен вчера.",
+                candidate: "У нас с фанатики будущего мониторинг настроен вчера.",
+                corroboration: "у нас с фанатики будущего мониторинг настроен вчера",
+                vocabulary: ""
+            )
+        )
+
+        // 4. Фонетически далёкая разноразмерная замена ("у тебя" -> "здесь") запрещена.
+        XCTAssertNil(
+            RecognitionConsensus.revisedText(
+                original: "А у тебя сегодня день рождения или завтра?",
+                candidate: "А здесь сегодня день рождения или завтра?",
+                corroboration: "а здесь сегодня день рождения или завтра",
+                vocabulary: ""
+            )
+        )
+
+        // Словарные улучшения сохраняются (Бронегис и Геопэй, Mindbox, SberAds, обеления).
+        let vocab = "Бронегис, Геопэй, Mindbox, SberAds, обеления"
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: "Вчера подключили Бронигис и Геопей на стенде.",
+                candidate: "Вчера подключили Бронегис и Геопэй на стенде.",
+                corroboration: "вчера подключили бронегис и геопэй на стенде",
+                hypothesis: "вчера подключили Бронегис и Геопэй на стенде",
+                vocabulary: vocab,
+                usesCyrillicHints: true
+            ),
+            "Вчера подключили Бронегис и Геопэй на стенде."
+        )
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: "Коллеги настроили майбокс и сберэдс перед запуском.",
+                candidate: "Коллеги настроили Mindbox и SberAds перед запуском.",
+                corroboration: "коллеги настроили майндбокс и сбер эдс перед запуском",
+                hypothesis: "коллеги настроили Mindbox и SberAds перед запуском",
+                vocabulary: vocab,
+                usesCyrillicHints: false
+            ),
+            "Коллеги настроили Mindbox и SberAds перед запуском."
+        )
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: "После абелиния списка стало намного чище.",
+                candidate: "После обеления списка стало намного чище.",
+                corroboration: "после обеления списка стало намного чище",
+                hypothesis: "после обеления списка стало намного чище",
+                vocabulary: vocab,
+                usesCyrillicHints: true
+            ),
+            "После обеления списка стало намного чище."
+        )
+    }
+
 }

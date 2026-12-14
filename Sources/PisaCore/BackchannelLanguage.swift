@@ -1419,4 +1419,52 @@ enum BackchannelLanguage {
         if latin > 0, latin >= cyrillic * 2 { return .other }
         return nil
     }
+
+    static func signalRMS(_ samples: [Float]) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        var sumSquares = 0.0
+        for sample in samples {
+            let value = Double(sample)
+            sumSquares += value * value
+        }
+        let meanSquare = sumSquares / Double(samples.count)
+        guard meanSquare.isFinite, meanSquare >= 0 else { return 0 }
+        return Float(sqrt(meanSquare))
+    }
+
+    static func shouldPreserveUnconfirmedShortFiller(
+        fillerSpelling: String?,
+        speechSamples: [Float],
+        minimumRMS: Float = 0.004
+    ) -> Bool {
+        guard fillerSpelling != nil, !speechSamples.isEmpty else { return false }
+        let rms = signalRMS(speechSamples)
+        return rms.isFinite && rms >= minimumRMS
+    }
+
+    static func agreedShortRussianReply(_ primary: String, corroboration: String?) -> String? {
+        guard let corroboration,
+              !ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(primary),
+              !ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(corroboration) else { return nil }
+        let edgeParticles: Set<String> = ["да", "ну", "а", "угу", "ага", "вот"]
+        func stripOuterParticles(_ words: [String]) -> ArraySlice<String> {
+            var slice = words[...]
+            while slice.count > 1, let first = slice.first, edgeParticles.contains(first) {
+                slice = slice.dropFirst()
+            }
+            while slice.count > 1, let last = slice.last, edgeParticles.contains(last) {
+                slice = slice.dropLast()
+            }
+            return slice
+        }
+        let primaryWords = RussianRecognition.words(primary)
+        let corroborationWords = RussianRecognition.words(corroboration)
+        guard !primaryWords.isEmpty, !corroborationWords.isEmpty else { return nil }
+        let coreA = Array(stripOuterParticles(primaryWords))
+        let coreB = Array(stripOuterParticles(corroborationWords))
+        guard !coreA.isEmpty, coreA == coreB,
+              areStandardCyrillicWords(coreA),
+              coreA.contains(where: TranscriptTerms.isCommonRussianWord) else { return nil }
+        return primary.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }

@@ -38,3 +38,38 @@ public enum ProtectedFileRead {
         return false
     }
 }
+
+/// Writes files with complete protection when entitled, falling back to plain
+/// atomic writes with 0o600 permissions only when a headless non-entitled
+/// process receives a DataProtection EPERM/ENOTSUP on a writable directory.
+public enum ProtectedFileWrite {
+    public static func write(_ data: Data, to url: URL) throws {
+        do {
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
+        } catch {
+            let parent = url.deletingLastPathComponent()
+            var isDir: ObjCBool = false
+            guard isDataProtectionDenial(error),
+                  FileManager.default.fileExists(atPath: parent.path, isDirectory: &isDir),
+                  isDir.boolValue,
+                  FileManager.default.isWritableFile(atPath: parent.path) else {
+                throw error
+            }
+            try data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+    }
+
+    static func isDataProtectionDenial(_ error: Error) -> Bool {
+        var current = error as NSError
+        // Bound traversal in case an NSError chain is malformed or cyclic.
+        for _ in 0..<16 {
+            if current.domain == NSPOSIXErrorDomain && [Int(EPERM), Int(ENOTSUP)].contains(current.code) {
+                return true
+            }
+            guard let underlying = current.userInfo[NSUnderlyingErrorKey] as? NSError else { return false }
+            current = underlying
+        }
+        return false
+    }
+}
