@@ -5547,6 +5547,7 @@ private final class LayoutSuite {
                     checkCheckbox(.automaticUpdates, in: host)
                     checkCheckbox(.usageAnalytics, in: host)
                     check(host.frames[.updateFooterLink] == nil, "settings never show the install link")
+                    try checkSettingsUpdateStates(state: state, scale: scale)
                 case .recording:
                     if let permissions = frames([.settingsMicrophonePermission, .settingsSystemAudioPermission], in: host) {
                         check(permissions[0].maxY <= permissions[1].minY + 1, "permission rows stack cleanly without overlapping")
@@ -6758,6 +6759,61 @@ private final class LayoutSuite {
             host.pressReturn()
             check(host.wait { state.canUndoTermReplacement(meetingID: meeting.id) },
                   "Return on collapsed exact match applies replacement immediately")
+        }
+    }
+
+
+    private func checkSettingsUpdateStates(state: AppState, scale: CGFloat) throws {
+        let percent = Int((scale * 100).rounded())
+        let states: [(name: String, presentation: AppUpdatePresentation, expectsSpinner: Bool)] = [
+            (
+                "idle",
+                AppUpdatePresentation(phase: .idle, isReady: true, canCheck: true, canInstallUpdate: false),
+                false
+            ),
+            (
+                "downloading",
+                AppUpdatePresentation(phase: .downloading(version: "1.0.31"), isReady: true, canCheck: false, canInstallUpdate: false),
+                true
+            ),
+            (
+                "ready",
+                AppUpdatePresentation(phase: .readyToInstall(version: "1.0.31"), isReady: true, canCheck: true, canInstallUpdate: true),
+                false
+            ),
+        ]
+        var buttonHeights: [CGFloat] = []
+        for entry in states {
+            scenario = "settings updates \(entry.name), \(percent)%"
+            let host = LayoutHost(
+                SettingsView(initialSection: .general, updatePresentationOverride: entry.presentation).environmentObject(state),
+                size: SettingsWindowController.defaultSize,
+                scale: scale
+            )
+            defer { host.close() }
+            _ = host.scrollToBottom()
+            guard let content = frames([.settingsContent(SettingsSection.general.rawValue)], in: host)?.first,
+                  let button = frames([.settingsUpdateCheckButton], in: host)?.first else { continue }
+            check(content.contains(button), "update button fits inside general settings column")
+            buttonHeights.append(button.height)
+            if entry.expectsSpinner {
+                if let progress = frames([.settingsUpdateCheckProgress], in: host)?.first {
+                    check(content.contains(progress), "update spinner fits inside general settings column")
+                    check(progress.minX >= button.maxX + PisaDesign.Spacing.related - 0.5,
+                          "update spinner sits to the right of the update button")
+                    check(abs(progress.midY - button.midY) <= 1.0,
+                          "update spinner aligns vertically with the update button")
+                }
+            } else {
+                check(host.frames[.settingsUpdateCheckProgress] == nil,
+                      "update spinner is hidden in \(entry.name) state")
+            }
+            try saveScreenshot("settings-updates-\(entry.name)-\(percent)", in: host)
+        }
+        if let firstHeight = buttonHeights.first {
+            for height in buttonHeights.dropFirst() {
+                equal(height, firstHeight, "update button height stays constant across states")
+            }
         }
     }
 

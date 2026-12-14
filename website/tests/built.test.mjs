@@ -229,15 +229,17 @@ test('the built page includes Open Graph, Twitter, and canonical metadata and se
   assert.equal(view.getUint32(20), 630);
 });
 
-test('privacy and MCP sections explain telemetry opt-out and background service login items accurately', async () => {
+test('privacy and MCP sections explain local processing and read-only stdio MCP accurately', async () => {
   const page = await (await worker.fetch(request('/'), {}, {})).text();
   assert.doesNotMatch(page, /интернет нужен только для загрузки моделей и(?:\s|&nbsp;)обновлений/);
   assert.doesNotMatch(page, /с(?:\s|&nbsp;)локальной или корпоративной моделью тексты не(?:\s|&nbsp;)выходят за(?:\s|&nbsp;)пределы вашего контура/);
   assert.doesNotMatch(page, /остаётся внутри рабочего периметра/);
   assert.doesNotMatch(page, /Конфиденциальность и(?:\s|&nbsp;)безопасность → Файлы и(?:\s|&nbsp;)папки/);
-  assert.match(page, /обезличенной статистики использования, которую можно отключить в(?:\s|&nbsp;)настройках Pisa/);
-  assert.match(page, /Настройки macOS → Основные → Объекты входа/);
-  assert.match(page, /маршрутизации моделей, синхронизации истории и(?:\s|&nbsp;)настроек логирования самого клиента/);
+  assert.doesNotMatch(page, /Full(?:\s|&nbsp;)Disk(?:\s|&nbsp;)Access/);
+  assert.doesNotMatch(page, /Объекты входа/);
+  assert.match(page, /дальше приватность зависит от(?:\s|&nbsp;)выбранной в(?:\s|&nbsp;)нём модели/);
+  assert.match(page, /Сервер запускается локально по(?:\s|&nbsp;)stdio только на(?:\s|&nbsp;)чтение, не(?:\s|&nbsp;)открывает портов и(?:\s|&nbsp;)не(?:\s|&nbsp;)передаёт аудио/);
+  assert.match(page, /обезличенную статистику/);
   assert.match(page, /автоматически переподключается/);
   assert.match(page, /отмечает их прямо на(?:\s|&nbsp;)волне плеера/);
 });
@@ -258,4 +260,161 @@ test('style.css centers single-line .code-block copy button vertically', async (
   const copyRule = css.match(/\.copy\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.match(copyRule, /display\s*:\s*inline-flex/);
   assert.match(copyRule, /align-items\s*:\s*center/);
+  assert.match(css, /\.mobile-only,\s*\.button\.mobile-only\s*\{\s*display:\s*none;\s*\}/);
+});
+
+test('homepage separates desktop download CTAs from mobile copy-link CTAs and avoids U+2011 entities in body', async () => {
+  const page = await (await worker.fetch(request('/'), {}, {})).text();
+  assert.match(page, /documentElement\.classList\.add\('is-mobile'\)/);
+  assert.doesNotMatch(page, /class="mobile-handoff"/);
+  assert.doesNotMatch(page, /&#8209;/);
+  const copyButtons = page.match(/data-copy-link="https:\/\/getpisa\.app"/g) ?? [];
+  assert.equal(copyButtons.length, 3);
+  assert.match(page, /class="[^"]*\bmobile-only\b[^"]*"[^>]*data-copy-link="https:\/\/getpisa\.app"[^>]*data-copied-label="Скопировано"/);
+  assert.match(page, /Откройте ссылку на&nbsp;Mac, чтобы скачать приложение(?!\.)/);
+});
+
+test('script.js copies [data-copy-link] via clipboard or execCommand fallback and resets label', async () => {
+  const script = await readFile(new URL('../dist/script.js', import.meta.url), 'utf8');
+  const timers = [];
+  const copied = [];
+  const labelNode = { textContent: 'Скопировать ссылку для Mac' };
+  const attrs = {
+    'data-copy-link': 'https://getpisa.app',
+    'data-default-label': 'Скопировать ссылку для Mac',
+    'data-copied-label': 'Ссылка скопирована',
+  };
+  const listeners = {};
+  const btn = {
+    dataset: {
+      copyLink: attrs['data-copy-link'],
+      defaultLabel: attrs['data-default-label'],
+      copiedLabel: attrs['data-copied-label'],
+    },
+    getAttribute: name => attrs[name] ?? null,
+    querySelector: sel => (sel === '[data-copy-label]' ? labelNode : null),
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+  };
+  const liveNode = { setAttribute() {}, className: '' };
+  const document = {
+    querySelectorAll: sel => (sel === '[data-copy-link]' ? [btn] : []),
+    querySelector: sel => (sel === '[data-copy-live]' ? liveNode : null),
+    createElement: () => ({
+      style: {},
+      setAttribute() {},
+      focus() {},
+      select() {},
+      setSelectionRange() {},
+      remove() {},
+    }),
+    body: { appendChild() {} },
+    execCommand: cmd => { copied.push(`exec:${cmd}`); return true; },
+    documentElement: { classList: { add() {}, remove() {}, contains: () => false } },
+  };
+  runInNewContext(script, {
+    document,
+    window: {
+      setTimeout: fn => { timers.push(fn); return timers.length; },
+      clearTimeout() {},
+      location: { origin: 'https://getpisa.app', href: 'https://getpisa.app/' },
+    },
+    navigator: {
+      clipboard: { writeText: async text => { copied.push(text); } },
+    },
+  });
+
+  await listeners.click();
+  assert.deepEqual(copied, ['https://getpisa.app']);
+  assert.equal(labelNode.textContent, 'Ссылка скопирована');
+  timers.at(-1)();
+  assert.equal(labelNode.textContent, 'Скопировать ссылку для Mac');
+});
+
+test('#features renders 6 .feature-toggle accordion items (1st open) and #privacy renders 3 .fact items', async () => {
+  const page = await (await worker.fetch(request('/'), {}, {})).text();
+  const featuresSection = page.match(/<div class="feature-grid">([\s\S]*?)<\/div>\s*<div class="gallery-head">/)?.[1] ?? '';
+  assert.ok(featuresSection, 'Expected .feature-grid in #features');
+  const articles = [...featuresSection.matchAll(/<article\b([^>]*)>([\s\S]*?)<\/article>/g)];
+  assert.equal(articles.length, 6);
+  articles.forEach(([, attrs, body], index) => {
+    const toggleMatch = body.match(/<button\b[^>]*class="feature-toggle"[^>]*aria-expanded="(true|false)"[^>]*>/);
+    assert.ok(toggleMatch, `Missing .feature-toggle in feature #${index + 1}`);
+    assert.match(body, /class="feature-chevron"/);
+    if (index === 0) {
+      assert.match(attrs, /\bis-open\b/);
+      assert.equal(toggleMatch[1], 'true');
+    } else {
+      assert.doesNotMatch(attrs, /\bis-open\b/);
+      assert.equal(toggleMatch[1], 'false');
+    }
+  });
+  const factsSection = page.match(/<div class="facts">([\s\S]*?)<\/div>\s*<p class="fine">/)?.[1] ?? '';
+  const facts = factsSection.match(/<div class="fact">/g) ?? [];
+  assert.equal(facts.length, 3);
+});
+
+test('script.js toggles .feature-toggle and .faq-toggle accordion items only on mobile (<= 640px)', async () => {
+  const script = await readFile(new URL('../dist/script.js', import.meta.url), 'utf8');
+  const makeAccordionItem = (itemClass, open) => {
+    const classes = new Set(open ? ['is-open'] : []);
+    const item = {
+      classList: {
+        toggle: (name, force) => {
+          const next = force === undefined ? !classes.has(name) : Boolean(force);
+          if (next) classes.add(name);
+          else classes.delete(name);
+          return next;
+        },
+        contains: name => classes.has(name),
+      },
+    };
+    const attrs = { 'aria-expanded': String(open) };
+    const listeners = {};
+    const toggle = {
+      getAttribute: name => attrs[name] ?? null,
+      setAttribute: (name, value) => { attrs[name] = String(value); },
+      closest: sel => (sel === itemClass ? item : null),
+      addEventListener: (type, fn) => { listeners[type] = fn; },
+      click: () => listeners.click?.(),
+    };
+    return { item, toggle };
+  };
+
+  for (const [selector, itemSelector] of [['.feature-toggle', 'article'], ['.faq-grid .faq-toggle', '.faq-item']]) {
+    const items = [makeAccordionItem(itemSelector, true), makeAccordionItem(itemSelector, false), makeAccordionItem(itemSelector, false)];
+    let mobile = false;
+    const document = {
+      querySelectorAll: sel => (sel === selector ? items.map(entry => entry.toggle) : []),
+      querySelector: () => null,
+      getElementById: () => null,
+      documentElement: { classList: { add() {}, remove() {}, contains: () => false } },
+    };
+    runInNewContext(script, {
+      document,
+      window: {
+        matchMedia: query => ({ matches: query === '(max-width: 640px)' ? mobile : false }),
+        setTimeout() {},
+        clearTimeout() {},
+        location: { origin: 'https://getpisa.app' },
+      },
+      navigator: {},
+    });
+
+    items[1].toggle.click();
+    assert.equal(items[0].toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(items[0].item.classList.contains('is-open'), true);
+    assert.equal(items[1].toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(items[1].item.classList.contains('is-open'), false);
+
+    mobile = true;
+    items[1].toggle.click();
+    assert.equal(items[0].toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(items[0].item.classList.contains('is-open'), false);
+    assert.equal(items[1].toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(items[1].item.classList.contains('is-open'), true);
+
+    items[1].toggle.click();
+    assert.equal(items[1].toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(items[1].item.classList.contains('is-open'), false);
+  }
 });

@@ -10,10 +10,27 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
     @Published private(set) var canCheck = false
     @Published private(set) var installsAutomatically = false
     @Published private var hasDownloadedUpdate = false
+    @Published private(set) var phase: AppUpdatePhase = .idle
+    private var sessionInProgress = false
+    private var isShowingUpdatePrompt = false
+    private var sessionTerminalStateReached = false
     private var controller: SPUStandardUpdaterController?
     private var observations: Set<AnyCancellable> = []
 
     var canInstallUpdate: Bool { hasDownloadedUpdate && canCheck }
+
+    var presentation: AppUpdatePresentation {
+        AppUpdatePresentation(
+            phase: phase,
+            isReady: isReady,
+            canCheck: canCheck,
+            canInstallUpdate: canInstallUpdate
+        )
+    }
+
+    var settingsButtonTitle: String { presentation.settingsButtonTitle }
+    var menuItemTitle: String { presentation.menuItemTitle }
+    var isBusy: Bool { presentation.isBusy }
 
     func start() {
         guard controller == nil else { return }
@@ -31,7 +48,22 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
         self.controller = controller
         isReady = true
         updater.publisher(for: \.canCheckForUpdates)
-            .sink { [weak self] in self?.canCheck = $0 }
+            .sink { [weak self] canCheck in
+                guard let self else { return }
+                self.canCheck = canCheck
+                self.syncPhaseWithUpdaterState(sessionStarted: false)
+            }
+            .store(in: &observations)
+        updater.publisher(for: \.sessionInProgress)
+            .sink { [weak self] inProgress in
+                guard let self else { return }
+                let sessionStarted = !self.sessionInProgress && inProgress
+                self.sessionInProgress = inProgress
+                if sessionStarted {
+                    self.sessionTerminalStateReached = false
+                }
+                self.syncPhaseWithUpdaterState(sessionStarted: sessionStarted)
+            }
             .store(in: &observations)
         updater.publisher(for: \.automaticallyDownloadsUpdates)
             .sink { [weak self] in self?.installsAutomatically = $0 }
@@ -46,11 +78,17 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
               !updater.sessionInProgress else { return }
         // Keep Sparkle's automatic downloads available during checks triggered by app activity.
         updater.checkForUpdatesInBackground()
+        if updater.sessionInProgress && !canCheck && !hasDownloadedUpdate && !isShowingUpdatePrompt && phase == .idle {
+            phase = .checking
+        }
     }
 
     func check() {
         guard canCheck else { return }
         controller?.checkForUpdates(nil)
+        if let updater = controller?.updater, updater.sessionInProgress && !canCheck && !hasDownloadedUpdate && !isShowingUpdatePrompt && phase == .idle {
+            phase = .checking
+        }
     }
 
     func setAutomaticInstallation(_ enabled: Bool) {
@@ -61,18 +99,113 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
 #endif
     }
 
+    private func syncPhaseWithUpdaterState(sessionStarted: Bool) {
+        guard isReady else {
+            phase = .idle
+            return
+        }
+        if (sessionStarted || (sessionInProgress && !canCheck))
+            && !sessionTerminalStateReached
+            && phase == .idle
+            && !hasDownloadedUpdate
+            && !isShowingUpdatePrompt {
+            phase = .checking
+        } else if canCheck && !sessionInProgress {
+            sessionTerminalStateReached = false
+            if !hasDownloadedUpdate && !isShowingUpdatePrompt && phase != .idle {
+                phase = .idle
+            }
+        }
+    }
+
+    private func displayVersion(of item: SUAppcastItem) -> String? {
+        AppUpdatePresentation.normalizedVersion(item.displayVersionString)
+            ?? AppUpdatePresentation.normalizedVersion(item.versionString)
+    }
+
+    private func resetToIdleAfterFailureOrNoUpdate() {
+        hasDownloadedUpdate = false
+        isShowingUpdatePrompt = false
+        sessionTerminalStateReached = true
+        phase = .idle
+    }
+
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        hasDownloadedUpdate = false
+        isShowingUpdatePrompt = false
+        sessionTerminalStateReached = false
+        phase = .downloading(version: displayVersion(of: item))
+    }
+
+    func updater(_ updater: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
+        phase = .extracting(version: displayVersion(of: item))
+    }
+
+    func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
+        phase = .extracting(version: displayVersion(of: item))
+    }
+
+    func updater(_ updater: SPUUpdater, failedToDownloadUpdate item: SUAppcastItem, error: any Error) {
+        resetToIdleAfterFailureOrNoUpdate()
+    }
+
+    func userDidCancelDownload(_ updater: SPUUpdater) {
+        resetToIdleAfterFailureOrNoUpdate()
+    }
+
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock: @escaping () -> Void) -> Bool {
         hasDownloadedUpdate = true
+        isShowingUpdatePrompt = false
+        sessionTerminalStateReached = true
+        phase = .readyToInstall(version: displayVersion(of: item))
         // Let Sparkle finish the background session so the update can be opened with check().
         return false
     }
 
+    func updater(_ updater: SPUUpdater, willInstallUpdate item: SUAppcastItem) {
+        resetToIdleAfterFailureOrNoUpdate()
+    }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater, error: any Error) {
+        resetToIdleAfterFailureOrNoUpdate()
+    }
+
+    func updaterDidNotFindUpdate(_ updater: SPUUpdater) {
+        resetToIdleAfterFailureOrNoUpdate()
+    }
+
     func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
-        hasDownloadedUpdate = false
+        resetToIdleAfterFailureOrNoUpdate()
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        isShowingUpdatePrompt = false
+        sessionTerminalStateReached = true
+        if hasDownloadedUpdate && error == nil {
+            if case .readyToInstall = phase {
+                return
+            }
+        }
+        if error != nil {
+            hasDownloadedUpdate = false
+        }
+        if !hasDownloadedUpdate {
+            phase = .idle
+        }
     }
 
     func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate item: SUAppcastItem, state: SPUUserUpdateState) {
-        if choice == .skip || choice == .install { hasDownloadedUpdate = false }
+        if choice == .skip || choice == .install {
+            hasDownloadedUpdate = false
+            isShowingUpdatePrompt = false
+            sessionTerminalStateReached = true
+            phase = .idle
+        } else if choice == .dismiss {
+            isShowingUpdatePrompt = false
+            if !hasDownloadedUpdate {
+                phase = .idle
+            }
+        }
     }
 }
 
@@ -84,7 +217,21 @@ extension AppUpdates: @preconcurrency SPUStandardUserDriverDelegate {
         !installsAutomatically || update.isCriticalUpdate || update.isInformationOnlyUpdate || update.isMajorUpgrade
     }
 
-    func standardUserDriverWillHandleShowingUpdate(_: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
-        hasDownloadedUpdate = !update.isInformationOnlyUpdate && (state.stage == .downloaded || state.stage == .installing)
+    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState) {
+        let downloaded = !update.isInformationOnlyUpdate && (state.stage == .downloaded || state.stage == .installing)
+        hasDownloadedUpdate = downloaded
+        isShowingUpdatePrompt = handleShowingUpdate
+        if downloaded {
+            phase = .readyToInstall(version: displayVersion(of: update))
+        } else {
+            phase = .idle
+        }
+    }
+
+    func standardUserDriverWillFinishUpdateSession() {
+        isShowingUpdatePrompt = false
+        if !hasDownloadedUpdate {
+            phase = .idle
+        }
     }
 }

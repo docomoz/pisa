@@ -41,6 +41,7 @@ enum InterfaceLayoutElement: Hashable {
     case settingsModelHeading, settingsModelAction, settingsModelDownloadSize
     case settingsModelFolder, settingsModelPath, settingsModelChooseFolder
     case settingsStorageAge, settingsStorageAction, settingsStorageProgress, settingsStorageStatus
+    case settingsUpdateCheckButton, settingsUpdateCheckProgress
     case settingsCheckbox(SettingsCheckbox), settingsCheckboxDetails(SettingsCheckbox)
     case settingsRecordingDisclosure, settingsRecordingDetails, settingsConstrainedMemoryNote, settingsMCPDisclosure
     case exportPath, exportChooseFolder, exportUnavailableNotice, exportCloudNotice

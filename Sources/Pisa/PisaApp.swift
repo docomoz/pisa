@@ -67,7 +67,7 @@ struct PisaApp: App {
                 screenButton("О программе Pisa") {
                     delegate.showAboutWindow()
                 }
-                screenButton("Проверить обновления…") { updates.check() }
+                screenButton(updates.menuItemTitle) { updates.check() }
                     .disabled(!updates.canCheck)
             }
             CommandGroup(replacing: .newItem) { screenButton("Импортировать аудио…") { state.importAudio() }.keyboardShortcut("o") }

@@ -1,3 +1,34 @@
+async function copyText(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall back to execCommand for insecure local HTTP or restricted WebViews.
+    }
+  }
+  if (typeof document.createElement !== 'function' || !document.body) return false;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '-9999px';
+  textarea.style.left = '-9999px';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  textarea.focus?.({ preventScroll: true });
+  textarea.select();
+  textarea.setSelectionRange?.(0, text.length);
+  let ok = false;
+  try {
+    ok = Boolean(document.execCommand?.('copy'));
+  } catch {
+    ok = false;
+  }
+  textarea.remove();
+  return ok;
+}
+
 document.querySelectorAll('.code').forEach(block => {
   const copy = block.querySelector('.copy');
   const command = block.querySelector('code');
@@ -6,15 +37,15 @@ document.querySelectorAll('.code').forEach(block => {
   const isPrompt = block.classList.contains('prompt-code');
   let resetTimer = 0;
   copy.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(command.textContent);
+    const copied = await copyText(command.textContent);
+    if (copied) {
       if (/^brew /.test(command.textContent)) window.pisaTrack?.('copy_install_command');
       copy.textContent = 'Скопировано';
       if (status) status.textContent = isPrompt ? 'Промпт скопирован' : 'Команда скопирована';
-      window.clearTimeout(resetTimer);
+      window.clearTimeout?.(resetTimer);
       resetTimer = window.setTimeout(() => { copy.textContent = 'Копировать'; }, 2200);
-    } catch {
-      window.clearTimeout(resetTimer);
+    } else {
+      window.clearTimeout?.(resetTimer);
       copy.textContent = isPrompt ? 'Выделите текст' : 'Выделите команду';
       if (status) status.textContent = isPrompt ? 'Не удалось скопировать. Выделите текст вручную.' : 'Не удалось скопировать. Выделите команду вручную.';
     }
@@ -54,27 +85,77 @@ document.querySelectorAll('[role="tablist"]').forEach(tablist => {
 });
 
 // Quick link handoff when visitors open the Mac app page on a phone.
-const shareButton = document.querySelector('.mobile-share');
-shareButton?.addEventListener('click', async () => {
-  const url = shareButton.dataset.shareUrl || window.location.origin;
-  const reset = label => {
-    shareButton.textContent = label;
-    window.setTimeout(() => { shareButton.textContent = 'Скопировать ссылку для Mac'; }, 2200);
-  };
-  try {
-    await navigator.clipboard.writeText(url);
-    reset('Ссылка скопирована');
-  } catch {
-    reset('Скопируйте адрес в браузере');
+let copyLiveRegion = null;
+const announceCopyStatus = message => {
+  if (typeof document.createElement !== 'function' || !document.body) return;
+  if (!copyLiveRegion) {
+    copyLiveRegion = document.querySelector('[data-copy-live]');
+    if (!copyLiveRegion) {
+      copyLiveRegion = document.createElement('p');
+      copyLiveRegion.className = 'visually-hidden';
+      copyLiveRegion.setAttribute('data-copy-live', '');
+      copyLiveRegion.setAttribute('role', 'status');
+      copyLiveRegion.setAttribute('aria-live', 'polite');
+      document.body.appendChild(copyLiveRegion);
+    }
   }
+  copyLiveRegion.textContent = message;
+};
+
+document.querySelectorAll('[data-copy-link]').forEach(button => {
+  const labelNode = button.querySelector?.('[data-copy-label]') ?? button;
+  const defaultLabel = button.dataset?.defaultLabel ?? button.getAttribute?.('data-default-label') ?? labelNode.textContent?.trim() ?? 'Скопировать ссылку для Mac';
+  const copiedLabel = button.dataset?.copiedLabel ?? button.getAttribute?.('data-copied-label') ?? 'Ссылка скопирована';
+  let resetTimer = 0;
+
+  button.addEventListener('click', async () => {
+    const url = button.dataset?.copyLink ?? button.getAttribute?.('data-copy-link') ?? window.location.href ?? window.location.origin;
+    const copied = await copyText(url);
+    window.clearTimeout?.(resetTimer);
+    if (copied) {
+      labelNode.textContent = copiedLabel;
+      announceCopyStatus(copiedLabel);
+      resetTimer = window.setTimeout(() => { labelNode.textContent = defaultLabel; }, 2200);
+    } else {
+      labelNode.textContent = 'Скопируйте адрес в браузере';
+      announceCopyStatus('Не удалось скопировать. Скопируйте адрес из строки браузера.');
+      resetTimer = window.setTimeout(() => { labelNode.textContent = defaultLabel; }, 2200);
+    }
+  });
 });
 
 // Screenshots open in place over a lightened page. Without <dialog> support the
 // links still lead to the image files.
 const lightbox = document.querySelector('.lightbox');
 if (lightbox && typeof lightbox.showModal === 'function') {
+  const stage = lightbox.querySelector('.lightbox-stage');
   const image = lightbox.querySelector('img');
+  const hint = lightbox.querySelector('.lightbox-hint');
+  const closeButton = lightbox.querySelector('.lightbox-close');
   let opener = null;
+
+  const isTouchZoomDevice = () =>
+    document.documentElement.classList.contains('is-mobile') ||
+    Boolean(window.matchMedia?.('(max-width: 860px), (pointer: coarse)')?.matches);
+
+  const syncZoomState = zoomed => {
+    lightbox.classList.toggle('is-zoomed', zoomed);
+    if (hint) {
+      hint.textContent = zoomed ? 'Нажмите, чтобы уменьшить' : 'Нажмите на снимок, чтобы приблизить';
+    }
+    if (stage) {
+      if (zoomed) {
+        window.requestAnimationFrame?.(() => {
+          stage.scrollLeft = 0;
+          stage.scrollTop = 0;
+        });
+      } else {
+        stage.scrollLeft = 0;
+        stage.scrollTop = 0;
+      }
+    }
+  };
+
   document.querySelectorAll('a[data-lightbox]').forEach(link => {
     link.addEventListener('click', event => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -82,14 +163,35 @@ if (lightbox && typeof lightbox.showModal === 'function') {
       opener = link;
       image.src = link.href;
       image.alt = link.querySelector('img')?.alt ?? link.getAttribute('aria-label') ?? '';
+      syncZoomState(false);
       document.documentElement.classList.add('lightbox-open');
       lightbox.showModal();
     });
   });
-  // Any click closes it: on the picture, around it or on the close button. Escape is handled by <dialog>.
-  lightbox.addEventListener('click', () => lightbox.close());
+
+  image?.addEventListener('click', event => {
+    if (!isTouchZoomDevice()) return;
+    event.stopPropagation();
+    syncZoomState(!lightbox.classList.contains('is-zoomed'));
+  });
+
+  closeButton?.addEventListener('click', event => {
+    event.stopPropagation();
+    lightbox.close();
+  });
+
+  // Backdrop click closes it; Escape is handled natively by <dialog>.
+  lightbox.addEventListener('click', event => {
+    if (event.target === lightbox || event.target === stage) {
+      lightbox.close();
+    } else if (!isTouchZoomDevice()) {
+      lightbox.close();
+    }
+  });
+
   lightbox.addEventListener('close', () => {
     document.documentElement.classList.remove('lightbox-open');
+    syncZoomState(false);
     opener?.focus({ preventScroll: true });
   });
 }
@@ -265,3 +367,24 @@ if (hubFilters) {
     applyFilter(hashMatch[1], { updateHash: false });
   }
 }
+
+// Mobile-only accordions in #features and .faq-grid (<= 640px).
+const isMobileAccordion = () => Boolean(window.matchMedia?.('(max-width: 640px)')?.matches);
+const wireMobileAccordion = (toggles, itemSelector) => {
+  if (!toggles.length) return;
+  const setOpen = (toggle, open) => {
+    toggle.setAttribute('aria-expanded', String(open));
+    (toggle.closest?.(itemSelector) || toggle.closest?.('article'))?.classList?.toggle('is-open', open);
+  };
+  toggles.forEach(toggle => {
+    toggle.addEventListener('click', () => {
+      if (!isMobileAccordion()) return;
+      const shouldOpen = toggle.getAttribute('aria-expanded') !== 'true';
+      toggles.forEach(other => {
+        setOpen(other, other === toggle ? shouldOpen : false);
+      });
+    });
+  });
+};
+wireMobileAccordion([...document.querySelectorAll('.feature-toggle')], 'article');
+wireMobileAccordion([...document.querySelectorAll('.faq-grid .faq-toggle')], '.faq-item');
