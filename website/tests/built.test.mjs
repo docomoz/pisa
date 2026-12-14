@@ -258,4 +258,72 @@ test('style.css centers single-line .code-block copy button vertically', async (
   const copyRule = css.match(/\.copy\s*\{([^}]*)\}/)?.[1] ?? '';
   assert.match(copyRule, /display\s*:\s*inline-flex/);
   assert.match(copyRule, /align-items\s*:\s*center/);
+  assert.match(css, /\.mobile-only,\s*\.button\.mobile-only\s*\{\s*display:\s*none;\s*\}/);
+});
+
+test('homepage separates desktop download CTAs from mobile copy-link CTAs and avoids U+2011 entities in body', async () => {
+  const page = await (await worker.fetch(request('/'), {}, {})).text();
+  assert.match(page, /documentElement\.classList\.add\('is-mobile'\)/);
+  assert.doesNotMatch(page, /class="mobile-handoff"/);
+  assert.doesNotMatch(page, /&#8209;/);
+  const copyButtons = page.match(/data-copy-link="https:\/\/getpisa\.app"/g) ?? [];
+  assert.equal(copyButtons.length, 3);
+  assert.match(page, /class="[^"]*\bmobile-only\b[^"]*"[^>]*data-copy-link="https:\/\/getpisa\.app"[^>]*data-copied-label="Скопировано"/);
+  assert.match(page, /Откройте ссылку на&nbsp;Mac, чтобы скачать приложение(?!\.)/);
+});
+
+test('script.js copies [data-copy-link] via clipboard or execCommand fallback and resets label', async () => {
+  const script = await readFile(new URL('../dist/script.js', import.meta.url), 'utf8');
+  const timers = [];
+  const copied = [];
+  const labelNode = { textContent: 'Скопировать ссылку для Mac' };
+  const attrs = {
+    'data-copy-link': 'https://getpisa.app',
+    'data-default-label': 'Скопировать ссылку для Mac',
+    'data-copied-label': 'Ссылка скопирована',
+  };
+  const listeners = {};
+  const btn = {
+    dataset: {
+      copyLink: attrs['data-copy-link'],
+      defaultLabel: attrs['data-default-label'],
+      copiedLabel: attrs['data-copied-label'],
+    },
+    getAttribute: name => attrs[name] ?? null,
+    querySelector: sel => (sel === '[data-copy-label]' ? labelNode : null),
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+  };
+  const liveNode = { setAttribute() {}, className: '' };
+  const document = {
+    querySelectorAll: sel => (sel === '[data-copy-link]' ? [btn] : []),
+    querySelector: sel => (sel === '[data-copy-live]' ? liveNode : null),
+    createElement: () => ({
+      style: {},
+      setAttribute() {},
+      focus() {},
+      select() {},
+      setSelectionRange() {},
+      remove() {},
+    }),
+    body: { appendChild() {} },
+    execCommand: cmd => { copied.push(`exec:${cmd}`); return true; },
+    documentElement: { classList: { add() {}, remove() {}, contains: () => false } },
+  };
+  runInNewContext(script, {
+    document,
+    window: {
+      setTimeout: fn => { timers.push(fn); return timers.length; },
+      clearTimeout() {},
+      location: { origin: 'https://getpisa.app', href: 'https://getpisa.app/' },
+    },
+    navigator: {
+      clipboard: { writeText: async text => { copied.push(text); } },
+    },
+  });
+
+  await listeners.click();
+  assert.deepEqual(copied, ['https://getpisa.app']);
+  assert.equal(labelNode.textContent, 'Ссылка скопирована');
+  timers.at(-1)();
+  assert.equal(labelNode.textContent, 'Скопировать ссылку для Mac');
 });

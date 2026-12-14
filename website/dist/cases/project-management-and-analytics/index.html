@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>try{if(/Android|webOS|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)||(navigator.maxTouchPoints>0&&window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches))document.documentElement.classList.add('is-mobile')}catch{}</script>
   <meta name="theme-color" content="#ffffff">
   <meta name="description" content="Запись созвонов по требованиям и статусам на Mac в Pisa. Словарь систем, протокол встречи, список рисков и задач через ИИ-агента с проверкой по pisa://.">
   <title>Расшифровка встреч для проджект-менеджеров и аналитиков — Pisa</title>
@@ -41,6 +42,7 @@
       <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/></symbol>
       <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
       <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
       <symbol id="i-apple" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.2 3-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.6-1-2.6-4.2zM14 5.3c.7-.8 1.2-2 1-3.2-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3.1 1.1.1 2.2-.6 2.9-1.4z"/></symbol>
     </defs>
   </svg>
@@ -49,12 +51,13 @@
     <div class="header-inner wrap">
       <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
       <nav aria-label="Основная навигация">
-        <a class="nav-secondary" href="/#mcp">Для ИИ&#8209;агентов</a>
+        <a class="nav-secondary" href="/#mcp">Для <span class="nowrap">ИИ-агентов</span></a>
         <a class="nav-secondary" href="/#features">Возможности</a>
         <a class="nav-primary nav-active" href="/cases/">Сценарии</a>
         <a class="nav-secondary" href="/#privacy">Приватность</a>
         <a class="header-source" href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
-        <a class="button button-small" href="/#install-guide" data-analytics-location="header">Скачать</a>
+        <a class="button button-small desktop-only" href="/#install-guide" data-analytics-location="header">Скачать</a>
+        <button class="button button-small mobile-only header-copy-link" type="button" data-copy-link="https://getpisa.app" data-default-label="Ссылка" data-copied-label="Скопировано" aria-label="Скопировать ссылку на сайт Pisa"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Ссылка</span></button>
       </nav>
     </div>
   </header>
@@ -65,15 +68,16 @@
       <span class="breadcrumbs-sep" aria-hidden="true">/</span>
       <a href="/cases/">Сценарии</a>
       <span class="breadcrumbs-sep" aria-hidden="true">/</span>
-      <span aria-current="page">Проджект‑менеджмент и аналитика</span>
+      <span aria-current="page"><span class="nowrap">Проджект-менеджмент</span> и аналитика</span>
     </nav>
 
     <section class="case-hero wrap" aria-labelledby="case-hero-title">
       <span class="case-badge">Менеджмент</span>
       <h1 id="case-hero-title">Сбор требований, статусы и&nbsp;протоколы без&nbsp;потерянных деталей</h1>
-      <p class="lead case-hero-lead">Системные аналитики и&nbsp;проджект&#8209;менеджеры перестают терять нюансы интеграций, ограничений и&nbsp;сроков между созвонами. Pisa держит словарь названий систем, а&nbsp;ИИ&#8209;агент превращает расшифровку в&nbsp;протокол, список требований, рисков и&nbsp;задач в&nbsp;трекер со&nbsp;ссылками <code>pisa://</code>.</p>
+      <p class="lead case-hero-lead">Системные аналитики и&nbsp;<span class="nowrap">проджект-менеджеры</span> перестают терять нюансы интеграций, ограничений и&nbsp;сроков между созвонами. Pisa держит словарь названий систем, а&nbsp;<span class="nowrap">ИИ-агент</span> превращает расшифровку в&nbsp;протокол, список требований, рисков и&nbsp;задач в&nbsp;трекер со&nbsp;ссылками <code>pisa://</code>.</p>
       <div class="case-hero-actions">
-        <a class="button button-large" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <button class="button button-large mobile-only" type="button" data-copy-link="https://getpisa.app/cases/project-management-and-analytics/" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
         <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
       </div>
       <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
@@ -95,7 +99,7 @@
         </article>
         <article class="case-card">
           <h3>На&nbsp;составление протокола уходит ещё полчаса</h3>
-          <p>После часового статус&#8209;митинга менеджеру приходится вспоминать, кто за&nbsp;какой блокер взялся и&nbsp;какие даты назвали ориентировочными. За&nbsp;день таких встреч три&#8209;четыре, и&nbsp;протоколы откладываются до&nbsp;вечера.</p>
+          <p>После часового <span class="nowrap">статус-митинга</span> менеджеру приходится вспоминать, кто за&nbsp;какой блокер взялся и&nbsp;какие даты назвали ориентировочными. За&nbsp;день таких встреч <span class="nowrap">три-четыре</span>, и&nbsp;протоколы откладываются до&nbsp;вечера.</p>
         </article>
         <article class="case-card">
           <h3>Специфические термины системы портят поиск</h3>
@@ -115,7 +119,7 @@
         <li class="step-card">
           <span class="step-num" aria-hidden="true">01</span>
           <h3>Запишите статус или встречу по&nbsp;требованиям</h3>
-          <p>Pisa локально записывает звонки в&nbsp;Zoom, Контур.Толке, Телемосте, Meet и&nbsp;Telegram прямо на&nbsp;Mac и&nbsp;группирует библиотеку по&nbsp;датам. Встречи можно раскладывать по&nbsp;папкам перетаскиванием (drag&#8209;and&#8209;drop), а&nbsp;разметка в&nbsp;«Голосах» сразу показывает позицию аналитика, лида и&nbsp;заказчика.</p>
+          <p>Pisa локально записывает звонки в&nbsp;Zoom, Контур.Толке, Телемосте, Meet и&nbsp;Telegram прямо на&nbsp;Mac и&nbsp;группирует библиотеку по&nbsp;датам. Встречи можно раскладывать по&nbsp;папкам перетаскиванием (<span class="nowrap">drag-and-drop</span>), а&nbsp;разметка в&nbsp;«Голосах» сразу показывает позицию аналитика, лида и&nbsp;заказчика.</p>
         </li>
         <li class="step-card">
           <span class="step-num" aria-hidden="true">02</span>
@@ -125,7 +129,7 @@
         <li class="step-card">
           <span class="step-num" aria-hidden="true">03</span>
           <h3>Протокол по&nbsp;MCP, один клик и&nbsp;экспорт в&nbsp;PDF</h3>
-          <p>ИИ&#8209;агент читает расшифровку из&nbsp;Pisa и&nbsp;файлы проекта, раскладывая разговор на&nbsp;требования, риски и&nbsp;черновики тикетов. Для рассылки участникам расшифровка копируется в&nbsp;один клик или выгружается через «Поделиться → Расшифровка в&nbsp;PDF…».</p>
+          <p><span class="nowrap">ИИ-агент</span> читает расшифровку из&nbsp;Pisa и&nbsp;файлы проекта, раскладывая разговор на&nbsp;требования, риски и&nbsp;черновики тикетов. Для рассылки участникам расшифровка копируется в&nbsp;один клик или выгружается через «Поделиться → Расшифровка в&nbsp;PDF…».</p>
         </li>
         <li class="step-card">
           <span class="step-num" aria-hidden="true">04</span>
@@ -144,7 +148,7 @@
 
     <section class="section wrap" aria-labelledby="ai-title">
       <h2 id="ai-title">Протокол, реестр рисков и&nbsp;проверка ТЗ в&nbsp;одном диалоге</h2>
-      <p class="lead">Когда у&nbsp;ИИ&#8209;агента есть доступ к&nbsp;библиотеке Pisa и&nbsp;вашим проектным документам, он быстро находит противоречия между сказанным на&nbsp;встрече и&nbsp;записанным в&nbsp;постановке.</p>
+      <p class="lead">Когда у&nbsp;<span class="nowrap">ИИ-агента</span> есть доступ к&nbsp;библиотеке Pisa и&nbsp;вашим проектным документам, он быстро находит противоречия между сказанным на&nbsp;встрече и&nbsp;записанным в&nbsp;постановке.</p>
 
       <div class="chat" aria-label="Примеры работы ИИ-агента с библиотекой встреч Pisa по MCP">
         <div class="chat-bar">
@@ -152,7 +156,7 @@
             <button class="chat-tab" type="button" role="tab" id="tab-project-management-and-analytics-0" aria-selected="true" aria-controls="panel-project-management-and-analytics-0">Требования и риски</button>
             <button class="chat-tab" type="button" role="tab" id="tab-project-management-and-analytics-1" aria-selected="false" aria-controls="panel-project-management-and-analytics-1" tabindex="-1">Протокол статуса</button>
           </div>
-          <span class="chat-meta" aria-hidden="true">ИИ&#8209;агент · MCP Pisa</span>
+          <span class="chat-meta" aria-hidden="true"><span class="nowrap">ИИ-агент</span> · MCP Pisa</span>
         </div>
 
         <div class="chat-body" role="tabpanel" id="panel-project-management-and-analytics-0" aria-labelledby="tab-project-management-and-analytics-0">
@@ -173,7 +177,7 @@
           <p class="chat-user">Собери протокол еженедельного статуса проекта «Витрина B2B»: что закрыто, какие блокеры и какие задачи нужно завести на следующую неделю.</p>
           <p class="chat-tool"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>pisa · list_meetings «Витрина B2B» → последняя встреча · read_transcript</p>
           <div class="chat-answer">
-            <p>Итоги статус&#8209;встречи для рассылки участникам и&nbsp;заведения тикетов:</p>
+            <p>Итоги <span class="nowrap">статус-встречи</span> для рассылки участникам и&nbsp;заведения тикетов:</p>
             <ul class="chat-list">
               <li><strong>Завершено в&nbsp;спринте</strong>&nbsp;— выкатили экспорт реестра оплат и&nbsp;закрыли замечания ИБ по&nbsp;логированию доступов.</li>
               <li><strong>Текущий блокер</strong>&nbsp;— согласование макета отчёта с&nbsp;финансами зависло на&nbsp;пункте округления НДС, без него фронтенд не&nbsp;может закрыть экран.</li>
@@ -187,7 +191,7 @@
       </div>
 
       <div class="prompts-block">
-        <h3>Готовые запросы для ИИ&#8209;агента</h3>
+        <h3>Готовые запросы для <span class="nowrap">ИИ-агента</span></h3>
         <div class="prompt-grid">
           <div class="prompt-card">
             <p class="prompt-label">Протокол совещания за 1 минуту</p>
@@ -226,7 +230,7 @@
           <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
-        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Агентам не&nbsp;нужны права «Файлы и&nbsp;папки» и&nbsp;Full&nbsp;Disk&nbsp;Access, а&nbsp;чтение библиотеки работает даже при закрытом окне Pisa&nbsp;— при запросе системы фоновая служба одобряется в&nbsp;«Настройки macOS → Основные → Объекты входа». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Pisa передаёт текст подключённому локальному MCP&#8209;клиенту: при работе через облачную модель он может отправить данные провайдеру, а&nbsp;сохранение текстов строго внутри периметра зависит от&nbsp;маршрутизации моделей, синхронизации истории и&nbsp;настроек логирования самого клиента.</p>
+        <p class="fine mcp-fine">Для Codex выполните <code>codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp</code>, а&nbsp;путь к&nbsp;локальному серверу и&nbsp;пример конфигурации есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Агентам не&nbsp;нужны права «Файлы и&nbsp;папки» и&nbsp;Full&nbsp;Disk&nbsp;Access, а&nbsp;чтение библиотеки работает даже при закрытом окне Pisa&nbsp;— при запросе системы фоновая служба одобряется в&nbsp;«Настройки macOS → Основные → Объекты входа». Сервер запускается локально на&nbsp;Mac по&nbsp;stdio без сетевого порта, даёт доступ только на&nbsp;чтение и&nbsp;не&nbsp;передаёт аудио. Pisa передаёт текст подключённому локальному <span class="nowrap">MCP-клиенту</span>: при работе через облачную модель он может отправить данные провайдеру, а&nbsp;сохранение текстов строго внутри периметра зависит от&nbsp;маршрутизации моделей, синхронизации истории и&nbsp;настроек логирования самого клиента.</p>
       </div>
     </section>
 
@@ -235,15 +239,15 @@
       <div class="faq-grid">
         <article class="faq-card">
           <h3>Понимает ли Pisa названия наших внутренних систем и&nbsp;аббревиатуры?</h3>
-          <p>Да, в&nbsp;приложении есть встроенный справочник ИТ&#8209;терминов и&nbsp;собственный «Словарь» для&nbsp;названий сервисов, команд и&nbsp;модулей. Достаточно поправить термин один раз по&nbsp;всей встрече и&nbsp;сохранить его на&nbsp;будущее.</p>
+          <p>Да, в&nbsp;приложении есть встроенный справочник <span class="nowrap">ИТ-терминов</span> и&nbsp;собственный «Словарь» для&nbsp;названий сервисов, команд и&nbsp;модулей. Достаточно поправить термин один раз по&nbsp;всей встрече и&nbsp;сохранить его на&nbsp;будущее.</p>
         </article>
         <article class="faq-card">
           <h3>Можно ли быстро найти, кто именно назвал дату или&nbsp;пообещал доработку?</h3>
-          <p>Да, если участники размечены в&nbsp;разделе «Голоса», используйте сквозной поиск со&nbsp;сниппетами и&nbsp;навигацией по&nbsp;совпадениям в&nbsp;контексте или&nbsp;включите фильтр по&nbsp;спикеру. Клик по&nbsp;результату или&nbsp;ссылке <code>pisa://</code> от&nbsp;ИИ&#8209;агента запустит синхронный плеер с&nbsp;волной на&nbsp;нужной секунде.</p>
+          <p>Да, если участники размечены в&nbsp;разделе «Голоса», используйте сквозной поиск со&nbsp;сниппетами и&nbsp;навигацией по&nbsp;совпадениям в&nbsp;контексте или&nbsp;включите фильтр по&nbsp;спикеру. Клик по&nbsp;результату или&nbsp;ссылке <code>pisa://</code> от&nbsp;<span class="nowrap">ИИ-агента</span> запустит синхронный плеер с&nbsp;волной на&nbsp;нужной секунде.</p>
         </article>
         <article class="faq-card">
           <h3>Что делать, если в&nbsp;одном звонке обсуждали сразу несколько проектов?</h3>
-          <p>Попросите ИИ&#8209;агента через MCP разобрать расшифровку по&nbsp;темам и&nbsp;вынести решения по&nbsp;каждому проекту отдельно. Расшифровку также можно автоматически сохранять в&nbsp;Markdown для&nbsp;вашей базы знаний в&nbsp;Obsidian.</p>
+          <p>Попросите <span class="nowrap">ИИ-агента</span> через MCP разобрать расшифровку по&nbsp;темам и&nbsp;вынести решения по&nbsp;каждому проекту отдельно. Расшифровку также можно автоматически сохранять в&nbsp;Markdown для&nbsp;вашей базы знаний в&nbsp;Obsidian.</p>
         </article>
         <article class="faq-card">
           <h3>Безопасно ли использовать Pisa для&nbsp;закрытых проектных встреч?</h3>
@@ -261,13 +265,13 @@
         <a class="case-card-link" href="/cases/product-management/">
           <span class="case-badge">Менеджмент</span>
           <h3>Продуктовые встречи</h3>
-          <p>Фиксация скоупа, ограничений, открытых вопросов и&nbsp;сверка устных решений с&nbsp;PRD через ИИ&#8209;агента</p>
+          <p>Фиксация скоупа, ограничений, открытых вопросов и&nbsp;сверка устных решений с&nbsp;PRD через <span class="nowrap">ИИ-агента</span></p>
           <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
         </a>
         <a class="case-card-link" href="/cases/it-meetings/">
           <span class="case-badge">IT и разработка</span>
-          <h3>IT‑встречи и дейли</h3>
-          <p>Английские ИТ&#8209;термины без искажений, словарь команды и&nbsp;сверка решений с&nbsp;кодом через&nbsp;MCP</p>
+          <h3><span class="nowrap">IT-встречи</span> и дейли</h3>
+          <p>Английские <span class="nowrap">ИТ-термины</span> без искажений, словарь команды и&nbsp;сверка решений с&nbsp;кодом через&nbsp;MCP</p>
           <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
         </a>
         <a class="case-card-link" href="/cases/sales-and-account-management/">
@@ -284,7 +288,9 @@
         <img src="/assets/mark.svg" alt="" width="48" height="48">
         <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
         <p class="requirements">Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее</p>
-        <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <button class="button button-large mobile-only" type="button" data-copy-link="https://getpisa.app/cases/project-management-and-analytics/" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
+        <p class="install-steps mobile-only">Откройте ссылку на&nbsp;Mac, чтобы скачать приложение</p>
       </div>
     </section>
   </main>
@@ -305,7 +311,10 @@
   </footer>
 
   <dialog class="lightbox" aria-label="Снимок экрана Pisa">
-    <img alt="">
+    <div class="lightbox-stage">
+      <img alt="">
+    </div>
+    <p class="lightbox-hint" aria-live="polite">Нажмите на снимок, чтобы приблизить</p>
     <button class="lightbox-close" type="button" aria-label="Закрыть"><span aria-hidden="true">×</span></button>
   </dialog>
 </body>

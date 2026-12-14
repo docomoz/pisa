@@ -462,3 +462,20 @@ test('cases hub and pages reflect updated RAM requirements, MCP guidance, and re
   const comparisonHtml = await (await get('/cases/local-vs-cloud-transcription/')).text();
   assert.match(comparisonHtml, /Оформленный PDF/);
 });
+
+test('cases hub and pages wire mobile is-mobile detection, copy-link buttons, and omit &#8209;', async () => {
+  const hubHtml = await (await get('/cases/')).text();
+  assert.match(hubHtml, /documentElement\.classList\.add\('is-mobile'\)/);
+  assert.doesNotMatch(hubHtml, /&#8209;/);
+  assert.equal((hubHtml.match(/data-copy-link="https:\/\/getpisa\.app"/g) ?? []).length, 2);
+
+  for (const slug of SLUGS) {
+    const route = `/cases/${slug}/`;
+    const html = await (await get(route)).text();
+    assert.match(html, /documentElement\.classList\.add\('is-mobile'\)/);
+    assert.doesNotMatch(html, /&#8209;/, `Unexpected &#8209; in ${route}`);
+    assert.match(html, /data-copy-link="https:\/\/getpisa\.app"/, `Expected header copy link on ${route}`);
+    const canonicalCopyPattern = new RegExp(`data-copy-link="https://getpisa\\.app/cases/${slug}/"`, 'g');
+    assert.equal((html.match(canonicalCopyPattern) ?? []).length, 2, `Expected hero and CTA canonical copy buttons on ${route}`);
+  }
+});

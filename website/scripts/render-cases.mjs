@@ -50,15 +50,35 @@ function applyTypographyToText(text) {
       /(?<=^|[\s(«„—/]|&nbsp;)(\d+(?:[.,]\d+)?)\s+(%|₽|\$|€|(?:[КМГТ]?Б|[KMGT]?B|RAM|Мбит\/с|Гбит\/с|МГц|ГГц|кГц|Гц|мс|дБ|сек\.?|секунд[ауы]?|мин\.?|минут[ауы]?|ч\.?|час(?:а|ов|у)?|дн\.?|д(?:ень|ня|ней)|нед\.?|недел[иьюя]|мес\.?|месяц(?:а|ев)?|г\.?|год(?:а|ов|у)?|лет|янв\.?|января|фев\.?|февраля|мар\.?|марта|апр\.?|апреля|мая|июн\.?|июня|июл\.?|июля|авг\.?|августа|сен\.?|сент\.?|сентября|окт\.?|октября|ноя\.?|нояб\.?|ноября|дек\.?|декабря)(?![\p{L}\p{N}]))/giu,
       '$1&nbsp;$2',
     )
-    .replace(/(?<=^|[\s(«„—]|&nbsp;)([КМГТ]?Б|[KMGT]?B)\s+(RAM)(?![\p{L}\p{N}])/giu, '$1&nbsp;$2')
-    .replace(/(?<=[\p{L}\p{N}])-(?=[\p{L}\p{N}])/gu, '&#8209;');
+    .replace(/(?<=^|[\s(«„—]|&nbsp;)([КМГТ]?Б|[KMGT]?B)\s+(RAM)(?![\p{L}\p{N}])/giu, '$1&nbsp;$2');
+}
+
+function wrapHyphenatedWords(text) {
+  return String(text).replace(
+    /([\p{L}\p{N}]+(?:(?:&#8209;|\u2011|-)[\p{L}\p{N}]+)+)/gu,
+    match => `<span class="nowrap">${match.replace(/&#8209;|\u2011/gi, '-')}</span>`,
+  );
 }
 
 function typographicHtml(text) {
   const html = wrapPisaScheme(escapeHtml(text));
   return html
     .split(/(<code\b[^>]*>[\s\S]*?<\/code>|<[^>]+>|https?:\/\/[^\s<]+)/gi)
-    .map((part, index) => (index % 2 === 1 ? part : applyTypographyToText(part)))
+    .map((part, index) => (index % 2 === 1 ? part : wrapHyphenatedWords(applyTypographyToText(part))))
+    .join('');
+}
+
+function normalizeBodyHyphens(html) {
+  return String(html)
+    .split(/(<code\b[^>]*>[\s\S]*?<\/code>|<[^>]+>)/gi)
+    .map(part => {
+      if (part.startsWith('<code')) return part.replace(/&#8209;|\u2011/gi, '-');
+      if (part.startsWith('<')) return part;
+      return part.replace(
+        /([\p{L}\p{N}]+(?:(?:&#8209;|\u2011)[\p{L}\p{N}]+)+)/gu,
+        match => `<span class="nowrap">${match.replace(/&#8209;|\u2011/gi, '-')}</span>`,
+      );
+    })
     .join('');
 }
 
@@ -102,6 +122,7 @@ function renderSvgSprite() {
       <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/></symbol>
       <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
       <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
       <symbol id="i-apple" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.2 2.5-1.8 3.1-.5 7.7 1.3 10.2.8 1.2 1.8 2.6 3.1 2.6 1.3-.1 1.7-.8 3.3-.8 1.5 0 1.9.8 3.3.8 1.4 0 2.2-1.2 3-2.5 1-1.4 1.4-2.8 1.4-2.9 0 0-2.6-1-2.6-4.2zM14 5.3c.7-.8 1.2-2 1-3.2-1 0-2.2.7-2.9 1.5-.6.7-1.2 1.9-1 3.1 1.1.1 2.2-.6 2.9-1.4z"/></symbol>
     </defs>
   </svg>`;
@@ -115,12 +136,13 @@ function renderHeader({ isHub = false } = {}) {
     <div class="header-inner wrap">
       <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
       <nav aria-label="Основная навигация">
-        <a class="nav-secondary" href="/#mcp">Для ИИ&#8209;агентов</a>
+        <a class="nav-secondary" href="/#mcp">Для <span class="nowrap">ИИ-агентов</span></a>
         <a class="nav-secondary" href="/#features">Возможности</a>
         <a ${casesAttrs} href="/cases/">Сценарии</a>
         <a class="nav-secondary" href="/#privacy">Приватность</a>
         <a class="header-source" href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
-        <a class="button button-small" href="/#install-guide" data-analytics-location="header">Скачать</a>
+        <a class="button button-small desktop-only" href="/#install-guide" data-analytics-location="header">Скачать</a>
+        <button class="button button-small mobile-only header-copy-link" type="button" data-copy-link="https://getpisa.app" data-default-label="Ссылка" data-copied-label="Скопировано" aria-label="Скопировать ссылку на сайт Pisa"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Ссылка</span></button>
       </nav>
     </div>
   </header>`;
@@ -145,7 +167,10 @@ function renderFooter() {
 
 function renderLightbox() {
   return `  <dialog class="lightbox" aria-label="Снимок экрана Pisa">
-    <img alt="">
+    <div class="lightbox-stage">
+      <img alt="">
+    </div>
+    <p class="lightbox-hint" aria-live="polite">Нажмите на снимок, чтобы приблизить</p>
     <button class="lightbox-close" type="button" aria-label="Закрыть"><span aria-hidden="true">×</span></button>
   </dialog>`;
 }
@@ -154,6 +179,7 @@ function renderHead({ title, description, canonical, ogType, ogImage, ogImageAlt
   return `<head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>try{if(/Android|webOS|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)||(navigator.maxTouchPoints>0&&window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches))document.documentElement.classList.add('is-mobile')}catch{}</script>
   <meta name="theme-color" content="#ffffff">
   <meta name="description" content="${escapeHtml(description)}">
   <title>${escapeHtml(title)}</title>
@@ -259,7 +285,7 @@ ${groupCases.map(renderCaseCardLink).join('\n')}
   return `<!doctype html>
 <html lang="ru">
 ${renderHead({ title, description, canonical, ogType: 'website', ogImage, ogImageAlt, jsonLd })}
-<body>
+${normalizeBodyHyphens(`<body>
 ${renderSvgSprite()}
 
 ${renderHeader({ isHub: true })}
@@ -273,7 +299,7 @@ ${renderHeader({ isHub: true })}
 
     <section class="hub-hero wrap" aria-labelledby="hub-title">
       <h1 id="hub-title">Сценарии использования Pisa</h1>
-      <p class="lead">Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;Mac, узнаёт коллег по&nbsp;голосу и&nbsp;отдаёт тексты в&nbsp;оформленный PDF, Markdown для Obsidian или вашему ИИ&#8209;агенту по&nbsp;MCP. Выберите сценарий вашей команды.</p>
+      <p class="lead">Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;Mac, узнаёт коллег по&nbsp;голосу и&nbsp;отдаёт тексты в&nbsp;оформленный PDF, Markdown для Obsidian или вашему <span class="nowrap">ИИ-агенту</span> по&nbsp;MCP. Выберите сценарий вашей команды.</p>
       <div class="hub-filters" role="group" aria-label="Фильтр сценариев по категориям">
         <button class="hub-filter" type="button" data-filter="all" aria-pressed="true">Все <span class="hub-filter-count">${cases.length}</span></button>
 ${filterButtonsHtml}
@@ -288,13 +314,15 @@ ${groupsHtml}
         <img src="/assets/mark.svg" alt="" width="48" height="48">
         <h2 id="hub-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
         <p class="requirements">${DEFAULT_REQUIREMENTS}</p>
-        <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <button class="button button-large mobile-only" type="button" data-copy-link="https://getpisa.app" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
+        <p class="install-steps mobile-only">Откройте ссылку на&nbsp;Mac, чтобы скачать приложение</p>
       </div>
     </section>
   </main>
 
 ${renderFooter()}
-</body>
+</body>`)}
 </html>
 `;
 }
@@ -491,7 +519,7 @@ ${renderHead({
   ogImageAlt,
   jsonLd,
 })}
-<body>
+${normalizeBodyHyphens(`<body>
 ${renderSvgSprite()}
 
 ${renderHeader({ isHub: false })}
@@ -510,7 +538,8 @@ ${renderHeader({ isHub: false })}
       <h1 id="case-hero-title">${item.h1 ?? escapeHtml(item.seoTitle)}</h1>
       <p class="lead case-hero-lead">${item.lead ?? escapeHtml(item.seoDescription)}</p>
       <div class="case-hero-actions">
-        <a class="button button-large" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
         <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
       </div>
       <p class="requirements">${item.requirements ?? DEFAULT_REQUIREMENTS}</p>
@@ -613,7 +642,9 @@ ${relatedItems.map(renderCaseCardLink).join('\n')}
         <img src="/assets/mark.svg" alt="" width="48" height="48">
         <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
         <p class="requirements">${DEFAULT_REQUIREMENTS}</p>
-        <a class="button button-large" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
+        <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
+        <p class="install-steps mobile-only">Откройте ссылку на&nbsp;Mac, чтобы скачать приложение</p>
       </div>
     </section>
   </main>
@@ -621,7 +652,7 @@ ${relatedItems.map(renderCaseCardLink).join('\n')}
 ${renderFooter()}
 
 ${renderLightbox()}
-</body>
+</body>`)}
 </html>
 `;
 }
