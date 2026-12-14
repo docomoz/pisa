@@ -488,6 +488,8 @@ struct MeetingView: View {
     @State private var confirmDeleteAudio = false
     @State private var transcriptSearch = ""
     @State private var hasEditedTranscriptSearch = false
+    @State private var transcriptSearchAnalyticsTask: Task<Void, Never>?
+    @State private var transcriptSearchReported = false
     @State private var transcriptMatches = TranscriptSearchNavigation(segments: [], query: "")
     @State private var transcriptMatchIndex: Int?
     @State private var transcriptMatchesOnly = false
@@ -557,7 +559,29 @@ struct MeetingView: View {
             hasEditedTranscriptSearch = true
             returnedVoiceSegment = nil
             transcriptSearch = value
+            scheduleTranscriptSearchAnalytics(query: value)
         })
+    }
+    private func scheduleTranscriptSearchAnalytics(query: String) {
+        transcriptSearchAnalyticsTask?.cancel()
+        transcriptSearchAnalyticsTask = nil
+        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            transcriptSearchReported = false
+            return
+        }
+        guard !transcriptSearchReported, !state.demo else { return }
+        transcriptSearchAnalyticsTask = Task { @MainActor in
+            do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+            guard !Task.isCancelled, !transcriptSearchReported, !state.demo,
+                  !transcriptSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            transcriptSearchReported = true
+            Analytics.feature(.transcriptSearched)
+        }
+    }
+    private func resetTranscriptSearchAnalytics() {
+        transcriptSearchAnalyticsTask?.cancel()
+        transcriptSearchAnalyticsTask = nil
+        transcriptSearchReported = false
     }
     private struct TranscriptSearchScope: Equatable {
         let query: String
@@ -632,6 +656,7 @@ struct MeetingView: View {
         .onChange(of: showsTranscriptTools) { _, visible in
             if !visible {
                 transcriptSearch = ""
+                resetTranscriptSearchAnalytics()
                 returnedVoiceSegment = nil
                 selectedSpeaker = nil
                 showsMeetingDetails = false
@@ -679,6 +704,12 @@ struct MeetingView: View {
         }
         .sheet(isPresented: $reviewingTerms) {
             TermReview(meeting: meeting, candidateList: termCandidates).environmentObject(state)
+        }
+        .onChange(of: meeting.id) { _, _ in
+            resetTranscriptSearchAnalytics()
+        }
+        .onDisappear {
+            resetTranscriptSearchAnalytics()
         }
     }
 
@@ -1051,6 +1082,7 @@ struct MeetingView: View {
         guard let reveal = state.sourceReveal, reveal.meetingID == meeting.id else { return }
         returnedVoiceSegment = nil
         transcriptSearch = ""
+        resetTranscriptSearchAnalytics()
         if isFilteringSpeakers, let segment = meeting.segments.first(where: { $0.id == reveal.segmentID }),
            selectedSpeaker != segment.speaker {
             selectedSpeaker = nil
@@ -1414,7 +1446,9 @@ struct MeetingView: View {
                             SpeakerTalkTimeRow(participant: participant,
                                                selected: selectedSpeaker == participant.speaker) {
                                 returnedVoiceSegment = nil
-                                selectedSpeaker = selectedSpeaker == participant.speaker ? nil : participant.speaker
+                                let next = selectedSpeaker == participant.speaker ? nil : participant.speaker
+                                selectedSpeaker = next
+                                if next != nil, !state.demo { Analytics.feature(.speakerFiltered) }
                             }
                         }
                     }

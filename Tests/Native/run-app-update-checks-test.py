@@ -115,7 +115,7 @@ def main() -> None:
         probe.parent.mkdir(parents=True)
         shutil.copytree(framework / "Sparkle.framework", probe.parent.parent / "Frameworks/Sparkle.framework", symlinks=True)
         subprocess.run([
-            "xcrun", "swiftc", "-module-cache-path", root / "modules", "-F", framework,
+            "xcrun", "swiftc", "-D", "PISA_UPDATE_PROBE", "-module-cache-path", root / "modules", "-F", framework,
             "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks", ROOT / "Sources/Pisa/AppUpdates.swift",
             Path(__file__).with_name("AppUpdateChecksProbe.swift"), "-o", probe,
         ], check=True)

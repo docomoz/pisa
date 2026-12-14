@@ -54,7 +54,11 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
     }
 
     func setAutomaticInstallation(_ enabled: Bool) {
-        controller?.updater.automaticallyDownloadsUpdates = enabled
+        guard let updater = controller?.updater, updater.automaticallyDownloadsUpdates != enabled else { return }
+        updater.automaticallyDownloadsUpdates = enabled
+#if !PISA_UPDATE_PROBE
+        Analytics.setting(.autoUpdates, enabled: enabled)
+#endif
     }
 
     func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem, immediateInstallationBlock: @escaping () -> Void) -> Bool {

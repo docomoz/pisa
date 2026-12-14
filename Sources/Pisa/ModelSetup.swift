@@ -152,7 +152,13 @@ final class ModelSetup: ObservableObject {
     }
     func cancel() { operation?.cancel() }
     func cancelAndWait() async { operation?.cancel(); await operation?.value }
-    func dismiss() { guard !busy else { return }; presented = false }
+    func dismiss() {
+        guard !busy else { return }
+        if presented && !ready {
+            Analytics.modelInstallDeferred()
+        }
+        presented = false
+    }
 }
 
 func modelDownloadSize(_ bytes: Int64) -> String {

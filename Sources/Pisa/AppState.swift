@@ -120,6 +120,7 @@ final class AppState: ObservableObject {
     let library: MeetingLibrary
     @Published var mcpAgentStatus: MCPAgentStatus = .disabled
     private var preferencesLoaded = false
+    private var lastSavedMCPEnabled = false
     private let mcpSync: MCPSnapshotSyncController?
     private let mcpBackgroundService = MCPBackgroundService()
     private var effectiveMCPEnabled: Bool {
@@ -343,6 +344,7 @@ final class AppState: ObservableObject {
             invalidateAllAudioStatuses()
             replaceSearchIndex()
         }
+        Analytics.feature(.deepLinkOpened)
         upsert(meeting)
         showingTrash = false; folderFilter = nil; unfiledOnly = false; search = ""
         if selection != meeting.id { select(meeting.id) }
@@ -432,15 +434,23 @@ final class AppState: ObservableObject {
         guard canRename(m), var latest = meetings.first(where: { $0.id == m.id }) else { return }
         let isRecording = recordingMeetingID == m.id
         if isRecording { recordingTitleDraft = nil }
+        let previousTitle = latest.title
+        let previousOrigin = latest.titleOrigin
         guard latest.rename(to: title, resetIfEmpty: isRecording && resetIfEmpty) else { return }
         if latest.titleOrigin == .custom {
             cancelTitleGeneration(for: latest.id)
         }
+        let changed = latest.title != previousTitle || latest.titleOrigin != previousOrigin
         if isRecording {
-            do { try library.save(latest); upsert(latest) }
-            catch { message = error.localizedDescription }
+            do {
+                try library.save(latest)
+                upsert(latest)
+                if changed { Analytics.feature(.meetingRenamed) }
+            } catch { message = error.localizedDescription }
         } else {
-            update(latest)
+            if update(latest), changed {
+                Analytics.feature(.meetingRenamed)
+            }
         }
     }
     func move(_ m: Meeting, to folder: UUID?) {
@@ -460,6 +470,7 @@ final class AppState: ObservableObject {
         stopPlayback(); latest.deletedAt = restore ? nil : Date()
         do {
             try library.save(latest)
+            Analytics.trashAction(restore ? .restore : .trash)
             if !restore {
                 cancelQueued(latest.id)
                 cancelTitleGeneration(for: latest.id)
@@ -503,6 +514,7 @@ final class AppState: ObservableObject {
             try await Task.detached(priority: .userInitiated) {
                 try library.purgeTrashed(id)
             }.value
+            Analytics.trashAction(.deletePermanently)
             termReplacementUndo[id] = nil
             invalidateAudioStatus(for: id)
             audioGenerations[id] = nil
@@ -590,6 +602,7 @@ final class AppState: ObservableObject {
             trashPurgeProgress = TrashPurgeProgress(completedMeetings: index + 1, totalMeetings: targetIDs.count)
         }
         if purgedCount > 0 {
+            Analytics.trashAction(.empty)
             replaceSearchIndex()
             audioCleanupRevision &+= 1
             if showingTrash || (selection != nil && !meetings.contains(where: { $0.id == selection })) {
@@ -759,6 +772,7 @@ final class AppState: ObservableObject {
         do {
             preferences = try library.preferences()
             preferencesLoaded = true
+            lastSavedMCPEnabled = preferences.mcpEnabled
             refreshExportFolderAccess()
         } catch {
             preferencesLoaded = false
@@ -954,6 +968,12 @@ final class AppState: ObservableObject {
         do { try library.savePreferences(preferences); if changed { Analytics.setting(.backgroundTranscription, enabled: effective) } }
         catch { message = error.localizedDescription }
     }
+    func setQuietProcessing(_ enabled: Bool) {
+        let changed = preferences.usesQuietProcessing != enabled
+        preferences.quietProcessing = enabled
+        do { try library.savePreferences(preferences); if changed { Analytics.setting(.quietProcessing, enabled: enabled) } }
+        catch { message = error.localizedDescription }
+    }
     func saveMCPSetting() {
         preferences.mcpAccessVersion = Preferences.currentMCPAccessVersion
         let enabled = preferences.mcpEnabled
@@ -962,7 +982,10 @@ final class AppState: ObservableObject {
             do {
                 try library.savePreferences(preferences)
                 preferencesLoaded = true
-                Analytics.setting(.mcp, enabled: false)
+                if lastSavedMCPEnabled != false {
+                    Analytics.setting(.mcp, enabled: false)
+                }
+                lastSavedMCPEnabled = false
             } catch {
                 message = error.localizedDescription
             }
@@ -971,7 +994,10 @@ final class AppState: ObservableObject {
             do {
                 try library.savePreferences(preferences)
                 preferencesLoaded = true
-                Analytics.setting(.mcp, enabled: true)
+                if lastSavedMCPEnabled != true {
+                    Analytics.setting(.mcp, enabled: true)
+                }
+                lastSavedMCPEnabled = true
                 mcpSync?.setEnabled(true, analyticsEnabled: Analytics.isAllowed)
                 syncMCPBackgroundService(enabled: true)
             } catch {
@@ -1003,12 +1029,16 @@ final class AppState: ObservableObject {
         if processingID == id { return turboTranscriptionEnabled }
         return pending.first(where: { $0.id == id })?.turbo ?? false
     }
-    func setTurboTranscription(_ enabled: Bool, for id: UUID) {
+    func setTurboTranscription(_ enabled: Bool, for id: UUID, userInitiated: Bool = true) {
         guard canUseTurboTranscription(id) else { return }
+        let wasEnabled = isTurboTranscriptionEnabled(for: id)
         if let index = pending.firstIndex(where: { $0.id == id }) {
             pending[index].turbo = enabled
         } else {
             setTurboEnabled(enabled)
+        }
+        if userInitiated, wasEnabled != isTurboTranscriptionEnabled(for: id) {
+            Analytics.turboModeChanged(enabled: enabled)
         }
     }
     private func setTurboEnabled(_ enabled: Bool) {
@@ -1029,6 +1059,12 @@ final class AppState: ObservableObject {
     }
     func toggleLivePause() {
         guard let id = recordingMeetingID else { return }
+        let wasPaused = livePaused
+        defer {
+            if livePaused != wasPaused {
+                Analytics.liveTranscriptionPaused(livePaused)
+            }
+        }
         if livePaused {
             if liveTask != nil && processingID == id {
                 livePaused = false
@@ -1527,7 +1563,7 @@ final class AppState: ObservableObject {
                         if processingID == id { processingID = nil }
                         setTurboEnabled(false)
                         Analytics.transcriptionCompleted(mode: mode, reprocess: reprocess, duration: latest.duration)
-                        exportIfConfigured(latest)
+                        exportIfConfigured(latest, trackAnalytics: true)
                         enqueueTitleGeneration(id)
                         break
                     }
@@ -1793,7 +1829,7 @@ final class AppState: ObservableObject {
             m.status = .processing; m.error = nil
             do { try library.save(m) } catch { message = error.localizedDescription; runNext(); return }
             upsert(m); cancelAudioArchive(); processingID = id; progress = 0
-            if request.turbo { setTurboTranscription(true, for: id) }
+            if request.turbo { setTurboTranscription(true, for: id, userInitiated: false) }
             liveStopped = true; liveStatus = "Подготавливаю аудио"
             liveTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor in
                 await self.runLiveTranscription(id: id, model: model, committed: committed, mode: "resume", reprocess: reprocess)
@@ -1813,7 +1849,7 @@ final class AppState: ObservableObject {
         let granted = model.startAccessingSecurityScopedResource()
         isReprocessing = reprocess
         upsert(m); cancelAudioArchive(); processingID = id; progress = 0
-        if request.turbo { setTurboTranscription(true, for: id) }
+        if request.turbo { setTurboTranscription(true, for: id, userInitiated: false) }
         Analytics.transcriptionStarted(mode: "batch", reprocess: reprocess)
         let vocabulary = preferences.vocabulary
         processingTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor [self] in
@@ -1903,7 +1939,7 @@ final class AppState: ObservableObject {
                 try? library.discardBatchTranscription(id)
                 setTurboEnabled(false)
                 Analytics.transcriptionCompleted(mode: "batch", reprocess: reprocess, duration: latest.duration)
-                exportIfConfigured(latest)
+                exportIfConfigured(latest, trackAnalytics: true)
                 enqueueTitleGeneration(id)
                 let shared = Set(meetings.filter { $0.id != id }.flatMap(\.audioFiles))
                 for name in obsolete where !shared.contains(name) {
@@ -2643,7 +2679,7 @@ final class AppState: ObservableObject {
         }
         try library.savePreferences(updated)
         preferences = updated
-        Analytics.feature(.dictionaryTermAdded)
+        Analytics.dictionaryTermAdded(source: .termReview)
     }
     private func preservingAudioFiles(in value: Meeting) -> Meeting {
         var meeting = value
@@ -2704,6 +2740,7 @@ final class AppState: ObservableObject {
         updated[index].name = clean
         updated[index].requestIdentityRevalidation()
         try saveVoiceNameChange(from: profile, to: clean, profiles: updated)
+        if !demo { Analytics.voiceManaged(.rename) }
     }
     func mergeVoice(_ sourceID: UUID, into targetID: UUID) throws {
         try mergeVoices([sourceID], into: targetID)
@@ -2737,6 +2774,7 @@ final class AppState: ObservableObject {
         let removedIDs = Set(uniqueSourceIDs)
         updated.removeAll { removedIDs.contains($0.id) }
         try saveVoiceNameChanges(from: sources, to: merged.name, profiles: updated)
+        if !demo { Analytics.voiceManaged(.merge) }
     }
     func willRemoveProfileAfterMovingExample(_ exampleID: UUID, from profile: VoiceProfile) -> Bool {
         let remaining = (profile.examples ?? []).filter { $0.id != exampleID }
@@ -2771,6 +2809,7 @@ final class AppState: ObservableObject {
         }
         let changes = try transcriptChangesMovingExample(moved, from: source.name, to: target.name)
         try saveVoiceChanges(changes, profiles: updated)
+        if !demo { Analytics.voiceManaged(.moveSample) }
     }
     @discardableResult
     func moveVoiceExample(_ exampleID: UUID, from sourceID: UUID, toNewProfileNamed name: String) throws -> UUID {
@@ -2806,6 +2845,7 @@ final class AppState: ObservableObject {
         updated.append(created)
         let changes = try transcriptChangesMovingExample(moved, from: source.name, to: clean)
         try saveVoiceChanges(changes, profiles: updated)
+        if !demo { Analytics.voiceManaged(.moveSample) }
         return created.id
     }
     private struct SegmentSpeakerPatch {
@@ -2964,6 +3004,7 @@ final class AppState: ObservableObject {
         var updated = voiceProfiles
         replaceVoiceExamples(in: &updated[index], with: retained)
         try saveVoiceProfiles(updated)
+        if !demo { Analytics.voiceManaged(.removeSample) }
     }
     private func replaceVoiceExamples(in profile: inout VoiceProfile, with examples: [VoiceExample]) {
         profile.samples = unpairedVoiceSamples(in: profile) + examples.map(\.embedding)
@@ -2980,7 +3021,9 @@ final class AppState: ObservableObject {
         return unpairedSamples
     }
     func forgetVoice(_ id: UUID) throws {
+        guard voiceProfiles.contains(where: { $0.id == id }) else { return }
         try saveVoiceProfiles(voiceProfiles.filter { $0.id != id })
+        if !demo { Analytics.voiceManaged(.forget) }
     }
     private func saveVoiceProfiles(_ profiles: [VoiceProfile]) throws {
         try library.saveVoices(profiles)
@@ -3064,22 +3107,26 @@ final class AppState: ObservableObject {
         catch { message = error.localizedDescription }
     }
     func setExportFolder(_ folder: URL?) throws {
+        let wasEnabled = preferences.exportBookmark != nil
         var updated = preferences
         updated.exportBookmark = try folder?.bookmarkData(options: .withSecurityScope)
         updated.exportDisplayPath = folder?.path
         try library.savePreferences(updated)
         preferences = updated
-        Analytics.setting(.automaticExport, enabled: folder != nil)
+        if wasEnabled != (folder != nil) {
+            Analytics.setting(.automaticExport, enabled: folder != nil)
+        }
         refreshExportFolderAccess()
     }
     func refreshExportFolderAccess() {
         withConfiguredExportFolder { _ in }
     }
-    func exportIfConfigured(_ meeting: Meeting) {
+    func exportIfConfigured(_ meeting: Meeting, trackAnalytics: Bool = false) {
         guard meeting.deletedAt == nil else { return }
         do {
             try withConfiguredExportFolder { folder in
                 _ = try MarkdownExporter.export(meeting, to: folder)
+                if trackAnalytics { Analytics.feature(.autoExported) }
             }
         } catch {
             let detail = error.localizedDescription
@@ -3314,6 +3361,7 @@ final class AppState: ObservableObject {
         NSPasteboard.general.clearContents()
         guard NSPasteboard.general.setString(MarkdownExporter.render(meeting), forType: .string) else { return false }
         transcriptCopyFeedbackID &+= 1
+        Analytics.feature(.transcriptCopied)
         return true
     }
     func exportTranscript(_ meeting: Meeting) {
@@ -3324,7 +3372,7 @@ final class AppState: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url {
             do {
                 try MarkdownExporter.render(meeting).write(to: url, atomically: true, encoding: .utf8)
-                Analytics.feature(.transcriptExported)
+                Analytics.transcriptExported(format: .markdown)
             } catch { message = error.localizedDescription }
         }
     }
@@ -3341,7 +3389,7 @@ final class AppState: ObservableObject {
         do {
             let data = PDFExporter.render(meeting, brandMarkBars: BrandMark.bars)
             try data.write(to: url, options: .atomic)
-            Analytics.feature(.transcriptExported)
+            Analytics.transcriptExported(format: .pdf)
         } catch {
             message = error.localizedDescription
         }

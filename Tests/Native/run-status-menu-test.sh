@@ -2,7 +2,7 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 source "$root/Tests/Native/common.sh"
-build_cached_probe "status-menu" -- \
+build_cached_probe "status-menu" -D PISA_STATUS_MENU_PROBE -- \
   "$root/Sources/PisaCore/AppAppearance.swift" \
   "$root/Sources/PisaCore/Models.swift" \
   "$root/Sources/PisaCore/MeetingTitles.swift" \

@@ -26,6 +26,8 @@ struct SavedAudioPlayer: View {
     @Binding var followsTranscript: Bool
     let resumeFollowing: () -> Void
 
+    private enum PlaybackStartSource { case none, recording, segment }
+
     @State private var item: AVPlayerItem?
     @State private var duration: TimeInterval = 0
     @State private var position: TimeInterval = 0
@@ -33,6 +35,7 @@ struct SavedAudioPlayer: View {
     @State private var pendingSeek: UUID?
     @State private var playbackSpeed: PlaybackSpeed = .normal
     @State private var playbackReported = false
+    @State private var playbackStartSource: PlaybackStartSource = .none
     @State private var peaks: [Float]? // nil while loading, empty if samples could not be read
     @State private var playbackUnavailable = false
     @State private var timeObserver: Any?
@@ -94,10 +97,9 @@ struct SavedAudioPlayer: View {
         .onChange(of: request, initial: true) { _, _ in handleRequest() }
         .onChange(of: currentSegmentID, initial: true) { _, id in activeSegmentID = id }
         .onDisappear { reset() }
-        .onReceive(player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)) { _ in
-            let status = player.timeControlStatus
+        .onReceive(player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)) { status in
             isPlaying = item != nil && player.currentItem === item && status != .paused
-            if status == .playing, isPlaying, !playbackReported {
+            if status == .playing, isPlaying, playbackStartSource == .recording, !playbackReported {
                 playbackReported = true
                 Analytics.feature(.recordingPlayed)
             }
@@ -295,6 +297,7 @@ struct SavedAudioPlayer: View {
                 player.pause()
             } else {
                 seek(to: time)
+                playbackStartSource = .segment
                 startPlayback()
                 Analytics.feature(.segmentPlayed)
             }
@@ -307,6 +310,7 @@ struct SavedAudioPlayer: View {
             player.pause()
         } else {
             if position >= duration { seek(to: 0) }
+            playbackStartSource = .recording
             startPlayback()
         }
     }
@@ -415,6 +419,7 @@ struct SavedAudioPlayer: View {
         isPlaying = false
         playbackSpeed = .normal
         playbackReported = false
+        playbackStartSource = .none
         peaks = initialPeaks
         playbackUnavailable = false
     }

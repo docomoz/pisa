@@ -13,19 +13,66 @@ enum PlaybackSpeed: String, CaseIterable {
     }
 }
 
+public enum ExportFormat: String, CaseIterable {
+    case markdown = "markdown", pdf = "pdf"
+}
+
+public enum DictionaryTermSource: String, CaseIterable {
+    case termReview = "term_review", settings = "settings"
+}
+
+public enum VoiceManagementAction: String, CaseIterable {
+    case rename = "rename"
+    case merge = "merge"
+    case forget = "forget"
+    case moveSample = "move_sample"
+    case removeSample = "remove_sample"
+}
+
+public enum TrashAction: String, CaseIterable {
+    case trash = "trash"
+    case restore = "restore"
+    case deletePermanently = "delete_permanently"
+    case empty = "empty"
+}
+
+public enum TrackedTextSize: String, CaseIterable {
+    case percent80 = "80%"
+    case percent90 = "90%"
+    case percent100 = "100%"
+    case percent110 = "110%"
+    case percent120 = "120%"
+
+    public init?(percent: Int) {
+        switch percent {
+        case 80: self = .percent80
+        case 90: self = .percent90
+        case 100: self = .percent100
+        case 110: self = .percent110
+        case 120: self = .percent120
+        default: return nil
+        }
+    }
+}
+
 enum TrackedFeature: String, CaseIterable {
     case meetingMoved = "Library.meetingMoved"
     case folderCreated = "Library.folderCreated"
     case termsReplaced = "Transcript.termsReplaced"
-    case dictionaryTermAdded = "Dictionary.termAdded"
+    case dictionaryUpdated = "Dictionary.updated"
     case audioCleanedUp = "Audio.cleanedUp"
     case audioDeleted = "Audio.deleted"
-    case transcriptExported = "Export.transcript"
+    case transcriptCopied = "Export.copied"
+    case autoExported = "Export.autoExported"
     case audioExported = "Export.audio"
     case librarySearched = "Library.searched"
+    case transcriptSearched = "Transcript.searched"
+    case speakerFiltered = "Transcript.speakerFiltered"
     case segmentPlayed = "Playback.segmentStarted"
     case recordingPlayed = "Playback.recordingStarted"
     case transcriptEdited = "Transcript.edited"
+    case deepLinkOpened = "App.deepLinkOpened"
+    case meetingRenamed = "Library.meetingRenamed"
 }
 
 enum TrackedSetting: String, CaseIterable {
@@ -33,6 +80,9 @@ enum TrackedSetting: String, CaseIterable {
     case backgroundTranscription = "background_transcription"
     case automaticExport = "automatic_export"
     case mcp = "mcp"
+    case quietProcessing = "quiet_processing"
+    case launchAtLogin = "launch_at_login"
+    case autoUpdates = "auto_updates"
 }
 
 struct UsageEvent: Codable, Equatable {
@@ -52,6 +102,33 @@ struct UsageEvent: Codable, Equatable {
     }
     static func voiceAssigned(remembered: Bool, allMatching: Bool) -> Self {
         .init(type: "Voice.assigned", parameters: ["remembered": flag(remembered), "all_matching": flag(allMatching)], minutes: nil)
+    }
+    static func transcriptExported(format: ExportFormat) -> UsageEvent {
+        UsageEvent(type: "Export.transcript", parameters: ["format": format.rawValue], minutes: nil)
+    }
+    static func dictionaryTermAdded(source: DictionaryTermSource) -> UsageEvent {
+        UsageEvent(type: "Dictionary.termAdded", parameters: ["source": source.rawValue], minutes: nil)
+    }
+    static func voiceManaged(_ action: VoiceManagementAction) -> UsageEvent {
+        UsageEvent(type: "Voice.managed", parameters: ["action": action.rawValue], minutes: nil)
+    }
+    static func trashAction(_ action: TrashAction) -> UsageEvent {
+        UsageEvent(type: "Library.trashAction", parameters: ["action": action.rawValue], minutes: nil)
+    }
+    static func turboModeChanged(enabled: Bool) -> UsageEvent {
+        UsageEvent(type: "Transcription.turboToggled", parameters: ["enabled": flag(enabled)], minutes: nil)
+    }
+    static func liveTranscriptionPaused(_ paused: Bool) -> UsageEvent {
+        UsageEvent(type: "Transcription.livePaused", parameters: ["enabled": flag(paused)], minutes: nil)
+    }
+    static func modelInstallDeferred() -> UsageEvent {
+        UsageEvent(type: "ModelInstall.deferred", parameters: [:], minutes: nil)
+    }
+    static func appearanceChanged(_ appearance: AppAppearance) -> UsageEvent {
+        UsageEvent(type: "Setting.changed", parameters: ["setting": "appearance", "value": appearance.rawValue], minutes: nil)
+    }
+    static func textSizeChanged(_ size: TrackedTextSize) -> UsageEvent {
+        UsageEvent(type: "Setting.changed", parameters: ["setting": "text_size", "value": size.rawValue], minutes: nil)
     }
 
     static func mcpToolCall(_ call: MCPToolCall) -> Self {

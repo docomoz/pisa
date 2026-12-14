@@ -553,7 +553,7 @@ struct SettingsView: View {
                     settingsCheckboxGroup(.quietProcessing) {
                         screenToggle("Тихая обработка", isOn: Binding(
                             get: { state.preferences.usesQuietProcessing },
-                            set: { state.preferences.quietProcessing = $0; state.savePreferences() }
+                            set: { state.setQuietProcessing($0) }
                         ))
                     } details: {
                         SupportingText(
@@ -1036,7 +1036,11 @@ private struct AppearancePicker: View {
             title: "Оформление",
             options: AppAppearance.allCases,
             selected: appearance,
-            select: { appearance = $0 },
+            select: {
+                guard $0 != appearance else { return }
+                appearance = $0
+                Analytics.appearanceChanged($0)
+            },
             label: label,
             measurement: InterfaceLayoutElement.settingsAppearanceOption
         )
@@ -1065,7 +1069,11 @@ private struct TextScalePicker: View {
             title: "Размер текста",
             options: options,
             selected: selected,
-            select: { textSize = $0 },
+            select: {
+                guard $0 != textSize else { return }
+                textSize = $0
+                Analytics.textSizeChanged(percent: $0)
+            },
             label: { "\($0)%" },
             measurement: InterfaceLayoutElement.settingsTextScaleOption
         )

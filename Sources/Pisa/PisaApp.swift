@@ -47,7 +47,13 @@ struct PisaApp: App {
                             screenText(blocker.message)
                         }
                 )
-                .sheet(isPresented: Binding(get: { state.modelSetup.presented }, set: { state.modelSetup.presented = $0 })) {
+                .sheet(isPresented: Binding(
+                    get: { state.modelSetup.presented },
+                    set: {
+                        if $0 { state.modelSetup.presented = true }
+                        else { state.modelSetup.dismiss() }
+                    }
+                )) {
                     ModelSetupView(setup: state.modelSetup, onReady: { state.modelInstallationCompleted() })
                 }
                 .environment(\.appTextScale, AppTextSize.factor(for: textSize))
@@ -87,7 +93,12 @@ struct PisaApp: App {
                     .disabled(textSize >= AppTextSize.limits.upperBound)
                 screenButton("Уменьшить текст") { changeTextSize(by: -AppTextSize.step) }.keyboardShortcut("-")
                     .disabled(textSize <= AppTextSize.limits.lowerBound)
-                screenButton("Обычный размер текста") { textSize = AppTextSize.normal }.keyboardShortcut("0")
+                screenButton("Обычный размер текста") {
+                    if textSize != AppTextSize.normal {
+                        textSize = AppTextSize.normal
+                        Analytics.textSizeChanged(percent: AppTextSize.normal)
+                    }
+                }.keyboardShortcut("0")
                     .disabled(textSize == AppTextSize.normal)
             }
             CommandGroup(after: .windowList) {
@@ -106,7 +117,10 @@ struct PisaApp: App {
     }
 
     private func changeTextSize(by step: Int) {
-        textSize = AppTextSize.clamp(AppTextSize.clamp(textSize) + step)
+        let updated = AppTextSize.clamp(AppTextSize.clamp(textSize) + step)
+        guard updated != textSize else { return }
+        textSize = updated
+        Analytics.textSizeChanged(percent: updated)
     }
 
     private var isMainWindowKey: Bool {

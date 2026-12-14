@@ -21,6 +21,7 @@ final class LaunchAtLogin: ObservableObject {
 
     private struct Change {
         let enabled: Bool
+        let previousEnabled: Bool
         let onError: ((String) -> Void)?
     }
 
@@ -52,7 +53,8 @@ final class LaunchAtLogin: ObservableObject {
 
     func setEnabled(_ enabled: Bool, onError: ((String) -> Void)? = nil) {
         let shouldStart = change == nil
-        change = Change(enabled: enabled, onError: onError)
+        let previousEnabled = change?.previousEnabled ?? (status == .enabled)
+        change = Change(enabled: enabled, previousEnabled: previousEnabled, onError: onError)
         isEnabled = enabled
         if error != nil { error = nil }
         if shouldStart { updateRegistration(enabled) }
@@ -76,6 +78,11 @@ final class LaunchAtLogin: ObservableObject {
             self.change = nil
             applyStatus(status)
             self.error = error
+#if !PISA_STATUS_MENU_PROBE
+            if error == nil, self.isEnabled != change.previousEnabled {
+                Analytics.setting(.launchAtLogin, enabled: self.isEnabled)
+            }
+#endif
             for waiter in changeWaiters { waiter.resume() }
             changeWaiters.removeAll()
             if let error { change.onError?(error) }

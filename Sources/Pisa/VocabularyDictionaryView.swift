@@ -665,6 +665,13 @@ struct VocabularyDictionaryView: View {
             let previousCount = currentTerms.count
             let nextVocabulary = diff.resolvedTerms.joined(separator: "\n")
             try state.saveVocabulary(nextVocabulary)
+            if !state.demo {
+                if diff.added > 0 {
+                    Analytics.dictionaryTermAdded(source: .settings)
+                } else if diff.hasChanges {
+                    Analytics.feature(.dictionaryUpdated)
+                }
+            }
             listDraftSnapshot = nil
             listMode = false
             confirmingDiscardList = false
@@ -737,6 +744,7 @@ struct VocabularyDictionaryView: View {
             }
             let updated = try VocabularyDictionary.replacing(entry, with: draft, in: state.preferences.vocabulary)
             try state.saveVocabulary(updated)
+            if !state.demo { Analytics.feature(.dictionaryUpdated) }
             editingEntry = nil
             removal = nil
             clearNotice()
@@ -842,6 +850,7 @@ struct VocabularyDictionaryView: View {
                     return
                 }
                 try state.saveVocabulary(preview.vocabulary)
+                if !state.demo { Analytics.dictionaryTermAdded(source: .settings) }
                 query = ""
                 queryFocused = true
                 removal = nil
@@ -863,6 +872,7 @@ struct VocabularyDictionaryView: View {
             }
 
             try state.saveVocabulary(preview.vocabulary)
+            if !state.demo { Analytics.dictionaryTermAdded(source: .settings) }
             query = ""
             queryFocused = true
             removal = nil
@@ -900,6 +910,7 @@ struct VocabularyDictionaryView: View {
         perform {
             let change = try VocabularyDictionary.removing(entry, from: state.preferences.vocabulary)
             try state.saveVocabulary(change.vocabulary)
+            if !state.demo { Analytics.feature(.dictionaryUpdated) }
             removal = (change, entry.text)
             removalID = UUID()
             clearNotice()

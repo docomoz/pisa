@@ -26,7 +26,7 @@ enum Analytics {
     }
 
     private static var isPreview: Bool {
-#if PISA_TESTS
+#if DEBUG || PISA_TESTS
         true
 #else
         ProcessInfo.processInfo.environment["PISA_DISABLE_ANALYTICS"] == "1"
@@ -117,6 +117,18 @@ enum Analytics {
     static func playbackSpeedChanged(_ speed: PlaybackSpeed) { send(.playbackSpeedChanged(speed)) }
     static func setting(_ setting: TrackedSetting, enabled: Bool) { send(.setting(setting, enabled: enabled)) }
     static func voiceAssigned(remembered: Bool, allMatching: Bool) { send(.voiceAssigned(remembered: remembered, allMatching: allMatching)) }
+    static func transcriptExported(format: ExportFormat) { send(.transcriptExported(format: format)) }
+    static func dictionaryTermAdded(source: DictionaryTermSource) { send(.dictionaryTermAdded(source: source)) }
+    static func voiceManaged(_ action: VoiceManagementAction) { send(.voiceManaged(action)) }
+    static func trashAction(_ action: TrashAction) { send(.trashAction(action)) }
+    static func turboModeChanged(enabled: Bool) { send(.turboModeChanged(enabled: enabled)) }
+    static func liveTranscriptionPaused(_ paused: Bool) { send(.liveTranscriptionPaused(paused)) }
+    static func modelInstallDeferred() { send(.modelInstallDeferred()) }
+    static func appearanceChanged(_ appearance: AppAppearance) { send(.appearanceChanged(appearance)) }
+    static func textSizeChanged(percent: Int) {
+        guard let size = TrackedTextSize(percent: percent) else { return }
+        send(.textSizeChanged(size))
+    }
 
     private static func send(_ event: UsageEvent) {
         guard allowed else { return }
