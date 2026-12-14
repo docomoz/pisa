@@ -47,6 +47,7 @@ def run(probe: Path, scenario: str, versions: tuple[int, ...]) -> None:
             feed = f"""<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
             <channel><title>Pisa update test</title><item><title>Version {version}</title>
             <sparkle:version>{version}</sparkle:version>
+            <sparkle:shortVersionString>{version}.0</sparkle:shortVersionString>
             <enclosure url="http://127.0.0.1:{self.server.server_port}/update.zip" length="{len(archive) or 1}"
             type="application/octet-stream" {signed}/>
             </item></channel></rss>""".encode()
@@ -116,7 +117,9 @@ def main() -> None:
         shutil.copytree(framework / "Sparkle.framework", probe.parent.parent / "Frameworks/Sparkle.framework", symlinks=True)
         subprocess.run([
             "xcrun", "swiftc", "-module-cache-path", root / "modules", "-F", framework,
-            "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks", ROOT / "Sources/Pisa/AppUpdates.swift",
+            "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
+            ROOT / "Sources/PisaCore/AppUpdateStatus.swift",
+            ROOT / "Sources/Pisa/AppUpdates.swift",
             Path(__file__).with_name("AppUpdateChecksProbe.swift"), "-o", probe,
         ], check=True)
         run(probe, "launch", (2,))

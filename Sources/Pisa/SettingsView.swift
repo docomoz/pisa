@@ -202,6 +202,7 @@ struct SettingsView: View {
     @State private var localSection: SettingsSection
     private let bindsToState: Bool
     private let escapeCoordinator: SettingsEscapeCoordinator?
+    private let updatePresentationOverride: AppUpdatePresentation?
 
     @State private var tabOrder = WindowTabOrder()
     @State private var fallbackEscapeCoordinator = SettingsEscapeCoordinator()
@@ -214,11 +215,17 @@ struct SettingsView: View {
     @State private var mcpCopyFeedback: String?
     @State private var mcpCopyFeedbackID = UUID()
 
-    init(initialSection: SettingsSection = .general, dateReference: Date = Date(), escapeCoordinator: SettingsEscapeCoordinator? = nil) {
+    init(
+        initialSection: SettingsSection = .general,
+        dateReference: Date = Date(),
+        escapeCoordinator: SettingsEscapeCoordinator? = nil,
+        updatePresentationOverride: AppUpdatePresentation? = nil
+    ) {
         _localSection = State(initialValue: initialSection)
         _dateReference = State(initialValue: dateReference)
         self.bindsToState = false
         self.escapeCoordinator = escapeCoordinator
+        self.updatePresentationOverride = updatePresentationOverride
     }
 
     init(initialSection: String, escapeCoordinator: SettingsEscapeCoordinator? = nil) {
@@ -230,6 +237,11 @@ struct SettingsView: View {
         _dateReference = State(initialValue: Date())
         self.bindsToState = bindsToState
         self.escapeCoordinator = escapeCoordinator
+        self.updatePresentationOverride = nil
+    }
+
+    private var updatePresentation: AppUpdatePresentation {
+        updatePresentationOverride ?? updates.presentation
     }
 
     private var section: SettingsSection {
@@ -451,16 +463,27 @@ struct SettingsView: View {
             }
 
             FormSection("Обновления Pisa", subtitle: "Новые версии загружаются с GitHub", headingStyle: .settingsSection) {
+                let updatePresentation = self.updatePresentation
                 settingsCheckboxGroup(.automaticUpdates) {
                     screenToggle("Устанавливать обновления автоматически", isOn: Binding(
                         get: { updates.installsAutomatically },
                         set: { updates.setAutomaticInstallation($0) }
-                    )).disabled(!updates.isReady)
+                    )).disabled(!updatePresentation.isReady)
                 } details: {
                     SupportingText("Если выключить, Pisa сообщит о новой версии и предложит установить её вручную", style: PisaDesign.Typography.caption)
-                    screenButton("Проверить обновления…") { updates.check() }
-                        .actionButton(size: .small)
-                        .disabled(!updates.canCheck)
+                    HStack(spacing: PisaDesign.Spacing.related) {
+                        screenButton(updatePresentation.settingsButtonTitle) { updates.check() }
+                            .actionButton(size: .small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .disabled(!updatePresentation.canCheck)
+                            .measuredForInterfaceTest(.settingsUpdateCheckButton)
+                        if updatePresentation.isBusy {
+                            ProgressView()
+                                .controlSize(.small)
+                                .accessibilityHidden(true)
+                                .measuredForInterfaceTest(.settingsUpdateCheckProgress)
+                        }
+                    }
                 }
             }
 
