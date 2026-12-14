@@ -367,3 +367,22 @@ if (hubFilters) {
     applyFilter(hashMatch[1], { updateHash: false });
   }
 }
+
+// Mobile-only feature accordion in #features (<= 640px).
+const featureToggles = [...document.querySelectorAll('.feature-toggle')];
+if (featureToggles.length) {
+  const isMobileAccordion = () => Boolean(window.matchMedia?.('(max-width: 640px)')?.matches);
+  const setFeatureOpen = (toggle, open) => {
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.closest?.('article')?.classList?.toggle('is-open', open);
+  };
+  featureToggles.forEach(toggle => {
+    toggle.addEventListener('click', () => {
+      if (!isMobileAccordion()) return;
+      const shouldOpen = toggle.getAttribute('aria-expanded') !== 'true';
+      featureToggles.forEach(other => {
+        setFeatureOpen(other, other === toggle ? shouldOpen : false);
+      });
+    });
+  });
+}
