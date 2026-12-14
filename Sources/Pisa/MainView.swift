@@ -92,7 +92,7 @@ struct MainView: View {
     }
 
     private var effectiveDateReference: Date { websiteScreenshotDateReference ?? recordingDateReference }
-    private var showsInstallUpdate: Bool { canInstallUpdate && !state.showingSettings }
+    private var showsInstallUpdate: Bool { canInstallUpdate && !state.showingSettings && !state.demo }
     private var showsAudioImportDrop: Bool {
         guard !state.demo else { return false }
 #if PISA_TESTS
@@ -113,17 +113,19 @@ struct MainView: View {
                 if state.demo { screenText("ДЕМОНСТРАЦИЯ · вымышленные реплики, не настоящая запись").textStyle(PisaDesign.Typography.microMedium).foregroundStyle(Color.moss).padding(PisaDesign.Spacing.related).frame(maxWidth: .infinity).background(Color.moss.opacity(0.08)) }
                 if let meeting = state.selected {
                     MeetingView(meeting: meeting, dateReference: effectiveDateReference,
-                                emptyScene: scene, changeEmptyScene: changeScene).id(meeting.id)
+                                emptyScene: scene, changeEmptyScene: changeScene,
+                                showsInstallUpdate: showsInstallUpdate, installUpdate: installUpdate).id(meeting.id)
                 } else if context?.screen == .emptyFolder {
                     IllustratedEmptyState(scene: scene, changeScene: changeScene) {
                         SectionHeading("В папке пока нет записей")
                             .measuredForInterfaceTest(.emptySceneHeading)
                     }
                     .padding(.horizontal, PisaDesign.Spacing.page)
+                    .overlay(alignment: .topTrailing) { updateInstallOverlay }
                 } else {
                     welcome
+                        .overlay(alignment: .topTrailing) { updateInstallOverlay }
                 }
-                if showsInstallUpdate { footer }
             }.background(Color.paper)
         }
         .overlay(alignment: .bottomTrailing) {
@@ -271,16 +273,13 @@ struct MainView: View {
         }
         return true
     }
-    private var footer: some View {
-        HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.related) {
-            Spacer(minLength: PisaDesign.Spacing.none)
+    @ViewBuilder
+    private var updateInstallOverlay: some View {
+        if showsInstallUpdate {
             UpdateInstallLink(action: installUpdate)
+                .padding(.top, PisaDesign.Spacing.related)
+                .padding(.trailing, PisaDesign.Spacing.page)
         }
-        .textStyle(PisaDesign.Typography.footnote)
-        .frame(minHeight: PisaDesign.Metrics.navigationRowHeight)
-        .padding(.horizontal, PisaDesign.Spacing.page)
-        .padding(.top, PisaDesign.Spacing.inline + PisaDesign.Spacing.hairline)
-        .padding(.bottom, PisaDesign.Spacing.content)
     }
 
     private var sidebar: some View { LibrarySidebar(dateReference: effectiveDateReference) }
@@ -382,20 +381,31 @@ private struct UpdateInstallLink: View {
 
     var body: some View {
         Button(action: action) {
-            Label {
-                screenText("Установить обновление")
-                    .measuredForInterfaceTest(.updateFooterLink)
-            } icon: {
-                Image(systemName: "tray.and.arrow.down")
-                    .imageScale(.small)
-                    .accessibilityHidden(true)
-                    .measuredForInterfaceTest(.updateFooterIcon)
+            ViewThatFits(in: .horizontal) {
+                linkLabel("Установить обновление")
+                linkLabel("Обновить")
             }
             .foregroundStyle(Color.moss)
+            .padding(.vertical, PisaDesign.Spacing.compact)
             .contentShape(Rectangle())
         }
-        .textStyle(PisaDesign.Typography.footnote)
+        .textStyle(PisaDesign.Typography.detail)
         .shapeAwarePlainButton()
+        .screenHelp("Установить обновление")
+    }
+
+    private func linkLabel(_ title: String) -> some View {
+        Label {
+            screenText(title)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .measuredForInterfaceTest(.updateFooterLink)
+        } icon: {
+            Image(systemName: "arrow.down.circle")
+                .accessibilityHidden(true)
+                .measuredForInterfaceTest(.updateFooterIcon)
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
@@ -467,6 +477,8 @@ struct MeetingView: View {
     let dateReference: Date
     var emptyScene: EmptyStateScene? = nil
     var changeEmptyScene: () -> Void = {}
+    var showsInstallUpdate = false
+    var installUpdate: () -> Void = {}
     @State private var editing: TranscriptSegment?
     @State private var voiceAfterEditing: VoiceMeetingRequest?
     @State private var returnedVoiceSegment: UUID?
@@ -677,20 +689,27 @@ struct MeetingView: View {
         canPlaySegments: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
-            HStack(spacing: textScale > 1 ? PisaDesign.Spacing.compact : PisaDesign.Spacing.related) {
-                // Keep the same row height when the audio toggle is absent.
-                screenText(meetingDateLabel(meeting.date, now: dateReference))
-                    .padding(.vertical, PisaDesign.Spacing.compact)
-                screenText("·")
-                screenText(meeting.source)
-                if presentation.allowsSavedAudio {
+            let metadataSpacing = textScale > 1 ? PisaDesign.Spacing.compact : PisaDesign.Spacing.related
+            HStack(spacing: metadataSpacing) {
+                HStack(spacing: metadataSpacing) {
+                    // Keep the same row height when the audio toggle is absent.
+                    screenText(meetingDateLabel(meeting.date, now: dateReference))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.vertical, PisaDesign.Spacing.compact)
                     screenText("·")
-                    screenText(timecode(meeting.duration)).monospacedDigit()
-                    screenText("·")
-                    audioStatus(hasAudio: hasAudio, canToggleAudio: canToggleAudio)
+                    screenText(meeting.source)
+                    if presentation.allowsSavedAudio {
+                        screenText("·")
+                        screenText(timecode(meeting.duration)).monospacedDigit()
+                            .fixedSize(horizontal: true, vertical: false)
+                        screenText("·")
+                        audioStatus(hasAudio: hasAudio, canToggleAudio: canToggleAudio)
+                    }
                 }
+                .layoutPriority(1)
                 Spacer(minLength: PisaDesign.Spacing.none)
                 if state.demo { screenButton("Закрыть пример") { state.showDemo() }.actionButton(size: .small) }
+                else if showsInstallUpdate { UpdateInstallLink(action: installUpdate) }
             }
             .lineLimit(1)
             .textStyle(PisaDesign.Typography.detail)

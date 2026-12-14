@@ -7343,40 +7343,153 @@ private final class LayoutSuite {
     }
 
     private func checkUpdateFooter(state: AppState, size: CGSize, scale: CGFloat) throws {
-        scenario = "update footer \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+        func measuredLabelWidth(_ title: String, scale: CGFloat) -> CGFloat {
+            let probe = NSHostingView(
+                rootView: screenText(title)
+                    .textStyle(PisaDesign.Typography.detail)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .environment(\.appTextScale, scale)
+                    .environment(\.locale, Locale(identifier: "ru_RU"))
+            )
+            probe.sizingOptions = [.intrinsicContentSize]
+            probe.layoutSubtreeIfNeeded()
+            return probe.fittingSize.width
+        }
+
+        let fullTextWidth = measuredLabelWidth("Установить обновление", scale: scale)
+        let compactTextWidth = measuredLabelWidth("Обновить", scale: scale)
+
+        scenario = "update header baseline \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+        let baselineHost = LayoutHost(MainView(installUpdate: {}, canInstallUpdate: false).environmentObject(state),
+                                      size: size, scale: scale)
+        let baselineMetadata = baselineHost.frames[.meetingMetadata]
+        let baselineTranscript = baselineHost.frames[.transcriptScroll]
+        baselineHost.close()
+
+        scenario = "update header \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
         var clicks = 0
         let host = LayoutHost(MainView(installUpdate: { clicks += 1 }, canInstallUpdate: true).environmentObject(state),
                               size: size, scale: scale)
         defer { host.close() }
-        if let measured = frames([.updateFooterLink, .updateFooterIcon, .sidebarTrashLabel, .sidebarRecordingsScroll], in: host) {
-            let (link, icon, trashLabel, sidebarScroll) = (measured[0], measured[1], measured[2], measured[3])
-            equal(link.midY, trashLabel.midY, "update link shares the sidebar trash baseline")
-            equal(link.height, trashLabel.height, "update link matches the sidebar trash text height")
+        var meetingLinkMinY: CGFloat?
+        if let measured = frames([.updateFooterLink, .updateFooterIcon, .meetingMetadata, .audioToggle, .audioToggleLabel], in: host) {
+            let (link, icon, meta, audioToggle, audioLabel) = (measured[0], measured[1], measured[2], measured[3], measured[4])
+            meetingLinkMinY = link.minY
+            check(link.minY >= meta.minY - 0.5 && link.maxY <= meta.maxY + 0.5,
+                  "update link stays inside the meeting metadata row bounds")
+            equal(link.midY, audioLabel.midY, "update link aligns vertically with the audio toggle label")
             equal(link.maxX, size.width - PisaDesign.Spacing.page, "update link is aligned to the right content edge")
-            equal(link.maxY, trashLabel.maxY, "update link shares the sidebar trash baseline at the bottom of the window")
             check(icon.maxX < link.minX, "update icon sits to the left of the link text")
             check(abs(icon.midY - link.midY) <= 1, "update icon is centered beside the link text")
-            check(!link.intersects(sidebarScroll) && !icon.intersects(sidebarScroll),
-                  "update footer does not overlap the sidebar recordings list")
+            check(!link.intersects(audioToggle) && !icon.intersects(audioToggle) && icon.minX > audioToggle.maxX,
+                  "update link and icon do not overlap the audio toggle")
+            check(abs(link.width - fullTextWidth) <= 0.5 || abs(link.width - compactTextWidth) <= 0.5,
+                  "update link text is never truncated with an ellipsis (width=\(link.width), full=\(fullTextWidth), compact=\(compactTextWidth))")
+            if size.width >= 1200 && scale <= 1.0 {
+                equal(link.width, fullTextWidth, "wide window shows the full update link label")
+            }
+            if let baselineMetadata {
+                equal(meta.height, baselineMetadata.height, "showing the update link does not increase metadata row height")
+            }
             if let transcriptScroll = host.frames[.transcriptScroll] {
-                equal(transcriptScroll.maxY, sidebarScroll.maxY, "transcript bottom matches the sidebar list bottom")
+                equal(transcriptScroll.maxY, size.height, "transcript bottom still extends to the bottom of the window when an update is ready")
+                if let baselineTranscript {
+                    equal(transcriptScroll.maxY, baselineTranscript.maxY, "update link does not reduce transcript scroll height")
+                }
             }
             host.click(link.center)
             check(clicks == 1, "clicking the link opens the update action")
             host.click(icon.center)
             check(clicks == 2, "clicking the icon also opens the update action")
-            try saveScreenshot("update-footer-\(Int(size.width))-\(Int(scale * 100))", in: host)
+            try saveScreenshot("update-header-\(Int(size.width))-\(Int(scale * 100))", in: host)
         }
 
         state.showingSettings = true
         check(host.wait { host.frames[.updateFooterLink] == nil }, "the main window hides the update action while settings are open")
         state.showingSettings = false
+        check(host.wait { host.frames[.updateFooterLink] != nil }, "closing settings restores the update action")
 
+        state.demo = true
+        check(host.wait { host.frames[.updateFooterLink] == nil }, "demo mode hides the update action")
+        state.demo = false
+        check(host.wait { host.frames[.updateFooterLink] != nil }, "leaving demo mode restores the update action")
+
+        let sourceAudioName = state.selected?.audioFiles.first
         let selection = state.selected?.id
         state.select(nil)
         defer { state.select(selection) }
-        if frames([.welcomeTitle, .updateFooterLink, .updateFooterIcon], in: host) != nil {
+        if let measured = frames([.welcomeTitle, .welcomeContent, .updateFooterLink, .updateFooterIcon], in: host) {
+            let (title, content, link, icon) = (measured[0], measured[1], measured[2], measured[3])
+            check(!link.intersects(title) && !icon.intersects(title), "welcome update link does not overlap the welcome title")
+            check(!link.intersects(content) && !icon.intersects(content), "welcome update link does not overlap welcome content")
+            equal(link.maxX, size.width - PisaDesign.Spacing.page, "welcome update link aligns to the right content edge")
+            if let meetingLinkMinY {
+                equal(link.minY, meetingLinkMinY, "welcome update link keeps the exact same vertical offset as in meetings")
+            }
+            equal(link.width, fullTextWidth, "welcome screen renders the full update link label")
+            check(icon.maxX < link.minX && abs(icon.midY - link.midY) <= 1, "welcome update icon sits to the left and aligns vertically")
+            host.click(link.center)
+            check(clicks == 3, "clicking the welcome update link opens the update action")
             try saveScreenshot("welcome-update-\(Int(size.width))-\(Int(scale * 100))", in: host)
+        }
+
+        if size.width == 980 {
+            scenario = "update header empty folder \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+            let emptyRoot = state.library.root.deletingLastPathComponent().appendingPathComponent("update-empty-folder-\(UUID())")
+            try FileManager.default.createDirectory(at: emptyRoot, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: emptyRoot) }
+            let emptyState = AppState(rootURL: emptyRoot)
+            emptyState.modelSetup.phase = .ready
+            let folderID = emptyState.saveFolder("Пустая папка")
+            emptyState.openFolder(folderID)
+            let emptyHost = LayoutHost(MainView(installUpdate: { clicks += 1 }, canInstallUpdate: true).environmentObject(emptyState),
+                                       size: size, scale: scale)
+            defer { emptyHost.close() }
+            if let measured = frames([.emptySceneHeading, .updateFooterLink, .updateFooterIcon], in: emptyHost) {
+                let (heading, link, icon) = (measured[0], measured[1], measured[2])
+                check(!link.intersects(heading) && !icon.intersects(heading),
+                      "empty folder update link does not overlap the empty scene heading")
+                equal(link.maxX, size.width - PisaDesign.Spacing.page, "empty folder update link aligns to the right content edge")
+                if let meetingLinkMinY {
+                    equal(link.minY, meetingLinkMinY, "empty folder update link keeps the exact same vertical offset as in meetings")
+                }
+                equal(link.width, fullTextWidth, "empty folder renders the full update link label")
+                try saveScreenshot("empty-folder-update-\(Int(size.width))-\(Int(scale * 100))", in: emptyHost)
+            }
+
+            if let sourceAudioName {
+                scenario = "update header cramped \(Int(size.width))×\(Int(size.height)), \(Int(scale * 100))%"
+                let sourceURL = try state.library.audioURL(sourceAudioName)
+                let destURL = try emptyState.library.audioURL(sourceAudioName)
+                try FileManager.default.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: sourceURL, to: destURL)
+                var cramped = Meeting(title: "Совещание по продукту", source: "Микрофон и системный звук")
+                cramped.date = Calendar.current.date(byAdding: .year, value: -2, to: .now) ?? .now
+                cramped.status = .ready
+                cramped.duration = 3_721
+                cramped.audioFiles = [sourceAudioName]
+                cramped.segments = [.init(start: 0, end: 1, speaker: "Анна", text: "Проверка узкого окна.")]
+                emptyState.openFolder()
+                emptyState.update(cramped)
+                emptyState.select(cramped.id)
+                let crampedHost = LayoutHost(MainView(installUpdate: {}, canInstallUpdate: true).environmentObject(emptyState),
+                                             size: size, scale: scale)
+                defer { crampedHost.close() }
+                if let measured = frames([.updateFooterLink, .updateFooterIcon, .meetingMetadata, .audioToggle], in: crampedHost) {
+                    let (link, icon, meta, audioToggle) = (measured[0], measured[1], measured[2], measured[3])
+                    check(link.minY >= meta.minY - 0.5 && link.maxY <= meta.maxY + 0.5,
+                          "cramped update link stays inside the metadata row")
+                    equal(link.maxX, size.width - PisaDesign.Spacing.page, "cramped update link stays aligned to the right edge")
+                    check(icon.maxX < link.minX && abs(icon.midY - link.midY) <= 1,
+                          "cramped update icon stays aligned to the left of the link")
+                    check(!link.intersects(audioToggle) && !icon.intersects(audioToggle) && icon.minX > audioToggle.maxX,
+                          "cramped update link does not collide with audio toggle")
+                    check(abs(link.width - fullTextWidth) <= 0.5 || abs(link.width - compactTextWidth) <= 0.5,
+                          "cramped update link uses full or compact label without ellipsis truncation")
+                    try saveScreenshot("update-header-cramped-\(Int(size.width))-\(Int(scale * 100))", in: crampedHost)
+                }
+            }
         }
     }
 

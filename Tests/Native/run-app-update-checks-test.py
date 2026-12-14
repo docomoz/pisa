@@ -103,6 +103,11 @@ def main() -> None:
     framework = parser.parse_args().framework_dir.resolve()
     if not (framework / "Sparkle.framework").is_dir():
         parser.error(f"Resolve Xcode packages first or pass the directory containing Sparkle.framework: {framework}")
+    app_info = plistlib.loads((ROOT / "Resources/Info.plist").read_bytes())
+    if app_info.get("SUEnableAutomaticChecks") is not True:
+        raise SystemExit("Resources/Info.plist must set SUEnableAutomaticChecks to True")
+    if app_info.get("SUAutomaticallyUpdate") is not True:
+        raise SystemExit("Resources/Info.plist must set SUAutomaticallyUpdate to True")
 
     with TemporaryDirectory(prefix="pisa-update-probe-") as directory:
         root = Path(directory)

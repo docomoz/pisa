@@ -48,6 +48,7 @@ enum AppUpdateChecksProbe {
             require(!updates.canInstallUpdate, "A manually discovered update has not been downloaded")
             return
         case "download":
+            require(updates.installsAutomatically, "Automatic updates should be enabled by default when SUAutomaticallyUpdate is true")
             let markers = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
             let downloadStarted = markers.appendingPathComponent("download-started")
             require(wait { FileManager.default.fileExists(atPath: downloadStarted.path) }, "The background download did not start")
