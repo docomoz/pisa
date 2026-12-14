@@ -422,6 +422,9 @@ final class MCPSnapshotTests: XCTestCase {
 
         let unexpectedErrors = LockedBox<[String]>([])
         let stopReaders = LockedBox(false)
+        let readsCompleted = LockedBox(0)
+        let warmupReached = DispatchSemaphore(value: 0)
+        let warmupSignaled = LockedBox(false)
         let group = DispatchGroup()
 
         for worker in 0..<4 {
@@ -447,11 +450,28 @@ final class MCPSnapshotTests: XCTestCase {
                     } else {
                         unexpectedErrors.withLock { $0.append("Malformed reply: \(reply)") }
                     }
+                    let count = readsCompleted.withLock { value -> Int in
+                        value += 1
+                        return value
+                    }
+                    if count >= 16 {
+                        let shouldSignal = warmupSignaled.withLock { signaled -> Bool in
+                            guard !signaled else { return false }
+                            signaled = true
+                            return true
+                        }
+                        if shouldSignal {
+                            warmupReached.signal()
+                        }
+                    }
+                    // Yield briefly so 4 tight readers do not saturate 3-core CI VMs ahead of the barrier.
+                    Thread.sleep(forTimeInterval: 0.0005)
                 }
             }
         }
 
-        Thread.sleep(forTimeInterval: 0.05)
+        _ = warmupReached.wait(timeout: .now() + 2)
+        Thread.sleep(forTimeInterval: 0.02)
         controller.setEnabled(false)
 
         // Immediately after setEnabled(false) returns, every read across threads must fail closed with -32001.

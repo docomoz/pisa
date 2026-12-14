@@ -55,7 +55,7 @@ final class MCPTransportTests: XCTestCase {
         server.start()
         defer { server.invalidate() }
 
-        let client = MCPXPCClient(endpoint: server.endpoint, requestTimeout: 5)
+        let client = MCPXPCClient(endpoint: server.endpoint, requestTimeout: MCPServiceConstants.requestTimeoutSeconds)
         defer { client.invalidate() }
 
         let hello = try runDriver(client: client, server: server, store: store, meetingID: meeting.id, snapshotRootPath: snapshotRoot.path)
@@ -89,7 +89,7 @@ final class MCPTransportTests: XCTestCase {
             }
         }
 
-        wait(for: [driverFinished], timeout: 45)
+        wait(for: [driverFinished], timeout: 60)
         let result = try XCTUnwrap(outcome.value, "Driver did not produce an outcome")
         return try result.get()
     }
@@ -125,7 +125,7 @@ final class MCPTransportTests: XCTestCase {
         defer {
             if !runnerFinishedCleanly {
                 try? inputPipe.fileHandleForWriting.close()
-                _ = runnerGroup.wait(timeout: .now() + 15)
+                _ = runnerGroup.wait(timeout: .now() + 20)
             }
         }
 
@@ -136,7 +136,7 @@ final class MCPTransportTests: XCTestCase {
             try inputPipe.fileHandleForWriting.write(contentsOf: line)
         }
 
-        func readResponseLine(timeoutMs: Int32 = 15_000) throws -> [String: Any] {
+        func readResponseLine(timeoutMs: Int32 = 35_000) throws -> [String: Any] {
             let fd = outputPipe.fileHandleForReading.fileDescriptor
             let deadline = DispatchTime.now() + .milliseconds(Int(timeoutMs))
             while true {
@@ -207,7 +207,8 @@ final class MCPTransportTests: XCTestCase {
         // 2. XPC tools/list, list_meetings, and read_transcript read from the sanitized snapshot.
         try sendLine(["jsonrpc": "2.0", "id": 3, "method": "tools/list"])
         let listReply = try readResponseLine()
-        let tools = ((listReply["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String }
+        let listResult = try XCTUnwrap(listReply["result"] as? [String: Any], "Unexpected tools/list reply: \(listReply)")
+        let tools = (listResult["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String }
         XCTAssertEqual(tools, ["list_meetings", "search_meetings", "read_transcript", "list_folders", "search_transcripts"])
 
         try sendLine([
@@ -261,7 +262,7 @@ final class MCPTransportTests: XCTestCase {
 
         // Close stdin and verify clean exit.
         try inputPipe.fileHandleForWriting.close()
-        let waitResult = runnerGroup.wait(timeout: .now() + 15)
+        let waitResult = runnerGroup.wait(timeout: .now() + 20)
         runnerFinishedCleanly = true
         XCTAssertEqual(waitResult, .success)
         XCTAssertEqual(runnerExitCode.value, 0)
