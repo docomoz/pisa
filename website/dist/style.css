@@ -136,11 +136,19 @@ html.is-mobile .desktop-only,
 html.is-mobile .button.desktop-only { display: none; }
 html.is-mobile .mobile-only { display: block; }
 html.is-mobile .button.mobile-only { display: inline-flex; }
+html.is-mobile .hero .requirements,
+html.is-mobile .hero .works-with,
+html.is-mobile .feature-gallery > figure:not(:first-child),
+html.is-mobile #privacy > .fine,
+html.is-mobile footer.footer { display: none; }
+html.is-mobile main > .section:last-child { padding-bottom: 72px; }
 @media (max-width: 640px) and (hover: none) and (pointer: coarse) {
   .desktop-only,
   .button.desktop-only { display: none; }
   .mobile-only { display: block; }
   .button.mobile-only { display: inline-flex; }
+  .hero .requirements,
+  .hero .works-with { display: none; }
 }
 
 /* Hero */
@@ -1581,6 +1589,10 @@ html.is-mobile .lightbox.is-zoomed img { cursor: zoom-out; }
   .gallery-head { width: 100%; }
   .shot-tabs { max-width: 100%; }
   .shot-tabs .gallery-tab { min-height: 36px; padding: 7px 11px; font-size: 13px; }
+  .feature-gallery > figure:not(:first-child),
+  #privacy > .fine,
+  footer.footer { display: none; }
+  main > .section:last-child { padding-bottom: 72px; }
   #features .gallery-tabs {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));

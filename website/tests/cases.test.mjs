@@ -409,8 +409,8 @@ test('cases hub and pages reflect updated RAM requirements, MCP guidance, and re
     );
     assert.match(
       html,
-      /маршрутизации моделей, синхронизации истории и(?:\s|&nbsp;)настроек логирования самого клиента/,
-      `Expected MCP client perimeter caveat on ${route}`,
+      /Сервер запускается локально по(?:\s|&nbsp;)stdio только на(?:\s|&nbsp;)чтение, не(?:\s|&nbsp;)открывает портов и(?:\s|&nbsp;)не(?:\s|&nbsp;)передаёт аудио/,
+      `Expected concise read-only stdio MCP summary on ${route}`,
     );
     assert.match(
       html,
@@ -432,10 +432,10 @@ test('cases hub and pages reflect updated RAM requirements, MCP guidance, and re
       /Конфиденциальность и(?:\s|&nbsp;)безопасность → Файлы и(?:\s|&nbsp;)папки/,
       `Found stale Files & Folders permission hint on ${route}`,
     );
-    assert.match(
+    assert.doesNotMatch(
       html,
-      /Настройки macOS → Основные → Объекты входа/,
-      `Expected macOS Login Items background service hint on ${route}`,
+      /Full(?:\s|&nbsp;)Disk(?:\s|&nbsp;)Access|Объекты входа/,
+      `Found removed permission boilerplate on ${route}`,
     );
   }
 

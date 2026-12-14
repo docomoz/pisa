@@ -229,15 +229,17 @@ test('the built page includes Open Graph, Twitter, and canonical metadata and se
   assert.equal(view.getUint32(20), 630);
 });
 
-test('privacy and MCP sections explain telemetry opt-out and background service login items accurately', async () => {
+test('privacy and MCP sections explain local processing and read-only stdio MCP accurately', async () => {
   const page = await (await worker.fetch(request('/'), {}, {})).text();
   assert.doesNotMatch(page, /интернет нужен только для загрузки моделей и(?:\s|&nbsp;)обновлений/);
   assert.doesNotMatch(page, /с(?:\s|&nbsp;)локальной или корпоративной моделью тексты не(?:\s|&nbsp;)выходят за(?:\s|&nbsp;)пределы вашего контура/);
   assert.doesNotMatch(page, /остаётся внутри рабочего периметра/);
   assert.doesNotMatch(page, /Конфиденциальность и(?:\s|&nbsp;)безопасность → Файлы и(?:\s|&nbsp;)папки/);
-  assert.match(page, /обезличенной статистики использования, которую можно отключить в(?:\s|&nbsp;)настройках Pisa/);
-  assert.match(page, /Настройки macOS → Основные → Объекты входа/);
-  assert.match(page, /маршрутизации моделей, синхронизации истории и(?:\s|&nbsp;)настроек логирования самого клиента/);
+  assert.doesNotMatch(page, /Full(?:\s|&nbsp;)Disk(?:\s|&nbsp;)Access/);
+  assert.doesNotMatch(page, /Объекты входа/);
+  assert.match(page, /дальше приватность зависит от(?:\s|&nbsp;)выбранной в(?:\s|&nbsp;)нём модели/);
+  assert.match(page, /Сервер запускается локально по(?:\s|&nbsp;)stdio только на(?:\s|&nbsp;)чтение, не(?:\s|&nbsp;)открывает портов и(?:\s|&nbsp;)не(?:\s|&nbsp;)передаёт аудио/);
+  assert.match(page, /обезличенную статистику/);
   assert.match(page, /автоматически переподключается/);
   assert.match(page, /отмечает их прямо на(?:\s|&nbsp;)волне плеера/);
 });
