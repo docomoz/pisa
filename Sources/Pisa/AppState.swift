@@ -110,6 +110,8 @@ final class AppState: ObservableObject {
     private var progressPacerTask: Task<Void, Never>?
     private var liveProgressPacer = TranscriptionProgressPacer()
     private var liveProgressPacerTask: Task<Void, Never>?
+    private static let progressTickInterval: Duration = .milliseconds(80)
+    private static let progressPublishDelta = 1.5e-4
     private var liveProgressTotalDuration: Double = 0
     let source = "Системный звук"
     @Published var demo = false
@@ -1584,16 +1586,16 @@ final class AppState: ObservableObject {
                 let startedAt = Date()
                 do {
                     liveStatus = stopped ? "Завершаю расшифровку" : "Готовлю черновик"
-                    let liveWindowProgress: @Sendable (Double, String) async -> Void = { [weak self] windowFraction, _ in
+                    let liveWindowProgress: @Sendable (TranscriptionProgressUpdate) async -> Void = { [weak self] update in
                         guard stopped && available > 0 else { return }
                         await self?.updateLiveWindowProgress(windowStart: window.start, windowEnd: window.end,
-                                                             available: available, windowFraction: windowFraction)
-                    }
-                    if stopped && available > 0 {
-                        beginLiveWindowProgress(windowStart: window.start, windowEnd: window.end, available: available)
+                                                             available: available, update: update)
                     }
                     let preceding = try await withLiveMeetingAccess {
                         try library.read(id).segments.filter { $0.end <= window.start && $0.end >= window.start - 300 }
+                    }
+                    if stopped && available > 0 {
+                        beginLiveWindowProgress(windowStart: window.start, windowEnd: window.end, available: available)
                     }
                     let lookaheadEnd = min(available, window.end + 2)
                     let check: Transcriber.WindowBoundaryCheck? = stopped && lookaheadEnd == window.end + 2 ? .lookahead(window) : nil
@@ -1653,12 +1655,17 @@ final class AppState: ObservableObject {
                         let delay = min(10.0, max(1.0, Date().timeIntervalSince(startedAt)))
                         try await waitForLiveLoop(seconds: delay)
                     } else if committedEnd < available {
+                        let thermal = thermalStateProvider()
                         let coolingPause = transcriptionPerformance.mode.pause(
                             after: Date().timeIntervalSince(startedAt),
-                            thermal: thermalStateProvider(),
+                            thermal: thermal,
                             isConstrainedMemory: memoryPolicy.isConstrained
                         )
                         if coolingPause > .zero {
+                            if transcriptionPerformance.mode.pausesForHeat(thermal, isConstrainedMemory: memoryPolicy.isConstrained) {
+                                pauseLiveProgressPacer()
+                                liveStatus = "Обработка отложена до охлаждения"
+                            }
                             try await Task.sleep(for: coolingPause)
                         }
                     }
@@ -1708,7 +1715,7 @@ final class AppState: ObservableObject {
 
     private func transcribeWindow(_ tracks: [CaptureTrackBoundary], window: LiveTranscriptionSchedule.Window, end: Double, model: URL,
                                   preceding: [TranscriptSegment], boundaryCheck: Transcriber.WindowBoundaryCheck? = nil,
-                                  progress: @escaping @Sendable (Double, String) async -> Void = { _, _ in }) async throws -> Transcriber.WindowPass {
+                                  progress: @escaping @Sendable (TranscriptionProgressUpdate) async -> Void) async throws -> Transcriber.WindowPass {
         try Task.checkCancellation()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pisa-window-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -1726,7 +1733,7 @@ final class AppState: ObservableObject {
             context: preferences.vocabulary, speakerDirectory: library.root.appendingPathComponent("Models/Speakers"),
             verifierDirectory: verifierModelURL(),
             performance: transcriptionPerformance, preceding: preceding, boundaryCheck: boundaryCheck,
-            progress: progress)
+            progressUpdate: progress)
         pass.segments = try pass.segments.map { segment in
             var mapped = segment
             guard let temporaryName = segment.audioFile,
@@ -2051,7 +2058,8 @@ final class AppState: ObservableObject {
 
     var isProgressActivelyAdvancing: Bool {
         guard let processingID, !(processingID == recordingMeetingID && livePaused) else { return false }
-        let pausedStatus = liveStatus == "Обработка отложена до охлаждения"
+        let pausedStatus = liveStatus == "Расшифровка на паузе"
+            || liveStatus == "Обработка отложена до охлаждения"
             || liveStatus == "Жду доступа к записи"
             || phase == "Жду доступа к записи"
         return !pausedStatus
@@ -2059,14 +2067,11 @@ final class AppState: ObservableObject {
 
     func liveAudioProgress(for meeting: Meeting) -> Double? {
         let duration = liveAudioDuration ?? meeting.duration
-        guard let base = LiveTranscriptionSchedule.audioProgress(committed: meeting.liveCommittedUntil, duration: duration) else {
-            return nil
-        }
         if processingID == meeting.id, !liveStatus.isEmpty, let liveWindowCommitted,
            let inFlight = LiveTranscriptionSchedule.audioProgress(committed: liveWindowCommitted, duration: duration) {
-            return max(base, min(inFlight, 0.99))
+            return min(inFlight, 0.99)
         }
-        return base
+        return LiveTranscriptionSchedule.audioProgress(committed: meeting.liveCommittedUntil, duration: duration)
     }
 
     private func startBatchProgressPacer() {
@@ -2074,10 +2079,10 @@ final class AppState: ObservableObject {
         progressPacer.reset(initial: 0, at: ProcessInfo.processInfo.systemUptime)
         progressPacerTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(350))
+                try? await Task.sleep(for: Self.progressTickInterval)
                 guard !Task.isCancelled, let self, self.processingID != nil else { return }
                 let next = self.progressPacer.tick(at: ProcessInfo.processInfo.systemUptime)
-                if next > self.progress + 1e-4 {
+                if next > self.progress + Self.progressPublishDelta {
                     self.progress = next
                 }
             }
@@ -2092,30 +2097,22 @@ final class AppState: ObservableObject {
 
     private func updateProcessingProgress(_ update: TranscriptionProgressUpdate) {
         let displayed = progressPacer.receive(update, at: ProcessInfo.processInfo.systemUptime)
-        progress = displayed
-        phase = update.phase
+        if displayed > progress { progress = displayed }
+        if phase != update.phase { phase = update.phase }
     }
 
     private func updateProcessingProgress(_ fraction: Double, _ description: String) {
-        let now = ProcessInfo.processInfo.systemUptime
-        let displayed = progressPacer.receive(fraction: fraction, ceiling: fraction, allowsCreep: false, at: now)
-        progress = displayed
-        phase = description
+        updateProcessingProgress(TranscriptionProgressUpdate(fraction: fraction, phase: description, allowsCreep: false))
     }
 
     private func ensureLiveProgressPacerTask() {
         guard liveProgressPacerTask == nil else { return }
         liveProgressPacerTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(350))
+                try? await Task.sleep(for: Self.progressTickInterval)
                 guard !Task.isCancelled, let self, self.processingID != nil, self.liveProgressTotalDuration > 0 else { return }
                 let next = self.liveProgressPacer.tick(at: ProcessInfo.processInfo.systemUptime)
-                let nextSeconds = min(self.liveProgressTotalDuration * 0.99, next * self.liveProgressTotalDuration)
-                if let current = self.liveWindowCommitted {
-                    if nextSeconds > current + 0.02 { self.liveWindowCommitted = nextSeconds }
-                } else if nextSeconds > 0 {
-                    self.liveWindowCommitted = nextSeconds
-                }
+                self.publishLiveProgress(next)
             }
         }
     }
@@ -2127,27 +2124,38 @@ final class AppState: ObservableObject {
         let baseFraction = min(0.99, max(0, windowStart / available))
         let ceilingFraction = min(0.99, max(baseFraction, windowEnd / available))
         let displayed = liveProgressPacer.receive(fraction: baseFraction, ceiling: ceilingFraction, allowsCreep: true, at: now)
-        liveWindowCommitted = max(liveWindowCommitted ?? 0, displayed * available)
+        publishLiveProgress(displayed)
         ensureLiveProgressPacerTask()
     }
 
-    private func updateLiveWindowProgress(windowStart: Double, windowEnd: Double, available: Double, windowFraction: Double) {
-        guard available.isFinite, available > 0 else { return }
-        let clampedWindow = windowFraction.isFinite ? min(max(windowFraction, 0), 0.96) : 0
-        let audioSeconds = windowStart + max(0, windowEnd - windowStart) * clampedWindow
-        let fraction = min(0.99, max(0, audioSeconds / available))
-        let ceilingFraction = min(0.99, max(fraction, windowEnd / available))
-        let displayed = liveProgressPacer.receive(fraction: fraction, ceiling: ceilingFraction, allowsCreep: true,
+    private func updateLiveWindowProgress(windowStart: Double, windowEnd: Double, available: Double, update: TranscriptionProgressUpdate) {
+        let windowDuration = windowEnd - windowStart
+        let fraction = min(0.99, (windowStart + windowDuration * min(update.fraction, 0.96)) / available)
+        // Recognition can finish before the safe audio boundary is saved.
+        let ceiling = min(0.99, (windowStart + windowDuration * update.ceiling) / available)
+        let displayed = liveProgressPacer.receive(fraction: fraction, ceiling: ceiling,
+                                                  allowsCreep: update.allowsCreep || update.fraction >= 0.96,
                                                   at: ProcessInfo.processInfo.systemUptime)
-        liveWindowCommitted = max(liveWindowCommitted ?? 0, displayed * available)
+        publishLiveProgress(displayed)
     }
 
     private func commitLiveWindowProgress(committedEnd: Double, available: Double) {
-        guard available.isFinite, available > 0 else { return }
-        let fraction = min(0.99, max(0, committedEnd / available))
-        let displayed = liveProgressPacer.receive(fraction: fraction, ceiling: fraction, allowsCreep: false,
+        let fraction = min(0.99, committedEnd / available)
+        let remaining = available - committedEnd
+        let hasNextWindow = remaining > 0.5
+        let nextHeadroom = min(3, remaining * 0.25) / available
+        let ceiling = hasNextWindow ? max(fraction, min(0.99.nextDown, fraction + nextHeadroom)) : fraction
+        let displayed = liveProgressPacer.receive(fraction: fraction, ceiling: ceiling, allowsCreep: hasNextWindow,
                                                   at: ProcessInfo.processInfo.systemUptime)
-        liveWindowCommitted = max(committedEnd, displayed * available)
+        publishLiveProgress(displayed)
+    }
+
+    private func publishLiveProgress(_ fraction: Double) {
+        let duration = liveProgressTotalDuration
+        let next = fraction * duration
+        if liveWindowCommitted == nil || next > (liveWindowCommitted ?? 0) + Self.progressPublishDelta * duration {
+            liveWindowCommitted = next
+        }
     }
 
     private func pauseLiveProgressPacer() {

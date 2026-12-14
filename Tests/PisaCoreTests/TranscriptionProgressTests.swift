@@ -37,8 +37,108 @@ final class TranscriptionProgressTests: XCTestCase {
         XCTAssertGreaterThan(stageCapped, 0.845)
 
         let withHeadroom = scale.ceiling(from: 0.86, stepEnd: 0.8602, stageRange: scale.contextualRange)
-        XCTAssertGreaterThan(withHeadroom, 0.87)
+        XCTAssertEqual(withHeadroom, 0.905, accuracy: 1e-9)
         XCTAssertLessThanOrEqual(withHeadroom, scale.contextualRange.upperBound)
+    }
+
+    func testPacerAnchorsAtTheFirstUpdateAfterReset() {
+        var pacer = TranscriptionProgressPacer(initial: 0, at: 10)
+        XCTAssertEqual(pacer.tick(at: 15), 0)
+        XCTAssertEqual(pacer.receive(fraction: 0.74, ceiling: 0.76, at: 15), 0.74)
+        pacer.reset(initial: 0.20, at: 20)
+        XCTAssertEqual(pacer.receive(fraction: 0.74, ceiling: 0.80, at: 21), 0.74)
+    }
+
+    func testPacerCatchesUpThroughEveryIntermediatePercentage() {
+        for (start, end) in [(0.44, 0.58), (0.70, 0.85), (0.58, 0.59)] {
+            var pacer = TranscriptionProgressPacer()
+            pacer.receive(fraction: start, at: 0)
+            XCTAssertEqual(pacer.receive(fraction: end, at: 10), start)
+            var samples = [start]
+            var elapsed = 0.0
+            for step in 1...31 {
+                elapsed = Double(step) * 0.08
+                let next = pacer.tick(at: 10 + elapsed)
+                XCTAssertGreaterThan(next, samples.last ?? start)
+                XCTAssertLessThanOrEqual(next, end)
+                samples.append(next)
+                if next == end { break }
+                XCTAssertEqual(pacer.receive(fraction: end, at: 10 + elapsed), next)
+            }
+            let percentages = Set(samples.map { Int(($0 * 100).rounded()) })
+            XCTAssertEqual(percentages, Set(Int((start * 100).rounded())...Int((end * 100).rounded())))
+            XCTAssertEqual(samples.last, end)
+            if end - start > 0.10 {
+                XCTAssertTrue((1...2.5).contains(elapsed), "Catch-up took \(elapsed) s")
+            } else {
+                XCTAssertTrue((0.4...0.56).contains(elapsed), "Catch-up took \(elapsed) s")
+            }
+        }
+    }
+
+    func testCreepKeepsMovingThroughALongQuietStep() {
+        var pacer = TranscriptionProgressPacer()
+        pacer.receive(fraction: 0.40, ceiling: 0.44, at: 0)
+        var previous = 0.40
+        for time in [5.0, 15, 25, 35] {
+            let next = pacer.tick(at: time)
+            XCTAssertGreaterThan(next, previous + 0.004)
+            XCTAssertLessThan(next, 0.44)
+            pacer.receive(fraction: 0.40, ceiling: 0.44, at: time)
+            previous = next
+        }
+        XCTAssertGreaterThanOrEqual(Int((previous * 100).rounded()), 43)
+        XCTAssertLessThan(pacer.tick(at: 1000), 0.44)
+    }
+
+    func testPacerAdaptsToObservedConfirmedSpeed() {
+        func displayedAfterStall(cadence: TimeInterval) -> Double {
+            var pacer = TranscriptionProgressPacer()
+            pacer.receive(fraction: 0.5, at: 0)
+            for step in 1...8 {
+                let now = cadence * Double(step)
+                pacer.receive(fraction: 0.5 + 0.005 * Double(step), at: now)
+                pacer.tick(at: now + 0.3)
+            }
+            pacer.receive(fraction: 0.54, ceiling: 0.58, at: cadence * 8 + 0.3)
+            return pacer.tick(at: cadence * 8 + 10)
+        }
+        XCTAssertGreaterThan(displayedAfterStall(cadence: 0.5), displayedAfterStall(cadence: 6) + 0.005)
+    }
+
+    func testLiveWindowCommitKeepsHeadroomAndPauseFreezesPendingCatchUp() {
+        var pacer = TranscriptionProgressPacer()
+        pacer.receive(fraction: 0.44, ceiling: 0.60, at: 0)
+        let beforeCommit = pacer.tick(at: 5)
+        XCTAssertEqual(pacer.receive(fraction: 0.58, ceiling: 0.62, at: 5), beforeCommit)
+        let catchingUp = pacer.tick(at: 5.2)
+        XCTAssertGreaterThan(catchingUp, beforeCommit)
+        XCTAssertLessThan(catchingUp, 0.58)
+        pacer.pause(at: 5.2)
+        XCTAssertFalse(pacer.allowsCreep)
+        XCTAssertEqual(pacer.tick(at: 20), catchingUp)
+        XCTAssertEqual(pacer.receive(fraction: 0.58, ceiling: 0.62, at: 20), catchingUp)
+        XCTAssertEqual(pacer.tick(at: 22), 0.58)
+        let betweenWindows = pacer.tick(at: 27)
+        XCTAssertGreaterThan(betweenWindows, 0.58)
+        XCTAssertLessThan(betweenWindows, 0.62)
+        XCTAssertEqual(pacer.receive(fraction: 0.58, ceiling: 0.73, at: 27), betweenWindows)
+        XCTAssertGreaterThan(pacer.tick(at: 29), betweenWindows)
+    }
+
+    func testPacerRevokesOldHeadroomAndKeepsNinetyNinePercentCapUntilCompletion() {
+        var pacer = TranscriptionProgressPacer()
+        pacer.receive(fraction: 0.90, ceiling: 0.99, at: 0)
+        pacer.receive(fraction: 0.90, ceiling: 0.91, at: 1)
+        XCTAssertLessThan(pacer.tick(at: 100), 0.91)
+        let update = TranscriptionProgressUpdate(fraction: 0.998, ceiling: .infinity, phase: "")
+        XCTAssertEqual(update.fraction, 0.99)
+        XCTAssertEqual(update.ceiling, 0.99)
+        let beforeInvalidTick = pacer.receive(update, at: 100)
+        XCTAssertEqual(pacer.tick(at: .infinity), beforeInvalidTick)
+        XCTAssertEqual(pacer.tick(at: 102), 0.99)
+        XCTAssertEqual(pacer.receive(fraction: 1, at: 102), 1)
+        XCTAssertFalse(pacer.allowsCreep)
     }
 
     func testPacerAdvancesBothFractionAndPercentageDuringLongSilentStep() {

@@ -5342,18 +5342,54 @@ private final class LayoutSuite {
         state.processingID = meeting.id
         state.select(meeting.id)
 
-        for (size, scale) in [(CGSize(width: 980, height: 660), 1.2), (CGSize(width: 1200, height: 800), 1.0)] {
-            let suffix = "\(Int(size.width))-\(Int(scale * 100))"
+        let layouts: [(AppAppearance, CGSize, CGFloat)] = [
+            (.light, CGSize(width: 980, height: 660), 1.2),
+            (.light, CGSize(width: 1200, height: 800), 1.0),
+            (.dark, CGSize(width: 980, height: 660), 1.2),
+            (.dark, CGSize(width: 1200, height: 800), 1.0),
+        ]
+        for (appearance, size, scale) in layouts {
+            let suffix = "\(appearance.rawValue)-\(Int(size.width))-\(Int(scale * 100))"
             scenario = "batch verification progress \(suffix)"
+            state.progress = 0.006
+            state.phase = "Загружаю модель в память"
+            let host = LayoutHost(MainView().environmentObject(state).environment(\._accessibilityReduceMotion, false),
+                                  size: size, scale: scale, appearance: appearance)
+            defer { host.close() }
+            func waitForFill(_ fraction: CGFloat) {
+                check(host.wait {
+                    guard let track = host.frames[.transcriptionProgressTrack],
+                          let fill = host.frames[.transcriptionProgressFill] else { return false }
+                    let width = min(track.width, max(6, track.width * fraction))
+                    guard abs(fill.width - width) <= 0.5, let image = host.snapshotBitmap() else { return false }
+                    let edge = track.minX + width
+                    // Layout preferences can report the target width while SwiftUI
+                    // is still animating the painted edge toward it.
+                    guard let filled = host.pixelColor(at: CGPoint(x: edge - 2, y: track.midY), in: image),
+                          let unfilled = host.pixelColor(at: CGPoint(x: edge + 2, y: track.midY), in: image),
+                          let trackColor = host.pixelColor(at: CGPoint(x: track.maxX - 6, y: track.midY), in: image)
+                    else { return false }
+                    return abs(filled.redComponent - trackColor.redComponent) > 0.12
+                        && abs(unfilled.redComponent - trackColor.redComponent) < 0.05
+                }, "the rendered fill settles at \(fraction) of the track")
+            }
+            waitForFill(0.006)
+            if let measured = frames([.transcriptionProgressFill, .transcriptionProgressHighlight], in: host) {
+                equal(measured[0].width, 6, "a 1% progress fill remains a legible capsule")
+                equal(measured[0].height, PisaDesign.Metrics.progressHeight, "small progress keeps the track height")
+                equal(measured[1].width, measured[0].width, "the highlight fits the small fill")
+            }
+            try saveScreenshot("transcription-progress-small-\(suffix)", in: host)
+
             state.progress = 0.50
             state.phase = "Распознаю речь"
-            let host = LayoutHost(MainView().environmentObject(state), size: size, scale: scale)
-            defer { host.close() }
+            waitForFill(0.50)
             guard let baseline = checkTranscriptionProgress(in: host) else { continue }
+            try saveScreenshot("transcription-progress-mid-\(suffix)", in: host)
 
             state.progress = 0.83
             state.phase = "Проверяю фрагмент 614 из 1234 · 1:12:34"
-            host.settle()
+            waitForFill(0.83)
             guard let verifying = checkTranscriptionProgress(in: host) else { continue }
             equal(verifying.heading.width, baseline.heading.width, "verification keeps the active transcription heading")
             check(verifying.heading.maxX < verifying.action.minX, "the active heading and stop action fit on the same row")
@@ -5368,6 +5404,20 @@ private final class LayoutSuite {
             check(abs(finishing.heading.width - baseline.heading.width) > 0.5,
                   "at the same percentage the finishing phase shows a different heading")
             try saveScreenshot("verification-finishing-\(suffix)", in: host)
+
+            state.phase = "Жду доступа к записи"
+            check(host.wait { host.frames[.transcriptionProgressHighlight] == nil }, "waiting for access stops the highlight")
+            check(host.frames[.transcriptionProgressFill] != nil, "waiting for access preserves the fill")
+            try saveScreenshot("transcription-progress-waiting-\(suffix)", in: host)
+
+            state.phase = "Распознаю речь"
+            let reduced = LayoutHost(MainView().environmentObject(state).environment(\._accessibilityReduceMotion, true),
+                                     size: size, scale: scale, appearance: appearance)
+            defer { reduced.close() }
+            if frames([.transcriptionProgressFill], in: reduced) != nil {
+                check(reduced.frames[.transcriptionProgressHighlight] == nil, "Reduce Motion removes the animated highlight")
+            }
+            try saveScreenshot("transcription-progress-reduced-motion-\(suffix)", in: reduced)
         }
     }
 

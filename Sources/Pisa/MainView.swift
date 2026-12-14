@@ -1264,7 +1264,7 @@ struct MeetingView: View {
                                           label: isSaving ? "Сохранение записи" : isLive ? "Доля обработанного аудио" : "Ход расшифровки",
                                           caption: transcriptionDetail,
                                           roundsDown: isLive,
-                                          active: !isSaving && state.isProgressActivelyAdvancing)
+                                          active: isSaving || state.isProgressActivelyAdvancing)
                 } else if let interruptedProgress {
                     interruptedProgressBar(interruptedProgress)
                 } else if let transcriptionDetail {
@@ -1866,35 +1866,25 @@ private struct TranscriptionProgress: View {
                 Capsule().fill(Color.moss.opacity(0.12))
                     .overlay(alignment: .leading) {
                         if let fraction {
-                            let fillWidth = width * fraction
+                            let fillWidth = fraction > 0 ? min(width, max(6, width * fraction)) : 0
+                            let showsMotion = active && !reduceMotion && fraction > 0 && fraction < 1
                             Capsule().fill(Color.brandAccent)
+                                .frame(width: fillWidth)
                                 .overlay {
-                                    if active && !reduceMotion && fraction > 0 && fraction < 1 && fillWidth > 0 {
-                                        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion)) { context in
-                                            let cycle = context.date.timeIntervalSinceReferenceDate
-                                                .truncatingRemainder(dividingBy: 2.2) / 2.2
-                                            let bandWidth = max(48, fillWidth * 0.35)
-                                            LinearGradient(
-                                                colors: [.clear, Color.white.opacity(0.26), .clear],
-                                                startPoint: .leading,
-                                                endPoint: .trailing
-                                            )
-                                            .frame(width: bandWidth)
-                                            .offset(x: (fillWidth + bandWidth) * cycle - bandWidth)
-                                            .frame(width: fillWidth, alignment: .leading)
-                                            .clipped()
-                                        }
-                                        .allowsHitTesting(false)
+                                    if showsMotion && fillWidth > 0 {
+                                        progressHighlight
+                                            .measuredForInterfaceTest(.transcriptionProgressHighlight)
                                     }
                                 }
                                 .clipShape(Capsule())
-                                .frame(width: fillWidth)
-                                .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: fraction)
+                                .measuredForInterfaceTest(.transcriptionProgressFill)
+                                .animation(active && !reduceMotion && fraction < 1 ? .linear(duration: 0.10) : nil, value: fraction)
                         } else {
                             let segmentWidth = width * 0.25
-                            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
+                            let paused = reduceMotion || !active
+                            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: paused)) { context in
                                 let cycle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.8) / 1.8
-                                let offset = reduceMotion ? (width - segmentWidth) / 2 : (width + segmentWidth) * cycle - segmentWidth
+                                let offset = paused ? (width - segmentWidth) / 2 : (width + segmentWidth) * cycle - segmentWidth
                                 Capsule().fill(Color.brandAccent).frame(width: segmentWidth).offset(x: offset)
                             }
                         }
@@ -1902,6 +1892,7 @@ private struct TranscriptionProgress: View {
                     .clipShape(Capsule())
             }
             .frame(height: PisaDesign.Metrics.progressHeight)
+            .measuredForInterfaceTest(.transcriptionProgressTrack)
             if let fraction {
                 screenText(fraction.formatted(.percent.precision(.fractionLength(0))
                     .rounded(rule: roundsDown ? .down : .toNearestOrEven).locale(locale)))
@@ -1915,6 +1906,38 @@ private struct TranscriptionProgress: View {
         .accessibilityRepresentation {
             ProgressView(value: fraction).accessibilityLabel(label)
         }
+    }
+
+    private var progressHighlight: some View {
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let bandWidth = min(90, max(8, width * 0.44))
+            let edgeWidth = min(width, geometry.size.height * 2)
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+                let period = 1.95
+                let cycle = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period) / period
+                let glow = 0.19 + 0.08 * (1 - cos(2 * .pi * cycle))
+                ZStack(alignment: .leading) {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .white.opacity(0.12), location: 0.26),
+                            .init(color: .white.opacity(0.34), location: 0.54),
+                            .init(color: .white.opacity(0.13), location: 0.76),
+                            .init(color: .clear, location: 1),
+                        ],
+                        startPoint: .leading, endPoint: .trailing
+                    )
+                    .frame(width: bandWidth)
+                    .offset(x: (width + bandWidth) * cycle - bandWidth)
+
+                    LinearGradient(colors: [.clear, .white.opacity(glow)], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: edgeWidth)
+                        .frame(width: width, alignment: .trailing)
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 

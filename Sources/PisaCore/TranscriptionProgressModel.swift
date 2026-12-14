@@ -10,18 +10,13 @@ public struct TranscriptionProgressUpdate: Sendable, Equatable {
     public let allowsCreep: Bool
 
     public init(fraction: Double, ceiling: Double? = nil, phase: String, allowsCreep: Bool = true) {
-        let clampedFraction = Self.clamp(fraction)
-        let rawCeiling = ceiling ?? clampedFraction
-        let clampedCeiling = Self.clamp(max(clampedFraction, rawCeiling))
-        self.fraction = clampedFraction
-        self.ceiling = clampedFraction >= 1 ? 1 : min(0.99, clampedCeiling)
+        self.fraction = boundedProgressFraction(fraction)
+        let upperBound = self.fraction == 1 ? 1 : 0.99
+        let requestedCeiling = ceiling ?? self.fraction
+        self.ceiling = requestedCeiling.isFinite
+            ? min(upperBound, max(self.fraction, requestedCeiling)) : self.fraction
         self.phase = phase
-        self.allowsCreep = allowsCreep && clampedFraction < 1 && self.ceiling > clampedFraction + 1e-6
-    }
-
-    private static func clamp(_ value: Double) -> Double {
-        guard value.isFinite else { return 0 }
-        return min(max(value, 0), 1)
+        self.allowsCreep = allowsCreep && self.fraction < 1 && self.ceiling > self.fraction + 1e-6
     }
 }
 
@@ -35,7 +30,7 @@ public struct BatchProgressScale: Sendable, Equatable {
     /// Cap for uncommitted Phase B progress before the very first checkpoint write.
     public static let uncommittedFirstRangeCeiling = 0.44
     /// Default headroom for bounded intra-step creep inside a multi-item stage.
-    public static let defaultStepHeadroom = 0.018
+    public static let defaultStepHeadroom = 0.045
 
     public init(hasEchoCancellation: Bool, contextualVerification: Bool) {
         self.hasEchoCancellation = hasEchoCancellation
@@ -94,26 +89,30 @@ public struct BatchProgressScale: Sendable, Equatable {
     /// Computes a safe creep ceiling for an in-flight unit of work within `stageRange`.
     public func ceiling(from fraction: Double, stepEnd: Double, stageRange: ClosedRange<Double>,
                         cap: Double? = nil) -> Double {
-        let maxBound = min(stageRange.upperBound, cap ?? stageRange.upperBound, 0.99)
-        let candidate = max(stepEnd, min(maxBound, fraction + Self.defaultStepHeadroom))
-        return max(fraction, min(maxBound, candidate))
+        let maxBound = min(boundedProgressFraction(stageRange.upperBound), cap.map(boundedProgressFraction) ?? 0.99, 0.99)
+        let candidate = max(boundedProgressFraction(stepEnd), boundedProgressFraction(fraction) + Self.defaultStepHeadroom)
+        return min(maxBound, candidate)
     }
 }
 
-/// Smoothly advances displayed progress within the confirmed step's ceiling during
-/// long atomic operations (model loading, slow Qwen decodes, quiet-mode pacing)
-/// while guaranteeing monotonicity and never crossing stage or checkpoint ceilings.
+/// Smoothly catches up to confirmed work, then uses the current step's headroom
+/// to keep the display moving during long operations.
 public struct TranscriptionProgressPacer: Sendable, Equatable {
     public private(set) var displayed: Double = 0
     public private(set) var confirmed: Double = 0
     public private(set) var ceiling: Double = 0
     public private(set) var allowsCreep: Bool = false
-    private var anchorDisplayed: Double = 0
-    private var lastAdvanceTime: TimeInterval = 0
+    private var hasReceivedUpdate = false
+    private var isPaused = false
+    private var lastTickTime: TimeInterval = 0
+    private var lastConfirmedTime: TimeInterval = 0
+    private static let defaultObservedRate = 0.0025
+    private var observedRate = defaultObservedRate
+    private var catchUpRate = 0.022
 
     /// Fraction of remaining headroom approached asymptotically during a single step.
-    public static let asymptoteRatio = 0.92
-    /// Exponential time constant (seconds) governing smooth intra-step advancement.
+    public static let asymptoteRatio = 0.95
+    /// Time constant in seconds for the slowdown near the current step limit.
     public static let defaultTimeConstant: TimeInterval = 6.0
 
     public init(initial: Double = 0, at now: TimeInterval = 0) {
@@ -121,70 +120,99 @@ public struct TranscriptionProgressPacer: Sendable, Equatable {
     }
 
     public mutating func reset(initial: Double = 0, at now: TimeInterval = 0) {
-        let clamped = Self.clamp(initial)
+        let clamped = boundedProgressFraction(initial)
         displayed = clamped
         confirmed = clamped
         ceiling = clamped
         allowsCreep = false
-        anchorDisplayed = clamped
-        lastAdvanceTime = now
+        hasReceivedUpdate = false
+        isPaused = false
+        lastTickTime = now.isFinite ? now : 0
+        lastConfirmedTime = lastTickTime
+        observedRate = Self.defaultObservedRate
+        catchUpRate = 0.022
     }
 
     @discardableResult
     public mutating func receive(_ update: TranscriptionProgressUpdate, at now: TimeInterval) -> Double {
-        receive(fraction: update.fraction, ceiling: update.ceiling, allowsCreep: update.allowsCreep, at: now)
+        guard now.isFinite else { return displayed }
+        let timestamp = max(now, lastTickTime)
+        let previousConfirmed = confirmed
+        let previousCeiling = self.ceiling
+        let wasCreeping = self.allowsCreep
+        if isPaused {
+            lastTickTime = timestamp
+            lastConfirmedTime = timestamp
+        }
+        confirmed = max(confirmed, update.fraction)
+        self.ceiling = max(confirmed, update.ceiling)
+        self.allowsCreep = update.allowsCreep && self.ceiling > confirmed + 1e-6
+
+        if !hasReceivedUpdate || confirmed == 1 {
+            displayed = confirmed
+            lastConfirmedTime = timestamp
+            lastTickTime = timestamp
+            hasReceivedUpdate = true
+        } else if confirmed > previousConfirmed {
+            let elapsed = timestamp - lastConfirmedTime
+            if !isPaused, elapsed > 0 {
+                let rate = min(0.012, max(0.0015, (confirmed - previousConfirmed) / elapsed))
+                observedRate += (rate - observedRate) * 0.2
+            }
+            lastConfirmedTime = timestamp
+            // Hold the chosen speed until new work is confirmed, so large jumps
+            // finish in finite time and a delayed report never spends idle time.
+            catchUpRate = min(0.12, max(0.022, (confirmed - displayed) / 1.25))
+            if previousConfirmed <= displayed { lastTickTime = timestamp }
+        } else if self.allowsCreep && (!wasCreeping || previousCeiling <= displayed) {
+            lastTickTime = timestamp
+        }
+        isPaused = false
+        return displayed
     }
 
     @discardableResult
     public mutating func receive(fraction: Double, ceiling: Double? = nil, allowsCreep: Bool = true,
                                  at now: TimeInterval) -> Double {
-        let clamped = Self.clamp(fraction)
-        if clamped >= 1 {
-            confirmed = 1
-            self.ceiling = 1
-            displayed = 1
-            anchorDisplayed = 1
-            self.allowsCreep = false
-            lastAdvanceTime = now
-            return displayed
-        }
-        let targetCeiling = Self.clamp(max(clamped, ceiling ?? clamped))
-        let confirmedAdvanced = clamped > confirmed + 1e-6
-        confirmed = max(confirmed, clamped)
-        let boundedCeiling = max(confirmed, min(0.99, targetCeiling))
-        let ceilingAdvanced = boundedCeiling > self.ceiling + 1e-6
-        self.ceiling = max(self.ceiling, boundedCeiling)
-        if confirmed > displayed {
-            displayed = confirmed
-        }
-        self.allowsCreep = allowsCreep && self.ceiling > displayed + 1e-6
-        if confirmedAdvanced || ceilingAdvanced || !self.allowsCreep {
-            anchorDisplayed = displayed
-            lastAdvanceTime = now
-        }
-        return displayed
+        guard fraction.isFinite else { return displayed }
+        return receive(TranscriptionProgressUpdate(fraction: fraction, ceiling: ceiling, phase: "", allowsCreep: allowsCreep), at: now)
     }
 
     public mutating func pause(at now: TimeInterval) {
         allowsCreep = false
-        anchorDisplayed = displayed
-        lastAdvanceTime = now
+        isPaused = true
+        if now.isFinite {
+            lastTickTime = max(lastTickTime, now)
+            lastConfirmedTime = lastTickTime
+        }
     }
 
     @discardableResult
     public mutating func tick(at now: TimeInterval, timeConstant: TimeInterval = defaultTimeConstant) -> Double {
-        guard allowsCreep, ceiling > displayed + 1e-6 else { return displayed }
-        let elapsed = max(0, now - lastAdvanceTime)
-        guard elapsed > 0, timeConstant > 0 else { return displayed }
-        let limit = min(0.99, anchorDisplayed + (ceiling - anchorDisplayed) * Self.asymptoteRatio)
-        guard limit > displayed + 1e-7 else { return displayed }
-        let eased = anchorDisplayed + (limit - anchorDisplayed) * (1 - exp(-elapsed / timeConstant))
-        displayed = max(displayed, min(limit, eased))
+        guard now.isFinite, now > lastTickTime else { return displayed }
+        let elapsed = now - lastTickTime
+        lastTickTime = now
+        guard !isPaused else { return displayed }
+        if displayed < confirmed {
+            displayed = min(confirmed, displayed + catchUpRate * elapsed)
+            return displayed
+        }
+        let headroom = ceiling - confirmed
+        let limit = min(ceiling.nextDown, confirmed + headroom * Self.asymptoteRatio)
+        guard allowsCreep, displayed < limit, timeConstant.isFinite, timeConstant > 0 else { return displayed }
+        let rate = max(0.00135, headroom / 30) * sqrt(observedRate / Self.defaultObservedRate)
+        let remaining = limit - displayed
+        // Keep a steady pace through most of the reserve. Match the speed at
+        // the start of the exponential taper so there is no change in rhythm.
+        let steadyTime = min(elapsed, max(0, remaining / rate - timeConstant))
+        let afterSteady = displayed + rate * steadyTime
+        let easedAdvance = (limit - afterSteady) * -expm1(-(elapsed - steadyTime) / timeConstant)
+        displayed = min(limit, afterSteady + easedAdvance)
         return displayed
     }
+}
 
-    private static func clamp(_ value: Double) -> Double {
-        guard value.isFinite else { return 0 }
-        return min(max(value, 0), 1)
-    }
+private func boundedProgressFraction(_ fraction: Double) -> Double {
+    guard fraction.isFinite else { return 0 }
+    return fraction >= 1 ? 1 : min(0.99, max(0, fraction))
 }

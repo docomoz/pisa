@@ -1038,10 +1038,11 @@ actor Transcriber {
                           modelDirectory: URL, context: String, speakerDirectory: URL, verifierDirectory: URL? = nil,
                           performance: TranscriptionPerformance, preceding: [TranscriptSegment],
                           boundaryCheck: WindowBoundaryCheck?,
+                          progressUpdate: (@Sendable (TranscriptionProgressUpdate) async -> Void)? = nil,
                           progress: @escaping @Sendable (Double, String) async -> Void = { _, _ in }) async throws -> WindowPass {
         try await transcribeAudio(files: files, modelDirectory: modelDirectory, context: context, speakerDirectory: speakerDirectory, verifierDirectory: verifierDirectory,
             performance: performance, live: true, preceding: preceding, echoHistory: echoHistory, boundaryCheck: boundaryCheck,
-            progress: progress)
+            progressUpdate: progressUpdate, progress: progress)
     }
 
     private func transcribeAudio(files: [(URL, Double)], modelDirectory: URL, context: String, speakerDirectory: URL, verifierDirectory: URL? = nil,
@@ -1266,6 +1267,11 @@ actor Transcriber {
                 }
                 liveRussian = russian
             }
+            let recognitionStart = progressScale.recognitionRange.lowerBound
+            await reportUpdate(recognitionStart,
+                               progressScale.ceiling(from: recognitionStart, stepEnd: recognitionStart,
+                                                     stageRange: progressScale.recognitionRange),
+                               "Определяю речь и голоса", true)
             var startedRecognition = false
             for (fileIndex, item) in sortedFiles.enumerated() {
                 try Task.checkCancellation()
