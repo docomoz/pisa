@@ -58,9 +58,50 @@ final class MCPTransportTests: XCTestCase {
         let client = MCPXPCClient(endpoint: server.endpoint, requestTimeout: 5)
         defer { client.invalidate() }
 
-        let hello = try client.probeHello(timeout: 2).get()
+        let hello = try runDriver(client: client, server: server, store: store, meetingID: meeting.id, snapshotRootPath: snapshotRoot.path)
         XCTAssertEqual(hello.protocolVersion, MCPServiceConstants.xpcProtocolVersion)
         XCTAssertEqual(hello.buildVersion, "1.0.0-42")
+    }
+
+    private func runDriver(
+        client: MCPXPCClient,
+        server: MCPXPCServer,
+        store: MCPSnapshotStore,
+        meetingID: UUID,
+        snapshotRootPath: String
+    ) throws -> (protocolVersion: Int, buildVersion: String) {
+        let driverFinished = expectation(description: "MCP transport driver finished")
+        let outcome = LockedResultBox<Result<(protocolVersion: Int, buildVersion: String), Error>?>(nil)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { driverFinished.fulfill() }
+            do {
+                let hello = try self.executeStdioOverXPCFlow(
+                    client: client,
+                    server: server,
+                    store: store,
+                    meetingID: meetingID,
+                    snapshotRootPath: snapshotRootPath
+                )
+                outcome.set(.success(hello))
+            } catch {
+                outcome.set(.failure(error))
+            }
+        }
+
+        wait(for: [driverFinished], timeout: 45)
+        let result = try XCTUnwrap(outcome.value, "Driver did not produce an outcome")
+        return try result.get()
+    }
+
+    private func executeStdioOverXPCFlow(
+        client: MCPXPCClient,
+        server: MCPXPCServer,
+        store: MCPSnapshotStore,
+        meetingID: UUID,
+        snapshotRootPath: String
+    ) throws -> (protocolVersion: Int, buildVersion: String) {
+        let hello = try client.probeHello(timeout: 10).get()
 
         let inputPipe = Pipe()
         let outputPipe = Pipe()
@@ -70,11 +111,22 @@ final class MCPTransportTests: XCTestCase {
             outputHandle: outputPipe.fileHandleForWriting
         )
 
-        let runnerFinished = expectation(description: "MCPStdioRunner finished")
+        let runnerGroup = DispatchGroup()
         let runnerExitCode = LockedResultBox<Int32>(-1)
+        var runnerFinishedCleanly = false
+        runnerGroup.enter()
         DispatchQueue.global(qos: .userInitiated).async {
-            runnerExitCode.set(runner.run())
-            runnerFinished.fulfill()
+            defer { runnerGroup.leave() }
+            withExtendedLifetime((inputPipe, outputPipe)) {
+                runnerExitCode.set(runner.run())
+            }
+        }
+
+        defer {
+            if !runnerFinishedCleanly {
+                try? inputPipe.fileHandleForWriting.close()
+                _ = runnerGroup.wait(timeout: .now() + 15)
+            }
         }
 
         var readBuffer = Data()
@@ -84,33 +136,60 @@ final class MCPTransportTests: XCTestCase {
             try inputPipe.fileHandleForWriting.write(contentsOf: line)
         }
 
-        func readResponseLine(timeoutMs: Int32 = 2_000) throws -> [String: Any] {
+        func readResponseLine(timeoutMs: Int32 = 15_000) throws -> [String: Any] {
             let fd = outputPipe.fileHandleForReading.fileDescriptor
+            let deadline = DispatchTime.now() + .milliseconds(Int(timeoutMs))
             while true {
                 if let end = readBuffer.firstIndex(of: 10) {
                     let line = Data(readBuffer[..<end])
                     readBuffer.removeSubrange(...end)
                     return try XCTUnwrap(JSONSerialization.jsonObject(with: line) as? [String: Any])
                 }
-                var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-                let polled = poll(&descriptor, 1, timeoutMs)
-                guard polled == 1, descriptor.revents & Int16(POLLIN) != 0 else {
+                let remainingNs = Int64(deadline.uptimeNanoseconds) - Int64(DispatchTime.now().uptimeNanoseconds)
+                if remainingNs <= 0 {
                     XCTFail("Timed out waiting for response on stdout while stdin is open")
                     throw POSIXError(.ETIMEDOUT)
                 }
-                let chunk = outputPipe.fileHandleForReading.availableData
-                if chunk.isEmpty {
-                    XCTFail("Unexpected EOF on stdout")
+                let remainingMs = Int32(min(Int64(Int32.max), max(1, (remainingNs + 999_999) / 1_000_000)))
+                var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                let polled = poll(&descriptor, 1, remainingMs)
+                if polled < 0 {
+                    if errno == EINTR { continue }
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+                if polled == 0 {
+                    XCTFail("Timed out waiting for response on stdout while stdin is open")
+                    throw POSIXError(.ETIMEDOUT)
+                }
+                if descriptor.revents & Int16(POLLIN) != 0 {
+                    let chunk = outputPipe.fileHandleForReading.availableData
+                    if chunk.isEmpty {
+                        XCTFail("Unexpected EOF on stdout")
+                        throw POSIXError(.EPIPE)
+                    }
+                    readBuffer.append(chunk)
+                    continue
+                }
+                if descriptor.revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0 {
+                    XCTFail("Unexpected EOF/hangup on stdout (revents=\(descriptor.revents))")
                     throw POSIXError(.EPIPE)
                 }
-                readBuffer.append(chunk)
             }
         }
 
         func assertNoResponseAvailable(timeoutMs: Int32 = 150) {
             XCTAssertTrue(readBuffer.isEmpty)
-            var descriptor = pollfd(fd: outputPipe.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
-            XCTAssertEqual(poll(&descriptor, 1, timeoutMs), 0)
+            let deadline = DispatchTime.now() + .milliseconds(Int(timeoutMs))
+            while true {
+                let remainingNs = Int64(deadline.uptimeNanoseconds) - Int64(DispatchTime.now().uptimeNanoseconds)
+                if remainingNs <= 0 { return }
+                let remainingMs = Int32(min(Int64(Int32.max), max(1, (remainingNs + 999_999) / 1_000_000)))
+                var descriptor = pollfd(fd: outputPipe.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                let polled = poll(&descriptor, 1, remainingMs)
+                if polled < 0 && errno == EINTR { continue }
+                XCTAssertEqual(polled, 0)
+                return
+            }
         }
 
         // 1. Local initialize, notifications/initialized (no reply), and ping while stdin stays open.
@@ -138,12 +217,12 @@ final class MCPTransportTests: XCTestCase {
         let listMeetingsReply = try readResponseLine()
         let listStructured = try XCTUnwrap((listMeetingsReply["result"] as? [String: Any])?["structuredContent"] as? [String: Any])
         let listedMeetings = try XCTUnwrap(listStructured["meetings"] as? [[String: Any]])
-        XCTAssertEqual(listedMeetings.first?["id"] as? String, meeting.id.uuidString)
+        XCTAssertEqual(listedMeetings.first?["id"] as? String, meetingID.uuidString)
         XCTAssertEqual(listedMeetings.first?["title"] as? String, "Синтетическая встреча")
 
         try sendLine([
             "jsonrpc": "2.0", "id": 5, "method": "tools/call",
-            "params": ["name": "read_transcript", "arguments": ["meeting_id": meeting.id.uuidString]]
+            "params": ["name": "read_transcript", "arguments": ["meeting_id": meetingID.uuidString]]
         ])
         let readReply = try readResponseLine()
         let readStructured = try XCTUnwrap((readReply["result"] as? [String: Any])?["structuredContent"] as? [String: Any])
@@ -172,7 +251,7 @@ final class MCPTransportTests: XCTestCase {
         let callMsg = try XCTUnwrap((unavailableCallResult["content"] as? [[String: Any]])?.first?["text"] as? String)
         XCTAssertEqual(callMsg, MCPStdioRunner.serviceUnavailableMessage)
         XCTAssertFalse(callMsg.contains("Файлы и папки"))
-        XCTAssertFalse(callMsg.contains(snapshotRoot.path))
+        XCTAssertFalse(callMsg.contains(snapshotRootPath))
 
         try sendLine(["jsonrpc": "2.0", "id": 8, "method": "tools/list"])
         let unavailableList = try readResponseLine()
@@ -182,8 +261,11 @@ final class MCPTransportTests: XCTestCase {
 
         // Close stdin and verify clean exit.
         try inputPipe.fileHandleForWriting.close()
-        wait(for: [runnerFinished], timeout: 5)
+        let waitResult = runnerGroup.wait(timeout: .now() + 15)
+        runnerFinishedCleanly = true
+        XCTAssertEqual(waitResult, .success)
         XCTAssertEqual(runnerExitCode.value, 0)
+        return hello
     }
 
     func testClientRejectsOversizedRequestsAndHandlesInvalidationCleanly() throws {

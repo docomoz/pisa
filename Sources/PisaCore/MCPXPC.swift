@@ -249,11 +249,52 @@ public final class MCPXPCClient: @unchecked Sendable {
     private struct ActiveConnection {
         let connection: NSXPCConnection
         let generation: UInt64
+        let disconnectNotifier: DisconnectNotifier
     }
 
     private struct HelloReply: Sendable {
         let protocolVersion: Int
         let buildVersion: String
+    }
+
+    private final class DisconnectNotifier: @unchecked Sendable {
+        private let lock = NSLock()
+        private var disconnectedReason: String?
+        private var handlers: [UUID: @Sendable (String) -> Void] = [:]
+
+        func fire(_ reason: String) {
+            lock.lock()
+            if disconnectedReason == nil {
+                disconnectedReason = reason
+            }
+            let currentReason = disconnectedReason ?? reason
+            let active = Array(handlers.values)
+            handlers.removeAll()
+            lock.unlock()
+            for handler in active {
+                handler(currentReason)
+            }
+        }
+
+        func register(_ handler: @escaping @Sendable (String) -> Void) -> UUID? {
+            lock.lock()
+            if let reason = disconnectedReason {
+                lock.unlock()
+                handler(reason)
+                return nil
+            }
+            let id = UUID()
+            handlers[id] = handler
+            lock.unlock()
+            return id
+        }
+
+        func unregister(_ id: UUID?) {
+            guard let id else { return }
+            lock.lock()
+            handlers.removeValue(forKey: id)
+            lock.unlock()
+        }
     }
 
     private final class OnceResultBox<T: Sendable>: @unchecked Sendable {
@@ -339,10 +380,18 @@ public final class MCPXPCClient: @unchecked Sendable {
         }
 
         let connection = makePreparedConnection()
+        let notifier = DisconnectNotifier()
+        connection.interruptionHandler = { [weak connection] in
+            notifier.fire("XPC connection interrupted")
+            connection?.invalidate()
+        }
+        connection.invalidationHandler = {
+            notifier.fire("XPC connection invalidated")
+        }
         connection.resume()
         defer { connection.invalidate() }
 
-        return performHello(on: connection, timeout: timeout).map {
+        return performHello(on: connection, notifier: notifier, timeout: timeout).map {
             (protocolVersion: $0.protocolVersion, buildVersion: $0.buildVersion)
         }
     }
@@ -352,15 +401,19 @@ public final class MCPXPCClient: @unchecked Sendable {
             return .failure(.invalidRequestSize)
         }
 
-        let firstConnection: (connection: NSXPCConnection, generation: UInt64)
+        let firstConnection: ActiveConnection
         switch ensureConnection() {
-        case .success(let pair):
-            firstConnection = pair
+        case .success(let active):
+            firstConnection = active
         case .failure(let error):
             return .failure(error)
         }
 
-        let firstResult = performSingleRequest(on: firstConnection.connection, requestData: requestData)
+        let firstResult = performSingleRequest(
+            on: firstConnection.connection,
+            notifier: firstConnection.disconnectNotifier,
+            requestData: requestData
+        )
         switch firstResult {
         case .success:
             return firstResult
@@ -374,15 +427,19 @@ public final class MCPXPCClient: @unchecked Sendable {
         }
 
         // At most one reconnect attempt if an existing connection was interrupted/invalidated.
-        let retryConnection: (connection: NSXPCConnection, generation: UInt64)
+        let retryConnection: ActiveConnection
         switch ensureConnection() {
-        case .success(let pair):
-            retryConnection = pair
+        case .success(let active):
+            retryConnection = active
         case .failure(let error):
             return .failure(error)
         }
 
-        let retryResult = performSingleRequest(on: retryConnection.connection, requestData: requestData)
+        let retryResult = performSingleRequest(
+            on: retryConnection.connection,
+            notifier: retryConnection.disconnectNotifier,
+            requestData: requestData
+        )
         switch retryResult {
         case .failure(.serviceUnavailable), .failure(.timeout):
             invalidateConnection(retryConnection.connection, generation: retryConnection.generation)
@@ -392,7 +449,7 @@ public final class MCPXPCClient: @unchecked Sendable {
         return retryResult
     }
 
-    private func ensureConnection() -> Result<(connection: NSXPCConnection, generation: UInt64), MCPXPCClientError> {
+    private func ensureConnection() -> Result<ActiveConnection, MCPXPCClientError> {
         connectLock.lock()
         defer { connectLock.unlock() }
 
@@ -403,32 +460,40 @@ public final class MCPXPCClient: @unchecked Sendable {
         }
         if let existing = activeConnection {
             lock.unlock()
-            return .success((existing.connection, existing.generation))
+            return .success(existing)
         }
         nextGeneration &+= 1
         let generation = nextGeneration
         lock.unlock()
 
         let connection = makePreparedConnection()
+        let notifier = DisconnectNotifier()
         connection.interruptionHandler = { [weak self] in
+            notifier.fire("XPC connection interrupted")
             self?.clearConnectionIfMatching(generation: generation)
         }
         connection.invalidationHandler = { [weak self] in
+            notifier.fire("XPC connection invalidated")
             self?.clearConnectionIfMatching(generation: generation)
         }
         connection.resume()
 
-        switch performHello(on: connection, timeout: requestTimeout) {
+        switch performHello(on: connection, notifier: notifier, timeout: requestTimeout) {
         case .success:
+            let established = ActiveConnection(
+                connection: connection,
+                generation: generation,
+                disconnectNotifier: notifier
+            )
             lock.lock()
             if invalidated {
                 lock.unlock()
                 connection.invalidate()
                 return .failure(.serviceUnavailable("Client invalidated"))
             }
-            activeConnection = ActiveConnection(connection: connection, generation: generation)
+            activeConnection = established
             lock.unlock()
-            return .success((connection, generation))
+            return .success(established)
 
         case .failure(let error):
             connection.invalidate()
@@ -451,8 +516,17 @@ public final class MCPXPCClient: @unchecked Sendable {
         return connection
     }
 
-    private func performHello(on connection: NSXPCConnection, timeout: TimeInterval) -> Result<HelloReply, MCPXPCClientError> {
+    private func performHello(
+        on connection: NSXPCConnection,
+        notifier: DisconnectNotifier,
+        timeout: TimeInterval
+    ) -> Result<HelloReply, MCPXPCClientError> {
         let box = OnceResultBox<Result<HelloReply, MCPXPCClientError>>()
+        let token = notifier.register { reason in
+            _ = box.resolve(.failure(.serviceUnavailable(reason)))
+        }
+        defer { notifier.unregister(token) }
+
         guard let proxy = connection.remoteObjectProxyWithErrorHandler({ error in
             _ = box.resolve(.failure(.serviceUnavailable(error.localizedDescription)))
         }) as? PisaMCPServiceProtocol else {
@@ -477,8 +551,17 @@ public final class MCPXPCClient: @unchecked Sendable {
         return result
     }
 
-    private func performSingleRequest(on connection: NSXPCConnection, requestData: Data) -> Result<Data, MCPXPCClientError> {
+    private func performSingleRequest(
+        on connection: NSXPCConnection,
+        notifier: DisconnectNotifier,
+        requestData: Data
+    ) -> Result<Data, MCPXPCClientError> {
         let box = OnceResultBox<Result<Data, MCPXPCClientError>>()
+        let token = notifier.register { reason in
+            _ = box.resolve(.failure(.serviceUnavailable(reason)))
+        }
+        defer { notifier.unregister(token) }
+
         guard let proxy = connection.remoteObjectProxyWithErrorHandler({ error in
             _ = box.resolve(.failure(.serviceUnavailable(error.localizedDescription)))
         }) as? PisaMCPServiceProtocol else {

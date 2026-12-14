@@ -255,6 +255,10 @@ public final class MCPSnapshotStore: @unchecked Sendable {
     public var stateURL: URL { root.appendingPathComponent("state.json") }
 
     private let cacheLock = NSLock()
+    private let rwGate = NSCondition()
+    private var activeInProcessReaders = 0
+    private var activeInProcessWriter = false
+    private var waitingInProcessWriters = 0
     private var objectsByName: [String: MCPSnapshotMeeting] = [:]
     private var foldersByName: [String: [MCPSnapshotFolder]] = [:]
     private var _cacheStats = MCPHandler.CacheStats()
@@ -751,42 +755,84 @@ public final class MCPSnapshotStore: @unchecked Sendable {
         }
     }
 
-    private func withExclusiveLock<T>(_ body: () throws -> T) throws -> T {
-        let fd = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
-        guard fd >= 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    private func withInProcessExclusiveAccess<T>(_ body: () throws -> T) rethrows -> T {
+        rwGate.lock()
+        waitingInProcessWriters += 1
+        while activeInProcessWriter || activeInProcessReaders > 0 {
+            rwGate.wait()
         }
-        defer { Darwin.close(fd) }
-        while flock(fd, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        waitingInProcessWriters -= 1
+        activeInProcessWriter = true
+        rwGate.unlock()
+
+        defer {
+            rwGate.lock()
+            activeInProcessWriter = false
+            rwGate.broadcast()
+            rwGate.unlock()
         }
-        defer { flock(fd, LOCK_UN) }
         return try body()
     }
 
+    private func withInProcessSharedAccess<T>(_ body: () -> T) -> T {
+        rwGate.lock()
+        while activeInProcessWriter || waitingInProcessWriters > 0 {
+            rwGate.wait()
+        }
+        activeInProcessReaders += 1
+        rwGate.unlock()
+
+        defer {
+            rwGate.lock()
+            activeInProcessReaders = max(0, activeInProcessReaders - 1)
+            if activeInProcessReaders == 0 {
+                rwGate.broadcast()
+            }
+            rwGate.unlock()
+        }
+        return body()
+    }
+
+    private func withExclusiveLock<T>(_ body: () throws -> T) throws -> T {
+        try withInProcessExclusiveAccess {
+            let fd = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
+            guard fd >= 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            defer { Darwin.close(fd) }
+            while flock(fd, LOCK_EX) != 0 {
+                if errno == EINTR { continue }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            defer { flock(fd, LOCK_UN) }
+            return try body()
+        }
+    }
+
     private func withSharedLock<T>(_ body: (SharedLockStatus) -> T) -> T {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
-            return body(.missingRoot)
-        }
-        var fd = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
-        if fd < 0 && (errno == EACCES || errno == EPERM || errno == EROFS) {
-            fd = Darwin.open(lockURL.path, O_RDONLY | O_CLOEXEC)
-        }
-        guard fd >= 0 else {
-            if errno == ENOENT {
+        withInProcessSharedAccess {
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else {
                 return body(.missingRoot)
             }
-            return body(.failure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)))
+            var fd = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
+            if fd < 0 && (errno == EACCES || errno == EPERM || errno == EROFS) {
+                fd = Darwin.open(lockURL.path, O_RDONLY | O_CLOEXEC)
+            }
+            guard fd >= 0 else {
+                if errno == ENOENT {
+                    return body(.missingRoot)
+                }
+                return body(.failure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)))
+            }
+            defer { Darwin.close(fd) }
+            while flock(fd, LOCK_SH) != 0 {
+                if errno == EINTR { continue }
+                return body(.failure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)))
+            }
+            defer { flock(fd, LOCK_UN) }
+            return body(.locked)
         }
-        defer { Darwin.close(fd) }
-        while flock(fd, LOCK_SH) != 0 {
-            if errno == EINTR { continue }
-            return body(.failure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)))
-        }
-        defer { flock(fd, LOCK_UN) }
-        return body(.locked)
     }
 
     private func readStateUnlocked() throws -> MCPSnapshotState {
