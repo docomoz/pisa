@@ -1304,7 +1304,7 @@ enum RussianRecognition {
 
     static func revisedText(original: String, candidate: String, corroboration: String, hypothesis: String,
                             vocabulary: String, usesCyrillicHints: Bool, dictionaryCorroboration: String? = nil,
-                            rawCandidate: String? = nil) -> String? {
+                            rawCandidate: String? = nil, isShortCrop: Bool = false) -> String? {
         guard MeetingSpeechText.accepts(candidate) else { return nil }
         let split = RecognitionConsensus.revisedSplitText(original: original, candidate: rawCandidate ?? candidate,
             corroboration: corroboration, vocabulary: vocabulary) ?? original
@@ -1326,7 +1326,8 @@ enum RussianRecognition {
               preservesCorroboratedPhrases(candidate: candidate, original: original, corroboration: corroboration) else { return nil }
         let canonical = dictionaryCorroboration ?? cachedNormalizer(for: vocabulary).apply(to: corroboration)
         return RecognitionConsensus.revisedText(original: original, candidate: rawCandidate ?? candidate,
-            corroboration: corroboration, vocabulary: vocabulary, dictionaryCorroboration: canonical)
+            corroboration: corroboration, vocabulary: vocabulary, dictionaryCorroboration: canonical,
+            isShortCrop: isShortCrop)
     }
 
     private static func preservesCorroboratedPhrases(candidate: String, original: String, corroboration: String) -> Bool {

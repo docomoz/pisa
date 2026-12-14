@@ -756,6 +756,22 @@ enum FirstPassCrop {
         }
     }
 
+    static func cropConfirmsSource(cropOutput: String, sourceText: String,
+                                 normalizeOutput: (String) -> String = { $0 }) -> Bool {
+        let normalizedCrop = normalizeOutput(cropOutput.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !normalizedCrop.isEmpty, !normalizedCrop.contains(where: \.isNewline) else { return false }
+        func wordKeys(_ text: String) -> [String] {
+            let hesitations = hesitationRanges(in: text)
+            return tokenize(text).compactMap { token in
+                hesitations.contains { NSIntersectionRange($0, NSRange(token.range, in: text)).length > 0 }
+                    ? nil : token.key
+            }
+        }
+        let cropKeys = wordKeys(normalizedCrop)
+        let sourceKeys = wordKeys(sourceText)
+        return !sourceKeys.isEmpty && cropKeys == sourceKeys
+    }
+
     static func splice(original: String, windows: [Window], cropOutputs: [String],
                        normalizeOutput: (String) -> String = { $0 }) -> String? {
         spliceWithEvidence(original: original, windows: windows, cropOutputs: cropOutputs,

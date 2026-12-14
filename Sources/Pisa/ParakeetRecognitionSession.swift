@@ -133,12 +133,30 @@ final class ParakeetRecognitionSession {
         STTGenerateParameters(language: nil, chunkDuration: 30)
     }
 
+    struct PrimaryTimedOutput {
+        let output: STTOutput
+        let words: [RecognitionTimedWord]
+    }
+
     func generate(_ samples: [Float]) -> STTOutput {
         guard let model = try? primaryModel() else {
             return STTOutput(text: "", segments: nil, language: nil)
         }
         return model.generate(audio: MLXArray(samples),
                               generationParameters: Self.primaryParameters)
+    }
+
+    func generateTimed(_ samples: [Float]) -> PrimaryTimedOutput {
+        guard let model = try? primaryModel() else {
+            return PrimaryTimedOutput(output: STTOutput(text: "", segments: nil, language: nil), words: [])
+        }
+        let result = model.generateAligned(audio: MLXArray(samples),
+                                           generationParameters: Self.primaryParameters)
+        let output = STTOutput(text: result.text, segments: result.segments, language: Self.primaryParameters.language)
+        let tokens = result.sentences.flatMap(\.tokens).map { ($0.text, $0.start, $0.end) }
+        let duration = Double(samples.count) / 16_000.0
+        let words = RecognitionTimedWords.mapParakeetTokens(text: output.text, tokens: tokens, duration: duration)
+        return PrimaryTimedOutput(output: output, words: words)
     }
 
     // Batch Phase B intentionally uses serial B=1 `generate(_:)` instead of `generateBatch`:

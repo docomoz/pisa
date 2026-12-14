@@ -393,7 +393,8 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
         for surzhyk in [
             "Що по ми в рестораны",
             "Це порядка двух едов Retail Rocket",
-            "Team, що ми находимся на тех стеки"
+            "Team, що ми находимся на тех стеки",
+            "Цепа збирай ди."
         ] {
             XCTAssertNotNil(MeetingRecognitionLanguage.unclearText(for: surzhyk, vocabulary: "Retail Rocket"),
                             surzhyk)

@@ -169,7 +169,10 @@ enum RecognitionConsensus {
                 let ci = candidateSpan.lowerBound + offset
                 if candidateKeys[ci] == evidenceKeys[ni] {
                     let candidateSurface = String(candidate[candidateTokens[ci].range])
-                    if !preservesYo(from: candidateSurface, in: updatedSurface) {
+                    if updatedSurface == updatedSurface.lowercased(),
+                       isUppercaseCyrillicAbbreviation(candidateSurface) {
+                        updatedSurface = candidateSurface
+                    } else if !preservesYo(from: candidateSurface, in: updatedSurface) {
                         updatedSurface = copyingYo(from: candidateSurface, into: updatedSurface)
                     }
                 }
@@ -696,14 +699,6 @@ enum RecognitionConsensus {
                         guard !intersects(sourceRange, in: original, literals: originalLiterals),
                               !intersects(evidenceRange, in: corrText, literals: corrLiterals),
                               boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
-                        if !vocabReplaceable,
-                           !isSafeStandardRussianReplacement(
-                               original: original, source: source, first: first, old: old, sourceRange: sourceRange,
-                               corrText: corrText, corrTokens: corrTokens, corrKeys: corrKeys, new: new, evidenceRange: evidenceRange,
-                               vocabTerms: vocabTerms
-                           ) {
-                            continue
-                        }
                         return true
                     }
                 }
@@ -897,7 +892,7 @@ enum RecognitionConsensus {
 
     static func revisedText(original: String, candidate: String, corroboration: String,
                             vocabulary: String, allowShortTurn: Bool = false, expandedAudio: Bool = false,
-                            dictionaryCorroboration: String? = nil) -> String? {
+                            dictionaryCorroboration: String? = nil, isShortCrop: Bool = false) -> String? {
         guard MeetingSpeechText.accepts(candidate),
               let (source, first, rawEvidence, rawHeard) = revisionEvidence(original: original,
                   corroboration: corroboration, expandedAudio: expandedAudio) else { return nil }
@@ -979,19 +974,32 @@ enum RecognitionConsensus {
                     // Include the word separators, so a split can remove a stale hyphen.
                     // Avoid moving a sentence or opening quote across an anchor.
                     guard boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
-                    if !vocabReplaceable,
+                    if isShortCrop, !vocabReplaceable,
                        !isSafeStandardRussianReplacement(
                            original: original, source: source, first: first, old: old, sourceRange: sourceRange,
                            corrText: corrText, corrTokens: corrTokens, corrKeys: corrKeys, new: new, evidenceRange: evidenceRange,
+                           candidate: candidate, candidateTokens: retry, candidateSpan: position,
                            vocabTerms: vocabTerms
                        ) {
                         continue
                     }
-                    let replacement = spanPreservingYo(
-                        from: original, source: source, old: old, first: first,
-                        into: corrText, evidenceTokens: corrTokens, new: new, evidenceKeys: corrKeys,
-                        evidenceRange: evidenceRange,
-                        candidate: candidate, candidateTokens: retry, candidateSpan: position, candidateKeys: checked)
+                    let useCandidateSpan = !corrText.contains(where: { ",.!?;:«»“”\"()".contains($0) })
+                        && candidate[candidateRange].contains(",")
+                        && boundaryMarks(original[sourceRange]) == boundaryMarks(candidate[candidateRange])
+                    let replacement: String
+                    if useCandidateSpan {
+                        replacement = spanPreservingYo(
+                            from: original, source: source, old: old, first: first,
+                            into: candidate, evidenceTokens: retry, new: position, evidenceKeys: checked,
+                            evidenceRange: candidateRange,
+                            candidate: candidate, candidateTokens: retry, candidateSpan: position, candidateKeys: checked)
+                    } else {
+                        replacement = spanPreservingYo(
+                            from: original, source: source, old: old, first: first,
+                            into: corrText, evidenceTokens: corrTokens, new: new, evidenceKeys: corrKeys,
+                            evidenceRange: evidenceRange,
+                            candidate: candidate, candidateTokens: retry, candidateSpan: position, candidateKeys: checked)
+                    }
                     return String(original[..<sourceRange.lowerBound]) + replacement + original[sourceRange.upperBound...]
                 }
                 if !vocabTerms.isEmpty, first.count >= 3, corrKeys.count >= 3, checked.count >= 3 {
@@ -2066,6 +2074,43 @@ enum RecognitionConsensus {
         return !spokenVocabulary.hasUnresolvedNearMiss(in: text, acoustic: rawHypothesis, knownCyrillicPromptSites: knownSites)
     }
 
+    private static let colloquialRussianSuffixes = [
+        "ками", "лками", "лках", "лкам", "лкой", "чкой", "чики", "чиков", "чика",
+        "чка", "чки", "чку", "чке", "чек", "чик", "няки", "няка", "ухой", "лка", "лки",
+        "лок", "лке", "лку", "иков", "ика", "ики", "кам", "ках", "кой", "кою",
+        "уха", "ухи", "уху", "ухе", "аха", "ахи", "яга", "яги", "няк",
+        "ок", "ек", "ик", "ки", "ка", "ку", "ке"
+    ]
+
+    private static func isUppercaseCyrillicAbbreviation(_ surface: String) -> Bool {
+        guard (2...5).contains(surface.count) else { return false }
+        return surface.unicodeScalars.allSatisfy {
+            (0x0410...0x042F).contains($0.value) || $0.value == 0x0401
+        }
+    }
+
+    private static func isColloquialRussianFormWithKnownRoot(_ key: String) -> Bool {
+        guard key.count >= 6,
+              key.unicodeScalars.allSatisfy({ (0x0430...0x044F).contains($0.value) }) else {
+            return false
+        }
+        for suffix in colloquialRussianSuffixes where key.hasSuffix(suffix) {
+            let stem = String(key.dropLast(suffix.count))
+            guard stem.count >= 4 else { continue }
+            if TranscriptTerms.isCommonRussianWord(stem)
+                || TranscriptTerms.isCommonRussianWord(stem + "а")
+                || TranscriptTerms.isCommonRussianWord(stem + "и")
+                || TranscriptTerms.isCommonRussianWord(stem + "о")
+                || TranscriptTerms.isCommonRussianWord(stem + "ть")
+                || TranscriptTerms.isCommonRussianWord(stem + "л")
+                || TranscriptTerms.isCommonRussianWord(stem + "ла")
+                || TranscriptTerms.isCommonRussianWord(stem + "ли") {
+                return true
+            }
+        }
+        return false
+    }
+
     private static func isSafeStandardRussianReplacement(
         original: String,
         source: [Token],
@@ -2077,6 +2122,9 @@ enum RecognitionConsensus {
         corrKeys: [String],
         new: Range<Int>,
         evidenceRange: Range<String.Index>,
+        candidate: String,
+        candidateTokens: [Token],
+        candidateSpan: Range<Int>,
         vocabTerms: [String]
     ) -> Bool {
         guard !old.isEmpty, !new.isEmpty,
@@ -2088,8 +2136,25 @@ enum RecognitionConsensus {
            matchedVocabularyTerm(for: String(corrText[newWordSpan]), terms: vocabTerms) != nil {
             return true
         }
-        guard allKnownRussianOrHyphenatedGeo(in: corrText, tokens: corrTokens, keys: corrKeys, span: new) else {
-            return false
+        let allInLexicon = allKnownRussianOrHyphenatedGeo(in: corrText, tokens: corrTokens, keys: corrKeys, span: new)
+        var usedAcronymOrColloquial = false
+        if !allInLexicon {
+            for offset in 0..<new.count {
+                let ni = new.lowerBound + offset
+                if allKnownRussianOrHyphenatedGeo(in: corrText, tokens: corrTokens, keys: corrKeys, span: ni..<(ni + 1)) {
+                    continue
+                }
+                let corrSurface = String(corrText[corrTokens[ni].range])
+                let candSurface = candidateSpan.count == new.count
+                    ? String(candidate[candidateTokens[candidateSpan.lowerBound + offset].range])
+                    : corrSurface
+                if isUppercaseCyrillicAbbreviation(candSurface) || isUppercaseCyrillicAbbreviation(corrSurface)
+                    || isColloquialRussianFormWithKnownRoot(corrKeys[ni]) {
+                    usedAcronymOrColloquial = true
+                    continue
+                }
+                return false
+            }
         }
         let oldWordSpan = wordRange(old, tokens: source)
         if original[oldWordSpan].contains(",") && !corrText[newWordSpan].contains(",") {
@@ -2097,6 +2162,9 @@ enum RecognitionConsensus {
         }
         if old.count != new.count && original[sourceRange].contains(",") != corrText[evidenceRange].contains(",") {
             return false
+        }
+        if usedAcronymOrColloquial && old.count <= 2 && new.count == 1 {
+            return true
         }
         let oldJoined = first[old].joined()
         let newJoined = corrKeys[new].joined()
