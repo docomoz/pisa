@@ -6349,6 +6349,10 @@ actor Transcriber {
                 try Task.checkCancellation()
                 if checkUnlistedEdge || hasSuspiciousOOV || RussianRecognition.canRevise(original: text, corroboration: rawHypothesis,
                     hypothesis: hypothesis, vocabulary: vocabulary, dictionaryCorroboration: canonical) {
+                    if !allowVerifier {
+                        onVerifierNeeded()
+                        throw DeferredVerifier()
+                    }
                     // Use compact observed/near-miss glossary shortlist instead of huge 200+ term
                     // dictionaries so Qwen prefill stays fast while keeping small dictionaries and
                     // rare Cyrillic/Latin near-misses visible for acoustic confirmation.
@@ -6478,7 +6482,7 @@ actor Transcriber {
                     } else if let projected,
                        let cropWindows = FirstPassCrop.plan(original: text, canonicalAcoustic: projected,
                                                             duration: cropDuration, rawAcoustic: rawResult, agreeingEdges: unlistedEdges,
-                                                            primarySentenceBounds: primarySentenceBounds),
+                                                            primarySentenceBounds: primarySentenceBounds, spokenVocabulary: spokenVocabulary),
                        FirstPassCrop.covers(cyrillicSites, in: canonical, words: projected.words, windows: cropWindows) {
                         if checkUnlistedEdge {
                             performanceDiagnostics?["qwenUnlistedEdgeCropAttempts", default: 0] += 1
@@ -6501,8 +6505,17 @@ actor Transcriber {
                             let cropDur = Double(cropClip.count) / 16_000
                             let cropMaxTokens = min(64, max(32, Int(cropDur * 12) + 8))
                             let cropVocab = spokenVocabulary.verificationVocabulary(in: [window.cropSourceText, window.cropHeardText])
-                            let (cropHyp, hasCyrillicHints) = spokenVocabulary.promptResult(window.cropHeardText)
-                            cropHasCyrillicHints = cropHasCyrillicHints || hasCyrillicHints
+                            let suppressCropHypothesis = spokenVocabulary.isAllKnownRussianWithoutNearMiss(
+                                in: window.cropSourceText, acoustic: window.cropHeardText
+                            )
+                            let cropHyp: String
+                            if suppressCropHypothesis {
+                                cropHyp = ""
+                            } else {
+                                let (hyp, hasCyrillicHints) = spokenVocabulary.promptResult(window.cropHeardText)
+                                cropHyp = hyp
+                                cropHasCyrillicHints = cropHasCyrillicHints || hasCyrillicHints
+                            }
                             let cropPrompt = RussianRecognition.context(vocabulary: cropVocab, hypothesis: cropHyp)
                             performanceDiagnostics?["qwenFirstPassCropCalls", default: 0] += 1
                             let cropChecked = try await generate(language: nil, context: cropPrompt,
@@ -6595,6 +6608,10 @@ actor Transcriber {
                 // name heard by the verifier; keep successful repairs intact.
                 if let focusedName = spokenVocabulary.focusedNameHypothesis(original: text, corroboration: rawHypothesis) {
                     try Task.checkCancellation()
+                    if !allowVerifier {
+                        onVerifierNeeded()
+                        throw DeferredVerifier()
+                    }
                     let compactVocabulary = spokenVocabulary.verificationVocabulary(in: [text, rawHypothesis])
                     let focused = try await generate(language: nil, context: RussianRecognition.context(vocabulary: compactVocabulary, hypothesis: focusedName), promptVocabulary: compactVocabulary)
                     let candidate = spokenVocabulary.apply(to: focused.text.trimmingCharacters(in: .whitespacesAndNewlines))

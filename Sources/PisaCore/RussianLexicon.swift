@@ -308,7 +308,7 @@ public enum RussianLexicon {
                     .filter { !$0.isEmpty }
             )
         }
-        let techRanges = TechnologyVocabulary(personalVocabulary: vocabulary)
+        let techRanges = TechnologyVocabulary.cached(personalVocabulary: vocabulary)
             .matches(in: text, literalRanges: literalNSRanges)
             .compactMap { Range($0.range, in: text) }
 

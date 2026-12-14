@@ -748,8 +748,14 @@ public enum TranscriptTerms {
             .replacingOccurrences(of: "’", with: "'")
     }
 
+    private static let knownEntityFormCache = BoundedCache<String, Bool>(countLimit: 4096)
+    private static let commonRussianWordCache = BoundedCache<String, Bool>(countLimit: 4096)
+
     static func isKnownEntityForm(_ word: String) -> Bool {
-        containsSortedLine(entityKey(word), in: entityFormsData) || RussianGeoLexicon.isKnownGeoForm(word)
+        guard !word.isEmpty else { return false }
+        return knownEntityFormCache.value(forKey: word) {
+            containsSortedLine(entityKey(word), in: entityFormsData) || RussianGeoLexicon.isKnownGeoForm(word)
+        }
     }
 
     private static let russianVowels: Set<Character> = Set("аеёиоуыэюя")
@@ -846,17 +852,22 @@ public enum TranscriptTerms {
         return false
     }
 
+    private static let surnameLastChars: Set<Character> = Set("внаеумйюхия")
+
     static func hasRussianSurnameEnding(_ key: String) -> Bool {
-        russianSurname.firstMatch(in: key, range: NSRange(key.startIndex..., in: key)) != nil
+        guard key.count >= 4, let last = key.last, surnameLastChars.contains(last) else { return false }
+        return russianSurname.firstMatch(in: key, range: NSRange(key.startIndex..., in: key)) != nil
     }
 
     static func isCommonRussianWord(_ word: String) -> Bool {
-        guard word.unicodeScalars.allSatisfy({ (0x430...0x44F).contains($0.value) || $0.value == 0x2D }) else {
+        guard !word.isEmpty, word.unicodeScalars.allSatisfy({ (0x430...0x44F).contains($0.value) || $0.value == 0x2D }) else {
             return false
         }
-        if containsCommonForm(word) { return true }
-        guard let particle = russianParticles.first(where: { word.hasSuffix($0) }) else { return false }
-        return containsCommonForm(String(word.dropLast(particle.count)))
+        return commonRussianWordCache.value(forKey: word) {
+            if containsCommonForm(word) { return true }
+            guard let particle = russianParticles.first(where: { word.hasSuffix($0) }) else { return false }
+            return containsCommonForm(String(word.dropLast(particle.count)))
+        }
     }
 
     private static func isCommonHyphenatedPhrase(_ word: String) -> Bool {

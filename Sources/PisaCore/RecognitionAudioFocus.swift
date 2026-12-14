@@ -180,7 +180,7 @@ enum RecognitionAudioFocus {
 /// islands instead of regenerating the full 15-22s transcript, then splices the
 /// confirmed span back into `original` for unchanged `RussianRecognition.revisedText`.
 enum FirstPassCrop {
-    static let minimumDuration = 3.2
+    static let minimumDuration = 5.0
 
     struct PrimarySentenceRange: Equatable {
         let start: Double
@@ -365,7 +365,7 @@ enum FirstPassCrop {
         let inserted = Set(diff.insertions.compactMap { if case .insert(let i, _, _) = $0 { return i }; return nil })
         let paired = Array(zip(sourceKeys.indices.filter { !removed.contains($0) },
                                audioKeys.indices.filter { !inserted.contains($0) }))
-        guard let firstPair = paired.first, let lastPair = paired.last, paired.count >= 2 else { return [] }
+        guard let firstPair = paired.first, let lastPair = paired.last, paired.count >= 4 else { return [] }
 
         var islands: [RawIsland] = []
         // Leading edge disagreement (skip pure GigaAM hesitation-only prefixes).
@@ -414,7 +414,8 @@ enum FirstPassCrop {
     static func plan(original: String, canonicalAcoustic: RecognitionAcousticResult, duration: Double,
                      rawAcoustic: RecognitionAcousticResult? = nil,
                      agreeingEdges: [Range<String.Index>] = [],
-                     primarySentenceBounds: [PrimarySentenceRange] = []) -> [Window]? {
+                     primarySentenceBounds: [PrimarySentenceRange] = [],
+                     spokenVocabulary: SpokenVocabulary? = nil) -> [Window]? {
         let allTimed = canonicalAcoustic.words
         guard duration.isFinite, duration >= minimumDuration, !allTimed.isEmpty,
               allTimed.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end >= $0.start && $0.end <= duration + 0.05 }),
@@ -447,7 +448,7 @@ enum FirstPassCrop {
         if agrees {
             islands = agreeingIslands(agreeingEdges, sourceTokens: sourceTokens)
         } else {
-            guard sourceKeys.count >= 3, audioKeys.count >= 3 else { return nil }
+            guard sourceKeys.count >= 5, audioKeys.count >= 4 else { return nil }
             islands = disagreementIslands(sourceKeys: sourceKeys, audioKeys: audioKeys)
         }
         guard !islands.isEmpty else { return nil }
@@ -593,20 +594,18 @@ enum FirstPassCrop {
             } else if availableLeft >= 1 && availableRight >= 1 && !agrees,
                       let leftA = alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: true)
                           ?? alignedAnchor(width: 1, isLeft: true, requireGlobalUniqueness: true)
-                          ?? alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: false)
-                          ?? alignedAnchor(width: 1, isLeft: true, requireGlobalUniqueness: false),
+                          ?? alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: false),
                       let rightA = alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: true)
                           ?? alignedAnchor(width: 1, isLeft: false, requireGlobalUniqueness: true)
-                          ?? alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: false)
-                          ?? alignedAnchor(width: 1, isLeft: false, requireGlobalUniqueness: false) {
+                          ?? alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: false) {
                 anchorKind = .internalAnchors(left: leftA, right: rightA)
                 gapStart = after(sourceTokens[island.srcStart - 1], in: original)
                 gapEnd = before(sourceTokens[island.srcEnd], in: original)
                 protectedSpan = NSRange(sourceTokens[island.srcStart - leftA.count].range.lowerBound..<sourceTokens[island.srcEnd + rightA.count - 1].range.upperBound, in: original)
-                baseAudStart = max(0, island.audStart - max(leftA.count, duration >= 6.5 ? 3 : leftA.count))
-                baseAudEnd = min(timed.count - 1, island.audEnd + max(rightA.count, duration >= 6.5 ? 3 : rightA.count) - 1)
-                baseSrcStart = max(0, island.srcStart - max(leftA.count, duration >= 6.5 ? 3 : leftA.count))
-                baseSrcEnd = min(sourceTokens.count - 1, island.srcEnd + max(rightA.count, duration >= 6.5 ? 3 : rightA.count) - 1)
+                baseAudStart = max(0, island.audStart - max(leftA.count, 3))
+                baseAudEnd = min(timed.count - 1, island.audEnd + max(rightA.count, 3) - 1)
+                baseSrcStart = max(0, island.srcStart - max(leftA.count, 3))
+                baseSrcEnd = min(sourceTokens.count - 1, island.srcEnd + max(rightA.count, 3) - 1)
                 leftAnchorWidth = leftA.count
                 rightAnchorWidth = rightA.count
                 requiresNonEmpty = false
@@ -614,16 +613,15 @@ enum FirstPassCrop {
             } else if !agrees, availableRight >= 1,
                       let rightAnchor = alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: true)
                           ?? alignedAnchor(width: 1, isLeft: false, requireGlobalUniqueness: true)
-                          ?? alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: false)
-                          ?? alignedAnchor(width: 1, isLeft: false, requireGlobalUniqueness: false) {
+                          ?? alignedAnchor(width: 2, isLeft: false, requireGlobalUniqueness: false) {
                 anchorKind = .leadingEdge(right: rightAnchor)
                 gapStart = original.startIndex
                 gapEnd = before(sourceTokens[island.srcEnd], in: original)
                 protectedSpan = NSRange(original.startIndex..<sourceTokens[island.srcEnd + rightAnchor.count - 1].range.upperBound, in: original)
                 baseAudStart = 0
-                baseAudEnd = min(timed.count - 1, island.audEnd + rightAnchor.count - 1)
+                baseAudEnd = min(timed.count - 1, island.audEnd + max(rightAnchor.count, 2) - 1)
                 baseSrcStart = 0
-                baseSrcEnd = min(sourceTokens.count - 1, island.srcEnd + rightAnchor.count - 1)
+                baseSrcEnd = min(sourceTokens.count - 1, island.srcEnd + max(rightAnchor.count, 2) - 1)
                 leftAnchorWidth = 0
                 rightAnchorWidth = rightAnchor.count
                 requiresNonEmpty = island.srcEnd > 0
@@ -631,15 +629,14 @@ enum FirstPassCrop {
             } else if !agrees, availableLeft >= 1,
                       let leftAnchor = alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: true)
                           ?? alignedAnchor(width: 1, isLeft: true, requireGlobalUniqueness: true)
-                          ?? alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: false)
-                          ?? alignedAnchor(width: 1, isLeft: true, requireGlobalUniqueness: false) {
+                          ?? alignedAnchor(width: 2, isLeft: true, requireGlobalUniqueness: false) {
                 anchorKind = .trailingEdge(left: leftAnchor)
                 gapStart = after(sourceTokens[island.srcStart - 1], in: original)
                 gapEnd = original.endIndex
                 protectedSpan = NSRange(sourceTokens[island.srcStart - leftAnchor.count].range.lowerBound..<original.endIndex, in: original)
-                baseAudStart = max(0, island.audStart - leftAnchor.count)
+                baseAudStart = max(0, island.audStart - max(leftAnchor.count, 2))
                 baseAudEnd = timed.count - 1
-                baseSrcStart = max(0, island.srcStart - leftAnchor.count)
+                baseSrcStart = max(0, island.srcStart - max(leftAnchor.count, 2))
                 baseSrcEnd = sourceTokens.count - 1
                 leftAnchorWidth = leftAnchor.count
                 rightAnchorWidth = 0
@@ -647,6 +644,26 @@ enum FirstPassCrop {
                 usedStrictStandardAnchor = false
             } else {
                 return nil
+            }
+
+            if !agrees, leftAnchorWidth == 1 || rightAnchorWidth == 1, island.srcStart < island.srcEnd {
+                let islandTokens = sourceTokens[island.srcStart..<island.srcEnd]
+                let allPureCommonRussian = islandTokens.allSatisfy { token in
+                    token.key.unicodeScalars.allSatisfy({ (0x430...0x44f).contains($0.value) })
+                        && (TranscriptTerms.isCommonRussianWord(token.key)
+                            || AbbreviationFamilies.isRussianFunctionWord(token.key))
+                }
+                if allPureCommonRussian {
+                    guard let spokenVocabulary else { return nil }
+                    let islandRange = sourceTokens[island.srcStart].range.lowerBound..<sourceTokens[island.srcEnd - 1].range.upperBound
+                    let islandText = String(original[islandRange])
+                    let heardIsland = island.audStart < island.audEnd
+                        ? timed[island.audStart..<island.audEnd].map(\.text).joined(separator: " ")
+                        : ""
+                    if spokenVocabulary.isAllKnownRussianWithoutNearMiss(in: islandText, acoustic: heardIsland) {
+                        return nil
+                    }
+                }
             }
 
             guard gapStart <= gapEnd,
@@ -662,14 +679,13 @@ enum FirstPassCrop {
                 candidateConfigs = [(baseAudStart, baseAudEnd, baseSrcStart, baseSrcEnd, 0.55)]
             } else {
                 candidateConfigs = [
-                    (baseAudStart, baseAudEnd, baseSrcStart, baseSrcEnd, 0.45),
-                    (baseAudStart, baseAudEnd, baseSrcStart, baseSrcEnd, 0.25),
-                    (strictAudStart, strictAudEnd, strictSrcStart, strictSrcEnd, 0.20),
-                    (strictAudStart, strictAudEnd, strictSrcStart, strictSrcEnd, 0.05)
+                    (baseAudStart, baseAudEnd, baseSrcStart, baseSrcEnd, 0.55),
+                    (baseAudStart, baseAudEnd, baseSrcStart, baseSrcEnd, 0.35),
+                    (strictAudStart, strictAudEnd, strictSrcStart, strictSrcEnd, 0.35)
                 ]
             }
 
-            let minCropLen = duration >= 6.5 ? 1.4 : 1.0
+            let minCropLen = 1.4
             let maxAllowedSingle = min(8.5, duration * 0.65 - totalCropDuration)
             var chosen: (start: Double, end: Double, audStart: Int, audEnd: Int, srcStart: Int, srcEnd: Int)?
             for cfg in candidateConfigs {

@@ -88,7 +88,8 @@ struct AbbreviationFamilies {
     }
 
     static func key(_ text: String) -> String {
-        text.lowercased().replacingOccurrences(of: "’", with: "'")
+        let lower = text.lowercased()
+        return lower.contains("’") ? lower.replacingOccurrences(of: "’", with: "'") : lower
     }
 
     static func isRussianFunctionWord(_ token: String) -> Bool {
@@ -344,16 +345,20 @@ struct AbbreviationFamilies {
             let prefix = String(token[..<separatorIndex])
             return entriesByAliasKey[Self.key(prefix)] ?? []
         }
-        var candidates: [Entry] = []
+        var candidates: [Entry]?
         if let exact = entriesByAliasKey[Self.key(token)] {
-            candidates.append(contentsOf: exact)
+            candidates = exact
         }
         let tokenLower = token.lowercased()
         if let lowerLast = tokenLower.last, let matchingEndings = Self.endingsByLastLetter[lowerLast] {
             for suffix in matchingEndings where tokenLower.hasSuffix(suffix) {
                 let prefix = String(token.dropLast(suffix.count))
                 if let matched = entriesByAliasKey[Self.key(prefix)] {
-                    candidates.append(contentsOf: matched)
+                    if candidates == nil {
+                        candidates = matched
+                    } else {
+                        candidates?.append(contentsOf: matched)
+                    }
                 }
             }
         }
@@ -361,11 +366,15 @@ struct AbbreviationFamilies {
             for latinSuffix in Self.latinEndings.keys where tokenLower.hasSuffix(latinSuffix) {
                 let prefix = String(token.dropLast(latinSuffix.count))
                 if let matched = entriesByAliasKey[Self.key(prefix)] {
-                    candidates.append(contentsOf: matched)
+                    if candidates == nil {
+                        candidates = matched
+                    } else {
+                        candidates?.append(contentsOf: matched)
+                    }
                 }
             }
         }
-        return candidates
+        return candidates ?? []
     }
 
     func isExplicit(_ token: String) -> Bool { explicit[Self.key(token)] != nil }
@@ -400,22 +409,30 @@ struct AbbreviationFamilies {
     }
 
     func normalize(in text: String, includeInferred: Bool = false, protecting ranges: [NSRange] = []) -> String {
-        let output = NSMutableString(string: text)
-        let protected = TranscriptOrthography.literalRanges(in: text) + ranges
+        guard includeInferred || !entriesByAliasKey.isEmpty || !explicit.isEmpty else { return text }
+        var output: NSMutableString?
+        var cachedProtected: [NSRange]?
+        func resolvedProtected() -> [NSRange] {
+            if let cachedProtected { return cachedProtected }
+            let val = TranscriptOrthography.literalRanges(in: text) + ranges
+            cachedProtected = val
+            return val
+        }
         for match in Self.token.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
-            guard let range = Range(match.range, in: text),
-                  !protected.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { continue }
+            guard let range = Range(match.range, in: text) else { continue }
             let token = String(text[range])
             let spelling = includeInferred ? form(token) : known(token)
             guard let replacement = spelling?.text, replacement != token else { continue }
+            guard !resolvedProtected().contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { continue }
             // Do not repair a fragment of an identifier, address or hyphenated name.
             let before = text[..<range.lowerBound].last
             let after = text[range.upperBound...].first
             let attached = "_/@\\-‐‑"
             guard before.map({ attached.contains($0) }) != true,
                   after.map({ attached.contains($0) }) != true else { continue }
-            output.replaceCharacters(in: match.range, with: replacement)
+            if output == nil { output = NSMutableString(string: text) }
+            output?.replaceCharacters(in: match.range, with: replacement)
         }
-        return output as String
+        return (output as String?) ?? text
     }
 }

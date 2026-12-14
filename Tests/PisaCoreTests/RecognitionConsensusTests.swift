@@ -994,4 +994,82 @@ final class RecognitionConsensusTests: XCTestCase {
         }
     }
 
+    func testBoundedLocalRevisionRejectsOOVCommaMergesAndDistantCropHallucinationsWhileKeepingVocabRepairs() {
+        // 1. Обычное русское слово -> OOV-искажение ("близлежащих" -> "бездлежащих") запрещено.
+        XCTAssertNil(
+            RecognitionConsensus.revisedText(
+                original: "Мы работаем в близлежащих странах уже давно.",
+                candidate: "Мы работаем в бездлежащих странах уже давно.",
+                corroboration: "мы работаем в бездлежащих странах уже давно",
+                vocabulary: ""
+            )
+        )
+
+        // 2. Склейка через запятую в OOV ("кстати, скан" -> "стискан") запрещена.
+        XCTAssertNil(
+            RecognitionConsensus.revisedText(
+                original: "У нас, кстати, скан уже готов.",
+                candidate: "У нас стискан уже готов.",
+                corroboration: "у нас стискан уже готов",
+                vocabulary: ""
+            )
+        )
+
+        // 3. Фонетически далёкая многословная фраза ("логистики" -> "фанатики будущего") запрещена.
+        XCTAssertNil(
+            RecognitionConsensus.revisedText(
+                original: "У нас с логистики мониторинг настроен вчера.",
+                candidate: "У нас с фанатики будущего мониторинг настроен вчера.",
+                corroboration: "у нас с фанатики будущего мониторинг настроен вчера",
+                vocabulary: ""
+            )
+        )
+
+        // 4. Фонетически далёкая разноразмерная замена ("у тебя" -> "здесь") запрещена.
+        XCTAssertNil(
+            RecognitionConsensus.revisedText(
+                original: "А у тебя сегодня день рождения или завтра?",
+                candidate: "А здесь сегодня день рождения или завтра?",
+                corroboration: "а здесь сегодня день рождения или завтра",
+                vocabulary: ""
+            )
+        )
+
+        // Словарные улучшения сохраняются (Бронегис и Геопэй, Mindbox, SberAds, обеления).
+        let vocab = "Бронегис, Геопэй, Mindbox, SberAds, обеления"
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: "Вчера подключили Бронигис и Геопей на стенде.",
+                candidate: "Вчера подключили Бронегис и Геопэй на стенде.",
+                corroboration: "вчера подключили бронегис и геопэй на стенде",
+                hypothesis: "вчера подключили Бронегис и Геопэй на стенде",
+                vocabulary: vocab,
+                usesCyrillicHints: true
+            ),
+            "Вчера подключили Бронегис и Геопэй на стенде."
+        )
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: "Коллеги настроили майбокс и сберэдс перед запуском.",
+                candidate: "Коллеги настроили Mindbox и SberAds перед запуском.",
+                corroboration: "коллеги настроили майндбокс и сбер эдс перед запуском",
+                hypothesis: "коллеги настроили Mindbox и SberAds перед запуском",
+                vocabulary: vocab,
+                usesCyrillicHints: false
+            ),
+            "Коллеги настроили Mindbox и SberAds перед запуском."
+        )
+        XCTAssertEqual(
+            RussianRecognition.revisedText(
+                original: "После абелиния списка стало намного чище.",
+                candidate: "После обеления списка стало намного чище.",
+                corroboration: "после обеления списка стало намного чище",
+                hypothesis: "после обеления списка стало намного чище",
+                vocabulary: vocab,
+                usesCyrillicHints: true
+            ),
+            "После обеления списка стало намного чище."
+        )
+    }
+
 }

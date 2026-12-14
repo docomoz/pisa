@@ -378,6 +378,28 @@ final class ParakeetRecognitionPolicyTests: XCTestCase {
                            "Неразборчиво",
                            foreignSlavicWithoutDistinctLetters)
         }
+
+        for shortRussian in [
+            "Проверю.",
+            "Можем.",
+            "Скинь ссылку.",
+            "Да.",
+            "Сорри."
+        ] {
+            XCTAssertNil(MeetingRecognitionLanguage.unclearText(for: shortRussian, vocabulary: ""),
+                         shortRussian)
+        }
+
+        for surzhyk in [
+            "Що по ми в рестораны",
+            "Це порядка двух едов Retail Rocket",
+            "Team, що ми находимся на тех стеки"
+        ] {
+            XCTAssertNotNil(MeetingRecognitionLanguage.unclearText(for: surzhyk, vocabulary: "Retail Rocket"),
+                            surzhyk)
+        }
+        XCTAssertEqual(MeetingRecognitionLanguage.unclearText(for: "Що по ми в рестораны", vocabulary: ""),
+                       "Неразборчиво")
     }
 
     func testConfirmedTextAcceptsEdgeRussianParticlesWithoutDistinctForeignLetters() {

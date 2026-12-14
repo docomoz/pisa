@@ -633,7 +633,7 @@ enum RecognitionConsensus {
         let heard = evidence.map(\.key)
         if heard.filter(isRussian).count * 2 > heard.count {
             let vocabTerms = vocabularyTerms(in: vocabulary)
-            let families = AbbreviationFamilies(vocabulary)
+            let families = RecognitionVocabulary.abbreviationFamilies(for: vocabulary)
             let originalLiterals = TranscriptOrthography.literalRanges(in: original)
             let evidenceLiterals = TranscriptOrthography.literalRanges(in: corroboration)
             func intersects(_ range: Range<String.Index>, in text: String, literals: [NSRange]) -> Bool {
@@ -696,6 +696,14 @@ enum RecognitionConsensus {
                         guard !intersects(sourceRange, in: original, literals: originalLiterals),
                               !intersects(evidenceRange, in: corrText, literals: corrLiterals),
                               boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
+                        if !vocabReplaceable,
+                           !isSafeStandardRussianReplacement(
+                               original: original, source: source, first: first, old: old, sourceRange: sourceRange,
+                               corrText: corrText, corrTokens: corrTokens, corrKeys: corrKeys, new: new, evidenceRange: evidenceRange,
+                               vocabTerms: vocabTerms
+                           ) {
+                            continue
+                        }
                         return true
                     }
                 }
@@ -916,7 +924,7 @@ enum RecognitionConsensus {
         let heard = evidence.map(\.key)
         if heard.filter(isRussian).count * 2 > heard.count {
             let vocabTerms = vocabularyTerms(in: vocabulary)
-            let families = AbbreviationFamilies(vocabulary)
+            let families = RecognitionVocabulary.abbreviationFamilies(for: vocabulary)
             func boundedLocalRevision(in corrText: String, tokens corrTokens: [Token],
                                       keys corrKeys: [String], checked: [String], requireRawCorroboration: Bool) -> String? {
                 // Either output can propose the local edit. Both must agree at the
@@ -971,6 +979,14 @@ enum RecognitionConsensus {
                     // Include the word separators, so a split can remove a stale hyphen.
                     // Avoid moving a sentence or opening quote across an anchor.
                     guard boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
+                    if !vocabReplaceable,
+                       !isSafeStandardRussianReplacement(
+                           original: original, source: source, first: first, old: old, sourceRange: sourceRange,
+                           corrText: corrText, corrTokens: corrTokens, corrKeys: corrKeys, new: new, evidenceRange: evidenceRange,
+                           vocabTerms: vocabTerms
+                       ) {
+                        continue
+                    }
                     let replacement = spanPreservingYo(
                         from: original, source: source, old: old, first: first,
                         into: corrText, evidenceTokens: corrTokens, new: new, evidenceKeys: corrKeys,
@@ -2046,7 +2062,49 @@ enum RecognitionConsensus {
             || localResolution.fullyResolved
             || (usesCyrillicHints && textWords == RussianRecognition.words(hypothesis))
         guard wordsMatch else { return false }
-        return !spokenVocabulary.hasUnresolvedNearMiss(in: text, acoustic: rawHypothesis)
+        let knownSites: Bool? = text == canonical ? usesCyrillicHints : nil
+        return !spokenVocabulary.hasUnresolvedNearMiss(in: text, acoustic: rawHypothesis, knownCyrillicPromptSites: knownSites)
+    }
+
+    private static func isSafeStandardRussianReplacement(
+        original: String,
+        source: [Token],
+        first: [String],
+        old: Range<Int>,
+        sourceRange: Range<String.Index>,
+        corrText: String,
+        corrTokens: [Token],
+        corrKeys: [String],
+        new: Range<Int>,
+        evidenceRange: Range<String.Index>,
+        vocabTerms: [String]
+    ) -> Bool {
+        guard !old.isEmpty, !new.isEmpty,
+              allKnownRussianOrHyphenatedGeo(in: original, tokens: source, keys: first, span: old) else {
+            return true
+        }
+        let newWordSpan = wordRange(new, tokens: corrTokens)
+        if !vocabTerms.isEmpty,
+           matchedVocabularyTerm(for: String(corrText[newWordSpan]), terms: vocabTerms) != nil {
+            return true
+        }
+        guard allKnownRussianOrHyphenatedGeo(in: corrText, tokens: corrTokens, keys: corrKeys, span: new) else {
+            return false
+        }
+        let oldWordSpan = wordRange(old, tokens: source)
+        if original[oldWordSpan].contains(",") && !corrText[newWordSpan].contains(",") {
+            return false
+        }
+        if old.count != new.count && original[sourceRange].contains(",") != corrText[evidenceRange].contains(",") {
+            return false
+        }
+        let oldJoined = first[old].joined()
+        let newJoined = corrKeys[new].joined()
+        if old.count != new.count || old.count >= 2 || abs(oldJoined.count - newJoined.count) > 2 {
+            return RussianLexicon.isAcousticallyCloseRussianSpelling(oldJoined, to: newJoined)
+                || islandSoundsCompatible(Array(first[old]), Array(corrKeys[new]))
+        }
+        return true
     }
     private static let hyphenatedVocalizedFiller = try! NSRegularExpression(
         pattern: #"(?i)(?<![\p{L}\p{N}])(?:а|э|м|и)(?:[-‐‑](?:а|э|м|и))+(?![\p{L}\p{N}])"#)

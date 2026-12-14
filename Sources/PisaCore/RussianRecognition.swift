@@ -2023,7 +2023,7 @@ enum RussianRecognition {
         let eligible = terms.filter(isPhoneticRepairEligible)
         guard !eligible.isEmpty else { return nil }
         let normalizer = cachedNormalizer(for: vocabulary)
-        let families = AbbreviationFamilies(vocabulary)
+        let families = RecognitionVocabulary.abbreviationFamilies(for: vocabulary)
         let explicitFormIndex = RecognitionContext.explicitFormIndex(for: terms)
         let source = tokens(in: original), retry = tokens(in: candidate), evidence = tokens(in: hypothesis)
         guard retry.count >= 3, source.filter({ isCyrillic($0.key) }).count * 2 > source.count else { return nil }

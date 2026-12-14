@@ -1,8 +1,155 @@
 import Foundation
 
+final class BoundedCache<Key: Hashable, Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [Key: Value]
+    private var ring: [Key?]
+    private var head = 0
+    private let countLimit: Int
+
+    init(countLimit: Int) {
+        let limit = max(1, countLimit)
+        self.countLimit = limit
+        self.storage = Dictionary(minimumCapacity: min(limit, 256))
+        self.ring = Array(repeating: nil, count: limit)
+    }
+
+    func value(forKey key: Key, compute: () -> Value) -> Value {
+        lock.lock()
+        if let existing = storage[key] {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+        let computed = compute()
+        lock.lock()
+        if let existing = storage[key] {
+            lock.unlock()
+            return existing
+        }
+        if storage.count >= countLimit, let evicted = ring[head] {
+            storage.removeValue(forKey: evicted)
+        }
+        ring[head] = key
+        storage[key] = computed
+        head = (head + 1) % countLimit
+        lock.unlock()
+        return computed
+    }
+}
+
 /// Render explicitly supplied dictionary entries consistently. This is spelling
 /// normalization, not fuzzy replacement of names inferred from transcript text.
 enum RecognitionVocabulary {
+    /// Matches `#"[\\p{L}\\p{N}]+(?:['’][\\p{L}]+)?"#` without NSRegularExpression / NSString overhead.
+    static func scanWordTokens(in text: String, _ visit: (_ word: String, _ nsRange: NSRange, _ stringRange: Range<String.Index>) -> Void) {
+        let view = text.unicodeScalars
+        var i = view.startIndex
+        var utf16Pos = 0
+        while i < view.endIndex {
+            let s = view[i]
+            let v = s.value
+            let startIsLN: Bool
+            if (v >= 0x30 && v <= 0x39)
+                || (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A)
+                || (v >= 0x410 && v <= 0x44F) || v == 0x401 || v == 0x451 {
+                startIsLN = true
+            } else if v < 0x80 {
+                startIsLN = false
+            } else {
+                switch s.properties.generalCategory {
+                case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                     .decimalNumber, .letterNumber, .otherNumber:
+                    startIsLN = true
+                default:
+                    startIsLN = false
+                }
+            }
+            if startIsLN {
+                let startIdx = i
+                let startUTF16 = utf16Pos
+                utf16Pos += v <= 0xFFFF ? 1 : 2
+                i = view.index(after: i)
+                while i < view.endIndex {
+                    let ns = view[i]
+                    let nv = ns.value
+                    let isLN: Bool
+                    if (nv >= 0x30 && nv <= 0x39)
+                        || (nv >= 0x41 && nv <= 0x5A) || (nv >= 0x61 && nv <= 0x7A)
+                        || (nv >= 0x410 && nv <= 0x44F) || nv == 0x401 || nv == 0x451 {
+                        isLN = true
+                    } else if nv < 0x80 {
+                        isLN = false
+                    } else {
+                        switch ns.properties.generalCategory {
+                        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                             .decimalNumber, .letterNumber, .otherNumber:
+                            isLN = true
+                        default:
+                            isLN = false
+                        }
+                    }
+                    if !isLN { break }
+                    utf16Pos += nv <= 0xFFFF ? 1 : 2
+                    i = view.index(after: i)
+                }
+                if i < view.endIndex && (view[i].value == 0x27 || view[i].value == 0x2019) {
+                    let afterApos = view.index(after: i)
+                    if afterApos < view.endIndex {
+                        let ascalar = view[afterApos]
+                        let av = ascalar.value
+                        let afterIsL: Bool
+                        if (av >= 0x41 && av <= 0x5A) || (av >= 0x61 && av <= 0x7A)
+                            || (av >= 0x410 && av <= 0x44F) || av == 0x401 || av == 0x451 {
+                            afterIsL = true
+                        } else if av < 0x80 {
+                            afterIsL = false
+                        } else {
+                            switch ascalar.properties.generalCategory {
+                            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+                                afterIsL = true
+                            default:
+                                afterIsL = false
+                            }
+                        }
+                        if afterIsL {
+                            utf16Pos += 1
+                            i = view.index(after: afterApos)
+                            utf16Pos += av <= 0xFFFF ? 1 : 2
+                            while i < view.endIndex {
+                                let ls = view[i]
+                                let lv = ls.value
+                                let isL: Bool
+                                if (lv >= 0x41 && lv <= 0x5A) || (lv >= 0x61 && lv <= 0x7A)
+                                    || (lv >= 0x410 && lv <= 0x44F) || lv == 0x401 || lv == 0x451 {
+                                    isL = true
+                                } else if lv < 0x80 {
+                                    isL = false
+                                } else {
+                                    switch ls.properties.generalCategory {
+                                    case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+                                        isL = true
+                                    default:
+                                        isL = false
+                                    }
+                                }
+                                if !isL { break }
+                                utf16Pos += lv <= 0xFFFF ? 1 : 2
+                                i = view.index(after: i)
+                            }
+                        }
+                    }
+                }
+                let endIdx = i
+                let range: Range<String.Index> = startIdx..<endIdx
+                visit(String(text[range]), NSRange(location: startUTF16, length: utf16Pos - startUTF16), range)
+            } else {
+                utf16Pos += v <= 0xFFFF ? 1 : 2
+                i = view.index(after: i)
+            }
+        }
+    }
+
     // The same spelling rules are used for many candidate spans in a turn.
     private static let expressions: NSCache<NSData, NSRegularExpression> = {
         let cache = NSCache<NSData, NSRegularExpression>()
@@ -104,18 +251,16 @@ enum RecognitionVocabulary {
         }
     }
 
-    private static let preparedCache: NSCache<NSData, PreparedVocabulary> = {
-        let cache = NSCache<NSData, PreparedVocabulary>()
-        cache.countLimit = 1024
-        return cache
-    }()
+    private static let preparedCache = BoundedCache<Data, PreparedVocabulary>(countLimit: 32)
+    private static let singleTermPreparedCache = BoundedCache<Data, PreparedVocabulary>(countLimit: 4096)
 
     private static func prepared(for vocabulary: String) -> PreparedVocabulary {
-        let key = Data(vocabulary.utf8) as NSData
-        if let cached = preparedCache.object(forKey: key) { return cached }
-        let built = PreparedVocabulary(vocabulary)
-        preparedCache.setObject(built, forKey: key)
-        return built
+        let key = Data(vocabulary.utf8)
+        let isSingleTerm = !vocabulary.contains(where: { $0 == "," || $0 == ";" || $0 == "\n" })
+        let cache = isSingleTerm ? singleTermPreparedCache : preparedCache
+        return cache.value(forKey: key) {
+            PreparedVocabulary(vocabulary)
+        }
     }
 
     static func abbreviationFamilies(for vocabulary: String) -> AbbreviationFamilies {
@@ -423,24 +568,38 @@ enum RecognitionVocabulary {
         return ([], parts)
     }
 
+    private static let cyrillicInflectionsCache = BoundedCache<Data, [String]>(countLimit: 4096)
+    private static let cyrillicInflectedFormsCache = BoundedCache<Data, Set<String>>(countLimit: 4096)
+    private static let cyrillicBaseStemsCache = BoundedCache<Data, [String]>(countLimit: 4096)
+
     static func cyrillicInflections(of term: String) -> [String] {
-        guard let (stem, endings) = cyrillicForm(term) else { return [] }
-        return endings.map { stem + $0 }
+        cyrillicInflectionsCache.value(forKey: Data(term.utf8)) {
+            guard let (stem, endings) = cyrillicForm(term) else { return [] }
+            return endings.map { stem + $0 }
+        }
     }
 
     /// All folded lowercase (`ё->е`) Cyrillic case forms for `base` using the
     /// full `-а`/`-я`/`-ь`/consonant paradigms without a 6-letter minimum.
     static func cyrillicInflectedForms(for base: String) -> Set<String> {
-        let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        let inflections = cyrillicInflections(of: trimmed)
-        guard !inflections.isEmpty else { return [] }
-        return Set(inflections.map(fold))
+        cyrillicInflectedFormsCache.value(forKey: Data(base.utf8)) {
+            let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return [] }
+            let inflections = cyrillicInflections(of: trimmed)
+            guard !inflections.isEmpty else { return [] }
+            return Set(inflections.map(fold))
+        }
     }
 
     /// Candidate folded base stems obtained by stripping `-а`/`-я`/`-ь`/consonant
     /// case endings from an observed Cyrillic `form`.
     static func cyrillicBaseStems(for form: String) -> [String] {
+        cyrillicBaseStemsCache.value(forKey: Data(form.utf8)) {
+            computeCyrillicBaseStems(for: form)
+        }
+    }
+
+    private static func computeCyrillicBaseStems(for form: String) -> [String] {
         let folded = fold(form.trimmingCharacters(in: .whitespacesAndNewlines))
         guard folded.count >= 3, folded.unicodeScalars.allSatisfy({
             (0x430...0x44f).contains($0.value) || $0.value == 45 || $0.value == 46
@@ -511,10 +670,14 @@ enum RecognitionVocabulary {
         return spelling.prefix(1).uppercased() + spelling.dropFirst()
     }
 
-    private static func fold(_ text: String) -> String {
-        text.lowercased()
-            .replacingOccurrences(of: "ё", with: "е")
-            .replacingOccurrences(of: "’", with: "'")
+    static func fold(_ text: String) -> String {
+        let lower = text.lowercased()
+        let hasYo = lower.contains("ё")
+        let hasCurly = lower.contains("’")
+        if !hasYo && !hasCurly { return lower }
+        var res = hasYo ? lower.replacingOccurrences(of: "ё", with: "е") : lower
+        if hasCurly { res = res.replacingOccurrences(of: "’", with: "'") }
+        return res
     }
 
     private static func escapedTokenPattern(for word: String) -> String {

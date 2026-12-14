@@ -132,6 +132,14 @@ struct TechnologyVocabulary {
     private let personalFamilies: AbbreviationFamilies
     private let personalPhrases: NSRegularExpression?
 
+    private static let cache = BoundedCache<Data, TechnologyVocabulary>(countLimit: 16)
+
+    static func cached(personalVocabulary: String) -> TechnologyVocabulary {
+        cache.value(forKey: Data(personalVocabulary.utf8)) {
+            TechnologyVocabulary(personalVocabulary: personalVocabulary)
+        }
+    }
+
     init(personalVocabulary: String) {
         personalTerms = VocabularyDictionary.entries(in: personalVocabulary).map(\.text)
         preferredSpellings = Dictionary(personalTerms.map { (Self.key($0), $0) },
@@ -743,24 +751,40 @@ struct TechnologyVocabulary {
 /// components (words across separators, attached uppercase initialisms, and
 /// embedded numeric suffixes) without splitting camelCase single-word brands.
 struct TermComponents {
-    enum Kind {
+    enum Kind: Hashable {
         case word
         case initialism
         case numeric
     }
 
-    struct Component {
+    struct Component: Hashable {
         let raw: String
         let folded: String
         let kind: Kind
         let hasEmbeddedNumeric: Bool
     }
 
+    private struct VariantBundle {
+        let forms: Set<String>
+        let keys: Set<String>
+    }
+
     let term: String
     let components: [Component]
     let hasExplicitWordSeparator: Bool
+    private let defaultExtraByComponent: [Set<String>]
 
     var isMultiComponent: Bool { components.count >= 2 }
+
+    private static let componentsCache = BoundedCache<Data, TermComponents>(countLimit: 4096)
+    private static let wordVariantsCache = BoundedCache<Component, VariantBundle>(countLimit: 4096)
+    private static let initialismFormsCache = BoundedCache<Component, VariantBundle>(countLimit: 4096)
+
+    static func cached(term: String) -> TermComponents {
+        componentsCache.value(forKey: Data(term.utf8)) {
+            TermComponents(term: term)
+        }
+    }
 
     private static let knownLeadingInitialisms: Set<String> = [
         "AI", "UI", "UX", "ML", "LLM", "DB", "OS", "API", "SQL", "SDK", "CLI",
@@ -808,7 +832,17 @@ struct TermComponents {
         let rawParts = trimmed.split(whereSeparator: { $0.isWhitespace || Self.explicitSeparators.contains($0) })
             .map(String.init)
         self.hasExplicitWordSeparator = rawParts.count >= 2
-        self.components = rawParts.flatMap(Self.decomposePart)
+        let parsedComponents = rawParts.flatMap(Self.decomposePart)
+        self.components = parsedComponents
+        if parsedComponents.count >= 2 {
+            self.defaultExtraByComponent = Self.extraTokensByComponent(
+                components: parsedComponents,
+                term: trimmed,
+                spokenAliases: TechnologyVocabulary.curatedSpokenAliases(for: trimmed)
+            )
+        } else {
+            self.defaultExtraByComponent = []
+        }
     }
 
     private static func fold(_ text: String) -> String {
@@ -884,11 +918,13 @@ struct TermComponents {
     }
 
     static func spanConfirmsAddedComponents(sourceSpan: String, term: String, spokenAliases: [String] = []) -> Bool {
-        let decomposed = TermComponents(term: term)
+        let decomposed = cached(term: term)
         guard decomposed.isMultiComponent else { return true }
         let tokens = tokenizeSpan(sourceSpan)
         guard !tokens.isEmpty else { return false }
-        let extraByComponent = extraTokensByComponent(components: decomposed.components, term: term, spokenAliases: spokenAliases)
+        let extraByComponent = spokenAliases.isEmpty
+            ? decomposed.defaultExtraByComponent
+            : extraTokensByComponent(components: decomposed.components, term: term, spokenAliases: spokenAliases)
 
         if tokens.count >= 2 {
             let first = tokens[0]
@@ -1001,6 +1037,23 @@ struct TermComponents {
         return false
     }
 
+    private static func initialismFormBundle(for comp: Component, extraTokens: Set<String>) -> VariantBundle {
+        let base = initialismFormsCache.value(forKey: comp) {
+            let forms = initialismForms(for: comp, extraTokens: [])
+            let keys = Set(forms.map(SpokenVocabulary.phoneticKey).filter { $0.count >= 2 })
+            return VariantBundle(forms: forms, keys: keys)
+        }
+        guard !extraTokens.isEmpty else { return base }
+        var forms = base.forms
+        forms.formUnion(extraTokens)
+        var keys = base.keys
+        for extra in extraTokens {
+            let k = SpokenVocabulary.phoneticKey(extra)
+            if k.count >= 2 { keys.insert(k) }
+        }
+        return VariantBundle(forms: forms, keys: keys)
+    }
+
     private static func initialismForms(for comp: Component, extraTokens: Set<String>) -> Set<String> {
         var forms: Set<String> = [comp.folded, SpokenVocabulary.transliterate(comp.folded)]
         forms.formUnion(extraTokens)
@@ -1063,6 +1116,23 @@ struct TermComponents {
         return forms
     }
 
+    private static func wordVariantBundle(for comp: Component, extraTokens: Set<String>) -> VariantBundle {
+        let base = wordVariantsCache.value(forKey: comp) {
+            let variants = wordVariants(for: comp, extraTokens: [])
+            let keys = Set(variants.map(SpokenVocabulary.phoneticKey).filter { !$0.isEmpty })
+            return VariantBundle(forms: variants, keys: keys)
+        }
+        guard !extraTokens.isEmpty else { return base }
+        var variants = base.forms
+        variants.formUnion(extraTokens)
+        var keys = base.keys
+        for extra in extraTokens {
+            let k = SpokenVocabulary.phoneticKey(extra)
+            if !k.isEmpty { keys.insert(k) }
+        }
+        return VariantBundle(forms: variants, keys: keys)
+    }
+
     private static func wordVariants(for comp: Component, extraTokens: Set<String>) -> Set<String> {
         var variants: Set<String> = [comp.folded]
         variants.formUnion(extraTokens)
@@ -1079,12 +1149,12 @@ struct TermComponents {
         case .numeric:
             return forms.contains { numericMatchesTokens(comp.folded, tokens: [$0][0..<1]) }
         case .initialism:
-            let expected = initialismForms(for: comp, extraTokens: extraTokens)
+            let expected = initialismFormBundle(for: comp, extraTokens: extraTokens).forms
             return !forms.isDisjoint(with: expected)
         case .word:
-            let variants = wordVariants(for: comp, extraTokens: extraTokens)
-            if !forms.isDisjoint(with: variants) { return true }
-            let compKeys = Set(variants.map(SpokenVocabulary.phoneticKey).filter { $0.count >= 2 })
+            let bundle = wordVariantBundle(for: comp, extraTokens: extraTokens)
+            if !forms.isDisjoint(with: bundle.forms) { return true }
+            let compKeys = bundle.keys.filter { $0.count >= 2 }
             let formKeys = Set(forms.map(SpokenVocabulary.phoneticKey).filter { $0.count >= 2 })
             return !compKeys.isDisjoint(with: formKeys)
         }
@@ -1096,7 +1166,8 @@ struct TermComponents {
         case .numeric:
             return numericMatchesTokens(comp.folded, tokens: slice)
         case .initialism:
-            let expected = initialismForms(for: comp, extraTokens: extraTokens)
+            let bundle = initialismFormBundle(for: comp, extraTokens: extraTokens)
+            let expected = bundle.forms
             let joined = slice.joined()
             if expected.contains(joined) { return true }
             if comp.hasEmbeddedNumeric {
@@ -1113,14 +1184,14 @@ struct TermComponents {
             }
             let joinedKey = SpokenVocabulary.phoneticKey(joined)
             if comp.folded.count >= 2, joinedKey.count >= 2 {
-                let expectedKeys = Set(expected.map(SpokenVocabulary.phoneticKey).filter { $0.count >= 2 })
-                if expectedKeys.contains(joinedKey) { return true }
+                if bundle.keys.contains(joinedKey) { return true }
             }
             return false
         case .word:
             guard slice.count == 1 || (slice.count == 2 && !slice.contains(where: { AbbreviationFamilies.isRussianFunctionWord($0) })) else { return false }
             let tok = slice.count == 1 ? slice[slice.startIndex] : slice.joined()
-            let variants = wordVariants(for: comp, extraTokens: extraTokens)
+            let bundle = wordVariantBundle(for: comp, extraTokens: extraTokens)
+            let variants = bundle.forms
             let tokForms = slice.count == 1
                 ? Set([tok] + RecognitionVocabulary.cyrillicBaseStems(for: tok))
                 : Set([tok])
@@ -1128,7 +1199,7 @@ struct TermComponents {
             if tokForms.contains(where: { tf in
                 variants.contains { cv in min(tf.count, cv.count) >= 4 && (tf.hasPrefix(cv) || cv.hasPrefix(tf)) }
             }) { return true }
-            let compKeys = Set(variants.map(SpokenVocabulary.phoneticKey).filter { !$0.isEmpty })
+            let compKeys = bundle.keys
             let tokKeys = Set(tokForms.map(SpokenVocabulary.phoneticKey).filter { !$0.isEmpty })
             if !tokKeys.isDisjoint(with: compKeys) { return true }
             for tk in tokKeys where tk.count >= 4 {
