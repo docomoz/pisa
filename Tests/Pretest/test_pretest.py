@@ -43,11 +43,11 @@ class PretestRunnerTests(unittest.TestCase):
     def test_default_plan_covers_every_required_suite(self):
         plan = pretest.default_checks()
         self.assertEqual([check.id for check in plan], [
-            "diff-check", "design-system", "recognition-perf", "versioning", "pretest-runner", "website", "swift-core",
-            "native-quit-shortcut", "native-status-menu", "native-interface-controls",
+            "diff-check", "version-sync", "design-system", "recognition-perf", "versioning", "pretest-runner",
+            "website", "swift-core", "native-quit-shortcut", "native-status-menu", "native-interface-controls",
         ])
         self.assertEqual(next(c.command for c in plan if c.id == "swift-core"), ("swift", "test"))
-        self.assertEqual(sum(check.portable for check in plan), 6)
+        self.assertEqual(sum(check.portable for check in plan), 7)
         self.assertTrue(all(check.macos and check.gui for check in plan if check.native))
 
     def test_runs_sequentially_from_repo_and_writes_reviewable_reports(self):
@@ -192,6 +192,14 @@ class PretestRunnerTests(unittest.TestCase):
         self.assertIn("Cannot signal process group", error)
         self.assertIn("Pretest timeout", error)
 
+    def test_only_filters_selected_checks_and_rejects_unknown_ids(self):
+        checks = [pretest.Check("a", ("a",)), pretest.Check("b", ("b",)), pretest.Check("c", ("c",))]
+        scope, selected = pretest.select_checks(self.repo, checks, False, None, only=["c", "a"])
+        self.assertEqual(scope, "targeted")
+        self.assertEqual([c.id for c in selected], ["a", "c"])
+        with self.assertRaises(ValueError):
+            pretest.select_checks(self.repo, checks, False, None, only=["missing"])
+
     def test_cli_list_and_import_have_no_run_side_effects(self):
         with patch.object(pretest, "run_suite", side_effect=AssertionError("must not run")):
             with patch("builtins.print"):
@@ -239,18 +247,30 @@ class ChangedChecksTests(unittest.TestCase):
     def test_small_layout_change_does_not_run_core_or_unrelated_native_checks(self):
         scope, checks = self.select(("Sources/Pisa/MainView.swift", 4, 1), ("Resources/Info.plist", 2, 2))
         self.assertEqual(scope, "targeted")
-        self.assertEqual(list(checks), ["diff-check", "design-system"])
+        self.assertEqual(list(checks), ["diff-check", "version-sync", "design-system", "versioning"])
         self.assertEqual(checks["diff-check"], ("git", "diff", "--check", "a" * 40, "HEAD", "--"))
         self.assertEqual(checks["design-system"][-1], "Sources/Pisa/MainView.swift")
+
+    def test_plist_or_ui_change_always_includes_version_sync(self):
+        for path, expected in [
+            ("Resources/Info.plist", ["diff-check", "version-sync", "versioning"]),
+            ("Resources/PisaMCP-Info.plist", ["diff-check", "version-sync", "versioning"]),
+            ("Resources/PisaMCPAgent-Info.plist", ["diff-check", "version-sync", "versioning"]),
+            ("Sources/Pisa/MainView.swift", ["diff-check", "version-sync", "design-system"]),
+        ]:
+            with self.subTest(path=path):
+                scope, checks = self.select((path, 2, 2))
+                self.assertEqual(scope, "targeted")
+                self.assertEqual(list(checks), expected)
 
     def test_shared_control_uses_its_probe(self):
         scope, checks = self.select(("Sources/Pisa/DesignComponents.swift", 1, 1))
         self.assertEqual(scope, "targeted")
-        self.assertEqual(list(checks), ["diff-check", "design-system", "native-interface-controls"])
+        self.assertEqual(list(checks), ["diff-check", "version-sync", "design-system", "native-interface-controls"])
         scope, appearance_checks = self.select(("Sources/Pisa/Appearance.swift", 1, 1))
         self.assertEqual(scope, "targeted")
         self.assertEqual(list(appearance_checks),
-                         ["diff-check", "design-system", "native-status-menu", "native-interface-controls"])
+                         ["diff-check", "version-sync", "design-system", "native-status-menu", "native-interface-controls"])
 
     def test_small_core_change_runs_matching_suites_or_builds_tests(self):
         for path, expected in [
@@ -299,14 +319,14 @@ class ChangedChecksTests(unittest.TestCase):
     def test_large_isolated_ui_change_stays_targeted(self):
         scope, checks = self.select(("Sources/Pisa/AboutWindow.swift", 250, 200))
         self.assertEqual(scope, "targeted")
-        self.assertEqual(list(checks), ["diff-check", "design-system"])
+        self.assertEqual(list(checks), ["diff-check", "version-sync", "design-system"])
         self.assertEqual(checks["design-system"][-1], "Sources/Pisa/AboutWindow.swift")
 
     def test_broad_core_change_runs_full_swift_core_only(self):
         changes = [(f"Sources/PisaCore/CoreFile{i}.swift", 5, 2) for i in range(8)]
         scope, checks = self.select(*changes)
         self.assertEqual(scope, "targeted")
-        self.assertEqual(list(checks), ["diff-check", "swift-core"])
+        self.assertEqual(list(checks), ["diff-check", "version-sync", "swift-core"])
         self.assertEqual(checks["swift-core"], ("swift", "test"))
 
     def test_core_aliases_map_to_consolidated_suites(self):
@@ -338,14 +358,14 @@ class ChangedChecksTests(unittest.TestCase):
         scope, checks = self.select(("docs/pretest.md", 5, 5), ("website/page.html", 10, 1),
                                     (".github/workflows/pretest.yml", 2, 1))
         self.assertEqual(scope, "targeted")
-        self.assertEqual(list(checks), ["diff-check", "pretest-runner", "website"])
+        self.assertEqual(list(checks), ["diff-check", "version-sync", "pretest-runner", "website"])
         _, migration_checks = self.select(("docs/migration.md", 3, 1))
-        self.assertEqual(list(migration_checks), ["diff-check", "website"])
+        self.assertEqual(list(migration_checks), ["diff-check", "version-sync", "website"])
 
     def test_pisa_tests_change_stays_targeted_without_core_or_website(self):
         scope, checks = self.select(("Tests/PisaTests/InterfaceLayoutTests.swift", 10, 5))
         self.assertEqual(scope, "targeted")
-        self.assertEqual(list(checks), ["diff-check"])
+        self.assertEqual(list(checks), ["diff-check", "version-sync"])
 
 
 class DesignSystemCheckerTests(unittest.TestCase):

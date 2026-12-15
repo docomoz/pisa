@@ -66,15 +66,27 @@ def main():
     git('update-index', '--cacheinfo', '100644', obj, FILE)
     path.write_bytes(new_worktree)
     for helper in HELPER_PLISTS:
-        staged_helper = subprocess.run(['git', 'show', ':' + helper], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        if staged_helper.returncode == 0:
-            new_helper_index = replace(staged_helper.stdout, new_version, str(build))
-            helper_obj = git('hash-object', '-w', '--stdin', input=new_helper_index).decode().strip()
-            git('update-index', '--cacheinfo', '100644', helper_obj, helper)
+        staged_helper = subprocess.run(['git', 'show', ':' + helper], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if staged_helper.returncode != 0:
+            raise ValueError(f'Missing helper plist in git index: {helper}')
+        new_helper_index = replace(staged_helper.stdout, new_version, str(build))
+        helper_obj = git('hash-object', '-w', '--stdin', input=new_helper_index).decode().strip()
+        git('update-index', '--cacheinfo', '100644', helper_obj, helper)
         helper_path = Path(helper)
-        if helper_path.is_file():
-            helper_worktree = helper_path.read_bytes()
-            helper_path.write_bytes(replace(helper_worktree, new_version, str(build)))
+        if not helper_path.is_file():
+            raise ValueError(f'Missing helper plist in worktree: {helper}')
+        helper_worktree = helper_path.read_bytes()
+        helper_path.write_bytes(replace(helper_worktree, new_version, str(build)))
+
+    expected = (tuple(map(int, new_version.split('.'))), build)
+    for rel in (FILE, *HELPER_PLISTS):
+        index_numbers = numbers(git('show', ':' + rel))
+        worktree_numbers = numbers(Path(rel).read_bytes())
+        if index_numbers != expected or worktree_numbers != expected:
+            raise ValueError(
+                f'Version verification failed for {rel}: '
+                f'index={index_numbers}, worktree={worktree_numbers}, expected={expected}'
+            )
     print(f'Pisa version: {new_version} ({build})', file=sys.stderr)
 
 if __name__ == '__main__':

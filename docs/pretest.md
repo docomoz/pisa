@@ -14,7 +14,7 @@ python3 scripts/pretest.py
 
 В GitHub Actions workflow `Pretest` запускается на `push`, pull request, релизах и вручную, выбирая проверки по изменённым файлам. Правка одного UI-файла (даже крупная) запускает только `diff-check` и `design-system`. Изменения общих контролов запускают offscreen-проверку `native-interface-controls` (3 ортогональные конфигурации: `100%/regular`, `110%/regular`, `120%/large`; опционально `--scale 100|110|120`). Для правок ядра (`Sources/PisaCore/`, `Sources/PisaMCP/`, `Tests/PisaCoreTests/`) запускаются затронутые или алиасные наборы `swift test --filter ...`, а при изменении от 8 файлов ядра — полный `swift test` (без запуска проверок сайта и UI).
 
-Полный прогон всех 9 проверок включается автоматически при изменении файлов сборки и зависимостей (`Package.swift`, `project.yml`, `Pisa.xcodeproj/`, `dependencies.resolved.json`, `.gitmodules`, `Vendor/`, `patches/`), при публикации релиза, по метке `full-pretest` на pull request и через **Actions → Pretest → Run workflow**. Отчёт относится к коммиту запуска.
+Полный прогон всех проверок включается автоматически при изменении файлов сборки и зависимостей (`Package.swift`, `project.yml`, `Pisa.xcodeproj/`, `dependencies.resolved.json`, `.gitmodules`, `Vendor/`, `patches/`), при публикации релиза, по метке `full-pretest` на pull request и через **Actions → Pretest → Run workflow**. Проверка синхронности версий (`version-sync`) и `diff-check` выполняются на каждом `push` и pull request независимо от затронутых файлов. Отчёт относится к коммиту запуска.
 
 ## Результат и условия запуска
 
@@ -49,6 +49,7 @@ python3 scripts/pretest.py --output-dir build/pretest/manual-review
 | Набор | Что проверяет | Что остаётся за его пределами |
 | --- | --- | --- |
 | Diff и design system | Ошибки whitespace, применение общих ролей шрифтов и интервалов | Реальные переносы, clipping, расстояния и цветовые состояния |
+| Version sync | Совпадение `CFBundleShortVersionString` и `CFBundleVersion` в `Resources/Info.plist`, `Resources/PisaMCP-Info.plist` и `Resources/PisaMCPAgent-Info.plist` | Соответствие встроенного `Info.plist` в бинарниках после Xcode-сборки (`scripts/package.sh`) |
 | Versioning | Версии при коммитах, параллельных ветках и слияниях; сохранение незакоммиченных правок | Фактическая доставка обновления пользователю |
 | Pretest runner | Передача ошибок/блокировок/timeout, логи, неизменность снимка, ограниченный portable scope | Поведение приложения |
 | Сайт | Существующий набор сборки, скачивания и аналитики (`website/` и `docs/migration.md`) | Визуальный просмотр desktop/mobile, доставка production events |

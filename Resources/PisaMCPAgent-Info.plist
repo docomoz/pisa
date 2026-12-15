@@ -9,8 +9,8 @@
 	<key>CFBundleName</key>
 	<string>pisa-mcp-agent</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.40</string>
+	<string>1.0.41</string>
 	<key>CFBundleVersion</key>
-	<string>709</string>
+	<string>710</string>
 </dict>
 </plist>

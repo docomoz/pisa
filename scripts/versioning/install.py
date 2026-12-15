@@ -23,11 +23,19 @@ for name in ('pre-commit', 'pre-merge-commit'):
         sys.exit(f'Refusing to overwrite existing hook: {target}')
 install_dir = common / 'pisa-versioning'
 install_dir.mkdir(exist_ok=True)
-for script in ('bump.py', 'merge_plist.py'):
+for script in ('bump.py', 'check.py', 'merge_plist.py'):
     shutil.copy2(root / 'scripts/versioning' / script, install_dir / script)
-driver = 'python3 ' + shlex.quote(str(install_dir / 'merge_plist.py')) + ' %O %A %B'
+legacy_driver = 'python3 ' + shlex.quote(str(install_dir / 'merge_plist.py')) + ' %O %A %B'
+driver = (
+    'sh -c \'top=$(git rev-parse --show-toplevel 2>/dev/null || pwd); '
+    'script="$top/scripts/versioning/merge_plist.py"; '
+    '[ -f "$script" ] || script="$1"; '
+    'exec python3 "$script" "$2" "$3" "$4"\' _ '
+    + shlex.quote(str(install_dir / 'merge_plist.py'))
+    + ' %O %A %B'
+)
 existing = subprocess.run(['git', 'config', '--get', 'merge.pisa-plist.driver'], capture_output=True, text=True)
-if existing.returncode == 0 and existing.stdout.strip() != driver:
+if existing.returncode == 0 and existing.stdout.strip() not in (driver, legacy_driver):
     sys.exit('A different pisa-plist merge driver is already configured.')
 subprocess.run(['git', 'config', 'merge.pisa-plist.driver', driver], check=True)
 for name in ('pre-commit', 'pre-merge-commit'):
@@ -36,10 +44,24 @@ for name in ('pre-commit', 'pre-merge-commit'):
     if name == 'pre-merge-commit':
         target.write_text('#!/bin/sh\n' + marker + '\necho "Pisa: use git merge --no-commit, then git commit, so the version can advance." >&2\nexit 1\n')
     else:
-        target.write_text('#!/bin/sh\n' + marker + '\nset -e\n'
-                          'if [ -f scripts/check-recognition-perf.py ]; then\n'
-                          '    python3 scripts/pretest.py --staged-recognition\n'
-                          'fi\n'
-                          'common=$(git rev-parse --git-common-dir)\nexec python3 "$common/pisa-versioning/bump.py"\n')
+        target.write_text(
+            '#!/bin/sh\n'
+            + marker
+            + '\nset -e\n'
+            'top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)\n'
+            'cd "$top"\n'
+            'common=$(git rev-parse --git-common-dir)\n'
+            'if [ -f "$top/scripts/check-recognition-perf.py" ]; then\n'
+            '    python3 "$top/scripts/pretest.py" --staged-recognition\n'
+            'fi\n'
+            'bump="$top/scripts/versioning/bump.py"\n'
+            '[ -f "$bump" ] || bump="$common/pisa-versioning/bump.py"\n'
+            'python3 "$bump"\n'
+            'check="$top/scripts/versioning/check.py"\n'
+            '[ -f "$check" ] || check="$common/pisa-versioning/check.py"\n'
+            'if [ -f "$check" ]; then\n'
+            '    exec python3 "$check" --staged --root "$top"\n'
+            'fi\n'
+        )
     os.chmod(target, 0o755)
 print('Pisa version hooks installed for this clone and its worktrees.')

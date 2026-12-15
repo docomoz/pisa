@@ -41,7 +41,14 @@ BUILD_FILES = {"Package.swift", "project.yml", "Pisa.xcodeproj/project.pbxproj",
                "dependencies.resolved.json", ".gitmodules"}
 CHECK_PATHS = {
     "design-system": ("Sources/Pisa/",),
-    "versioning": ("scripts/versioning/", "Tests/Versioning/", ".gitattributes"),
+    "versioning": (
+        "scripts/versioning/",
+        "Tests/Versioning/",
+        ".gitattributes",
+        "Resources/Info.plist",
+        "Resources/PisaMCP-Info.plist",
+        "Resources/PisaMCPAgent-Info.plist",
+    ),
     "pretest-runner": ("scripts/pretest.py", ".github/workflows/pretest.yml", "Tests/Pretest/", RECOGNITION_CHECKER),
     "website": ("website/", "docs/migration.md"),
 }
@@ -110,6 +117,9 @@ def default_checks() -> tuple[Check, ...]:
     )
     return (
         Check("diff-check", ("git", "diff", "--check", "HEAD"), tools=("git",)),
+        Check("version-sync", (python, "-B", "scripts/versioning/check.py"),
+              files=("scripts/versioning/check.py", "scripts/versioning/bump.py",
+                     "Resources/Info.plist", "Resources/PisaMCP-Info.plist", "Resources/PisaMCPAgent-Info.plist")),
         Check("design-system", (python, "scripts/check-design-system.py"),
               files=("scripts/check-design-system.py",)),
         Check("recognition-perf", (python, RECOGNITION_CHECKER), files=(RECOGNITION_CHECKER,)),
@@ -146,6 +156,8 @@ def changed_checks(repo: Path, base: str, plan: Sequence[Check]) -> tuple[str, t
     for check in plan:
         if check.id == "diff-check":
             checks.append(replace(check, command=("git", "diff", "--check", base, "HEAD", "--")))
+        elif check.id == "version-sync":
+            checks.append(check)
         elif full:
             checks.append(check)
         elif check.id == "swift-core":
@@ -431,13 +443,13 @@ def write_report(report: dict, directory: Path) -> None:
 
 
 def run_suite(repo: Path, output_root: Path, *, portable: bool = False, timeout: float = 600,
-              changed_from: str | None = None,
+              changed_from: str | None = None, only: Sequence[str] | None = None,
               checks: Sequence[Check] | None = None, capabilities: Capabilities | None = None,
               command_runner: Callable = run_command, snapshotter: Callable = snapshot_sources,
               progress: Callable | None = None) -> dict:
     repo = repo.resolve()
     plan = tuple(default_checks() if checks is None else checks)
-    scope, selected = select_checks(repo, plan, portable, changed_from)
+    scope, selected = select_checks(repo, plan, portable, changed_from, only=only)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
     directory = output_root.resolve() / stamp
     directory.mkdir(parents=True)
@@ -500,12 +512,21 @@ def run_suite(repo: Path, output_root: Path, *, portable: bool = False, timeout:
 
 
 def select_checks(repo: Path, plan: Sequence[Check], portable: bool,
-                  changed_from: str | None) -> tuple[str, tuple[Check, ...]]:
+                  changed_from: str | None, only: Sequence[str] | None = None) -> tuple[str, tuple[Check, ...]]:
     if changed_from is not None:
-        return changed_checks(repo, changed_from, plan)
-    if portable:
-        return "portable", tuple(check for check in plan if check.portable)
-    return "full", tuple(plan)
+        scope, selected = changed_checks(repo, changed_from, plan)
+    elif portable:
+        scope, selected = "portable", tuple(check for check in plan if check.portable)
+    else:
+        scope, selected = "full", tuple(plan)
+    if only:
+        only_set = set(only)
+        unknown = sorted(only_set - {check.id for check in plan})
+        if unknown:
+            raise ValueError("Unknown check id(s): " + ", ".join(unknown))
+        selected = tuple(check for check in selected if check.id in only_set)
+        scope = "targeted"
+    return scope, selected
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -514,6 +535,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode.add_argument("--portable", action="store_true", help="Run only portable checks; does not certify native UI or Swift.")
     mode.add_argument("--changed-from", metavar="COMMIT", help="Select checks for changes from this commit to HEAD.")
     mode.add_argument("--staged-recognition", action="store_true", help="Check staged recognition changes before Git commits.")
+    parser.add_argument("--only", action="append", metavar="CHECK_ID", help="Run only the specified check IDs (repeatable).")
     parser.add_argument("--list", action="store_true", help="List the selected checks without running them or writing reports.")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "build/pretest", help="Parent directory for unique run reports.")
     parser.add_argument("--timeout", type=float, default=600, help="Maximum seconds per check (default: 600).")
@@ -523,16 +545,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.changed_from is not None and not (
             len(args.changed_from) == 40 and all(char in "0123456789abcdef" for char in args.changed_from)):
         parser.error("--changed-from requires a full Git commit SHA")
+    if args.only and args.staged_recognition:
+        parser.error("--only cannot be combined with --staged-recognition")
+    if args.only:
+        known_ids = {check.id for check in default_checks()}
+        unknown = sorted(set(args.only) - known_ids)
+        if unknown:
+            parser.error("unknown --only check id(s): " + ", ".join(unknown))
     if args.staged_recognition:
         return check_staged_recognition(ROOT)
     if args.list:
-        scope, selected = select_checks(ROOT, default_checks(), args.portable, args.changed_from)
-        print("Scope: " + ("portable (Swift and native UI excluded)" if args.portable else scope))
+        scope, selected = select_checks(ROOT, default_checks(), args.portable, args.changed_from, only=args.only)
+        print("Scope: " + ("portable (Swift and native UI excluded)" if args.portable and not args.only else scope))
         for check in selected:
             print(f"{check.id}: {shlex.join(check.command)}")
         return 0
-    report = run_suite(ROOT, args.output_dir, portable=args.portable, changed_from=args.changed_from, timeout=args.timeout,
-                       progress=lambda message: print(message, flush=True))
+    report = run_suite(ROOT, args.output_dir, portable=args.portable, changed_from=args.changed_from, only=args.only,
+                       timeout=args.timeout, progress=lambda message: print(message, flush=True))
     print(f"{report['source_integrity']['status']:7} source-integrity: {report['source_integrity']['reason']}")
     print(f"Pretest {report['scope']}: {report['status']}; report: {report['directory']}/report.md")
     return report["exit_code"]
