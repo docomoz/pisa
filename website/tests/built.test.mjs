@@ -65,6 +65,20 @@ test('the built Worker serves the page and its assets', async () => {
   assert.equal((await head.arrayBuffer()).byteLength, 0);
 });
 
+test('worker responses include exact Content-Length for GET and HEAD on / and /assets/og-image.png', async () => {
+  for (const path of ['/', '/assets/og-image.png']) {
+    const getRes = await worker.fetch(request(path, 'GET'), {}, {});
+    assert.equal(getRes.status, 200);
+    const body = new Uint8Array(await getRes.arrayBuffer());
+    assert.equal(getRes.headers.get('content-length'), String(body.byteLength));
+
+    const headRes = await worker.fetch(request(path, 'HEAD'), {}, {});
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.headers.get('content-length'), String(body.byteLength));
+    assert.equal((await headRes.arrayBuffer()).byteLength, 0);
+  }
+});
+
 test('feature and settings screenshots load from the same assets as their full-size links', async () => {
   const page = await (await worker.fetch(request('/'))).text();
   for (const filename of ['speaker-labeling.png', 'term-labeling.png', 'settings-voices.png', 'settings-dictionary.png']) {

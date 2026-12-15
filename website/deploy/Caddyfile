@@ -1,8 +1,14 @@
 getpisa.app {
+    tls {
+        key_type rsa2048
+    }
     encode zstd gzip
     reverse_proxy 127.0.0.1:4174
 }
 
 www.getpisa.app, pisya.app, www.pisya.app {
+    tls {
+        key_type rsa2048
+    }
     redir https://getpisa.app{uri} permanent
 }

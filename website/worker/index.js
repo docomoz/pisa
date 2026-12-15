@@ -104,7 +104,13 @@ async function renderPage(asset, fetchFeed) {
 
 export async function handleRequest(request, fetchFeed = fetch) {
   const { pathname } = new URL(request.url);
-  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    const body = new TextEncoder().encode('Method not allowed');
+    return new Response(body, {
+      status: 405,
+      headers: { Allow: 'GET, HEAD', 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': String(body.byteLength) },
+    });
+  }
   if (pathname === '/migration' || pathname === '/migration.html') {
     return new Response(null, { status: 302, headers: { Location: 'https://github.com/docomoz/pisa/blob/main/docs/migration.md', 'Cache-Control': 'no-cache' } });
   }
@@ -116,7 +122,16 @@ export async function handleRequest(request, fetchFeed = fetch) {
       return new Response(null, { status: 302, headers: { Location: url, 'Cache-Control': 'no-store' } });
     } catch {
       const body = `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Не удалось получить установщик</title><body style="font:16px/1.5 -apple-system,sans-serif;padding:2rem;max-width:38rem"><h1>Не удалось получить установщик</h1><p>Попробуйте ещё раз или скачайте приложение на <a href="${RELEASE_PAGE}">странице последнего релиза</a>.</p></body></html>`;
-      return new Response(request.method === 'HEAD' ? null : body, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Retry-After': '60' } });
+      const bodyBytes = new TextEncoder().encode(body);
+      return new Response(request.method === 'HEAD' ? null : bodyBytes, {
+        status: 503,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': String(bodyBytes.byteLength),
+          'Cache-Control': 'no-store',
+          'Retry-After': '60',
+        },
+      });
     }
   }
   const assetMap = typeof ASSETS !== 'undefined' ? ASSETS : {};
@@ -137,11 +152,22 @@ export async function handleRequest(request, fetchFeed = fetch) {
       ? `${pathname}index.html`
       : pathname;
   const asset = Object.hasOwn(assetMap, assetKey) ? assetMap[assetKey] : null;
-  if (!asset) return new Response('Not found', { status: 404 });
+  if (!asset) {
+    const body = new TextEncoder().encode('Not found');
+    return new Response(request.method === 'HEAD' ? null : body, {
+      status: 404,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': String(body.byteLength) },
+    });
+  }
   const isPage = pathname === '/' || pathname === '/index.html';
   const bytes = isPage ? await renderPage(asset, fetchFeed) : Uint8Array.from(atob(asset.data), character => character.charCodeAt(0));
   return new Response(request.method === 'HEAD' ? null : bytes, {
-    headers: { 'Content-Type': asset.type, 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' },
+    headers: {
+      'Content-Type': asset.type,
+      'Content-Length': String(bytes.byteLength),
+      'Cache-Control': 'no-cache',
+      'X-Content-Type-Options': 'nosniff',
+    },
   });
 }
 

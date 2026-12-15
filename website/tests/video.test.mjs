@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createServer } from 'node:http';
+import { createServer, request as httpRequest } from 'node:http';
 import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -181,6 +181,78 @@ test('serve.mjs starts and serves requests when invoked through a release symlin
     child.kill('SIGTERM');
     await new Promise(resolvePromise => child.once('exit', resolvePromise));
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+function sendHttp11Request(baseUrl, pathName, method = 'GET') {
+  const url = new URL(pathName, baseUrl);
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers: { Connection: 'close' },
+      },
+      res => {
+        const chunks = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () => resolve({
+          status: res.statusCode,
+          headers: res.headers,
+          body: Buffer.concat(chunks),
+        }));
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+test('serve.mjs serves HTTP/1.1 GET and HEAD on / and /assets/og-image.png with Content-Length and no Transfer-Encoding', async () => {
+  await withServer(createRequestHandler(), async baseUrl => {
+    const getHome = await sendHttp11Request(baseUrl, '/', 'GET');
+    assert.equal(getHome.status, 200);
+    assert.equal(getHome.headers['content-length'], String(getHome.body.byteLength));
+    assert.equal(getHome.headers['transfer-encoding'], undefined);
+
+    const headHome = await sendHttp11Request(baseUrl, '/', 'HEAD');
+    assert.equal(headHome.status, 200);
+    assert.equal(headHome.headers['content-length'], String(getHome.body.byteLength));
+    assert.equal(headHome.headers['transfer-encoding'], undefined);
+    assert.equal(headHome.body.byteLength, 0);
+
+    const getOg = await sendHttp11Request(baseUrl, '/assets/og-image.png', 'GET');
+    assert.equal(getOg.status, 200);
+    assert.equal(getOg.headers['content-type'], 'image/png');
+    assert.equal(getOg.headers['content-length'], String(getOg.body.byteLength));
+    assert.equal(getOg.headers['transfer-encoding'], undefined);
+
+    const headOg = await sendHttp11Request(baseUrl, '/assets/og-image.png', 'HEAD');
+    assert.equal(headOg.status, 200);
+    assert.equal(headOg.headers['content-type'], 'image/png');
+    assert.equal(headOg.headers['content-length'], String(getOg.body.byteLength));
+    assert.equal(headOg.headers['transfer-encoding'], undefined);
+    assert.equal(headOg.body.byteLength, 0);
+  });
+
+  await withServer(createRequestHandler({ workerFetch: async () => new Response('hello') }), async baseUrl => {
+    const fallbackRes = await sendHttp11Request(baseUrl, '/fallback', 'GET');
+    assert.equal(fallbackRes.status, 200);
+    assert.equal(fallbackRes.headers['content-length'], '5');
+    assert.equal(fallbackRes.headers['transfer-encoding'], undefined);
+    assert.equal(fallbackRes.body.toString('utf8'), 'hello');
+  });
+
+  for (const status of [204, 304]) {
+    await withServer(createRequestHandler({ workerFetch: async () => new Response(null, { status }) }), async baseUrl => {
+      const emptyRes = await sendHttp11Request(baseUrl, `/${status}`, 'GET');
+      assert.equal(emptyRes.status, status);
+      assert.equal(emptyRes.headers['content-length'], undefined);
+      assert.equal(emptyRes.headers['transfer-encoding'], undefined);
+      assert.equal(emptyRes.body.byteLength, 0);
+    });
   }
 });
 

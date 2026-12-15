@@ -124,8 +124,14 @@ export function createRequestHandler({
       }
       const request = new Request(`http://${host}:${port}${req.url}`, { method: req.method });
       const response = await workerFetch(request);
-      res.writeHead(response.status, Object.fromEntries(response.headers));
-      res.end(Buffer.from(await response.arrayBuffer()));
+      const body = Buffer.from(await response.arrayBuffer());
+      const headers = Object.fromEntries(response.headers);
+      const noBody = req.method === 'HEAD' || response.status < 200 || response.status === 204 || response.status === 304;
+      if (!noBody && !response.headers.has('content-length') && !response.headers.has('transfer-encoding')) {
+        headers['content-length'] = String(body.byteLength);
+      }
+      res.writeHead(response.status, headers);
+      res.end(noBody ? undefined : body);
     } catch (error) {
       console.error('Request failed:', error);
       if (!res.headersSent) res.writeHead(500);
