@@ -235,6 +235,21 @@ test('serve.mjs serves HTTP/1.1 GET and HEAD on / and /assets/og-image.png with 
     assert.equal(headOg.headers['content-length'], String(getOg.body.byteLength));
     assert.equal(headOg.headers['transfer-encoding'], undefined);
     assert.equal(headOg.body.byteLength, 0);
+
+    for (const ogPath of ['/assets/og/cases.png', '/assets/og/ai-assistant-mcp.png']) {
+      const getCaseOg = await sendHttp11Request(baseUrl, ogPath, 'GET');
+      assert.equal(getCaseOg.status, 200);
+      assert.equal(getCaseOg.headers['content-type'], 'image/png');
+      assert.equal(getCaseOg.headers['content-length'], String(getCaseOg.body.byteLength));
+      assert.equal(getCaseOg.headers['transfer-encoding'], undefined);
+
+      const headCaseOg = await sendHttp11Request(baseUrl, ogPath, 'HEAD');
+      assert.equal(headCaseOg.status, 200);
+      assert.equal(headCaseOg.headers['content-type'], 'image/png');
+      assert.equal(headCaseOg.headers['content-length'], String(getCaseOg.body.byteLength));
+      assert.equal(headCaseOg.headers['transfer-encoding'], undefined);
+      assert.equal(headCaseOg.body.byteLength, 0);
+    }
   });
 
   await withServer(createRequestHandler({ workerFetch: async () => new Response('hello') }), async baseUrl => {

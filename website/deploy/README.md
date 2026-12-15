@@ -52,3 +52,19 @@ sudo systemctl reload caddy
 Caddy получает и обновляет TLS-сертификаты автоматически после того, как все имена указывают на сервер и порты 80/443 доступны извне. Проверить с внешней сети `https://getpisa.app/`, переходы с дополнительного имени с сохранением пути и параметров запроса, сертификат, внешний IP и `/download` (включая реальное начало скачивания DMG в браузере). Если GitHub с IP VPS недоступен, `/download` честно вернёт 503; это нужно проверить именно после переноса. Логи приложения: `journalctl -u pisa-site.service`.
 
 Перед переключением сайта убедитесь, что опубликован `pisa-updates.xml` и указанный в нём DMG доступен: до этого `/download` вернёт 503.
+
+### Проверка превью и TLS после выкладки
+
+После каждого обновления сайта или `Caddyfile` проверьте снаружи:
+
+```sh
+curl -i --http1.1 -A "TelegramBot (like TwitterBot)" -I https://getpisa.app/
+curl -i --http1.1 -A "TelegramBot (like TwitterBot)" -I https://getpisa.app/assets/og-image.png
+curl -i --http1.1 -A "TelegramBot (like TwitterBot)" -I https://getpisa.app/assets/og/cases.png
+curl --tlsv1.2 --tls-max 1.2 --ciphers ECDHE-RSA-AES128-GCM-SHA256 -sSI https://getpisa.app/
+echo | openssl s_client -connect getpisa.app:443 -servername getpisa.app -showcerts
+```
+
+Ожидается `HTTP/1.1 200` с точным `Content-Length` и без `Transfer-Encoding: chunked`, рабочий TLS 1.2 RSA handshake (`200`), сертификат `rsaEncryption` 2048 bit, `Verify return code: 0 (ok)` и корень `ISRG Root X1`.
+
+Если в `Caddyfile` менялся `key_type` и Caddy оставил кэшированный ECDSA-сертификат в `/var/lib/caddy/.local/share/caddy/certificates/`, перенесите старые папки доменов в резервный каталог (не удаляя до успешного выпуска) и выполните `systemctl restart caddy`. После правок Open Graph или TLS обновите кэш превью через `@WebpageBot` в Telegram.

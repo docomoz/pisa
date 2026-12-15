@@ -37,6 +37,15 @@ bash Tests/Native/run-quit-shortcut-test.sh
 и реальная доставка событий этим не проверяются. Сайт с выбранного снимка
 просмотри отдельно на компьютере и узком мобильном экране.
 
+Живое превью и TLS (`SITE-04`):
+
+```sh
+curl -i --http1.1 -A "TelegramBot (like TwitterBot)" -I https://getpisa.app/
+curl -i --http1.1 -A "TelegramBot (like TwitterBot)" -I https://getpisa.app/assets/og-image.png
+curl --tlsv1.2 --tls-max 1.2 --ciphers ECDHE-RSA-AES128-GCM-SHA256 -sSI https://getpisa.app/
+echo | openssl s_client -connect getpisa.app:443 -servername getpisa.app -showcerts
+```
+
 ## Одна окончательная нативная сборка
 
 `./scripts/build.sh` — существующий путь Pretest + Release + упаковка + DMG для релизного `Pisa.app`. Для точечной проверки приложения без DMG и полного прогона используй `./scripts/build.sh --app-only --skip-pretest` (или `--changed-from <commit>`). Для сборки тестового таргета `PisaTests.app` (содержит все `--*-self-test`, `--*-preview`, проверки макета и распознавания; релизный `Pisa.app` больше не содержит тестового кода и CLI-флагов самопроверки) используй `./scripts/build.sh --tests-only --skip-pretest`, а для одновременной сборки обоих таргетов — `./scripts/build.sh --with-tests`. Скрипт изменяет проект через XcodeGen, подготавливает/патчит Vendor, копирует `dependencies.resolved.json`, может устанавливать runtime. Поэтому его нельзя без проверки запускать поверх параллельной незавершённой работы.

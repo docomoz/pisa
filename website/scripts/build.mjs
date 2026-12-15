@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { measurementIdFromConfig } from './analytics-config.mjs';
 import { renderCases } from './render-cases.mjs';
+import { CASE_OG_CARDS } from '../content/cases/og.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const publicFiles = {
@@ -26,6 +27,7 @@ const publicFiles = {
   '/assets/settings-storage.png': 'image/png',
   '/assets/welcome.png': 'image/png',
   '/assets/og-image.png': 'image/png',
+  ...Object.fromEntries(CASE_OG_CARDS.map(card => [`/${card.output}`, 'image/png'])),
 };
 const generatedFiles = await renderCases({ root });
 const allPublicFiles = { ...publicFiles, ...generatedFiles };

@@ -228,7 +228,7 @@ function renderHubPage(cases, categories) {
   const title = 'Сценарии использования Pisa — расшифровка встреч на Mac';
   const description = '16 сценариев записи и расшифровки встреч локально на Mac: IT, менеджмент, Zoom, Контур.Толк, Телемост, Google Meet, Telegram, Obsidian и MCP для ИИ-агента.';
   const canonical = `${SITE_ORIGIN}/cases/`;
-  const ogImage = `${SITE_ORIGIN}/assets/og-image.png`;
+  const ogImage = `${SITE_ORIGIN}/assets/og/cases.png`;
   const ogImageAlt = 'Сценарии использования Pisa на Mac';
 
   const jsonLd = {
@@ -448,7 +448,7 @@ function renderCasePage(item, caseBySlug, totalCases) {
   const screenshotSrc = normalizeRootPath(item.screenshot?.src);
   const heroShotHtml = renderCaseShot(item.screenshot, { priority: true });
   const secondaryShotHtml = renderCaseShot(item.secondaryScreenshot, { priority: false });
-  const ogImage = `${SITE_ORIGIN}/assets/og-image.png`;
+  const ogImage = `${SITE_ORIGIN}/assets/og/${slug}.png`;
   const ogImageAlt = String(item.seoTitle ?? `Pisa — ${item.navTitle ?? ''}`);
   const articleImage = `${SITE_ORIGIN}${screenshotSrc}`;
 
