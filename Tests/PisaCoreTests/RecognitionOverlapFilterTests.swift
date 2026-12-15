@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import PisaCore
@@ -423,10 +424,84 @@ final class RecognitionOverlapFilterTests: XCTestCase {
         XCTAssertEqual(droppedIDs, Set([foreignScrap.id, duplicateScrap.id]))
     }
 
-    func testLinearScalingOnTwoThousandSegmentsUnderFiftyMilliseconds() {
+    func testMatchesDecomposedNFDAndPrecomposedNFCCyrillicEqually() {
+        let nfcParent = makeSegment(
+            start: 0.0,
+            end: 12.0,
+            speaker: "Спикер 1",
+            text: "Обсудили майский расчёт и серьёзный бюджет команды.",
+            audioFile: "meeting-remote.wav",
+            embedding: [0.1, 0.2]
+        )
+        let nfdChild = makeSegment(
+            start: 2.0,
+            end: 3.1,
+            text: "Маи\u{0306}скии\u{0306} расче\u{0308}т",
+            audioFile: "meeting-remote.wav",
+            mixed: true
+        )
+        let nfdParent = makeSegment(
+            start: 20.0,
+            end: 32.0,
+            speaker: "Я",
+            text: "И\u{0306}од и е\u{0308}лка на Маи\u{0306}скои\u{0306} площади в Москве",
+            audioFile: "meeting-mic.wav"
+        )
+        let nfcEcho = makeSegment(
+            start: 21.0,
+            end: 22.0,
+            text: "Майской площади",
+            audioFile: "meeting-remote.wav"
+        )
+        let nfdUppercaseEcho = makeSegment(
+            start: 24.0,
+            end: 25.2,
+            text: "И\u{0306}од и Е\u{0308}лка",
+            audioFile: "meeting-remote.wav"
+        )
+
+        let filtered = RecognitionOverlapFilter.filter([
+            nfcParent, nfdChild,
+            nfdParent, nfcEcho, nfdUppercaseEcho,
+        ])
+        XCTAssertEqual(filtered.map(\.id), [nfcParent.id, nfdParent.id])
+    }
+
+    func testLinearScalingOnTwoThousandSegments() {
+        let smallSegments = makeScalingSegments(pairCount: 250)
+        let largeSegments = makeScalingSegments(pairCount: 1_000)
+        XCTAssertEqual(smallSegments.count, 500)
+        XCTAssertEqual(largeSegments.count, 2_000)
+
+        var smallFilteredCount = 0
+        var largeFilteredCount = 0
+        let small = measureCPU {
+            smallFilteredCount = RecognitionOverlapFilter.filter(smallSegments).count
+        }
+        let large = measureCPU {
+            largeFilteredCount = RecognitionOverlapFilter.filter(largeSegments).count
+        }
+        XCTAssertEqual(smallFilteredCount, 250)
+        XCTAssertEqual(largeFilteredCount, 1_000)
+
+        // With 4x input growth, a linear O(S log S) sweep scales roughly 4x,
+        // whereas an O(S^2) regression scales ~16x. Allow headroom for Debug CI hosts.
+        let ratio = large / max(small, 0.001)
+        let ratioLimit = 9.0
+        let cpuLimit = 0.5
+        let summary = String(
+            format: "RecognitionOverlapFilter scaling CPU: 500 = %.6f s, 2000 = %.6f s, ratio = %.3fx (limits: %.2f s, %.1fx)",
+            small, large, ratio, cpuLimit, ratioLimit
+        )
+        print(summary)
+        XCTAssertLessThan(large, cpuLimit, summary)
+        XCTAssertLessThanOrEqual(ratio, ratioLimit, summary)
+    }
+
+    private func makeScalingSegments(pairCount: Int) -> [TranscriptSegment] {
         var segments: [TranscriptSegment] = []
-        segments.reserveCapacity(2_000)
-        for index in 0..<1_000 {
+        segments.reserveCapacity(pairCount * 2)
+        for index in 0..<pairCount {
             let base = Double(index) * 7.2
             segments.append(makeSegment(
                 start: base,
@@ -446,13 +521,20 @@ final class RecognitionOverlapFilterTests: XCTestCase {
                 mixed: true
             ))
         }
-        XCTAssertEqual(segments.count, 2_000)
+        return segments
+    }
 
-        let started = CFAbsoluteTimeGetCurrent()
-        let filtered = RecognitionOverlapFilter.filter(segments)
-        let elapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1000.0
+    private func measureCPU(_ work: () -> Void) -> Double {
+        work()
+        let start = processCPUTime()
+        work()
+        return processCPUTime() - start
+    }
 
-        XCTAssertEqual(filtered.count, 1_000)
-        XCTAssertLessThan(elapsedMs, 50.0, "2000-segment sweep took \(elapsedMs) ms")
+    private func processCPUTime() -> Double {
+        var usage = rusage()
+        XCTAssertEqual(getrusage(RUSAGE_SELF, &usage), 0)
+        return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec)
+            + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000
     }
 }

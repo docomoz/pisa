@@ -6,8 +6,10 @@ import Foundation
 /// "Собеседники" remote track).
 public enum RecognitionOverlapFilter {
     private enum TrackKind: Equatable {
-        case mic(String?)
-        case remote(String?)
+        case micFile
+        case micInferred
+        case remoteFile
+        case remoteInferred
         case other(String)
     }
 
@@ -37,40 +39,53 @@ public enum RecognitionOverlapFilter {
             let duration = validTiming ? (segment.end - segment.start) : 0
             self.duration = duration
 
+            let fileIsMic: Bool
             if let file = segment.audioFile {
                 if file.contains("-mic.") {
-                    self.track = .mic(file)
+                    self.track = .micFile
+                    fileIsMic = true
                 } else if file.contains("-remote.") {
-                    self.track = .remote(file)
+                    self.track = .remoteFile
+                    fileIsMic = false
                 } else {
                     self.track = .other(file)
+                    fileIsMic = false
                 }
             } else if segment.speaker == "Я" {
-                self.track = .mic(nil)
+                self.track = .micInferred
+                fileIsMic = false
             } else {
-                self.track = .remote(nil)
+                self.track = .remoteInferred
+                fileIsMic = false
             }
 
-            let trimmedSpeaker = segment.speaker.trimmingCharacters(in: .whitespacesAndNewlines)
-            let isUnidentifiedSpeaker = trimmedSpeaker.isEmpty || trimmedSpeaker == TranscriptSegment.unidentifiedSpeaker
-            self.isUnidentifiedRemote = isUnidentifiedSpeaker || segment.speakerEvidenceIsMixed == true
-            self.isUnidentifiedOrMixed = isUnidentifiedSpeaker || segment.speakerEvidenceIsMixed == true
+            let isUnidentifiedSpeaker = RecognitionOverlapFilter.isUnidentifiedSpeakerName(segment.speaker)
+            let isMixed = segment.speakerEvidenceIsMixed == true
+            self.isUnidentifiedRemote = isUnidentifiedSpeaker || isMixed
+            self.isUnidentifiedOrMixed = isUnidentifiedSpeaker || isMixed
 
-            let fileIsMic = segment.audioFile?.contains("-mic.") == true
             self.isMicForEcho = (fileIsMic || segment.speaker == "Я")
                 && !isUnidentifiedSpeaker
-                && segment.speakerEvidenceIsMixed != true
+                && !isMixed
             self.isRemoteForEcho = !fileIsMic && segment.speaker != "Я"
 
             let tokens = RecognitionOverlapFilter.tokenize(segment.text)
             self.words = tokens
-            self.wordSet = duration >= 2.0 ? Set(tokens) : []
-            self.meaningfulWords = RecognitionOverlapFilter.extractMeaningfulWords(from: tokens)
-            self.collapsedEchoWords = (duration > 0 && duration <= 2.2 && tokens.count <= 6)
+            let isPlaceholder = tokens.isEmpty || tokens.allSatisfy { $0 == "неразборчиво" }
+            self.isPlaceholder = isPlaceholder
+            self.wordSet = (!isPlaceholder && duration >= 2.0) ? Set(tokens) : []
+            let isProtectedReply = isTarget
+                && duration > 0
+                && duration <= 2.2
+                && !tokens.isEmpty
+                && tokens.allSatisfy { RecognitionOverlapFilter.protectedShortReplies.contains($0) }
+            self.isProtectedReply = isProtectedReply
+            self.meaningfulWords = (isTarget && duration > 0 && duration <= 2.2 && !isPlaceholder && !isProtectedReply)
+                ? RecognitionOverlapFilter.extractMeaningfulWords(from: tokens)
+                : []
+            self.collapsedEchoWords = (isTarget && self.isRemoteForEcho && self.isUnidentifiedRemote && !isProtectedReply && duration > 0 && duration <= 2.2 && (2...6).contains(tokens.count))
                 ? RecognitionOverlapFilter.collapseStutters(tokens)
                 : []
-            self.isPlaceholder = tokens.isEmpty || tokens.allSatisfy { $0 == "неразборчиво" }
-            self.isProtectedReply = !tokens.isEmpty && tokens.allSatisfy { RecognitionOverlapFilter.protectedShortReplies.contains($0) }
         }
     }
 
@@ -283,20 +298,31 @@ public enum RecognitionOverlapFilter {
     }
 
     private static func sameTrack(_ lhs: TrackKind, _ rhs: TrackKind) -> Bool {
-        switch (lhs, rhs) {
-        case (.mic(let a), .mic(let b)):
-            return a == nil && b == nil || a == b || (a?.contains("-mic.") == true && b?.contains("-mic.") == true)
-        case (.remote(let a), .remote(let b)):
-            if a == nil && b == nil { return true }
-            if let a, let b {
-                return a == b || (a.contains("-remote.") && b.contains("-remote."))
-            }
-            return false
-        case (.other(let a), .other(let b)):
-            return a == b
-        default:
+        lhs == rhs
+    }
+
+    private static func isUnidentifiedSpeakerName(_ speaker: String) -> Bool {
+        if speaker == "Я" { return false }
+        if speaker == TranscriptSegment.unidentifiedSpeaker || speaker.isEmpty { return true }
+        let scalars = speaker.unicodeScalars
+        var start = scalars.startIndex
+        var end = scalars.endIndex
+        while start < end {
+            let s = scalars[start]
+            if !(s.properties.isWhitespace || s.value == 0x200B) { break }
+            start = scalars.index(after: start)
+        }
+        while end > start {
+            let prev = scalars.index(before: end)
+            let s = scalars[prev]
+            if !(s.properties.isWhitespace || s.value == 0x200B) { break }
+            end = prev
+        }
+        if start == end { return true }
+        if start == scalars.startIndex && end == scalars.endIndex {
             return false
         }
+        return speaker[start..<end] == TranscriptSegment.unidentifiedSpeaker
     }
 
     private static func isLexicalDuplicate(child: PreparedItem, parent: PreparedItem) -> Bool {
@@ -479,7 +505,76 @@ public enum RecognitionOverlapFilter {
     }
 
     private static func tokenize(_ text: String) -> [String] {
-        let normalized = text.precomposedStringWithCanonicalMapping.lowercased()
+        var tokens: [String] = []
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(32)
+
+        func flushToken() {
+            guard !bytes.isEmpty else { return }
+            tokens.append(String(decoding: bytes, as: UTF8.self))
+            bytes.removeAll(keepingCapacity: true)
+        }
+
+        @inline(__always)
+        func appendBMP(_ value: UInt32) {
+            if value < 0x80 {
+                bytes.append(UInt8(value))
+            } else {
+                bytes.append(UInt8(0xC0 | (value >> 6)))
+                bytes.append(UInt8(0x80 | (value & 0x3F)))
+            }
+        }
+
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if v < 0x80 {
+                if (0x61...0x7A).contains(v) || (0x30...0x39).contains(v) {
+                    bytes.append(UInt8(v))
+                } else if (0x41...0x5A).contains(v) {
+                    bytes.append(UInt8(v + 0x20))
+                } else {
+                    flushToken()
+                }
+                continue
+            }
+
+            if (0x0430...0x044F).contains(v) {
+                appendBMP(v)
+                continue
+            }
+            if (0x0410...0x042F).contains(v) {
+                appendBMP(v + 0x20)
+                continue
+            }
+            if v == 0x0401 || v == 0x0451 {
+                appendBMP(0x0435)
+                continue
+            }
+
+            let props = scalar.properties
+            guard props.canonicalCombiningClass == .notReordered else {
+                return tokenizeNormalized(text.precomposedStringWithCanonicalMapping.lowercased())
+            }
+            if props.isAlphabetic || props.numericType != nil {
+                for lowerScalar in props.lowercaseMapping.unicodeScalars {
+                    if lowerScalar.value == 0x0451 {
+                        appendBMP(0x0435)
+                    } else {
+                        for b in lowerScalar.utf8 {
+                            bytes.append(b)
+                        }
+                    }
+                }
+            } else {
+                flushToken()
+            }
+        }
+
+        flushToken()
+        return tokens
+    }
+
+    private static func tokenizeNormalized(_ normalized: String) -> [String] {
         var tokens: [String] = []
         var current = ""
         for ch in normalized {
