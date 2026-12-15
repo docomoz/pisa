@@ -27,7 +27,7 @@ class GitVersioningTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(dir=_executable_temp_dir())
         self.addCleanup(self.temp.cleanup)
-        self.repo = pathlib.Path(self.temp.name)
+        self.repo = pathlib.Path(self.temp.name).resolve()
         self.git('init', '-q', '-b', 'master')
         self.git('config', 'user.name', 'Test')
         self.git('config', 'user.email', 'test@example.invalid')

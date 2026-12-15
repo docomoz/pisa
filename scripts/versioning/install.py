@@ -25,7 +25,6 @@ install_dir = common / 'pisa-versioning'
 install_dir.mkdir(exist_ok=True)
 for script in ('bump.py', 'check.py', 'merge_plist.py'):
     shutil.copy2(root / 'scripts/versioning' / script, install_dir / script)
-legacy_driver = 'python3 ' + shlex.quote(str(install_dir / 'merge_plist.py')) + ' %O %A %B'
 driver = (
     'sh -c \'top=$(git rev-parse --show-toplevel 2>/dev/null || pwd); '
     'script="$top/scripts/versioning/merge_plist.py"; '
@@ -34,8 +33,19 @@ driver = (
     + shlex.quote(str(install_dir / 'merge_plist.py'))
     + ' %O %A %B'
 )
+
+
+def is_known_driver(value):
+    if value == driver:
+        return True
+    if not (value.startswith('python3 ') and value.endswith(' %O %A %B')):
+        return False
+    parts = shlex.split(value)
+    return len(parts) == 5 and Path(parts[1]).resolve() == (install_dir / 'merge_plist.py').resolve()
+
+
 existing = subprocess.run(['git', 'config', '--get', 'merge.pisa-plist.driver'], capture_output=True, text=True)
-if existing.returncode == 0 and existing.stdout.strip() not in (driver, legacy_driver):
+if existing.returncode == 0 and not is_known_driver(existing.stdout.strip()):
     sys.exit('A different pisa-plist merge driver is already configured.')
 subprocess.run(['git', 'config', 'merge.pisa-plist.driver', driver], check=True)
 for name in ('pre-commit', 'pre-merge-commit'):
