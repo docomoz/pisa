@@ -68,6 +68,15 @@ final class VocabularyDictionaryTests: XCTestCase {
         XCTAssertThrowsError(try removal.restoring(in: " "))
     }
 
+    func testUndoTrailingEntryBeforeCarriageReturnAndAppendedNewlineUsesUTF8Boundary() throws {
+        let source = "API\rLLM"
+        let removal = try VocabularyDictionary.removing(VocabularyDictionary.entries(in: source)[1], from: source)
+        XCTAssertEqual(removal.vocabulary, "API\r")
+        let appended = TranscriptTerms.adding("Новый", to: removal.vocabulary)
+        XCTAssertEqual(appended, "API\r\nНовый")
+        XCTAssertEqual(try removal.restoring(in: appended), "API\rLLM\nНовый")
+    }
+
     func testReplacementRejectsEmptyInvalidAndDuplicatesButAllowsUnchangedValue() throws {
         let source = "API;Северный Атлас;LLM’ки"
         let entry = VocabularyDictionary.entries(in: source)[0]

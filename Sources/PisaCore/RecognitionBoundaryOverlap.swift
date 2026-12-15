@@ -37,8 +37,13 @@ enum RecognitionBoundaryOverlap {
               let secondRange = Range(b[1].range, in: right) else { return nil }
         let dashes: Set<Character> = ["-", "‐", "‑", "‒", "–", "—"]
         func touchesCompound(_ range: Range<String.Index>, in text: String) -> Bool {
-            (range.lowerBound > text.startIndex && dashes.contains(text[text.index(before: range.lowerBound)])) ||
-            (range.upperBound < text.endIndex && dashes.contains(text[range.upperBound]))
+            guard let lower = String.Index(range.lowerBound, within: text),
+                  let upper = String.Index(range.upperBound, within: text) else { return true }
+            if let prev = text.index(lower, offsetBy: -1, limitedBy: text.startIndex),
+               dashes.contains(text[prev]) {
+                return true
+            }
+            return upper < text.endIndex && dashes.contains(text[upper])
         }
         guard !touchesCompound(leftRange, in: left), !touchesCompound(rightRange, in: right) else { return nil }
         // Removing a word must not leave the rest of a quotation or parenthesis

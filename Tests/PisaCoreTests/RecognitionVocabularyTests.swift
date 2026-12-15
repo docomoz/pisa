@@ -168,4 +168,25 @@ final class RecognitionVocabularyTests: XCTestCase {
             "в 2GIS'а"
         )
     }
+
+    func testScanWordTokensKeepsNFDCyrillicGraphemesIntactAndSourceBaseUsesUTF16Bounds() {
+        let text = "под е\u{0308}лкой, и\u{0306} и O'е\u{0308}лке"
+        var words: [String] = []
+        var allBoundsAligned = true
+        RecognitionVocabulary.scanWordTokens(in: text) { word, _, range in
+            words.append(word)
+            if String.Index(range.lowerBound, within: text) == nil
+                || String.Index(range.upperBound, within: text) == nil {
+                allBoundsAligned = false
+            }
+        }
+        XCTAssertEqual(words, ["под", "е\u{0308}лкой", "и\u{0306}", "и", "O'е\u{0308}лке"])
+        XCTAssertTrue(allBoundsAligned)
+        XCTAssertTrue(RecognitionVocabulary.contains("под", in: text))
+        XCTAssertEqual(RecognitionVocabulary.apply(to: text, vocabulary: "ёлка"), text)
+
+        let suffixed = NSMutableString(string: "с 2гис'ом и два гиса") as String
+        XCTAssertEqual(RecognitionVocabulary.apply(to: suffixed, vocabulary: "2ГИС"), "с 2ГИС'ом и 2ГИС'а")
+        XCTAssertEqual(RecognitionVocabulary.apply(to: "с 2ГИС'ом-то", vocabulary: "2ГИС"), "с 2ГИС'ом-то")
+    }
 }

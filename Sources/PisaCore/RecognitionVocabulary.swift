@@ -83,7 +83,8 @@ enum RecognitionVocabulary {
                     } else {
                         switch ns.properties.generalCategory {
                         case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
-                             .decimalNumber, .letterNumber, .otherNumber:
+                             .decimalNumber, .letterNumber, .otherNumber,
+                             .nonspacingMark, .spacingMark, .enclosingMark:
                             isLN = true
                         default:
                             isLN = false
@@ -127,7 +128,8 @@ enum RecognitionVocabulary {
                                     isL = false
                                 } else {
                                     switch ls.properties.generalCategory {
-                                    case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+                                    case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                                         .nonspacingMark, .spacingMark, .enclosingMark:
                                         isL = true
                                     default:
                                         isL = false
@@ -217,7 +219,7 @@ enum RecognitionVocabulary {
                         required = [RecognitionVocabulary.fold(String(firstWord))]
                     }
                 }
-                guard let expression = RecognitionVocabulary.expression(for: #"(?<![\p{L}\p{N}])(?:"# + pattern + #")(?![\p{L}\p{N}])"#) else { continue }
+                guard let expression = RecognitionVocabulary.expression(for: #"(?<![\p{L}\p{M}\p{N}])(?:"# + pattern + #")(?![\p{L}\p{M}\p{N}])"#) else { continue }
                 let isMultiWord = !numericAcronym && term.contains(where: \.isWhitespace)
                 let preserveLowercaseMidSentence = !numericAcronym && !isMultiWord
                     && RecognitionVocabulary.preservesLowercaseCommonNoun(term)
@@ -243,7 +245,7 @@ enum RecognitionVocabulary {
                 } : []
                 let alternatives = [RecognitionVocabulary.spellingPattern(stem)] + splits
                 let endingPattern = "(" + endings.joined(separator: "|") + ")"
-                let pattern = #"(?<![\p{L}\p{N}])(?:"# + alternatives.joined(separator: "|") + ")" + endingPattern + #"(?![\p{L}\p{N}])"#
+                let pattern = #"(?<![\p{L}\p{M}\p{N}])(?:"# + alternatives.joined(separator: "|") + ")" + endingPattern + #"(?![\p{L}\p{M}\p{N}])"#
                 guard let expression = RecognitionVocabulary.expression(for: pattern) else { continue }
                 let foldedStem = RecognitionVocabulary.fold(stem)
                 let parts = foldedStem.split { $0 == "-" || $0 == "." }
@@ -341,9 +343,9 @@ enum RecognitionVocabulary {
                 }
             }
             let leading = requiresExactCase
-                ? #"(?<![\p{L}\p{M}\p{N}_/@\\\-‐‑])(?<![\p{L}\p{M}\p{N}]['’])"# : #"(?<![\p{L}\p{N}])"#
+                ? #"(?<![\p{L}\p{M}\p{N}_/@\\\-‐‑])(?<![\p{L}\p{M}\p{N}]['’])"# : #"(?<![\p{L}\p{M}\p{N}])"#
             let trailing = requiresExactCase
-                ? #"(?![\p{L}\p{M}\p{N}_/@\\\-‐‑])(?!['’][\p{L}\p{M}\p{N}])"# : #"(?![\p{L}\p{N}])"#
+                ? #"(?![\p{L}\p{M}\p{N}_/@\\\-‐‑])(?!['’][\p{L}\p{M}\p{N}])"# : #"(?![\p{L}\p{M}\p{N}])"#
             let pattern = leading + "(?:" + body + ")" + trailing
             guard let expression = RecognitionVocabulary.expression(for: pattern) else { return nil }
             self.acronym = acronym
@@ -418,7 +420,9 @@ enum RecognitionVocabulary {
                     let source = ns.substring(with: match.range)
                     let range = match.range(at: 2)
                     let suffix = range.location == NSNotFound ? "" : ns.substring(with: range)
-                    let sourceBase = suffix.isEmpty ? source : String(source.dropLast(suffix.count))
+                    let sourceBase = (range.location == NSNotFound || range.location < match.range.location)
+                        ? source
+                        : ns.substring(with: NSRange(location: match.range.location, length: range.location - match.range.location))
                     guard (!vocab.families.isExplicit(source) || AbbreviationFamilies.key(source) == AbbreviationFamilies.key(rule.term)),
                           (!vocab.families.isExplicit(sourceBase) || AbbreviationFamilies.key(sourceBase) == AbbreviationFamilies.key(rule.term)) else { continue }
                     if suffix.first.map(AbbreviationFamilies.hyphens.contains) == true,

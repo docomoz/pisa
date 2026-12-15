@@ -73,7 +73,7 @@ public enum VocabularyDictionary {
             // separator; insert one so undo cannot accidentally join the two terms.
             let needsSeparator = range.location == (vocabulary as NSString).length &&
                 current.utf8.count > vocabulary.utf8.count &&
-                !VocabularyDictionary.startsWithSeparator(String(current.dropFirst(vocabulary.count))) &&
+                !VocabularyDictionary.startsWithSeparator(String(decoding: current.utf8.dropFirst(vocabulary.utf8.count), as: UTF8.self)) &&
                 !VocabularyDictionary.endsWithSeparator(removed)
             result.insert(removed + (needsSeparator ? "\n" : ""), at: range.location)
             return result as String

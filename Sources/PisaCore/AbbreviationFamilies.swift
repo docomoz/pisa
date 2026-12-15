@@ -40,7 +40,7 @@ struct AbbreviationFamilies {
     )
     private static let endingSet = Set(endings)
     private static let endingsByLastLetter = Dictionary(grouping: endings, by: \.last)
-    private static let token = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+(?:['’\-‐‑][\p{L}\p{N}]+)*"#)
+    private static let token = try! NSRegularExpression(pattern: #"[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['’\-‐‑][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*"#)
     private static let russianFunctionWords: Set<String> = [
         "а", "без", "близ", "будто", "бы", "в", "вблизи", "ввиду", "вдоль",
         "взамен", "вместо", "вне", "внутри", "во", "вокруг", "вопреки",
@@ -449,14 +449,16 @@ struct AbbreviationFamilies {
             return val
         }
         for match in Self.token.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
-            guard let range = Range(match.range, in: text) else { continue }
-            let token = String(text[range])
+            guard let range = Range(match.range, in: text),
+                  let lower = String.Index(range.lowerBound, within: text),
+                  let upper = String.Index(range.upperBound, within: text) else { continue }
+            let token = String(text[lower..<upper])
             let spelling = includeInferred ? form(token) : known(token)
             guard let replacement = spelling?.text, replacement != token else { continue }
             guard !resolvedProtected().contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { continue }
             // Do not repair a fragment of an identifier, address or hyphenated name.
-            let before = text[..<range.lowerBound].last
-            let after = text[range.upperBound...].first
+            let before = text.index(lower, offsetBy: -1, limitedBy: text.startIndex).map { text[$0] }
+            let after = upper < text.endIndex ? text[upper] : nil
             let attached = "_/@\\-‐‑"
             guard before.map({ attached.contains($0) }) != true,
                   after.map({ attached.contains($0) }) != true else { continue }

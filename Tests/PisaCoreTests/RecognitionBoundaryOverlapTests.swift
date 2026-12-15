@@ -122,4 +122,11 @@ final class RecognitionBoundaryOverlapTests: XCTestCase {
         XCTAssertNil(resolve(whole, rightText: "Данные"))
         XCTAssertNil(resolve(whole, leftText: "Данные"))
     }
+
+    func testPrependAndCombiningPrefixesDoNotCrashAndRespectBoundaries() {
+        XCTAssertNil(RecognitionBoundaryOverlap.candidate(left: "Все эти \u{0600}данные", right: "\u{0600}данные, уже готовы"))
+        XCTAssertNil(RecognitionBoundaryOverlap.candidate(left: "Все эти !\u{FF9E}данные", right: "!\u{FF9E}данные, уже готовы"))
+        XCTAssertEqual(RecognitionBoundaryOverlap.candidate(left: "\u{0600}эти данные", right: "данные, уже готовы"), "данные")
+        XCTAssertEqual(RecognitionBoundaryOverlap.candidate(left: "!\u{FF9E} эти данные", right: "данные, уже готовы"), "данные")
+    }
 }

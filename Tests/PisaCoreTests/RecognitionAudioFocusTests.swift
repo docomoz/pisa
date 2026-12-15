@@ -63,4 +63,24 @@ final class RecognitionAudioFocusTests: XCTestCase {
         let tooFar = "мы будем вместе обсуждать одну давно известную очень большую систему Сбераз название там с нашей командой"
         XCTAssertTrue(RecognitionAudioFocus.ranges(original: tooFar, targets: [target(tooFar, "название")], words: timed, duration: 5).isEmpty)
     }
+
+    func testNFDCyrillicWordsAroundTargetsAndNumericBoundsWorkSafely() throws {
+        let text = "одна е\u{0308}лка мои\u{0306} тайна четыре пять шесть"
+        let timed = words([("одна", 0.1, 0.3), ("ёлка", 0.4, 0.7), ("мой", 0.8, 1.0),
+                           ("четыре", 2.0, 2.3), ("пять", 2.4, 2.7), ("шесть", 2.8, 3.0)])
+        XCTAssertEqual(RecognitionAudioFocus.ranges(original: text, targets: [target(text, "тайна")], words: timed, duration: 4), [0..<3.5])
+
+        let orig = "сегодня е\u{0308}лка 25% ошипка $50 мои\u{0306} завтра"
+        let heard = "сегодня ёлка 25 ошибка 50 мой завтра"
+        let timedHeard = heard.split(separator: " ").enumerated().map { idx, tok in
+            RecognitionTimedWord(text: String(tok), start: Double(idx) * 0.6 + 0.1, end: Double(idx) * 0.6 + 0.5)
+        }
+        let windows = try XCTUnwrap(FirstPassCrop.plan(
+            original: orig,
+            canonicalAcoustic: RecognitionAcousticResult(text: heard, words: timedHeard),
+            duration: 6.0
+        ))
+        XCTAssertEqual(windows.count, 1)
+        XCTAssertEqual(String(orig[windows[0].sourceGapRange]), " ошипка ")
+    }
 }

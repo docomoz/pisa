@@ -2,7 +2,7 @@ import Foundation
 
 /// Finds audio using uniquely matched surrounding words, never proportional text positions.
 enum RecognitionAudioFocus {
-    private static let pattern = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)?"#)
+    private static let pattern = try! NSRegularExpression(pattern: #"[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['’][\p{L}\p{M}\p{N}]+)?"#)
     private static func key(_ value: String) -> String {
         value.lowercased().replacingOccurrences(of: "ё", with: "е").replacingOccurrences(of: "’", with: "'")
     }
@@ -212,7 +212,7 @@ enum FirstPassCrop {
         let range: Range<String.Index>
     }
 
-    private static let tokenPattern = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)?"#)
+    private static let tokenPattern = try! NSRegularExpression(pattern: #"[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:['’][\p{L}\p{M}\p{N}]+)?"#)
 
     private static func normalize(_ value: String) -> String {
         value.lowercased().replacingOccurrences(of: "ё", with: "е").replacingOccurrences(of: "’", with: "'")
@@ -256,13 +256,19 @@ enum FirstPassCrop {
     }
 
     private static func after(_ token: Token, in text: String) -> String.Index {
-        let end = token.range.upperBound
-        return isStandaloneNumber(token, in: text) && text[end...].first == "%" ? text.index(after: end) : end
+        guard let end = String.Index(token.range.upperBound, within: text) else { return token.range.upperBound }
+        guard isStandaloneNumber(token, in: text),
+              text[end...].first == "%",
+              let next = text.index(end, offsetBy: 1, limitedBy: text.endIndex) else { return end }
+        return next
     }
 
     private static func before(_ token: Token, in text: String) -> String.Index {
-        let start = token.range.lowerBound
-        return isStandaloneNumber(token, in: text) && text[..<start].last == "$" ? text.index(before: start) : start
+        guard let start = String.Index(token.range.lowerBound, within: text) else { return token.range.lowerBound }
+        guard isStandaloneNumber(token, in: text),
+              text[..<start].last == "$",
+              let prev = text.index(start, offsetBy: -1, limitedBy: text.startIndex) else { return start }
+        return prev
     }
 
     private static func alignedNumbers(_ timed: [RecognitionTimedWord], source: [Token],

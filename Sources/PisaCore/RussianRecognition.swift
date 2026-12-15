@@ -769,7 +769,11 @@ enum RussianRecognition {
             let token = source[index], target = independent[index]
             let range = NSRange(token.range, in: original)
             let isCommonWord = target.key.count >= 5 && TranscriptTerms.isCommonRussianWord(target.key)
-            guard token.key.count == target.key.count,
+            guard let tokenLower = String.Index(token.range.lowerBound, within: original),
+                  String.Index(token.range.upperBound, within: original) != nil,
+                  token.key.count == target.key.count,
+                  token.text.count == token.key.count,
+                  target.text.count == target.key.count,
                   isCommonWord || AbbreviationFamilies.isRussianFunctionWord(target.key),
                   !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
                   original[..<token.range.lowerBound].unicodeScalars.last.map(attached.contains) != true,
@@ -799,8 +803,11 @@ enum RussianRecognition {
             }
             allRepeated = allRepeated && repeated
             for change in differences.reversed() {
-                let start = original.index(token.range.lowerBound, offsetBy: change.offset)
-                let letter = target.text[target.text.index(target.text.startIndex, offsetBy: change.offset)]
+                guard let start = original.index(tokenLower, offsetBy: change.offset, limitedBy: original.endIndex),
+                      start < original.endIndex,
+                      let targetIndex = target.text.index(target.text.startIndex, offsetBy: change.offset, limitedBy: target.text.endIndex),
+                      targetIndex < target.text.endIndex else { return nil }
+                let letter = target.text[targetIndex]
                 result.replaceCharacters(in: NSRange(start...start, in: original),
                                          with: original[start].isUppercase ? letter.uppercased() : letter.lowercased())
             }
@@ -2253,7 +2260,7 @@ enum RussianRecognition {
         }
     }
 
-    private static let wordPattern = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+"#)
+    private static let wordPattern = try! NSRegularExpression(pattern: #"[\p{L}\p{N}][\p{L}\p{M}\p{N}]*"#)
 
     private static func tokens(in text: String) -> [Token] {
         wordPattern.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).compactMap {

@@ -157,4 +157,11 @@ final class RecognitionBoundaryRepairTests: XCTestCase {
         let proposal = try XCTUnwrap(RecognitionBoundaryRepair.proposal(probe, unionWords: whole))
         XCTAssertNil(RecognitionBoundaryRepair.confirm(proposal, reread: "Обещали первую полную реализацию."))
     }
+
+    func testPrependAndCombiningPrefixesDoNotCrashInBoundaryProbe() {
+        XCTAssertNil(probe(leftText: "В ноябре обещали \u{0600}первым.", rightText: "\u{0600}первоу реализацию, давай оставим."))
+        XCTAssertNil(probe(leftText: "В ноябре обещали !\u{FF9E}первым.", rightText: "!\u{FF9E}первоу реализацию, давай оставим."))
+        XCTAssertNotNil(probe(leftText: "\u{0600}В ноябре обещали первым.", rightText: "первоу реализацию, давай оставим."))
+        XCTAssertNotNil(probe(leftText: "!\u{FF9E} В ноябре обещали первым.", rightText: "первоу реализацию, давай оставим."))
+    }
 }

@@ -1146,4 +1146,29 @@ final class RussianRecognitionTests: XCTestCase {
         }
     }
 
+    func testCyrillicSpellingKeepsNFDCyrillicWordsAndGuardsNonOneToOneLowercasing() throws {
+        let repair = try XCTUnwrap(RussianRecognition.cyrillicSpelling(
+            original: "Е\u{0308}лка и провірку завтра.",
+            heard: "елка и проверку завтра",
+            vocabulary: ""
+        ))
+        XCTAssertEqual(repair.text, "Е\u{0308}лка и проверку завтра.")
+
+        XCTAssertNil(RussianRecognition.cyrillicSpelling(
+            original: "Обсудим \u{0130}провірку завтра.",
+            heard: "обсудим ипроверку завтра",
+            vocabulary: ""
+        ))
+        XCTAssertNil(RussianRecognition.cyrillicSpelling(
+            original: "Обсудим \u{0600}провірку завтра.",
+            heard: "обсудим проверку завтра",
+            vocabulary: ""
+        ))
+        XCTAssertNil(RussianRecognition.cyrillicSpelling(
+            original: "Обсудим провірку\u{200D} завтра.",
+            heard: "обсудим проверку завтра",
+            vocabulary: ""
+        ))
+    }
+
 }

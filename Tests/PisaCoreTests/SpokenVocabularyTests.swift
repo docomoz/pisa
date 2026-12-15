@@ -1050,4 +1050,35 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertEqual(altBrands.promptHypothesis("Работали сроки даты."), "Работали с RocketData.")
         XCTAssertEqual(SpokenVocabulary("Mindbox").apply(to: "В мае box закрыли."), "В мае box закрыли.")
     }
+
+    func testGluedHyphenAndCombiningPrefixInputsDoNotCrashAndPreserveValidHyphens() {
+        let vocabulary = SpokenVocabulary("2ГИС, Яндекс, B2B, тест")
+        for sample in ["\u{0600}test", "\u{0600}привет", "!\u{FF9E}", " \u{FF9E}", "-\u{FF9E}", "-\u{FF9E}test"] {
+            for input in [sample, NSMutableString(string: sample) as String] {
+                XCTAssertEqual(vocabulary.apply(to: input), sample)
+                let assessment = vocabulary.promptAssessment(canonical: input)
+                XCTAssertEqual(assessment.text, sample)
+                XCTAssertTrue(assessment.cyrillicSites.isEmpty)
+            }
+        }
+        XCTAssertEqual(SpokenVocabulary("Яндекс").apply(to: "Уточнили по-Яндексу."), "Уточнили по-Яндексу.")
+        XCTAssertEqual(SpokenVocabulary("B2B").apply(to: "Для битуби-рынка и супер-битуби."), "Для B2B-рынка и супер-битуби.")
+    }
+
+    func testNFDCyrillicWordsStayWholeInApply() {
+        let vocabulary = SpokenVocabulary("Лка, ОД")
+        XCTAssertEqual(vocabulary.apply(to: "е\u{0308}лка и и\u{0306}од и и\u{0306}."), "е\u{0308}лка и и\u{0306}од и и\u{0306}.")
+        XCTAssertEqual(SpokenVocabulary("2ГИС").apply(to: "е\u{0308}лка, и\u{0306}, два гиса"), "е\u{0308}лка, и\u{0306}, 2ГИС'а")
+    }
+
+    func testCyrillicNameSentenceBoundaryAccountsForEmojiAndNFDCharacters() throws {
+        let dictionary = SpokenVocabulary("Бронегис, Геопэй")
+        let source = "Вчера 😊 е\u{0308}лка обсудим геопий. Проверим Бронегис в четверг."
+        let primary = "Вчера 😊 е\u{0308}лка обсудим Эгиопой. Проверим Бронегис в четверг."
+        let reading = try XCTUnwrap(dictionary.cyrillicNameReading(original: source, acoustic: source, primary: primary))
+        XCTAssertEqual(
+            reading.confirmedText("Е\u{0308}лка обсудим Геопэй.", language: "Russian"),
+            "Вчера 😊 е\u{0308}лка обсудим Геопэй. Проверим Бронегис в четверг."
+        )
+    }
 }

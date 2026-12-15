@@ -198,7 +198,7 @@ struct SpokenVocabulary {
         names.insert("аш")
         return names
     }()
-    private static let plainWordRegex = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+"#)
+    private static let plainWordRegex = try! NSRegularExpression(pattern: #"[\p{L}\p{N}][\p{L}\p{M}\p{N}]*"#)
 
     private static let cyrillicConsonantScalarValues: Set<UInt32> = [
         0x431, 0x432, 0x433, 0x434, 0x436, 0x437, 0x43A, 0x43B, 0x43C, 0x43D,
@@ -254,7 +254,9 @@ struct SpokenVocabulary {
         guard allowSingleToken || matches.count >= 2 else { return text }
         var result = text
         for (idx, match) in matches.enumerated().reversed() {
-            guard let range = Range(match.range, in: result) else { continue }
+            guard let range = Range(match.range, in: result),
+                  String.Index(range.lowerBound, within: result) != nil,
+                  String.Index(range.upperBound, within: result) != nil else { continue }
             let token = String(result[range])
             let lower = token.lowercased()
             let isSingleConsonantInInitialismSpan = allowLeadingUppercaseConsonant && matches.count >= 2
@@ -1089,8 +1091,9 @@ struct SpokenVocabulary {
                         && (right.isEmpty || (i + 1 + right.count <= keys.count
                             && keys[(i + 1)..<(i + 1 + right.count)].elementsEqual(right)))
                 }
+                let trailing = Range(range, in: original).map { original[$0.upperBound...] } ?? ""
                 let endsAtSentence = !right.isEmpty
-                    && original.dropFirst(NSMaxRange(range)).trimmingCharacters(in: .whitespaces).first.map({ ".!?…".contains($0) }) == true
+                    && trailing.trimmingCharacters(in: .whitespaces).first.map({ ".!?…".contains($0) }) == true
                     && reread.trimmingCharacters(in: .whitespacesAndNewlines).last.map({ ".!?…".contains($0) }) == true
                 if withConjunction.count == 1 {
                     let idx = withConjunction[0]
@@ -1761,7 +1764,7 @@ struct SpokenVocabulary {
     func focusedNameHypothesis(original: String, corroboration: String) -> String? {
         var seen: Set<String> = []
         let phrases = nameInstrumentals.compactMap { name -> String? in
-            let pattern = #"(?<![\p{L}\p{N}])с\s+"# + NSRegularExpression.escapedPattern(for: name) + #"(?![\p{L}\p{N}])"#
+            let pattern = #"(?<![\p{L}\p{M}\p{N}])с\s+"# + NSRegularExpression.escapedPattern(for: name) + #"(?![\p{L}\p{M}\p{N}])"#
             let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
             guard corroboration.range(of: pattern, options: options) != nil,
                   original.range(of: pattern, options: options) == nil,
@@ -2965,11 +2968,13 @@ struct SpokenVocabulary {
     }
     private static func hasGluedLeadingHyphen(before range: NSRange, in text: String) -> Bool {
         guard let stringRange = Range(range, in: text),
-              stringRange.lowerBound > text.startIndex else { return false }
-        let hyphenIndex = text.index(before: stringRange.lowerBound)
-        guard AbbreviationFamilies.hyphens.contains(text[hyphenIndex]),
-              hyphenIndex > text.startIndex else { return false }
-        let beforeHyphen = text[text.index(before: hyphenIndex)]
+              let lowerBound = String.Index(stringRange.lowerBound, within: text),
+              let hyphenIndex = text.index(lowerBound, offsetBy: -1, limitedBy: text.startIndex),
+              AbbreviationFamilies.hyphens.contains(text[hyphenIndex]),
+              let beforeHyphenIndex = text.index(hyphenIndex, offsetBy: -1, limitedBy: text.startIndex) else {
+            return false
+        }
+        let beforeHyphen = text[beforeHyphenIndex]
         return beforeHyphen.isLetter || beforeHyphen.isNumber
     }
     private static func isStandaloneBoundaryWord(_ word: String) -> Bool {

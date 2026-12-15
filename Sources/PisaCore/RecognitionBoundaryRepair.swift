@@ -39,11 +39,13 @@ enum RecognitionBoundaryRepair {
             }
         }
         func safeBoundary(_ token: Token) -> Bool {
-            guard token.canonical.count >= 4, token.canonical.allSatisfy(\.isLetter) else { return false }
+            guard token.canonical.count >= 4, token.canonical.allSatisfy(\.isLetter),
+                  let lower = String.Index(token.range.lowerBound, within: source),
+                  let upper = String.Index(token.range.upperBound, within: source) else { return false }
             let attached: Set<Character> = ["-", "‐", "‑", "‒", "–", "—", "«", "»", "“", "”", "\"", "'", "‘", "’", "„", "‟", "(", ")", "[", "]", "{", "}"]
-            if token.range.lowerBound > source.startIndex,
-               attached.contains(source[source.index(before: token.range.lowerBound)]) { return false }
-            if token.range.upperBound < source.endIndex, attached.contains(source[token.range.upperBound]) { return false }
+            if let prev = source.index(lower, offsetBy: -1, limitedBy: source.startIndex),
+               attached.contains(source[prev]) { return false }
+            if upper < source.endIndex, attached.contains(source[upper]) { return false }
             return true
         }
     }
