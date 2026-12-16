@@ -101,6 +101,58 @@ final class BackchannelLanguageTests: XCTestCase {
         XCTAssertNil(start("Follow than.", "Follow them.", "Follow them.", "Follow Dan", vocabulary: "Follow"))
     }
 
+    func testForeignEndingCandidateStartMatchesForeignEndingStartAndValidatesLeadIn() {
+        let acousticWords = [
+            RecognitionTimedWord(text: "Follow", start: 0.12, end: 0.72),
+            RecognitionTimedWord(text: "Dan", start: 0.72, end: 1.0),
+        ]
+        let acoustic = RecognitionAcousticResult(text: "Follow Dan", words: acousticWords)
+        let candidateStart = BackchannelLanguage.foreignEndingCandidateStart(
+            original: "Follow than.",
+            acoustic: acoustic,
+            sampleCount: 16_000
+        )
+        let fullStart = BackchannelLanguage.foreignEndingStart(
+            original: "Follow than.",
+            reread: "Follow them.",
+            padded: "Follow them.",
+            language: "English",
+            acoustic: acoustic,
+            sampleCount: 16_000,
+            vocabulary: ""
+        )
+        XCTAssertEqual(candidateStart, 6720)
+        XCTAssertEqual(candidateStart, fullStart)
+
+        XCTAssertNil(BackchannelLanguage.foreignEndingCandidateStart(
+            original: "Follow than.",
+            acoustic: acoustic,
+            sampleCount: 33_000
+        ))
+        XCTAssertNil(BackchannelLanguage.foreignEndingCandidateStart(
+            original: "Go in.",
+            acoustic: RecognitionAcousticResult(
+                text: "Go on",
+                words: [
+                    RecognitionTimedWord(text: "Go", start: 0.10, end: 0.50),
+                    RecognitionTimedWord(text: "on", start: 0.50, end: 0.90),
+                ]
+            ),
+            sampleCount: 16_000
+        ))
+        XCTAssertNil(BackchannelLanguage.foreignEndingCandidateStart(
+            original: "Follow than.",
+            acoustic: RecognitionAcousticResult(
+                text: "Fellow Dan",
+                words: [
+                    RecognitionTimedWord(text: "Fellow", start: 0.12, end: 0.72),
+                    RecognitionTimedWord(text: "Dan", start: 0.72, end: 1.0),
+                ]
+            ),
+            sampleCount: 16_000
+        ))
+    }
+
     func testSilentTailOnlyRetriesTheLeadWordAndStillRequiresTheEntireEnglishReply() {
         var retries = 0
         func confirm(_ candidate: String, _ focused: String, retry: String) -> Bool {

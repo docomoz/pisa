@@ -1081,4 +1081,97 @@ final class SpokenVocabularyTests: XCTestCase {
             "Вчера 😊 е\u{0308}лка обсудим Геопэй. Проверим Бронегис в четверг."
         )
     }
+
+    func testFocusedNameHintPreservesYoDistinctionAndCaseInsensitiveMatch() {
+        let vocabulary = SpokenVocabulary("Алёна, Елена, Анжела")
+        XCTAssertEqual(
+            vocabulary.focusedNameHypothesis(
+                original: "Обсудим Саленой и с Еленой.",
+                corroboration: "Обсудим с алёной и с Еленой."
+            ),
+            "с Алёной"
+        )
+        XCTAssertEqual(
+            vocabulary.focusedNameHypothesis(
+                original: "Обсудим Саленой и Еленой.",
+                corroboration: "Обсудим с алёной и с Еленой."
+            ),
+            "с Алёной, с Еленой"
+        )
+        XCTAssertNil(
+            vocabulary.focusedNameHypothesis(
+                original: "Обсудим с Алёной детали.",
+                corroboration: "Обсудим с алёной детали."
+            )
+        )
+        XCTAssertNil(
+            vocabulary.focusedNameHypothesis(
+                original: "Обсудим Саленой детали.",
+                corroboration: "Обсудим с Аленой детали."
+            )
+        )
+        let duplicate = SpokenVocabulary("Анжела, Анжела")
+        XCTAssertEqual(
+            duplicate.focusedNameHypothesis(
+                original: "Обсудим Санджело.",
+                corroboration: "Обсудим с анжелой."
+            ),
+            "с Анжелой"
+        )
+    }
+
+    func testNumericEndingVocabularyStaysCompactForLargeGlossaryAndMatchesGuard() {
+        let noNumeric = SpokenVocabulary("CRM, Марина, 21АБВ")
+        XCTAssertFalse(noNumeric.hasNumericTerms)
+        XCTAssertFalse(noNumeric.needsNumericEndingCheck(in: "Проверим поиск внутри 21АБВ и обсудим результаты."))
+
+        let fillerTerms = (1...260).map { "Термин\($0)" }.joined(separator: ", ")
+        let largeGlossary = "1АБВ, 2АБВ, 3АБВ, 4АБВ, CRM, \(fillerTerms), 5АБВ, 7АБВ"
+        let vocabulary = SpokenVocabulary(largeGlossary)
+        XCTAssertTrue(vocabulary.hasNumericTerms)
+
+        let text = "Проверим поиск внутри CRM и 5АБВ и обсудим результаты."
+        XCTAssertTrue(vocabulary.needsNumericEndingCheck(in: text))
+        XCTAssertFalse(vocabulary.needsNumericEndingCheck(in: "Проверим поиск внутри 5АБВ'а и обсудим результаты."))
+        XCTAssertFalse(vocabulary.needsNumericEndingCheck(in: "Проверим поиск внутри CRM и обсудим результаты."))
+
+        let compact = vocabulary.numericEndingVocabulary(in: text)
+        let entries = compact.components(separatedBy: ", ").filter { !$0.isEmpty }
+        XCTAssertEqual(Set(entries), Set(["5АБВ", "5АБВ'а", "5АБВ'ом", "5АБВ'е", "5АБВ'у", "CRM"]))
+        XCTAssertLessThan(entries.count, 10)
+
+        // Four already-inflected numeric terms in text must not consume the 4 base slots
+        // and starve the fifth bare trigger term or overflow maxTerms.
+        let inflectedAndTriggerText = "Сначала 1АБВ'а, 2АБВ'ом, 3АБВ'е, 4АБВ'у, а внутри 5АБВ и обсудим результаты."
+        XCTAssertTrue(vocabulary.needsNumericEndingCheck(in: inflectedAndTriggerText))
+        let prioritized = vocabulary.numericEndingVocabulary(in: inflectedAndTriggerText, maxTerms: 6)
+            .components(separatedBy: ", ").filter { !$0.isEmpty }
+        for expected in ["5АБВ", "5АБВ'а", "5АБВ'ом", "5АБВ'е", "5АБВ'у"] {
+            XCTAssertTrue(prioritized.contains(expected), "Missing \(expected) in \(prioritized)")
+        }
+
+        // Aliases like "2ГИС, 2GIS" must not burn base slots or displace the actual token in text.
+        let aliasVocab = SpokenVocabulary("1АБВ, 2АБВ, 3АБВ, 2GIS, 2ГИС")
+        let aliasText = "Проверим поиск внутри 2ГИС и обсудим результаты."
+        XCTAssertTrue(aliasVocab.needsNumericEndingCheck(in: aliasText))
+        let aliasCompact = aliasVocab.numericEndingVocabulary(in: aliasText)
+            .components(separatedBy: ", ").filter { !$0.isEmpty }
+        XCTAssertEqual(Set(aliasCompact), Set(["2ГИС", "2ГИС'а", "2ГИС'ом", "2ГИС'е", "2ГИС'у"]))
+    }
+
+    func testRelevantAndMatchingPromptTermsHandleFoldedMatches() {
+        let vocabulary = SpokenVocabulary("Фёкла, 7АБВ, Кварц")
+        XCTAssertEqual(
+            vocabulary.relevantTerms(in: ["Проверим у феклы и API.", "Здесь ещё 7АБВ."]),
+            "Фёкла, 7АБВ, API"
+        )
+        XCTAssertEqual(
+            vocabulary.matchingPromptTerms(["Фёкла", "7АБВ", "API", "Кварц"], inAny: ["у Феклы", "про API"]),
+            ["Фёкла", "API"]
+        )
+        XCTAssertEqual(
+            vocabulary.matchingPromptTerms(["Фёкла", "7АБВ", "Кварц"], inAll: ["у Феклы 7АБВ", "про фёклу и 7АБВ"]),
+            ["Фёкла", "7АБВ"]
+        )
+    }
 }

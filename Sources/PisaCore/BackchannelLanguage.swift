@@ -996,27 +996,42 @@ enum BackchannelLanguage {
         return .disputed
     }
 
+    /// When primary and acoustic hear the same Latin lead-in word on a <= 2s turn,
+    /// return the sample offset midway through that lead word so the second word
+    /// stays intact for a focused primary reread.
+    static func foreignEndingCandidateStart(original: String, acoustic: RecognitionAcousticResult, sampleCount: Int) -> Int? {
+        guard sampleCount <= 2 * 16_000,
+              [original, acoustic.text].allSatisfy({ isLatinSpeech($0) && !containsLiteralMarks($0)
+                  && $0.allSatisfy({ $0.isLetter || $0.isWhitespace || ".,!?…".contains($0) }) }) else { return nil }
+        let primary = RussianRecognition.words(original)
+        let heard = acoustic.words.map { $0.text.lowercased() }
+        guard primary.count == 2, heard.count == 2, heard == RussianRecognition.words(acoustic.text),
+              primary[0].count >= 4, primary[0] == heard[0],
+              [primary[1], heard[1]].allSatisfy({ (2...5).contains($0.count) }),
+              let first = acoustic.words.first, let last = acoustic.words.last,
+              first.start.isFinite, first.end.isFinite, last.start.isFinite, last.end.isFinite,
+              first.start >= 0, first.end - first.start >= 0.25, first.end <= last.start,
+              last.end > last.start, last.end <= Double(sampleCount) / 16_000 + 0.02 else { return nil }
+        let start = Int(((first.start + first.end) / 2 * 16_000).rounded())
+        return (0..<sampleCount).contains(start) ? start : nil
+    }
+
     /// When all three decoders hear the same foreign first word, focus the
     /// primary on the disputed ending. Keep half of the agreed word as a
     /// phonetic lead-in, leaving every sample of the second word intact.
     static func foreignEndingStart(original: String, reread: String, padded: String, language: String?,
                                    acoustic: RecognitionAcousticResult, sampleCount: Int, vocabulary: String) -> Int? {
-        guard language?.lowercased() == "english", shouldRecheckLexical(original, duration: Double(sampleCount) / 16000,
-                  vocabulary: vocabulary), sampleCount <= 2 * 16000,
-              [original, reread, acoustic.text].allSatisfy({ isLatinSpeech($0) && !containsLiteralMarks($0)
-                  && $0.allSatisfy({ $0.isLetter || $0.isWhitespace || ".,!?…".contains($0) }) }),
+        guard language?.lowercased() == "english",
+              shouldRecheckLexical(original, duration: Double(sampleCount) / 16000, vocabulary: vocabulary),
+              let start = foreignEndingCandidateStart(original: original, acoustic: acoustic, sampleCount: sampleCount),
+              isLatinSpeech(reread), !containsLiteralMarks(reread),
+              reread.allSatisfy({ $0.isLetter || $0.isWhitespace || ".,!?…".contains($0) }),
               confirmsLatinSource(original: reread, reread: padded) else { return nil }
         let primary = RussianRecognition.words(original), checked = RussianRecognition.words(reread)
-        let heard = acoustic.words.map { $0.text.lowercased() }
-        guard primary.count == 2, checked.count == 2, heard.count == 2, heard == RussianRecognition.words(acoustic.text),
-              primary[0].count >= 4, primary[0] == checked[0], checked[0] == heard[0],
-              (2...5).contains(checked[1].count), [primary[1], heard[1]].allSatisfy({ (2...5).contains($0.count) }),
-              primary[1] != checked[1], !reread.dropFirst().contains(where: \.isUppercase),
-              let first = acoustic.words.first, let last = acoustic.words.last,
-              first.start.isFinite, first.end.isFinite, last.start.isFinite, last.end.isFinite,
-              first.start >= 0, first.end - first.start >= 0.25, first.end <= last.start,
-              last.end > last.start, last.end <= Double(sampleCount) / 16000 + 0.02 else { return nil }
-        return Int(((first.start + first.end) / 2 * 16_000).rounded())
+        guard checked.count == 2, primary[0] == checked[0],
+              (2...5).contains(checked[1].count), primary[1] != checked[1],
+              !reread.dropFirst().contains(where: \.isUppercase) else { return nil }
+        return start
     }
 
     /// Cropping the first, already confirmed word can change its ending in

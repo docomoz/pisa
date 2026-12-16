@@ -76,7 +76,13 @@ struct SpokenVocabulary {
         let hasCyrillicLetters: Bool
         let isFunctionWordBase: Bool
         let isNumericAcronym: Bool
+        let isNumericForm: Bool
         let eligibleForNearMiss: Bool
+    }
+    private struct FocusedNameMatcher {
+        let name: String
+        let foldedNeedle: String
+        let regex: NSRegularExpression
     }
     private struct CyrillicInflectionCandidate {
         let term: String
@@ -137,6 +143,7 @@ struct SpokenVocabulary {
     private let cyrillicFuzzyVowelDroppedByBase: [String: [Int]]
     private let cyrillicFuzzyAOByBase: [String: [Int]]
     private let termVerificationInfo: [TermVerificationInfo]
+    private let containsTermByTerm: [String: RecognitionVocabulary.ContainsTerm]
     private let twoConsonantTermsBySkel: [String: [Int]]
     private let longArticulatoryInfosByFirst: [Character: [Int]]
     private let multiComponentBrandsByComp1First: [Character: [MultiComponentBrand]]
@@ -160,6 +167,7 @@ struct SpokenVocabulary {
     private let maxSpelledInitialismCount: Int
     private let cyrillicInitialisms: [(term: String, latin: String)]
     private let nameInstrumentals: [String]
+    private let focusedNameMatchers: [FocusedNameMatcher]
     private let cyrillicNamesBySound: [String: [String]]
     private let technologyVocabulary: TechnologyVocabulary
     private static let splitCyrillicFunctionParts: Set<String> = ["с", "в", "к", "у", "о", "и", "а"]
@@ -578,7 +586,22 @@ struct SpokenVocabulary {
                 hasCyrillicLetters: hasCyrillic,
                 isFunctionWordBase: isBase && AbbreviationFamilies.isRussianFunctionWord(term),
                 isNumericAcronym: isNumericAcronym,
+                isNumericForm: RecognitionVocabulary.numericForms(for: term) != nil,
                 eligibleForNearMiss: eligible && (isNumericAcronym || !initKeys.isEmpty || (hasCyrillic && foldedLetters.count >= 5) || soundKey.count >= 3)
+            )
+        }
+        self.containsTermByTerm = Dictionary(
+            self.termVerificationInfo.map { ($0.term, $0.containsTerm) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var seenNameInstrumentals: Set<String> = []
+        self.focusedNameMatchers = nameInstrumentals.compactMap { name in
+            guard seenNameInstrumentals.insert(name).inserted,
+                  let regex = Self.makeFocusedNameRegex(for: name) else { return nil }
+            return FocusedNameMatcher(
+                name: name,
+                foldedNeedle: name.lowercased().replacingOccurrences(of: "ё", with: "е"),
+                regex: regex
             )
         }
         self.entries = english.filter {
@@ -1050,6 +1073,60 @@ struct SpokenVocabulary {
         return RussianRecognition.needsNumericEndingCheck(in: text, vocabulary: vocabulary)
     }
 
+    /// Compact glossary for Qwen numeric-ending checks: prioritized triggered
+    /// bare numeric terms with their prompt endings, then other terms observed in `text`.
+    func numericEndingVocabulary(in text: String, maxTerms: Int = 24) -> String {
+        guard maxTerms > 0, !text.isEmpty else { return "" }
+        func key(_ value: String) -> String {
+            value.lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "'", with: "")
+        }
+        var seen: Set<String> = []
+        var selected: [String] = []
+        func append(_ term: String) {
+            guard selected.count < maxTerms else { return }
+            if seen.insert(key(term)).inserted { selected.append(term) }
+        }
+        var bases: Set<String> = []
+        func appendNumericWithEndings(_ term: String) {
+            append(term)
+            guard bases.count < 4, bases.insert(key(term)).inserted else { return }
+            for ending in AbbreviationFamilies.promptEndings {
+                append(AbbreviationFamilies.Form(base: term, ending: ending).text)
+            }
+        }
+        let triggeredNumericTerms = hasNumericTerms
+            ? RussianRecognition.numericBaseTerms(in: text, vocabulary: vocabulary)
+            : []
+        for term in triggeredNumericTerms {
+            appendNumericWithEndings(term)
+        }
+        let folded = RecognitionVocabulary.fold(text)
+        var observedOther: [String] = []
+        for info in termVerificationInfo {
+            if info.isNumericForm {
+                guard text.contains(info.term),
+                      info.containsTerm.matches(in: text, foldedText: folded) else { continue }
+                if triggeredNumericTerms.isEmpty {
+                    appendNumericWithEndings(info.term)
+                } else {
+                    observedOther.append(info.term)
+                }
+            } else if info.containsTerm.matches(in: text, foldedText: folded) {
+                observedOther.append(info.term)
+            }
+        }
+        for term in observedOther {
+            guard selected.count < maxTerms else { break }
+            append(term)
+        }
+        if selected.count < maxTerms {
+            for term in technologyVocabulary.observedTerms(in: [text], limit: min(6, maxTerms - selected.count)) {
+                append(term)
+            }
+        }
+        return selected.joined(separator: ", ")
+    }
+
     private static let russianVowels = Set("аеёиоуыэюя")
 
     private static func cyrillicSound(_ word: String) -> String {
@@ -1134,6 +1211,7 @@ struct SpokenVocabulary {
         lazy var rawKeys = independent.map { $0.text.lowercased().replacingOccurrences(of: "ё", with: "е") }
         lazy var protected = TranscriptOrthography.literalRanges(in: original) + TranscriptOrthography.glossaryRanges(in: original,
             vocabulary: vocabulary, range: NSRange(original.startIndex..., in: original))
+        lazy var originalFolded = RecognitionVocabulary.fold(original)
         var readings: [CyrillicNameReading] = []
         for i in words.indices {
             let old = keys[i], site = words[i].range
@@ -1158,7 +1236,10 @@ struct SpokenVocabulary {
             })
             guard matches.count == 1, let form = matches.first else { continue }
             let formKey = form.lowercased().replacingOccurrences(of: "ё", with: "е")
-            let adjacent = terms.filter { RecognitionVocabulary.contains($0, in: original) }.prefix(7) // perf-checked: existing tech debt — shortened phrase finds adjacent terms
+            let adjacent = termVerificationInfo.lazy
+                .filter { $0.containsTerm.matches(in: original, foldedText: originalFolded) }
+                .prefix(7)
+                .map(\.term)
             let context = (Array(adjacent) + [form]).joined(separator: ", ")
             let leftAnchors = Array(keys[..<i].suffix(2))
             let rightAnchors = Array(keys[(i + 1)...].prefix(2))
@@ -1239,9 +1320,12 @@ struct SpokenVocabulary {
         let lower = source.lowercased().replacingOccurrences(of: "ё", with: "е")
         guard !ending.isEmpty, lower.hasSuffix(acronym + ending),
               apply(to: source) == source,
-              !terms.contains(where: { RecognitionVocabulary.contains($0, in: source, foldedText: lower) }), // perf-checked: existing tech debt — suggestion checks source against active terms
-              promptHypothesis(source) == suggestion,
-              !terms.contains(where: { $0 != term && RecognitionVocabulary.contains($0, in: suggestion) }) else { return nil } // perf-checked: existing tech debt — suggestion checks competing terms
+              !termVerificationInfo.contains(where: { $0.containsTerm.matches(in: source, foldedText: lower) }),
+              promptHypothesis(source) == suggestion else { return nil }
+        let suggestionFolded = RecognitionVocabulary.fold(suggestion)
+        guard !termVerificationInfo.contains(where: {
+            $0.term != term && $0.containsTerm.matches(in: suggestion, foldedText: suggestionFolded)
+        }) else { return nil }
         return suggestion
     }
 
@@ -1252,17 +1336,42 @@ struct SpokenVocabulary {
     /// A compact glossary for a fresh decode, containing only terms observed in
     /// either hypothesis or supported by the existing conservative hint path.
     func relevantTerms(in texts: [String]) -> String {
-        let observed = texts.flatMap { [$0, promptHypothesis($0)] }
+        var seenObserved: Set<String> = []
+        let observed = texts.flatMap { [$0, promptHypothesis($0)] }.filter { seenObserved.insert($0).inserted }
+        let observedPairs = observed.map { ($0, RecognitionVocabulary.fold($0)) }
         var seen: Set<String> = []
         var relevant: [String] = []
-        for term in terms where observed.contains(where: { RecognitionVocabulary.contains(term, in: $0) }) { // perf-checked: existing tech debt — prompt shortlist scans observations
-            if seen.insert(term.lowercased()).inserted { relevant.append(term) }
+        for info in termVerificationInfo where observedPairs.contains(where: { info.containsTerm.matches(in: $0.0, foldedText: $0.1) }) {
+            if seen.insert(info.term.lowercased()).inserted { relevant.append(info.term) }
             if relevant.count == 8 { break }
         }
         if relevant.count < 8 {
             relevant += technologyVocabulary.observedTerms(in: texts, limit: 8 - relevant.count)
         }
         return relevant.joined(separator: ", ")
+    }
+
+    private func matchesPromptTerm(_ term: String, in text: String, foldedText: String) -> Bool {
+        if let compiled = containsTermByTerm[term] {
+            return compiled.matches(in: text, foldedText: foldedText)
+        }
+        return RecognitionVocabulary.contains(term, in: text, foldedText: foldedText)
+    }
+
+    func matchingPromptTerms(_ candidateTerms: [String], inAny texts: [String]) -> [String] {
+        guard !candidateTerms.isEmpty, !texts.isEmpty else { return [] }
+        let pairs = texts.map { ($0, RecognitionVocabulary.fold($0)) }
+        return candidateTerms.filter { term in
+            pairs.contains { matchesPromptTerm(term, in: $0.0, foldedText: $0.1) }
+        }
+    }
+
+    func matchingPromptTerms(_ candidateTerms: [String], inAll texts: [String]) -> [String] {
+        guard !candidateTerms.isEmpty, !texts.isEmpty else { return [] }
+        let pairs = texts.map { ($0, RecognitionVocabulary.fold($0)) }
+        return candidateTerms.filter { term in
+            pairs.allSatisfy { matchesPromptTerm(term, in: $0.0, foldedText: $0.1) }
+        }
     }
 
     /// Compact glossary for Qwen verification prompts. Small user dictionaries
@@ -1759,17 +1868,27 @@ struct SpokenVocabulary {
         promptResult(text).hasCyrillicHints
     }
 
+    private static func makeFocusedNameRegex(for name: String) -> NSRegularExpression? {
+        let pattern = #"(?<![\p{L}\p{M}\p{N}])с\s+"# + NSRegularExpression.escapedPattern(for: name) + #"(?![\p{L}\p{M}\p{N}])"#
+        return try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    }
+
     /// Give the audio decoder only explicit name phrases independently heard by
     /// the verifier. Its unrelated wording must not outweigh the original audio.
     func focusedNameHypothesis(original: String, corroboration: String) -> String? {
-        var seen: Set<String> = []
-        let phrases = nameInstrumentals.compactMap { name -> String? in
-            let pattern = #"(?<![\p{L}\p{M}\p{N}])с\s+"# + NSRegularExpression.escapedPattern(for: name) + #"(?![\p{L}\p{M}\p{N}])"#
-            let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
-            guard corroboration.range(of: pattern, options: options) != nil,
-                  original.range(of: pattern, options: options) == nil,
-                  seen.insert(name).inserted else { return nil }
-            return "с " + name
+        guard !focusedNameMatchers.isEmpty else { return nil }
+        let corroborationFolded = corroboration.lowercased().replacingOccurrences(of: "ё", with: "е")
+        let corroborationRange = NSRange(location: 0, length: corroboration.utf16.count)
+        lazy var originalFolded = original.lowercased().replacingOccurrences(of: "ё", with: "е")
+        lazy var originalRange = NSRange(location: 0, length: original.utf16.count)
+        var phrases: [String] = []
+        for matcher in focusedNameMatchers {
+            guard corroborationFolded.contains(matcher.foldedNeedle),
+                  matcher.regex.firstMatch(in: corroboration, range: corroborationRange) != nil else { continue }
+            let presentInOriginal = originalFolded.contains(matcher.foldedNeedle)
+                && matcher.regex.firstMatch(in: original, range: originalRange) != nil
+            guard !presentInOriginal else { continue }
+            phrases.append("с " + matcher.name)
         }
         return phrases.isEmpty ? nil : phrases.joined(separator: ", ")
     }

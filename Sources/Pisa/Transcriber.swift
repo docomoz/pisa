@@ -159,6 +159,7 @@ actor Transcriber {
         var qwenPromptEchoRetries = 0
         var paceSeconds = 0.0
         var primaryCacheMissWhileVerifierLoaded = 0
+        var peakThermalState = 0
         var preFilterSkips: [C1PreFilter: Int] = [:]
     }
 
@@ -166,19 +167,29 @@ actor Transcriber {
     private var c1Diagnostics = C1Diagnostics()
     private var batchRecognitionSession: ObjectIdentifier?
 
+    private func updateC1PeakThermal() {
+        c1Diagnostics.peakThermalState = max(
+            c1Diagnostics.peakThermalState,
+            ProcessInfo.processInfo.thermalState.rawValue
+        )
+    }
+
     private func beginC1() {
         c1Diagnostics.started = ProcessInfo.processInfo.systemUptime
+        updateC1PeakThermal()
     }
 
     private func beginC1Job() { c1Diagnostics.jobCalledQwen = false }
 
     private func finishC1Job() {
+        updateC1PeakThermal()
         c1Diagnostics.completedJobs += 1
         if c1Diagnostics.completedJobs.isMultiple(of: 100) { recordC1Aggregate(.interim) }
     }
 
     private func endC1() {
         guard let started = c1Diagnostics.started else { return }
+        updateC1PeakThermal()
         c1Diagnostics.totalSeconds = ProcessInfo.processInfo.systemUptime - started
         c1Diagnostics.started = nil
         recordC1Aggregate(.phaseEnd)
@@ -217,6 +228,7 @@ actor Transcriber {
                 "c1QwenPromptEchoRetries": Double(c1.qwenPromptEchoRetries),
                 "c1PaceSeconds": c1.paceSeconds,
                 "primaryCacheMissWhileVerifierLoaded": Double(c1.primaryCacheMissWhileVerifierLoaded),
+                "c1PeakThermalState": Double(c1.peakThermalState),
                 "c1PreFilterSkips": Double(skips)
             ]
             performanceDiagnostics?.merge(metrics) { _, snapshot in snapshot }
@@ -227,7 +239,7 @@ actor Transcriber {
         }
 
         // Scope 0 is an interim C1 snapshot, 1 closes C1 and 2 closes the batch.
-        Self.transcriptionLog.info("""
+        Self.transcriptionLog.notice("""
             C1 scope=\(aggregate.rawValue, privacy: .public) \
             jobs=\(c1.completedJobs, privacy: .public)/\(c1.deferredJobs, privacy: .public) seconds=\(totalSeconds, format: .fixed(precision: 2), privacy: .public) \
             jobsWithQwen=\(c1.jobsWithQwenCalls, privacy: .public) qwen=\(c1.qwenCalls, privacy: .public) \
@@ -235,6 +247,7 @@ actor Transcriber {
             crop=\(c1.qwenCropCalls, privacy: .public) full=\(c1.qwenFullCalls, privacy: .public) \
             hits=\(c1.qwenCacheHits, privacy: .public) echoRetries=\(c1.qwenPromptEchoRetries, privacy: .public) \
             paceSeconds=\(c1.paceSeconds, format: .fixed(precision: 2), privacy: .public) primaryMiss=\(c1.primaryCacheMissWhileVerifierLoaded, privacy: .public) \
+            peakThermal=\(c1.peakThermalState, privacy: .public) \
             skips=\(skips, privacy: .public) technicalTerm=\(skipCount(.technicalTerm), privacy: .public) \
             mixedWord=\(skipCount(.mixedWord), privacy: .public) script=\(skipCount(.scriptReread), privacy: .public) \
             russianAlternative=\(skipCount(.russianRereadAlternative), privacy: .public) filler=\(skipCount(.fillerAlternative), privacy: .public) \
@@ -3565,6 +3578,7 @@ actor Transcriber {
                 var primarySeen: Set<AudioFingerprint> = []
                 var acousticQueue: [[Float]] = []
                 var acousticSeen: Set<AudioFingerprint> = []
+                var foreignEndingCandidates: [(formatted: String, core: [Float])] = []
                 func enqueuePrimary(_ clip: [Float]) {
                     guard !clip.isEmpty else { return }
                     let key = AudioFingerprint(clip)
@@ -3590,15 +3604,29 @@ actor Transcriber {
                         && BackchannelLanguage.russianSpelling(ofFiller: formatted) != nil
                     let needsLexicalRetry = !hasFillerSpelling
                         && BackchannelLanguage.shouldRecheckLexical(formatted, duration: job.duration, vocabulary: recognitionVocabulary)
-                    if (job.isMic && job.duration <= 30 && job.expandedRange == nil && (hasFillerSpelling || needsLexicalRetry))
+                    let needsShortScriptRetry = !hasFillerSpelling
+                        && BackchannelLanguage.shouldVerifyShortScript(formatted, duration: job.duration, vocabulary: recognitionVocabulary)
+                    let hasMixedWord = BackchannelLanguage.mixedWordIndex(raw, duration: job.duration, vocabulary: recognitionVocabulary) != nil
+                    let needsMixedRevertRetry = hasMixedWord
+                        && (BackchannelLanguage.shouldVerifyShortScript(raw, duration: job.duration, vocabulary: recognitionVocabulary)
+                            || BackchannelLanguage.shouldRecheckLexical(raw, duration: job.duration, vocabulary: recognitionVocabulary))
+                    if (job.isMic && job.duration <= 30 && job.expandedRange == nil
+                            && (hasFillerSpelling || needsLexicalRetry || needsShortScriptRetry || needsMixedRevertRetry))
                         || BackchannelLanguage.shouldRecheck(formatted, duration: job.duration) {
                         let clip = reader.samples(at: Int64(job.sampleLower), count: fullLen)
                         enqueueAcoustic(BackchannelLanguage.retryAudio(clip))
                     }
-                    if BackchannelLanguage.mixedWordIndex(raw, duration: job.duration, vocabulary: recognitionVocabulary) != nil,
-                       let range = SpeechCoverage.unpaddedShortTurn(
-                        start: job.speechStart, duration: job.duration, sampleCount: fullLen) {
-                        enqueueAcoustic(reader.samples(at: Int64(job.sampleLower + range.lowerBound), count: range.count))
+                    if hasMixedWord {
+                        if let range = SpeechCoverage.unpaddedShortTurn(
+                            start: job.speechStart, duration: job.duration, sampleCount: fullLen) {
+                            enqueueAcoustic(reader.samples(at: Int64(job.sampleLower + range.lowerBound), count: range.count))
+                        }
+                        if needsMixedRevertRetry, job.duration <= 6,
+                           let range = SpeechCoverage.unpaddedTurn(
+                            start: job.speechStart, duration: job.duration, sampleCount: fullLen, minimumPadding: 0),
+                           range.count < fullLen {
+                            enqueueAcoustic(reader.samples(at: Int64(job.sampleLower + range.lowerBound), count: range.count))
+                        }
                     }
                     if RussianRecognition.isCyrillicSpeech(formatted),
                        let evidence = job.acoustic,
@@ -3648,7 +3676,18 @@ actor Transcriber {
                        range.count < fullLen {
                         enqueueAcoustic(reader.samples(at: Int64(job.sampleLower + range.lowerBound), count: range.count))
                     }
-                    if let expandedRange = job.expandedRange, job.duration < 2 {
+                    if job.duration <= 6,
+                       BackchannelLanguage.isLatinSpeech(formatted),
+                       RussianRecognition.words(formatted).count == 2,
+                       let range = SpeechCoverage.unpaddedTurn(start: job.speechStart, duration: job.duration, sampleCount: fullLen, minimumPadding: 320),
+                       range.count <= 2 * 16_000,
+                       (BackchannelLanguage.shouldRecheckLexical(formatted, duration: Double(range.count) / 16_000, vocabulary: recognitionVocabulary)
+                        || BackchannelLanguage.shouldRecheckLexical(formatted, duration: job.duration, vocabulary: recognitionVocabulary)) {
+                        let core = reader.samples(at: Int64(job.sampleLower + range.lowerBound), count: range.count)
+                        enqueueAcoustic(core)
+                        foreignEndingCandidates.append((formatted: formatted, core: core))
+                    }
+                    if let expandedRange = job.expandedRange, job.duration <= 2 {
                         enqueueAcoustic(reader.samples(at: Int64(expandedRange.lowerBound), count: expandedRange.count))
                     }
                 }
@@ -3852,6 +3891,31 @@ actor Transcriber {
                                                              stageRange: progressScale.verificationPrepRange),
                                        "Подготавливаю проверку", true)
                 }
+                func precomputeForeignEndingTails() async throws {
+                    guard !foreignEndingCandidates.isEmpty else { return }
+                    var tailClips: [[Float]] = []
+                    for candidate in foreignEndingCandidates {
+                        try Task.checkCancellation()
+                        guard let isolated = precomputedAcoustic[AudioFingerprint(candidate.core)] ?? nil,
+                              let start = BackchannelLanguage.foreignEndingCandidateStart(
+                                  original: candidate.formatted, acoustic: isolated, sampleCount: candidate.core.count) else { continue }
+                        let tail = Array(candidate.core[start...])
+                        guard !tail.isEmpty else { continue }
+                        tailClips.append(tail)
+                        tailClips.append(tail + [Float](repeating: 0, count: 2_000))
+                    }
+                    guard !tailClips.isEmpty else { return }
+                    for clip in tailClips {
+                        try Task.checkCancellation()
+                        guard precomputedPrimary[AudioFingerprint(clip)] == nil else { continue }
+                        let clipStarted = ContinuousClock.now
+                        precomputePrimary(clip, model: model)
+                        if sequentialModels {
+                            drainMemoryPressureCacheFlush()
+                            try await paceClip(performance, after: clipStarted)
+                        }
+                    }
+                }
                 if sequentialModels {
                     let sharedPrepKeys = primarySeen.intersection(acousticSeen)
                     var normalizedSharedCache: [AudioFingerprint: [Float]] = [:]
@@ -3936,6 +4000,11 @@ actor Transcriber {
                     }
                     russian?.releaseModel()
                     malloc_zone_pressure_relief(nil, 0)
+                    try await precomputeForeignEndingTails()
+                    if model.isPrimaryLoaded {
+                        model.releasePrimary()
+                        malloc_zone_pressure_relief(nil, 0)
+                    }
                 } else {
                     var normalizedPrepCache: [AudioFingerprint: [Float]] = [:]
                     func normalizedPrepClip(_ raw: [Float]) -> [Float] {
@@ -4014,6 +4083,7 @@ actor Transcriber {
                     for (clip, result) in zip(preGigaClips, preAcousticOutputs) {
                         precomputedAcoustic.updateValue(result, forKey: AudioFingerprint(clip))
                     }
+                    try await precomputeForeignEndingTails()
 
                     // Unload Parakeet and GigaAM completely before Phase C loads Qwen3-ASR
                     // so peak unified memory stays comfortably under budget.
@@ -4044,6 +4114,7 @@ actor Transcriber {
                 var jobsSinceCheckpoint = 0
                 var lastCheckpointSave = ContinuousClock.now
                 let indexByID = Dictionary(uniqueKeysWithValues: firstPass.segments.enumerated().map { ($0.element.id, $0.offset) })
+                let priorTailIndex = RecognitionContext.PreviousSameSpeakerTailIndex(segments: firstPass.segments)
                 for (jobOffset, job) in deferredJobs.enumerated() {
                     try Task.checkCancellation()
                     guard let segIdx = indexByID[job.segmentID] else { continue }
@@ -4069,8 +4140,7 @@ actor Transcriber {
                         precomputedPrimary: job.primaryOutput, precomputedAcoustic: job.acoustic,
                         allowVerifier: true, collectC1: true,
                         priorSpeakerTail: {
-                            RecognitionContext.previousSameSpeakerTail(
-                                before: firstPass.segments[segIdx], in: firstPass.segments)
+                            priorTailIndex.tail(before: firstPass.segments[segIdx], in: firstPass.segments)
                         },
                         onVerifyPaced: { didPaceVerify = true },
                         recordPromptedTerms: { terms in
@@ -5958,8 +6028,6 @@ actor Transcriber {
         let recognitionTiming = beginPerformanceInterval()
         defer { endPerformanceInterval(recognitionTiming, kind: "recognizeTotal") }
         let maxTokens = min(384, max(40, Int(duration * 12) + 16))
-        // On brief replies the vocabulary can be longer than the speech itself.
-        let decodingVocabulary = spokenVocabulary.decodingVocabulary
         func recordC1PreFilterSkip(_ reason: C1PreFilter) {
             if collectC1 { c1Diagnostics.preFilterSkips[reason, default: 0] += 1 }
         }
@@ -7002,10 +7070,8 @@ actor Transcriber {
                             }
                             windowClean.append(true)
                             cropOutputs.append(cropChecked.text)
-                            cropPromptTermsByWindow.append(promptTerms(cropVocab).filter { term in
-                                RecognitionVocabulary.contains(term, in: cropHyp) // perf-checked: existing tech debt — crop retry checks its acoustic text
-                                    || RecognitionVocabulary.contains(term, in: window.cropSourceText) // perf-checked: existing tech debt — crop retry checks its source text
-                            })
+                            cropPromptTermsByWindow.append(spokenVocabulary.matchingPromptTerms(
+                                promptTerms(cropVocab), inAny: [cropHyp, window.cropSourceText]))
                         }
                         let originalText = text
                         var acceptedWindowIndices: Set<Int> = []
@@ -7018,10 +7084,8 @@ actor Transcriber {
                             // The planner accounted for every disagreement. A term
                             // in the full shortlist can also be accounted for by
                             // agreement between both acoustic reads outside the crop.
-                            cropPromptTerms.formUnion(promptTerms(compactVocabulary).filter { term in
-                                RecognitionVocabulary.contains(term, in: canonical) // perf-checked: existing tech debt — diagnostics check the canonical text
-                                    && RecognitionVocabulary.contains(term, in: text) // perf-checked: existing tech debt — diagnostics check the primary text
-                            })
+                            cropPromptTerms.formUnion(spokenVocabulary.matchingPromptTerms(
+                                promptTerms(compactVocabulary), inAll: [canonical, text]))
                             if !cropPromptTerms.isEmpty { recordPromptedTerms(cropPromptTerms.sorted()) }
                             if let revised = RussianRecognition.revisedText(original: text, candidate: spliced.normalized,
                                 corroboration: rawHypothesis, hypothesis: hypothesis, vocabulary: vocabulary,
@@ -7134,8 +7198,9 @@ actor Transcriber {
         // anchored ending. Unrelated speech never receives these extra hints.
         if isRussian,
            spokenVocabulary.needsNumericEndingCheck(in: text) {
-            let checked = try await generate(language: "Russian", context: decodingVocabulary,
-                promptVocabulary: decodingVocabulary)
+            let numericVocabulary = spokenVocabulary.numericEndingVocabulary(in: text)
+            let checked = try await generate(language: "Russian", context: numericVocabulary,
+                promptVocabulary: numericVocabulary)
             let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
             if let revised = RussianRecognition.restoringNumericEndings(original: text, candidate: candidate, vocabulary: vocabulary) {
                 text = revised

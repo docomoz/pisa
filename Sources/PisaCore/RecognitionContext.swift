@@ -778,6 +778,106 @@ struct RecognitionContext {
         return Neighbors(preceding: previous.reversed(), following: Array(next))
     }
 
+    private static func hasMatchingSpeakerEmbedding(_ seg: TranscriptSegment, target: TranscriptSegment,
+                                                    minSpeakerSimilarity: Float) -> Bool? {
+        guard let a = seg.embedding, let b = target.embedding, !a.isEmpty, !b.isEmpty else { return nil }
+        guard a.count == b.count else { return false }
+        var dot: Float = 0, na: Float = 0, nb: Float = 0
+        for i in a.indices { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
+        let denom = sqrt(na) * sqrt(nb)
+        return denom > 1e-6 && (dot / denom) >= minSpeakerSimilarity
+    }
+
+    private static func isSameSpeakerCandidate(_ seg: TranscriptSegment, for target: TranscriptSegment,
+                                               isMic: Bool, targetHasEmbedding: Bool,
+                                               minSpeakerSimilarity: Float) -> Bool {
+        if isMic {
+            guard seg.speakerEvidenceIsMixed != true, target.speakerEvidenceIsMixed != true else { return false }
+            let segHasEmbedding = seg.embedding.map { !$0.isEmpty } ?? false
+            if segHasEmbedding || targetHasEmbedding {
+                return hasMatchingSpeakerEmbedding(seg, target: target, minSpeakerSimilarity: minSpeakerSimilarity) ?? false
+            }
+            if seg.speaker == "Я" && target.speaker == "Я" { return true }
+            return seg.speaker == target.speaker && !isAutomaticSpeakerName(seg.speaker) && seg.speaker != "Собеседник"
+        }
+        if let matched = hasMatchingSpeakerEmbedding(seg, target: target, minSpeakerSimilarity: minSpeakerSimilarity) {
+            return matched
+        }
+        return seg.speaker == target.speaker && !isAutomaticSpeakerName(seg.speaker) && seg.speaker != "Собеседник"
+    }
+
+    private static func trailingRussianTail(from prior: TranscriptSegment, maxWords: Int) -> String? {
+        let plain = withoutLiterals(prior.text).trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = tokens(plain)
+        guard words.count >= 4, isMostlyRussian(words) else { return nil }
+        let startIdx = max(0, words.count - maxWords)
+        let slice = String(plain[words[startIdx].range.lowerBound..<words[words.count - 1].range.upperBound])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return slice.isEmpty ? nil : slice
+    }
+
+    /// Precomputed per-track `(end, index)` index for `previousSameSpeakerTail`,
+    /// reading live segment text and language mutations across Phase C1 jobs.
+    struct PreviousSameSpeakerTailIndex {
+        private let indicesByTrack: [String: [Int]]
+
+        init(segments: [TranscriptSegment]) {
+            var grouped: [String: [Int]] = [:]
+            for idx in segments.indices {
+                guard let track = segments[idx].audioFile else { continue }
+                grouped[track, default: []].append(idx)
+            }
+            for track in grouped.keys {
+                grouped[track]?.sort { lhs, rhs in
+                    let leftEnd = segments[lhs].end, rightEnd = segments[rhs].end
+                    if leftEnd != rightEnd { return leftEnd < rightEnd }
+                    return lhs < rhs
+                }
+            }
+            self.indicesByTrack = grouped
+        }
+
+        func tail(before target: TranscriptSegment, in segments: [TranscriptSegment],
+                  maxGap: Double = 5.0, maxWords: Int = 16,
+                  minSpeakerSimilarity: Float = 0.72) -> String? {
+            guard let track = target.audioFile,
+                  let trackIndices = indicesByTrack[track], !trackIndices.isEmpty else { return nil }
+            let isMic = track.contains("-mic.")
+            let targetHasEmbedding = target.embedding.map { !$0.isEmpty } ?? false
+            let maxEnd = target.start + 0.05
+            let minEnd = target.start - maxGap
+            var lo = 0, hi = trackIndices.count
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if segments[trackIndices[mid]].end <= maxEnd {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            var bestIndex: Int?
+            var bestEnd = -Double.infinity
+            var pos = lo - 1
+            while pos >= 0 {
+                let idx = trackIndices[pos]
+                let seg = segments[idx]
+                if seg.end < minEnd - 1e-12 { break }
+                if bestIndex != nil && seg.end < bestEnd { break }
+                if seg.id != target.id,
+                   target.start - seg.end <= maxGap,
+                   seg.independentRecognitionLanguage != false,
+                   RecognitionContext.isSameSpeakerCandidate(seg, for: target, isMic: isMic,
+                       targetHasEmbedding: targetHasEmbedding, minSpeakerSimilarity: minSpeakerSimilarity) {
+                    bestIndex = idx
+                    bestEnd = seg.end
+                }
+                pos -= 1
+            }
+            guard let bestIndex else { return nil }
+            return RecognitionContext.trailingRussianTail(from: segments[bestIndex], maxWords: maxWords)
+        }
+    }
+
     /// Brief trailing excerpt (12–16 words) of the immediately preceding turn
     /// by the same speaker within `maxGap` seconds for Phase C Qwen continuity.
     static func previousSameSpeakerTail(before target: TranscriptSegment, in segments: [TranscriptSegment],
@@ -786,38 +886,21 @@ struct RecognitionContext {
         guard let track = target.audioFile else { return nil }
         let isMic = track.contains("-mic.")
         let targetHasEmbedding = target.embedding.map { !$0.isEmpty } ?? false
-        func hasMatchingEmbedding(_ seg: TranscriptSegment) -> Bool? {
-            guard let a = seg.embedding, let b = target.embedding, !a.isEmpty, !b.isEmpty else { return nil }
-            guard a.count == b.count else { return false }
-            var dot: Float = 0, na: Float = 0, nb: Float = 0
-            for i in a.indices { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
-            let denom = sqrt(na) * sqrt(nb)
-            return denom > 1e-6 && (dot / denom) >= minSpeakerSimilarity
-        }
-        let candidates = segments.filter { seg in
+        var bestPrior: TranscriptSegment?
+        for seg in segments {
             guard seg.id != target.id, seg.audioFile == track,
                   seg.end <= target.start + 0.05, target.start - seg.end <= maxGap,
-                  seg.independentRecognitionLanguage != false else { return false }
-            if isMic {
-                guard seg.speakerEvidenceIsMixed != true, target.speakerEvidenceIsMixed != true else { return false }
-                let segHasEmbedding = seg.embedding.map { !$0.isEmpty } ?? false
-                if segHasEmbedding || targetHasEmbedding {
-                    return hasMatchingEmbedding(seg) ?? false
-                }
-                if seg.speaker == "Я" && target.speaker == "Я" { return true }
-                return seg.speaker == target.speaker && !isAutomaticSpeakerName(seg.speaker) && seg.speaker != "Собеседник"
+                  seg.independentRecognitionLanguage != false,
+                  isSameSpeakerCandidate(seg, for: target, isMic: isMic,
+                      targetHasEmbedding: targetHasEmbedding, minSpeakerSimilarity: minSpeakerSimilarity) else { continue }
+            if let current = bestPrior {
+                if current.end < seg.end { bestPrior = seg }
+            } else {
+                bestPrior = seg
             }
-            if let matched = hasMatchingEmbedding(seg) { return matched }
-            return seg.speaker == target.speaker && !isAutomaticSpeakerName(seg.speaker) && seg.speaker != "Собеседник"
         }
-        guard let prior = candidates.max(by: { $0.end < $1.end }) else { return nil }
-        let plain = withoutLiterals(prior.text).trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = tokens(plain)
-        guard words.count >= 4, isMostlyRussian(words) else { return nil }
-        let startIdx = max(0, words.count - maxWords)
-        let slice = String(plain[words[startIdx].range.lowerBound..<words[words.count - 1].range.upperBound])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return slice.isEmpty ? nil : slice
+        guard let prior = bestPrior else { return nil }
+        return trailingRussianTail(from: prior, maxWords: maxWords)
     }
 
     private func nearbyTurns(for target: TranscriptSegment) -> [Turn] {

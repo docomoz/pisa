@@ -1696,6 +1696,76 @@ final class RecognitionContextTests: XCTestCase {
         XCTAssertNotNil(RecognitionContext.previousSameSpeakerTail(before: micNoEmbedding, in: [micPlainFirst, micNoEmbedding], maxGap: 5.0, maxWords: 8))
     }
 
+    func testPreviousSameSpeakerTailIndexMatchesLinearLookupAcrossUnsortedTiesAndMutations() {
+        var earlierRemote = segment(10, 18, "Первый вариант плана мы уже проверили заранее.")
+        earlierRemote.embedding = [1, 0, 0]
+        var tiedFirst = segment(12, 18, "Второй вариант плана тоже готов к показу.")
+        tiedFirst.embedding = [1, 0, 0]
+        var tiedSecond = segment(13, 18, "Третий вариант плана не должен перебить второй.")
+        tiedSecond.embedding = [1, 0, 0]
+        var otherSpeaker = segment(17, 19.5, "Чужая реплика не должна подмешиваться в хвост.")
+        otherSpeaker.embedding = [0, 1, 0]
+        var micFirst = segment(11, 18, "Микрофонная реплика для проверки отдельного трека.", track: "mic")
+        micFirst.speaker = "Я"
+        micFirst.embedding = [0, 0, 1]
+        var targetRemote = segment(20, 24, "Продолжаем разбор следующего этапа.")
+        targetRemote.embedding = [0.99, 0.05, 0]
+        var targetMic = segment(20.5, 23, "И ещё одна реплика с микрофона.", track: "mic")
+        targetMic.speaker = "Я"
+        targetMic.embedding = [0, 0.05, 0.99]
+        var shortUnverified = segment(17, 19.8, "Окей.")
+        shortUnverified.embedding = [1, 0, 0]
+        shortUnverified.independentRecognitionLanguage = false
+
+        // Intentionally unsorted input order with equal `end` values across tracks.
+        var segments = [
+            targetRemote,
+            tiedFirst,
+            otherSpeaker,
+            shortUnverified,
+            micFirst,
+            tiedSecond,
+            earlierRemote,
+            targetMic,
+        ]
+        let index = RecognitionContext.PreviousSameSpeakerTailIndex(segments: segments)
+
+        for seg in segments {
+            XCTAssertEqual(
+                index.tail(before: seg, in: segments, maxGap: 5.0, maxWords: 8),
+                RecognitionContext.previousSameSpeakerTail(before: seg, in: segments, maxGap: 5.0, maxWords: 8)
+            )
+        }
+        // When both tiedFirst (idx 1) and tiedSecond (idx 5) have end == 18, earlier original index wins,
+        // even though earlierRemote (idx 6) also has end == 18.
+        let initialRemoteTail = index.tail(before: targetRemote, in: segments, maxGap: 5.0, maxWords: 8)
+        XCTAssertTrue(initialRemoteTail?.contains("готов к показу") == true)
+
+        // Enabling idx 3 (end == 19.8) while still short (< 4 words) shadows earlier turns and returns nil.
+        segments[3].independentRecognitionLanguage = nil
+        XCTAssertNil(index.tail(before: targetRemote, in: segments, maxGap: 5.0, maxWords: 8))
+        XCTAssertEqual(
+            index.tail(before: targetRemote, in: segments, maxGap: 5.0, maxWords: 8),
+            RecognitionContext.previousSameSpeakerTail(before: targetRemote, in: segments, maxGap: 5.0, maxWords: 8)
+        )
+
+        // Live mutation of `.text` on idx 3 becomes visible without rebuilding the index.
+        segments[3].text = "Теперь это длинная русская реплика после проверки."
+        XCTAssertEqual(
+            index.tail(before: targetRemote, in: segments, maxGap: 5.0, maxWords: 8),
+            RecognitionContext.previousSameSpeakerTail(before: targetRemote, in: segments, maxGap: 5.0, maxWords: 8)
+        )
+        XCTAssertTrue(index.tail(before: targetRemote, in: segments, maxGap: 5.0, maxWords: 8)?.contains("после проверки") == true)
+
+        // Live mutation of `.independentRecognitionLanguage = false` excludes idx 3 and falls back to tiedFirst.
+        segments[3].independentRecognitionLanguage = false
+        XCTAssertEqual(
+            index.tail(before: targetRemote, in: segments, maxGap: 5.0, maxWords: 8),
+            RecognitionContext.previousSameSpeakerTail(before: targetRemote, in: segments, maxGap: 5.0, maxWords: 8)
+        )
+        XCTAssertEqual(index.tail(before: targetRemote, in: segments, maxGap: 5.0, maxWords: 8), initialRemoteTail)
+    }
+
     func testSameTurnEstablishedInitialismRepairsSubsequentCyrillicMisrecognition() throws {
         let vocabulary = "CLTV"
         let spoken = SpokenVocabulary(vocabulary)

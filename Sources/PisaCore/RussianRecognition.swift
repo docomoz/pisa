@@ -115,6 +115,13 @@ enum RussianRecognition {
         !numericBaseOccurrences(in: text, vocabulary: vocabulary).isEmpty
     }
 
+    static func numericBaseTerms(in text: String, vocabulary: String) -> [String] {
+        var seen: Set<String> = []
+        return numericBaseOccurrences(in: text, vocabulary: vocabulary).compactMap { _, term in
+            seen.insert(term).inserted ? term : nil
+        }
+    }
+
     private static func numericBaseOccurrences(in text: String, vocabulary: String) -> [(Int, String)] {
         let allTerms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
