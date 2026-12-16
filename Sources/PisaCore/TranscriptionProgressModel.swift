@@ -30,7 +30,9 @@ public struct BatchProgressScale: Sendable, Equatable {
     /// Cap for uncommitted Phase B progress before the very first checkpoint write.
     public static let uncommittedFirstRangeCeiling = 0.44
     /// Default headroom for bounded intra-step creep inside a multi-item stage.
-    public static let defaultStepHeadroom = 0.045
+    public static let defaultStepHeadroom = 0.015
+    /// Maximum share of remaining stage headroom allowed for intra-step creep.
+    public static let remainingStageHeadroomShare = 0.25
 
     public init(hasEchoCancellation: Bool, contextualVerification: Bool) {
         self.hasEchoCancellation = hasEchoCancellation
@@ -52,7 +54,7 @@ public struct BatchProgressScale: Sendable, Equatable {
 
     public var recognitionRange: ClosedRange<Double> {
         let start = modelLoadRange.upperBound
-        let end = contextualVerification ? 0.70 : 0.86
+        let end = contextualVerification ? 0.60 : 0.76
         return start...end
     }
 
@@ -89,9 +91,13 @@ public struct BatchProgressScale: Sendable, Equatable {
     /// Computes a safe creep ceiling for an in-flight unit of work within `stageRange`.
     public func ceiling(from fraction: Double, stepEnd: Double, stageRange: ClosedRange<Double>,
                         cap: Double? = nil) -> Double {
+        let clampedFraction = boundedProgressFraction(fraction)
+        let clampedStepEnd = boundedProgressFraction(stepEnd)
         let maxBound = min(boundedProgressFraction(stageRange.upperBound), cap.map(boundedProgressFraction) ?? 0.99, 0.99)
-        let candidate = max(boundedProgressFraction(stepEnd), boundedProgressFraction(fraction) + Self.defaultStepHeadroom)
-        return min(maxBound, candidate)
+        let remaining = max(0, maxBound - clampedFraction)
+        let headroom = min(Self.defaultStepHeadroom, remaining * Self.remainingStageHeadroomShare)
+        let candidate = max(clampedStepEnd, clampedFraction + headroom)
+        return min(maxBound, max(clampedFraction, candidate))
     }
 }
 

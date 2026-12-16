@@ -9,9 +9,12 @@ final class TranscriptionProgressTests: XCTestCase {
             XCTAssertEqual(scale.preparationRange.lowerBound, scale.echoRange.upperBound, accuracy: 1e-9)
             XCTAssertEqual(scale.modelLoadRange.lowerBound, scale.preparationRange.upperBound, accuracy: 1e-9)
             XCTAssertEqual(scale.recognitionRange.lowerBound, scale.modelLoadRange.upperBound, accuracy: 1e-9)
+            XCTAssertEqual(scale.recognitionRange.upperBound, 0.60, accuracy: 1e-9)
             XCTAssertEqual(scale.verificationPrepRange.lowerBound, scale.recognitionRange.upperBound, accuracy: 1e-9)
+            XCTAssertEqual(scale.deferredVerifyRange.lowerBound, 0.64, accuracy: 1e-9)
             XCTAssertEqual(scale.deferredVerifyRange.lowerBound, scale.verificationPrepRange.upperBound, accuracy: 1e-9)
             XCTAssertEqual(scale.deferredVerifyRange.upperBound, scale.firstPassCompleteFraction, accuracy: 1e-9)
+            XCTAssertEqual(scale.deferredVerifyRange.upperBound, 0.85, accuracy: 1e-9)
             XCTAssertEqual(scale.contextualRange.lowerBound, scale.firstPassCompleteFraction, accuracy: 1e-9)
             XCTAssertEqual(scale.finalizationRange.lowerBound, scale.contextualRange.upperBound, accuracy: 1e-9)
             XCTAssertLessThan(BatchProgressScale.uncommittedFirstRangeCeiling, 0.45)
@@ -21,6 +24,8 @@ final class TranscriptionProgressTests: XCTestCase {
 
         let noContext = BatchProgressScale(hasEchoCancellation: false, contextualVerification: false)
         XCTAssertEqual(noContext.preparationRange.lowerBound, 0)
+        XCTAssertEqual(noContext.recognitionRange.upperBound, 0.76, accuracy: 1e-9)
+        XCTAssertEqual(noContext.deferredVerifyRange.lowerBound, 0.80, accuracy: 1e-9)
         XCTAssertLessThan(noContext.recognitionRange.upperBound, noContext.deferredVerifyRange.upperBound)
         XCTAssertEqual(noContext.deferredVerifyRange.upperBound, noContext.firstPassCompleteFraction, accuracy: 1e-9)
         XCTAssertEqual(noContext.finalizationRange.upperBound, 0.99, accuracy: 1e-9)
@@ -36,9 +41,86 @@ final class TranscriptionProgressTests: XCTestCase {
         XCTAssertLessThanOrEqual(stageCapped, scale.deferredVerifyRange.upperBound)
         XCTAssertGreaterThan(stageCapped, 0.845)
 
+        let tapered = scale.ceiling(from: 0.84, stepEnd: 0.841, stageRange: scale.deferredVerifyRange)
+        XCTAssertEqual(tapered, 0.8425, accuracy: 1e-9)
+
         let withHeadroom = scale.ceiling(from: 0.86, stepEnd: 0.8602, stageRange: scale.contextualRange)
-        XCTAssertEqual(withHeadroom, 0.905, accuracy: 1e-9)
+        XCTAssertEqual(withHeadroom, 0.875, accuracy: 1e-9)
         XCTAssertLessThanOrEqual(withHeadroom, scale.contextualRange.upperBound)
+    }
+
+    func testDeferredVerificationProgressStaysBelowStageCapUntilFinalFragments() {
+        let scale = BatchProgressScale(hasEchoCancellation: false, contextualVerification: true)
+        let verifyRange = scale.deferredVerifyRange
+        let jobsStart = scale.interpolate(verifyRange, unit: 0.10)
+        let jobsRange = jobsStart...verifyRange.upperBound
+        let totalDeferred = 137
+
+        var pacer = TranscriptionProgressPacer(initial: verifyRange.lowerBound, at: 0)
+        var now = 0.0
+        _ = pacer.receive(fraction: verifyRange.lowerBound, ceiling: jobsStart, allowsCreep: true, at: now)
+        for _ in 0..<10 {
+            now += 1
+            _ = pacer.tick(at: now)
+        }
+
+        var previousDisplayed = pacer.displayed
+        var seenPercentages: [Int] = []
+        var percentageAtFragment: [Int: Int] = [:]
+        var first85Fragment: Int?
+
+        func record(_ value: Double, fragment: Int) {
+            XCTAssertGreaterThanOrEqual(value, previousDisplayed - 1e-12)
+            previousDisplayed = value
+            let percent = Int((value * 100).rounded())
+            if seenPercentages.last != percent {
+                if let last = seenPercentages.last {
+                    XCTAssertGreaterThan(percent, last)
+                }
+                seenPercentages.append(percent)
+            }
+            if percent >= 85 && first85Fragment == nil {
+                first85Fragment = fragment
+            }
+            percentageAtFragment[fragment] = max(percentageAtFragment[fragment] ?? 0, percent)
+        }
+
+        for jobOffset in 0..<totalDeferred {
+            let fragment = jobOffset + 1
+            let jobStartFraction = scale.interpolate(jobsRange, unit: Double(jobOffset) / Double(totalDeferred))
+            let jobEndFraction = scale.interpolate(jobsRange, unit: Double(jobOffset + 1) / Double(totalDeferred))
+            let startCeiling = scale.ceiling(from: jobStartFraction, stepEnd: jobEndFraction, stageRange: verifyRange)
+            record(pacer.receive(fraction: jobStartFraction, ceiling: startCeiling, allowsCreep: true, at: now),
+                   fragment: fragment)
+            for _ in 0..<10 {
+                now += 1
+                record(pacer.tick(at: now), fragment: fragment)
+            }
+            let nextJobEnd = scale.interpolate(jobsRange,
+                                               unit: Double(min(jobOffset + 2, totalDeferred)) / Double(totalDeferred))
+            let endCeiling = scale.ceiling(from: jobEndFraction, stepEnd: nextJobEnd, stageRange: verifyRange)
+            record(pacer.receive(fraction: jobEndFraction, ceiling: endCeiling, allowsCreep: true, at: now),
+                   fragment: fragment)
+        }
+
+        XCTAssertLessThan(percentageAtFragment[70] ?? 100, 85)
+        XCTAssertLessThan(percentageAtFragment[105] ?? 100, 84)
+        XCTAssertLessThan(percentageAtFragment[125] ?? 100, 85)
+        XCTAssertTrue((133...137).contains(first85Fragment ?? 0), "Reached 85% at fragment \(first85Fragment ?? -1)")
+        XCTAssertEqual(seenPercentages, Array(65...85))
+        XCTAssertEqual(pacer.confirmed, 0.85, accuracy: 1e-9)
+
+        for smallTotal in [1, 3] {
+            for jobOffset in 0..<smallTotal {
+                let jobStart = scale.interpolate(jobsRange, unit: Double(jobOffset) / Double(smallTotal))
+                let jobEnd = scale.interpolate(jobsRange, unit: Double(jobOffset + 1) / Double(smallTotal))
+                let ceiling = scale.ceiling(from: jobStart, stepEnd: jobEnd, stageRange: verifyRange)
+                XCTAssertEqual(ceiling, jobEnd, accuracy: 1e-9)
+                if jobOffset == smallTotal - 1 {
+                    XCTAssertEqual(ceiling, 0.85, accuracy: 1e-9)
+                }
+            }
+        }
     }
 
     func testPacerAnchorsAtTheFirstUpdateAfterReset() {

@@ -4097,7 +4097,7 @@ actor Transcriber {
             c1Diagnostics.deferredJobs = deferredJobs.count
             if !deferredJobs.isEmpty, model.canVerify {
                 let verifyRange = progressScale.deferredVerifyRange
-                let jobsStart = model.isVerifierLoaded ? verifyRange.lowerBound : progressScale.interpolate(verifyRange, unit: 0.18)
+                let jobsStart = model.isVerifierLoaded ? verifyRange.lowerBound : progressScale.interpolate(verifyRange, unit: 0.10)
                 if !model.isVerifierLoaded {
                     await reportUpdate(verifyRange.lowerBound, jobsStart, "Загружаю модель проверки", true)
                     do { _ = try await verificationModel(model, russian: russian) }
@@ -4106,7 +4106,7 @@ actor Transcriber {
             }
             if !deferredJobs.isEmpty, model.canVerify {
                 let verifyRange = progressScale.deferredVerifyRange
-                let jobsStart = max(reportedProgress.withLock { $0 }, progressScale.interpolate(verifyRange, unit: 0.18))
+                let jobsStart = max(reportedProgress.withLock { $0 }, progressScale.interpolate(verifyRange, unit: 0.10))
                 let jobsRange = min(jobsStart, verifyRange.upperBound)...verifyRange.upperBound
                 let totalDeferred = deferredJobs.count
                 beginC1()
