@@ -83,4 +83,189 @@ final class RecognitionAudioFocusTests: XCTestCase {
         XCTAssertEqual(windows.count, 1)
         XCTAssertEqual(String(orig[windows[0].sourceGapRange]), " ошипка ")
     }
+
+    func testFirstPassCropPlanWithReasonMatchesPlanAndReportsSkipReasons() {
+        func makeWords(_ tokens: [String], step: Double = 0.6, length: Double = 0.4) -> [RecognitionTimedWord] {
+            tokens.enumerated().map { idx, tok in
+                let start = Double(idx) * step + 0.1
+                return RecognitionTimedWord(text: tok, start: start, end: start + length)
+            }
+        }
+        func assertEquivalence(
+            original: String,
+            heard: String,
+            words: [RecognitionTimedWord],
+            duration: Double,
+            agreeingEdges: [Range<String.Index>] = [],
+            primarySentenceBounds: [FirstPassCrop.PrimarySentenceRange] = [],
+            spokenVocabulary: SpokenVocabulary? = nil,
+            expectedReason: FirstPassCrop.PlanSkipReason?,
+            file: StaticString = #filePath,
+            line: UInt = #line
+        ) {
+            let acoustic = RecognitionAcousticResult(text: heard, words: words)
+            let direct = FirstPassCrop.plan(
+                original: original,
+                canonicalAcoustic: acoustic,
+                duration: duration,
+                agreeingEdges: agreeingEdges,
+                primarySentenceBounds: primarySentenceBounds,
+                spokenVocabulary: spokenVocabulary
+            )
+            let withReason = FirstPassCrop.planWithReason(
+                original: original,
+                canonicalAcoustic: acoustic,
+                duration: duration,
+                agreeingEdges: agreeingEdges,
+                primarySentenceBounds: primarySentenceBounds,
+                spokenVocabulary: spokenVocabulary
+            )
+            XCTAssertEqual(withReason.windows, direct, file: file, line: line)
+            XCTAssertEqual(withReason.skipReason, expectedReason, file: file, line: line)
+            if expectedReason == nil {
+                XCTAssertNotNil(withReason.windows, file: file, line: line)
+            } else {
+                XCTAssertNil(withReason.windows, file: file, line: line)
+            }
+        }
+
+        // Valid plan returns windows and nil skipReason.
+        let validOrig = "сегодня ёлка 25% ошипка $50 мой завтра"
+        let validHeard = "сегодня ёлка 25 ошибка 50 мой завтра"
+        assertEquivalence(
+            original: validOrig,
+            heard: validHeard,
+            words: makeWords(validHeard.split(separator: " ").map(String.init)),
+            duration: 6.0,
+            expectedReason: nil
+        )
+
+        // durationUnderMin
+        assertEquivalence(
+            original: validOrig,
+            heard: validHeard,
+            words: makeWords(validHeard.split(separator: " ").map(String.init)),
+            duration: 4.9,
+            expectedReason: .durationUnderMin
+        )
+
+        // noAcousticWords
+        assertEquivalence(
+            original: validOrig,
+            heard: validHeard,
+            words: [],
+            duration: 6.0,
+            expectedReason: .noAcousticWords
+        )
+
+        // invalidWordTimings
+        assertEquivalence(
+            original: "один два три четыре пять",
+            heard: "один два иное четыре пять",
+            words: [
+                RecognitionTimedWord(text: "один", start: 0.1, end: 0.5),
+                RecognitionTimedWord(text: "два", start: 0.4, end: 0.8),
+                RecognitionTimedWord(text: "иное", start: 0.9, end: 1.2),
+                RecognitionTimedWord(text: "четыре", start: 1.3, end: 1.6),
+                RecognitionTimedWord(text: "пять", start: 1.7, end: 2.0)
+            ],
+            duration: 6.0,
+            expectedReason: .invalidWordTimings
+        )
+
+        // noAgreeingIslands
+        let agreed = "раз два три четыре пять"
+        assertEquivalence(
+            original: agreed,
+            heard: agreed,
+            words: makeWords(agreed.split(separator: " ").map(String.init)),
+            duration: 6.0,
+            expectedReason: .noAgreeingIslands
+        )
+
+        // tooFewTokens
+        assertEquivalence(
+            original: "раз два три",
+            heard: "раз иное три",
+            words: makeWords(["раз", "иное", "три"]),
+            duration: 6.0,
+            expectedReason: .tooFewTokens
+        )
+
+        // tooFewMatchedAnchors
+        assertEquivalence(
+            original: "один два три четыре пять",
+            heard: "один иное другое третье пять",
+            words: makeWords(["один", "иное", "другое", "третье", "пять"]),
+            duration: 6.0,
+            expectedReason: .tooFewMatchedAnchors
+        )
+
+        // tooManyIslands
+        let fourOrig = "ошибка1 а1 б1 в1 г1 ошибка2 а2 б2 в2 г2 ошибка3 а3 б3 в3 г3 ошибка4 а4 б4 в4 г4"
+        let fourHeard = "иное1 а1 б1 в1 г1 иное2 а2 б2 в2 г2 иное3 а3 б3 в3 г3 иное4 а4 б4 в4 г4"
+        assertEquivalence(
+            original: fourOrig,
+            heard: fourHeard,
+            words: makeWords(fourHeard.split(separator: " ").map(String.init), step: 0.8, length: 0.7),
+            duration: 20.0,
+            expectedReason: .tooManyIslands
+        )
+
+        // sentenceBoundsMismatch
+        assertEquivalence(
+            original: "один два ошибка четыре пять шесть",
+            heard: "один два иное четыре пять шесть",
+            words: makeWords(["один", "два", "иное", "четыре", "пять", "шесть"]),
+            duration: 6.0,
+            primarySentenceBounds: [FirstPassCrop.PrimarySentenceRange(start: 4.5, end: 5.5, text: "хвост")],
+            expectedReason: .sentenceBoundsMismatch
+        )
+
+        // noAnchors
+        assertEquivalence(
+            original: "слово слово слово слово ошибка слово слово слово слово",
+            heard: "слово слово слово слово иное слово слово слово слово",
+            words: makeWords(["слово", "слово", "слово", "слово", "иное", "слово", "слово", "слово", "слово"], step: 0.4, length: 0.3),
+            duration: 6.0,
+            expectedReason: .noAnchors
+        )
+
+        // singleWordKnownRussian
+        assertEquivalence(
+            original: "повтор да один два три четыре",
+            heard: "повтор нет один два три четыре",
+            words: makeWords(["повтор", "нет", "один", "два", "три", "четыре"]),
+            duration: 6.0,
+            expectedReason: .singleWordKnownRussian
+        )
+
+        // literalOverlap
+        assertEquivalence(
+            original: "один два «ошибка» четыре пять",
+            heard: "один два иное четыре пять",
+            words: makeWords(["один", "два", "иное", "четыре", "пять"]),
+            duration: 6.0,
+            expectedReason: .literalOverlap
+        )
+
+        // windowBudgetExceededSingleConfig
+        let wideWords = makeWords(["один", "два", "три", "иное", "четыре", "пять", "шесть"], step: 0.9, length: 0.7)
+        assertEquivalence(
+            original: "один два три ошибка четыре пять шесть",
+            heard: "один два три иное четыре пять шесть",
+            words: wideWords,
+            duration: 7.0,
+            expectedReason: .windowBudgetExceededSingleConfig
+        )
+
+        // windowBudgetExceeded
+        assertEquivalence(
+            original: "один два три ошибка четыре пять шесть",
+            heard: "один два три иное четыре пять шесть",
+            words: makeWords(["один", "два", "три", "иное", "четыре", "пять", "шесть"], step: 0.8, length: 0.5),
+            duration: 5.5,
+            expectedReason: .windowBudgetExceeded
+        )
+    }
 }

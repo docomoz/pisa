@@ -182,6 +182,23 @@ enum RecognitionAudioFocus {
 enum FirstPassCrop {
     static let minimumDuration = 5.0
 
+    enum PlanSkipReason: String, Sendable, CaseIterable {
+        case durationUnderMin
+        case noAcousticWords
+        case invalidWordTimings
+        case tooFewTokens
+        case noAgreeingIslands
+        case tooFewMatchedAnchors
+        case tooManyIslands
+        case sentenceBoundsMismatch
+        case noAnchors
+        case singleWordKnownRussian
+        case literalOverlap
+        case windowBudgetExceededSingleConfig
+        case windowBudgetExceeded
+        case emptyWindows
+    }
+
     struct PrimarySentenceRange: Equatable {
         let start: Double
         let end: Double
@@ -364,14 +381,14 @@ enum FirstPassCrop {
         var audEnd: Int
     }
 
-    private static func disagreementIslands(sourceKeys: [String], audioKeys: [String]) -> [RawIsland] {
+    private static func disagreementIslands(sourceKeys: [String], audioKeys: [String]) -> (islands: [RawIsland], tooFewAnchors: Bool) {
         // Align source tokens to timed GigaAM words to locate disagreement islands.
         let diff = audioKeys.difference(from: sourceKeys)
         let removed = Set(diff.removals.compactMap { if case .remove(let i, _, _) = $0 { return i }; return nil })
         let inserted = Set(diff.insertions.compactMap { if case .insert(let i, _, _) = $0 { return i }; return nil })
         let paired = Array(zip(sourceKeys.indices.filter { !removed.contains($0) },
                                audioKeys.indices.filter { !inserted.contains($0) }))
-        guard let firstPair = paired.first, let lastPair = paired.last, paired.count >= 4 else { return [] }
+        guard let firstPair = paired.first, let lastPair = paired.last, paired.count >= 4 else { return ([], true) }
 
         var islands: [RawIsland] = []
         // Leading edge disagreement (skip pure GigaAM hesitation-only prefixes).
@@ -398,7 +415,7 @@ enum FirstPassCrop {
                                          audStart: aTail.lowerBound, audEnd: aTail.upperBound))
             }
         }
-        return islands
+        return (islands, false)
     }
 
     private static func agreeingIslands(_ edges: [Range<String.Index>], sourceTokens: [Token]) -> [RawIsland] {
@@ -422,10 +439,27 @@ enum FirstPassCrop {
                      agreeingEdges: [Range<String.Index>] = [],
                      primarySentenceBounds: [PrimarySentenceRange] = [],
                      spokenVocabulary: SpokenVocabulary? = nil) -> [Window]? {
+        planWithReason(
+            original: original,
+            canonicalAcoustic: canonicalAcoustic,
+            duration: duration,
+            rawAcoustic: rawAcoustic,
+            agreeingEdges: agreeingEdges,
+            primarySentenceBounds: primarySentenceBounds,
+            spokenVocabulary: spokenVocabulary
+        ).windows
+    }
+
+    static func planWithReason(original: String, canonicalAcoustic: RecognitionAcousticResult, duration: Double,
+                               rawAcoustic: RecognitionAcousticResult? = nil,
+                               agreeingEdges: [Range<String.Index>] = [],
+                               primarySentenceBounds: [PrimarySentenceRange] = [],
+                               spokenVocabulary: SpokenVocabulary? = nil) -> (windows: [Window]?, skipReason: PlanSkipReason?) {
         let allTimed = canonicalAcoustic.words
-        guard duration.isFinite, duration >= minimumDuration, !allTimed.isEmpty,
-              allTimed.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end >= $0.start && $0.end <= duration + 0.05 }),
-              zip(allTimed, allTimed.dropFirst()).allSatisfy({ $0.end <= $1.start + 0.01 }) else { return nil }
+        guard duration.isFinite, duration >= minimumDuration else { return (nil, .durationUnderMin) }
+        guard !allTimed.isEmpty else { return (nil, .noAcousticWords) }
+        guard allTimed.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end >= $0.start && $0.end <= duration + 0.05 }),
+              zip(allTimed, allTimed.dropFirst()).allSatisfy({ $0.end <= $1.start + 0.01 }) else { return (nil, .invalidWordTimings) }
         let sourceHesitations = hesitationRanges(in: original)
         let sourceTokens = tokenize(original).filter { token in
             !sourceHesitations.contains { NSIntersectionRange($0, NSRange(token.range, in: original)).length > 0 }
@@ -453,11 +487,14 @@ enum FirstPassCrop {
         let islands: [RawIsland]
         if agrees {
             islands = agreeingIslands(agreeingEdges, sourceTokens: sourceTokens)
+            guard !islands.isEmpty else { return (nil, .noAgreeingIslands) }
         } else {
-            guard sourceKeys.count >= 5, audioKeys.count >= 4 else { return nil }
-            islands = disagreementIslands(sourceKeys: sourceKeys, audioKeys: audioKeys)
+            guard sourceKeys.count >= 5, audioKeys.count >= 4 else { return (nil, .tooFewTokens) }
+            let result = disagreementIslands(sourceKeys: sourceKeys, audioKeys: audioKeys)
+            if result.tooFewAnchors { return (nil, .tooFewMatchedAnchors) }
+            islands = result.islands
+            guard !islands.isEmpty else { return (nil, .emptyWindows) }
         }
-        guard !islands.isEmpty else { return nil }
 
         // Closely spaced disagreements need one window with shared outer anchors.
         func islandStartTime(_ island: RawIsland) -> Double {
@@ -541,7 +578,7 @@ enum FirstPassCrop {
                 merged.remove(at: chosen.index + 1)
             }
         }
-        guard (1...3).contains(merged.count) else { return nil }
+        guard (1...3).contains(merged.count) else { return (nil, .tooManyIslands) }
 
         let literals = TranscriptOrthography.literalRanges(in: original)
         var windows: [Window] = []
@@ -570,12 +607,12 @@ enum FirstPassCrop {
 
         let defaultEdgeAnchorWidth = agrees ? 3 : 2
         for island in merged {
-            guard let interval = islandTimeInterval(island),
-                  respectsSentenceBounds(start: interval.start, end: interval.end) else { return nil }
+            guard let interval = islandTimeInterval(island) else { return (nil, .invalidWordTimings) }
+            guard respectsSentenceBounds(start: interval.start, end: interval.end) else { return (nil, .sentenceBoundsMismatch) }
 
             let availableLeft = min(island.srcStart, island.audStart)
             let availableRight = min(sourceKeys.count - island.srcEnd, audioKeys.count - island.audEnd)
-            guard availableLeft > 0 || availableRight > 0 else { return nil }
+            guard availableLeft > 0 || availableRight > 0 else { return (nil, .noAnchors) }
 
             func alignedAnchor(width: Int, isLeft: Bool, requireGlobalUniqueness: Bool) -> [String]? {
                 guard width >= 1 else { return nil }
@@ -717,7 +754,7 @@ enum FirstPassCrop {
                 requiresNonEmpty = island.srcStart < sourceKeys.count
                 usedStrictStandardAnchor = false
             } else {
-                return nil
+                return (nil, .noAnchors)
             }
 
             if !agrees, leftAnchorWidth == 1 || rightAnchorWidth == 1, island.srcStart < island.srcEnd {
@@ -728,20 +765,20 @@ enum FirstPassCrop {
                             || AbbreviationFamilies.isRussianFunctionWord(token.key))
                 }
                 if allPureCommonRussian {
-                    guard let spokenVocabulary else { return nil }
+                    guard let spokenVocabulary else { return (nil, .singleWordKnownRussian) }
                     let islandRange = sourceTokens[island.srcStart].range.lowerBound..<sourceTokens[island.srcEnd - 1].range.upperBound
                     let islandText = String(original[islandRange])
                     let heardIsland = island.audStart < island.audEnd
                         ? timed[island.audStart..<island.audEnd].map(\.text).joined(separator: " ")
                         : ""
                     if spokenVocabulary.isAllKnownRussianWithoutNearMiss(in: islandText, acoustic: heardIsland) {
-                        return nil
+                        return (nil, .singleWordKnownRussian)
                     }
                 }
             }
 
-            guard gapStart <= gapEnd,
-                  !literals.contains(where: { NSIntersectionRange($0, protectedSpan).length > 0 }) else { return nil }
+            guard gapStart <= gapEnd else { return (nil, .noAnchors) }
+            guard !literals.contains(where: { NSIntersectionRange($0, protectedSpan).length > 0 }) else { return (nil, .literalOverlap) }
 
             let strictAudStart = leftAnchorWidth > 0 ? max(0, island.audStart - leftAnchorWidth) : 0
             let strictAudEnd = rightAnchorWidth > 0 ? min(timed.count - 1, island.audEnd + rightAnchorWidth - 1) : timed.count - 1
@@ -771,7 +808,9 @@ enum FirstPassCrop {
                     break
                 }
             }
-            guard let chosen else { return nil }
+            guard let chosen else {
+                return (nil, (usedStrictStandardAnchor && duration >= 6.5) ? .windowBudgetExceededSingleConfig : .windowBudgetExceeded)
+            }
             let cropStart = chosen.start
             let cropEnd = chosen.end
             let cropLen = cropEnd - cropStart
@@ -782,11 +821,11 @@ enum FirstPassCrop {
             switch anchorKind {
             case .internalAnchors(let l, let r):
                 guard anchorPositions(l, in: sourceKeys).count == 1 || anchorPositions(l, in: scopeSourceTokens).count == 1,
-                      anchorPositions(r, in: sourceKeys).count == 1 || anchorPositions(r, in: scopeSourceTokens).count == 1 else { return nil }
+                      anchorPositions(r, in: sourceKeys).count == 1 || anchorPositions(r, in: scopeSourceTokens).count == 1 else { return (nil, .noAnchors) }
             case .leadingEdge(let r):
-                guard anchorPositions(r, in: sourceKeys).count == 1 || anchorPositions(r, in: scopeSourceTokens).count == 1 else { return nil }
+                guard anchorPositions(r, in: sourceKeys).count == 1 || anchorPositions(r, in: scopeSourceTokens).count == 1 else { return (nil, .noAnchors) }
             case .trailingEdge(let l):
-                guard anchorPositions(l, in: sourceKeys).count == 1 || anchorPositions(l, in: scopeSourceTokens).count == 1 else { return nil }
+                guard anchorPositions(l, in: sourceKeys).count == 1 || anchorPositions(l, in: scopeSourceTokens).count == 1 else { return (nil, .noAnchors) }
             }
 
             let heardWords = rawAcoustic?.words.filter {
@@ -807,12 +846,13 @@ enum FirstPassCrop {
             ))
         }
 
-        guard totalCropDuration <= duration * 0.65 else { return nil }
+        guard totalCropDuration <= duration * 0.65 else { return (nil, .windowBudgetExceeded) }
         // Guard against overlapping source replacement ranges.
         for (a, b) in zip(windows, windows.dropFirst()) {
-            guard a.sourceGapRange.upperBound <= b.sourceGapRange.lowerBound else { return nil }
+            guard a.sourceGapRange.upperBound <= b.sourceGapRange.lowerBound else { return (nil, .noAnchors) }
         }
-        return windows
+        guard !windows.isEmpty else { return (nil, .emptyWindows) }
+        return (windows, nil)
     }
 
     static func covers(_ sites: [NSRange], in canonical: String, words: [RecognitionTimedWord], windows: [Window]) -> Bool {

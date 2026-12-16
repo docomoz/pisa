@@ -139,6 +139,52 @@ actor Transcriber {
         case fillerAlternative, russianTurn, expandedShortTurn
     }
 
+    private enum C1CallReason: String, CaseIterable {
+        case firstPassCrop, firstPassOovCrop, firstPassFullDirect, firstPassFullAfterCropFallback, firstPassOovFull
+        case postFocusedName, postCyrillicName, postNumericRepair, postNumericEnding, postTechnologyHint
+        case earlyScriptSpelling, earlyForeignFallback, earlyFormattedLatin, earlyNumberMagnitude
+        case earlyFiller, earlySparseLatin, earlyMixedFragment, earlyLexicalOrScript
+        case earlyShortLatinRecheck, earlyEmbeddedLatin, earlySharedAlphabet, earlyShortRussian
+    }
+
+    private enum C1CropSkipReason: String, CaseIterable {
+        case durationUnderMin, noAcousticWords, invalidWordTimings, tooFewTokens
+        case noAgreeingIslands, tooFewMatchedAnchors, tooManyIslands, sentenceBoundsMismatch
+        case noAnchors, singleWordKnownRussian, literalOverlap
+        case windowBudgetExceededSingleConfig, windowBudgetExceeded, emptyWindows
+        case projectedAcousticDroppedWords, cyrillicSitesNotCovered, oovNoWindows, duration2To5s
+
+        init(_ reason: FirstPassCrop.PlanSkipReason) {
+            switch reason {
+            case .durationUnderMin: self = .durationUnderMin
+            case .noAcousticWords: self = .noAcousticWords
+            case .invalidWordTimings: self = .invalidWordTimings
+            case .tooFewTokens: self = .tooFewTokens
+            case .noAgreeingIslands: self = .noAgreeingIslands
+            case .tooFewMatchedAnchors: self = .tooFewMatchedAnchors
+            case .tooManyIslands: self = .tooManyIslands
+            case .sentenceBoundsMismatch: self = .sentenceBoundsMismatch
+            case .noAnchors: self = .noAnchors
+            case .singleWordKnownRussian: self = .singleWordKnownRussian
+            case .literalOverlap: self = .literalOverlap
+            case .windowBudgetExceededSingleConfig: self = .windowBudgetExceededSingleConfig
+            case .windowBudgetExceeded: self = .windowBudgetExceeded
+            case .emptyWindows: self = .emptyWindows
+            }
+        }
+    }
+
+    private enum C1CropFallbackReason: String, CaseIterable {
+        case nonRussianLanguage, maxTokensHit, promptEcho, spliceFailed, revisedTextRejected
+        case oovAnchorFailed, oovRevisedRejected
+    }
+
+    private struct C1CallStats {
+        var count = 0
+        var qwenSeconds = 0.0
+        var audioSeconds = 0.0
+    }
+
     private enum C1Aggregate: Int {
         case interim, phaseEnd, batchEnd
     }
@@ -161,6 +207,12 @@ actor Transcriber {
         var primaryCacheMissWhileVerifierLoaded = 0
         var peakThermalState = 0
         var preFilterSkips: [C1PreFilter: Int] = [:]
+        var callStats: [C1CallReason: C1CallStats] = [:]
+        var cropSkips: [C1CropSkipReason: Int] = [:]
+        var cropFallbacks: [C1CropFallbackReason: Int] = [:]
+        var cropAcceptedJobs = 0
+        var cropFallbackPartialSuccessJobs = 0
+        var acousticMissCallers: [String: Int] = [:]
     }
 
     private static let transcriptionLog = Logger(subsystem: "com.docomoz.pisa", category: "transcription")
@@ -195,22 +247,31 @@ actor Transcriber {
         recordC1Aggregate(.phaseEnd)
     }
 
-    private func recordC1QwenCall(sampleCount: Int, isCrop: Bool, seconds: TimeInterval) {
+    private func recordC1QwenCall(sampleCount: Int, isCrop: Bool, reason: C1CallReason?, seconds: TimeInterval) {
         if !c1Diagnostics.jobCalledQwen {
             c1Diagnostics.jobCalledQwen = true
             c1Diagnostics.jobsWithQwenCalls += 1
         }
+        let audioSeconds = Double(sampleCount) / 16_000
         c1Diagnostics.qwenCalls += 1
         c1Diagnostics.qwenSeconds += seconds
-        c1Diagnostics.qwenAudioSeconds += Double(sampleCount) / 16_000
+        c1Diagnostics.qwenAudioSeconds += audioSeconds
         if isCrop { c1Diagnostics.qwenCropCalls += 1 }
         else { c1Diagnostics.qwenFullCalls += 1 }
+        if let reason {
+            var stats = c1Diagnostics.callStats[reason, default: C1CallStats()]
+            stats.count += 1
+            stats.qwenSeconds += seconds
+            stats.audioSeconds += audioSeconds
+            c1Diagnostics.callStats[reason] = stats
+        }
     }
 
     private func recordC1Aggregate(_ aggregate: C1Aggregate) {
         let c1 = c1Diagnostics
         let totalSeconds = c1.started.map { ProcessInfo.processInfo.systemUptime - $0 } ?? c1.totalSeconds
         let skips = c1.preFilterSkips.values.reduce(0, +)
+        let cropFallbacksTotal = c1.cropFallbacks.values.reduce(0, +)
         func skipCount(_ reason: C1PreFilter) -> Int { c1.preFilterSkips[reason, default: 0] }
 
         if performanceDiagnostics != nil {
@@ -236,6 +297,23 @@ actor Transcriber {
                 let suffix = reason.rawValue.prefix(1).uppercased() + reason.rawValue.dropFirst()
                 performanceDiagnostics?["c1PreFilterSkips" + suffix] = Double(skipCount(reason))
             }
+            for (reason, stats) in c1.callStats where stats.count > 0 {
+                performanceDiagnostics?["c1CallCount_" + reason.rawValue] = Double(stats.count)
+                performanceDiagnostics?["c1CallSec_" + reason.rawValue] = stats.qwenSeconds
+                performanceDiagnostics?["c1CallAudioSec_" + reason.rawValue] = stats.audioSeconds
+            }
+            for (reason, count) in c1.cropSkips where count > 0 {
+                performanceDiagnostics?["c1CropSkip_" + reason.rawValue] = Double(count)
+            }
+            for (reason, count) in c1.cropFallbacks where count > 0 {
+                performanceDiagnostics?["c1CropFallback_" + reason.rawValue] = Double(count)
+            }
+            if c1.cropFallbackPartialSuccessJobs > 0 {
+                performanceDiagnostics?["c1CropFallbackPartialSuccessJobs"] = Double(c1.cropFallbackPartialSuccessJobs)
+            }
+            for (caller, count) in c1.acousticMissCallers where count > 0 {
+                performanceDiagnostics?["c1AcousticMiss_" + caller] = Double(count)
+            }
         }
 
         // Scope 0 is an interim C1 snapshot, 1 closes C1 and 2 closes the batch.
@@ -245,6 +323,7 @@ actor Transcriber {
             jobsWithQwen=\(c1.jobsWithQwenCalls, privacy: .public) qwen=\(c1.qwenCalls, privacy: .public) \
             qwenSeconds=\(c1.qwenSeconds, format: .fixed(precision: 2), privacy: .public) audioSeconds=\(c1.qwenAudioSeconds, format: .fixed(precision: 2), privacy: .public) \
             crop=\(c1.qwenCropCalls, privacy: .public) full=\(c1.qwenFullCalls, privacy: .public) \
+            cropAccepted=\(c1.cropAcceptedJobs, privacy: .public) cropFallback=\(cropFallbacksTotal, privacy: .public) \
             hits=\(c1.qwenCacheHits, privacy: .public) echoRetries=\(c1.qwenPromptEchoRetries, privacy: .public) \
             paceSeconds=\(c1.paceSeconds, format: .fixed(precision: 2), privacy: .public) primaryMiss=\(c1.primaryCacheMissWhileVerifierLoaded, privacy: .public) \
             peakThermal=\(c1.peakThermalState, privacy: .public) \
@@ -345,7 +424,7 @@ actor Transcriber {
     }
 
     private func acousticRecognition(_ samples: [Float], using russian: RussianSpeechRecognizer?,
-                                     session: ParakeetRecognitionSession) -> RecognitionAcousticResult? {
+                                     session: ParakeetRecognitionSession, caller: String = "") -> RecognitionAcousticResult? {
         guard !samples.isEmpty else { return nil }
         let key = AudioFingerprint(samples)
         if let cached = precomputedAcoustic[key] { return cached }
@@ -366,6 +445,10 @@ actor Transcriber {
             return measureRecognition("giga") { russian.recognizeDetailed(decoderSamples) }
         }
         performanceDiagnostics?["acousticCacheMissWhileVerifierLoaded", default: 0] += 1
+        if batchRecognitionSession == ObjectIdentifier(session) {
+            let label = caller.isEmpty ? "unknown" : caller
+            c1Diagnostics.acousticMissCallers[label, default: 0] += 1
+        }
         let result = measureRecognition("giga") { russian.recognizeDetailed(decoderSamples) }
         precomputedAcoustic[key] = .some(result)
         return result
@@ -396,7 +479,8 @@ actor Transcriber {
     private func verify(_ samples: [Float], with verifier: Qwen3ASRModel, session: ParakeetRecognitionSession,
                         acoustic russian: RussianSpeechRecognizer? = nil,
                         maxTokens: Int, context: String, language: String?,
-                        c1IsCrop: Bool? = nil, onCacheHit: () -> Void = {}) -> STTOutput {
+                        c1IsCrop: Bool? = nil, c1CallReason: C1CallReason? = nil,
+                        onCacheHit: () -> Void = {}) -> STTOutput {
         let result = session.verificationCache.valueWithHit(samples: samples, context: context, language: language, maxTokens: maxTokens,
             prepare: { Qwen3ASRReusableAudio(MLXArray(AudioClipNormalization.normalizeForRecognition(samples))) }, generate: { clip in
                 let previousReuses = clip.reuseCount
@@ -418,7 +502,7 @@ actor Transcriber {
                     let out = verifier.generate(reusing: clip, maxTokens: maxTokens, context: context, language: language,
                                                 chunkDuration: 30, repetitionPenalty: 1.1)
                     if let c1IsCrop, let began {
-                        recordC1QwenCall(sampleCount: samples.count, isCrop: c1IsCrop,
+                        recordC1QwenCall(sampleCount: samples.count, isCrop: c1IsCrop, reason: c1CallReason,
                                          seconds: ProcessInfo.processInfo.systemUptime - began)
                     }
                     if constrained {
@@ -1540,7 +1624,7 @@ actor Transcriber {
                                     let windowDuration = Double(windowSamples.count) / 16_000.0
                                     let inferenceStarted = ContinuousClock.now
                                     let primaryTimed = measureRecognition("parakeet") { model.generateTimed(normWindow) }
-                                    let rawWindowAcoustic = acousticRecognition(windowSamples, using: russian, session: model)
+                                    let rawWindowAcoustic = acousticRecognition(windowSamples, using: russian, session: model, caller: "live-window")
                                     let usableWindowAcoustic: RecognitionAcousticResult?
                                     if let rwa = rawWindowAcoustic,
                                        rwa.words.isEmpty && !rwa.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -2763,7 +2847,7 @@ actor Transcriber {
                                 if let cached = precomputedAcoustic[AudioFingerprint(indivClip)] {
                                     indivAcoustic = cached
                                 } else {
-                                    indivAcoustic = acousticRecognition(indivClip, using: russian, session: model)
+                                    indivAcoustic = acousticRecognition(indivClip, using: russian, session: model, caller: "overlap-split")
                                 }
                                 precomputedKeysToRemove.append(AudioFingerprint(indivClip).storageKey)
                                 resolvedJobs.append(job)
@@ -3539,7 +3623,7 @@ actor Transcriber {
                             if sequentialModels {
                                 acoustic = firstPass.hypotheses[segment.id] ?? precomputedAcoustic[AudioFingerprint(clip)] ?? nil
                             } else {
-                                acoustic = firstPass.hypotheses[segment.id] ?? acousticRecognition(clip, using: russian, session: model)
+                                acoustic = firstPass.hypotheses[segment.id] ?? acousticRecognition(clip, using: russian, session: model, caller: "first-pass-deferred")
                             }
                         }
                         let diag: (start: Double, track: String)? = collectDiagnostics ? (segment.start, url.lastPathComponent) : nil
@@ -4297,7 +4381,7 @@ actor Transcriber {
                 try Task.checkCancellation()
                 guard let samples = try? self.contextSamples(url, start: union.lowerBound, end: union.upperBound) else { continue }
                 let began = ContinuousClock.now
-                let evidence = acousticRecognition(samples, using: russian, session: model)
+                let evidence = acousticRecognition(samples, using: russian, session: model, caller: "language-evidence")
                 try await pace(performance, after: began)
                 try Task.checkCancellation()
                 guard let evidence else { continue }
@@ -4491,7 +4575,7 @@ actor Transcriber {
                     segments[index].independentRecognitionLanguage = recognized.independentLanguage
                     recognized.recordEvidence(for: segment.id, in: firstPass)
                 } else {
-                    firstPass.hypotheses[segment.id] = acousticRecognition(samples, using: russian, session: model)
+                    firstPass.hypotheses[segment.id] = acousticRecognition(samples, using: russian, session: model, caller: "first-pass-hypothesis")
                 }
             }
         }
@@ -4604,7 +4688,7 @@ actor Transcriber {
 
             let began = ContinuousClock.now
             let cachedPrimary = precomputedPrimary[AudioFingerprint(clip)] ?? precomputedPrimary[AudioFingerprint(exactClip)]
-            let acoustic = acousticRecognition(clip, using: russian, session: model)?.text
+            let acoustic = acousticRecognition(clip, using: russian, session: model, caller: "meeting-language")?.text
             func confirmed(_ candidate: String, by other: String?) -> String? {
                 MeetingRecognitionLanguage.confirmedText(candidate, corroboration: other, original: source, vocabulary: vocabulary)
             }
@@ -4812,7 +4896,7 @@ actor Transcriber {
                   !clip.isEmpty, abs(Double(clip.count) / 16_000 - duration) <= 0.03 else { continue }
             try Task.checkCancellation()
             let began = ContinuousClock.now
-            let acoustic = acousticRecognition(clip, using: russian, session: model)
+            let acoustic = acousticRecognition(clip, using: russian, session: model, caller: "subtitle-credit")
             var reread: STTOutput?
             if model.canVerify {
                 do {
@@ -5040,9 +5124,9 @@ actor Transcriber {
             if let reply = snapshot.timedReply(for: segment, vocabulary: baseVocabulary) {
                 let start = segment.start - offset, end = segment.end - offset, lower = max(0, start - 3.5)
                 if let core = try? self.contextSamples(url, start: start, end: end),
-                   let isolated = acousticRecognition(core, using: russian, session: model), reply.canUseIsolated(isolated.text),
+                   let isolated = acousticRecognition(core, using: russian, session: model, caller: "timed-reply-core"), reply.canUseIsolated(isolated.text),
                    let wide = try? self.contextSamples(url, start: lower, end: end + 3.5),
-                   let acoustic = acousticRecognition(wide, using: russian, session: model),
+                   let acoustic = acousticRecognition(wide, using: russian, session: model, caller: "timed-reply-wide"),
                    let word = reply.candidate(acoustic: acoustic, interval: (start - lower)..<(end - lower), isolated: isolated.text) {
                     let began = ContinuousClock.now
                     let check: STTOutput
@@ -5093,9 +5177,9 @@ actor Transcriber {
                }) {
                 let start = segment.start - offset, end = segment.end - offset, lower = max(0, start - 3.5)
                 if let core = try? self.contextSamples(url, start: start, end: end),
-                   let isolated = acousticRecognition(core, using: russian, session: model), !isolated.words.isEmpty,
+                   let isolated = acousticRecognition(core, using: russian, session: model, caller: "timed-clause-core"), !isolated.words.isEmpty,
                    let wide = try? self.contextSamples(url, start: lower, end: end + 3.5),
-                   let evidence = acousticRecognition(wide, using: russian, session: model),
+                   let evidence = acousticRecognition(wide, using: russian, session: model, caller: "timed-clause-wide"),
                    let phrase = BackchannelLanguage.timedClause(source: segment.text, isolated: isolated,
                        wide: evidence, interval: (start - lower)..<(end - lower)) {
                     let began = ContinuousClock.now
@@ -5188,7 +5272,7 @@ actor Transcriber {
                 let start = segment.start - offset, end = segment.end - offset, lower = max(0, start - 2)
                 if let core = try? self.contextSamples(url, start: start, end: end), !core.isEmpty,
                    let wide = try? self.contextSamples(url, start: lower, end: end + 2), wide.count > core.count,
-                   let heard = acousticRecognition(wide, using: russian, session: model), !heard.words.isEmpty {
+                   let heard = acousticRecognition(wide, using: russian, session: model, caller: "glossary-clause"), !heard.words.isEmpty {
                     let began = ContinuousClock.now
                     let checked: STTOutput
                     do {
@@ -5233,7 +5317,7 @@ actor Transcriber {
             if let anchor = snapshot.shortReplyAnchor(for: segment, vocabulary: vocabulary) {
                 let start = segment.start - offset
                 if let isolated = try? self.contextSamples(url, start: start, end: segment.end - offset),
-                   let heard = acousticRecognition(isolated, using: russian, session: model), (1...3).contains(RussianRecognition.words(heard.text).count),
+                   let heard = acousticRecognition(isolated, using: russian, session: model, caller: "short-isolated"), (1...3).contains(RussianRecognition.words(heard.text).count),
                    let wide = try? self.contextSamples(url, start: start - 0.35, end: anchor.end - offset), !wide.isEmpty {
                     let began = ContinuousClock.now
                     let verifier = try await loadContextVerifier()
@@ -5272,7 +5356,7 @@ actor Transcriber {
                    let core = try? self.contextSamples(url, start: start, end: end),
                    let padded = try? self.contextSamples(url, start: start - margin, end: end + margin),
                    !core.isEmpty, padded.count >= core.count + Int(2 * margin * 16000) - 2,
-                   let exact = acousticRecognition(core, using: russian, session: model), let wide = acousticRecognition(padded, using: russian, session: model),
+                   let exact = acousticRecognition(core, using: russian, session: model, caller: "overlap-word-core"), let wide = acousticRecognition(padded, using: russian, session: model, caller: "overlap-word-wide"),
                    let word = overlap.acousticWord(core: exact.text, padded: wide.text) {
                     let began = ContinuousClock.now
                     let verifier = try await loadContextVerifier()
@@ -5324,7 +5408,7 @@ actor Transcriber {
                 let start = segment.start - offset, end = segment.end - offset
                 let lower = max(0, start - 4), upper = end + 2
                 if let wide = try? self.contextSamples(url, start: lower, end: upper),
-                   let evidence = acousticRecognition(wide, using: russian, session: model), !evidence.words.isEmpty,
+                   let evidence = acousticRecognition(wide, using: russian, session: model, caller: "wide-script"), !evidence.words.isEmpty,
                    let core = readRegion(), !core.isEmpty {
                     let began = ContinuousClock.now
                     let verifier = try await loadContextVerifier()
@@ -5395,7 +5479,7 @@ actor Transcriber {
                                 var exactReading = scriptReadings[segment.id]
                                 func readExact() -> IsolatedScriptReading? {
                                     if let exactReading { return exactReading }
-                                    guard let heard = acousticRecognition(clip, using: russian, session: model) else { return nil }
+                                    guard let heard = acousticRecognition(clip, using: russian, session: model, caller: "wide-script-exact") else { return nil }
                                     let decoded = isolated ?? (sameAudio ? coreRead : autoRead(clip))
                                     exactReading = IsolatedScriptReading(acoustic: heard, verifier: decoded.text, language: decoded.language)
                                     return exactReading
@@ -5412,7 +5496,7 @@ actor Transcriber {
                                                 duration: range.upperBound - range.lowerBound, sampleCount: wide.count,
                                                 minimumPadding: 0) else { return nil }
                                             let samples = Array(wide[clip])
-                                            guard let heard = acousticRecognition(samples, using: russian, session: model) else { return nil }
+                                            guard let heard = acousticRecognition(samples, using: russian, session: model, caller: "bounded-compound") else { return nil }
                                             let local = autoRead(samples)
                                             let other = self.primaryGenerate(samples, model: model, caller: "bounded-compound")
                                             if collectDiagnostics {
@@ -5451,7 +5535,7 @@ actor Transcriber {
             if duration < 2 {
                 guard RecognitionContext.isWordRichShortTurn(segment.text, duration: duration),
                       let samples = readRegion(),
-                      let heard = hypotheses[segment.id]?.text ?? acousticRecognition(samples, using: russian, session: model)?.text,
+                      let heard = hypotheses[segment.id]?.text ?? acousticRecognition(samples, using: russian, session: model, caller: "word-rich-short")?.text,
                       (4...6).contains(RussianRecognition.words(heard).count),
                       RussianRecognition.words(heard) != RussianRecognition.words(segment.text) else { continue }
                 let hints = spokenVocabulary.relevantTerms(in: [segment.text, heard])
@@ -5530,7 +5614,7 @@ actor Transcriber {
                     corroboration: independent, vocabulary: vocabulary, establishedPhrases: phrases),
                    let expanded = try? self.contextSamples(url, start: max(0, audioRange.lowerBound - 1.5),
                                                           end: audioRange.upperBound + 1.5) {
-                    expandedEvidence = acousticRecognition(expanded, using: russian, session: model)?.text
+                    expandedEvidence = acousticRecognition(expanded, using: russian, session: model, caller: "context-expanded")?.text
                     if collectDiagnostics {
                         contextDiagnostics.append(["start": String(segment.start), "kind": "boundary-expanded-acoustic",
                             "independent": expandedEvidence ?? ""])
@@ -5573,7 +5657,7 @@ actor Transcriber {
             }
             // Reuse the first pass's padded interval. A failed optional reread preserves that pass.
             guard let samples = readRegion(), !samples.isEmpty else { continue }
-            let acoustic = hypotheses[segment.id] ?? acousticRecognition(samples, using: russian, session: model)
+            let acoustic = hypotheses[segment.id] ?? acousticRecognition(samples, using: russian, session: model, caller: "context-segment")
             let acousticNormalized: String? = (acoustic?.text == independent ? normalizedIndependent : nil)
                 ?? acoustic.map { spokenVocabulary.apply(to: $0.text) }
             let began = ContinuousClock.now
@@ -5667,7 +5751,7 @@ actor Transcriber {
                     let clip = Array(samples[lower..<upper])
                     let needsFreshCropAcoustic = retry.hasLatinInitialismTerm || retry.hasEstablishedTerms
                     let heard: RecognitionAcousticResult? = needsFreshCropAcoustic
-                        ? acousticRecognition(clip, using: russian, session: model)
+                        ? acousticRecognition(clip, using: russian, session: model, caller: "context-crop")
                         : evidence
                     if let heard, let joined = RecognitionContext.reconcileObservedInitialismBoundary(
                         original: segment.text, independent: heard.text, retry: retry, vocabulary: vocabulary) {
@@ -5872,7 +5956,7 @@ actor Transcriber {
                 let end = min(continuation.segment.end - offset, continuation.segment.start - offset + 3.5)
                 if end > audioRange.upperBound + 0.2,
                    let expanded = try? self.contextSamples(url, start: audioRange.lowerBound, end: end),
-                   let heard = acousticRecognition(expanded, using: russian, session: model) {
+                   let heard = acousticRecognition(expanded, using: russian, session: model, caller: "context-joined") {
                     var joined = segment
                     joined.text += continuation.suffix
                     let boundaryRetry = measureRecognition("contextPlan") {
@@ -6031,9 +6115,19 @@ actor Transcriber {
         func recordC1PreFilterSkip(_ reason: C1PreFilter) {
             if collectC1 { c1Diagnostics.preFilterSkips[reason, default: 0] += 1 }
         }
+        func recordC1CropSkip(_ reason: C1CropSkipReason) {
+            if collectC1 { c1Diagnostics.cropSkips[reason, default: 0] += 1 }
+        }
+        func recordC1CropFallback(_ reason: C1CropFallbackReason, partialSuccess: Bool) {
+            if collectC1 {
+                c1Diagnostics.cropFallbacks[reason, default: 0] += 1
+                if partialSuccess { c1Diagnostics.cropFallbackPartialSuccessJobs += 1 }
+            }
+        }
 
         func generate(language: String?, context: String, audioSamples: [Float]? = nil,
-                      promptVocabulary: String? = nil, maxTokensOverride: Int? = nil) async throws -> STTOutput {
+                      promptVocabulary: String? = nil, maxTokensOverride: Int? = nil,
+                      c1Reason: C1CallReason? = nil) async throws -> STTOutput {
             if !allowVerifier {
                 onVerifierNeeded()
                 throw DeferredVerifier()
@@ -6044,6 +6138,7 @@ actor Transcriber {
             let audio = audioSamples ?? samples
             // Padded retries and expanded windows still cover the whole turn.
             let c1IsCrop = collectC1 ? audio.count < samples.count : nil
+            let c1CallReason = collectC1 ? c1Reason : nil
             var attempts = 0
             var hits = 0
             let out = try RecognitionPromptEcho.decode(context: context, vocabulary: promptVocabulary ?? vocabulary, text: { $0.text }) { prompt in
@@ -6051,7 +6146,7 @@ actor Transcriber {
                 if collectC1 && attempts > 0 { c1Diagnostics.qwenPromptEchoRetries += 1 }
                 attempts += 1
                 return verify(audio, with: verifier, session: model, acoustic: russian, maxTokens: tokenLimit,
-                              context: prompt, language: language, c1IsCrop: c1IsCrop,
+                              context: prompt, language: language, c1IsCrop: c1IsCrop, c1CallReason: c1CallReason,
                               onCacheHit: { hits += 1 })
             }
             if model.memoryPolicy.isConstrained, let performance {
@@ -6080,7 +6175,7 @@ actor Transcriber {
         if MeetingSpeechText.containsForeignLetters(result.text) {
             let foreignAcoustic = precomputedAcoustic ?? (
                 (allowVerifier || !model.memoryPolicy.prefersSequentialBatchModels)
-                    ? acousticRecognition(samples, using: russian, session: model)
+                    ? acousticRecognition(samples, using: russian, session: model, caller: "foreign-letters")
                     : nil
             )
             if !model.canVerify, let heard = foreignAcoustic, Self.hasValidRussianFallbackText(heard.text) {
@@ -6096,14 +6191,14 @@ actor Transcriber {
         var spellingEvidence: RecognitionAcousticResult? = precomputedAcoustic
         if RussianRecognition.needsScriptSpellingCheck(primaryText) {
             try Task.checkCancellation()
-            spellingEvidence = spellingEvidence ?? acousticRecognition(samples, using: russian, session: model)
+            spellingEvidence = spellingEvidence ?? acousticRecognition(samples, using: russian, session: model, caller: "script-spelling")
             if let russian, model.canVerify, RussianRecognition.isCyrillicSpeech(primaryText),
                let range = SpeechCoverage.unpaddedTurn(start: speechStart, duration: duration, sampleCount: samples.count, minimumPadding: 0) {
                 let sameAudio = range.count == samples.count
                 let core = sameAudio ? samples : Array(samples[range])
-                let evidence = sameAudio ? spellingEvidence : (allowVerifier ? acousticRecognition(core, using: russian, session: model) : nil)
+                let evidence = sameAudio ? spellingEvidence : (allowVerifier ? acousticRecognition(core, using: russian, session: model, caller: "script-spelling-core") : nil)
                 do {
-                    let reread = try await generate(language: nil, context: "", audioSamples: core)
+                    let reread = try await generate(language: nil, context: "", audioSamples: core, c1Reason: .earlyScriptSpelling)
                     if let evidence { saveScriptReading(.init(acoustic: evidence, verifier: reread.text, language: reread.language)) }
                     let reading = RussianRecognition.cyrillicAudioReading(original: primaryText, reread: reread.text,
                         language: reread.language, heard: evidence?.text, vocabulary: vocabulary) {
@@ -6137,7 +6232,7 @@ actor Transcriber {
                     let local = RussianRecognition.localScriptSpelling(original: primaryText, heard: heard, vocabulary: vocabulary)
                     if repair != nil || local != nil {
                         do {
-                            let reread = try await generate(language: nil, context: "")
+                            let reread = try await generate(language: nil, context: "", c1Reason: .earlyScriptSpelling)
                             primaryText = repair?.confirmedText(language: reread.language, reread: reread.text)
                                 ?? local?.confirmedText(language: reread.language, reread: reread.text) ?? primaryText
                         } catch is ParakeetRecognitionSession.VerifierUnavailable {
@@ -6161,7 +6256,7 @@ actor Transcriber {
         if MeetingSpeechText.containsForeignLetters(text) {
             let fallbackAcoustic = acoustic ?? spellingEvidence ?? (
                 (allowVerifier || !model.memoryPolicy.prefersSequentialBatchModels)
-                    ? acousticRecognition(samples, using: russian, session: model)
+                    ? acousticRecognition(samples, using: russian, session: model, caller: "foreign-fallback")
                     : nil
             )
             if let heard = fallbackAcoustic, Self.hasValidRussianFallbackText(heard.text) {
@@ -6175,7 +6270,7 @@ actor Transcriber {
                 }
                 if model.canVerify {
                     do {
-                        let decoded = try await generate(language: nil, context: "")
+                        let decoded = try await generate(language: nil, context: "", c1Reason: .earlyForeignFallback)
                         let decodedText = spokenVocabulary.apply(to: decoded.text.trimmingCharacters(in: .whitespacesAndNewlines))
                         let heardText = spokenVocabulary.apply(to: heard.text.trimmingCharacters(in: .whitespacesAndNewlines))
                         let rescued: String
@@ -6216,7 +6311,7 @@ actor Transcriber {
         guard model.canVerify else {
             return RecognizedSpeech(text: text, independentLanguage: unverifiedLanguage,
                 acoustic: acoustic ?? (isRussian && duration >= 2
-                ? acousticRecognition(samples, using: russian, session: model) : nil))
+                ? acousticRecognition(samples, using: russian, session: model, caller: "unverified-russian") : nil))
         }
         do {
         if let site = RussianRecognition.formattedLatinWord(primary: primaryText, formatted: text, vocabulary: vocabulary),
@@ -6231,10 +6326,10 @@ actor Transcriber {
                 onVerifierNeeded()
                 throw DeferredVerifier()
             } else {
-                heard = acousticRecognition(core, using: russian, session: model)
+                heard = acousticRecognition(core, using: russian, session: model, caller: "formatted-latin")
             }
             if let heard, let proposal = site.proposal(heard: heard.text) {
-                let checked = try await generate(language: nil, context: "", audioSamples: core)
+                let checked = try await generate(language: nil, context: "", audioSamples: core, c1Reason: .earlyFormattedLatin)
                 let candidate = proposal.confirmedText(language: checked.language, reread: checked.text)
                 if let diagnostic {
                     contextDiagnostics.append(["kind": "formatted-latin-word", "start": String(diagnostic.start),
@@ -6250,12 +6345,12 @@ actor Transcriber {
         // sentence intact. Only ask the verifier when the acoustic reading is shorter.
         if RecognitionNumberMagnitude.needsVerification(primaryText),
            isRussian || RecognitionNumberMagnitude.isStandaloneCandidate(primaryText) {
-            acoustic = acoustic ?? acousticRecognition(samples, using: russian, session: model)
+            acoustic = acoustic ?? acousticRecognition(samples, using: russian, session: model, caller: "number-magnitude")
             if let heard = acoustic?.text,
                RecognitionNumberMagnitude.hasShorterReading(original: primaryText, acoustic: heard) {
                 // Digits alone carry no language evidence. Let the verifier identify
                 // the language before using a Russian acoustic reading for this turn.
-                let reread = try await generate(language: isRussian ? "Russian" : nil, context: "")
+                let reread = try await generate(language: isRussian ? "Russian" : nil, context: "", c1Reason: .earlyNumberMagnitude)
                 let confirmedRussian = isRussian || reread.language?.lowercased() == "russian"
                 let corrected = confirmedRussian ? RecognitionNumberMagnitude.revisedText(original: primaryText,
                     acoustic: heard, reread: reread.text) : nil
@@ -6282,8 +6377,8 @@ actor Transcriber {
                BackchannelLanguage.confirmsFillerSequence(original: text, reread: independent.text, corroboration: independent.text) {
                 return RecognizedSpeech(text: text, acoustic: independent)
             }
-            let decoded = try await generate(language: nil, context: "")
-            guard let independent = acoustic ?? acousticRecognition(samples, using: russian, session: model) else {
+            let decoded = try await generate(language: nil, context: "", c1Reason: .earlyFiller)
+            guard let independent = acoustic ?? acousticRecognition(samples, using: russian, session: model, caller: "filler") else {
                 return RecognizedSpeech(text: text)
             }
             if BackchannelLanguage.confirmsLatinSource(original: text, reread: decoded.text),
@@ -6300,8 +6395,8 @@ actor Transcriber {
             if shortMic, BackchannelLanguage.hasNoSpeechEvidence(language: decoded.language,
                 text: decoded.text, corroboration: independent.text) {
                 let retry = expandedSamples ?? BackchannelLanguage.retryAudio(samples)
-                let checked = try await generate(language: nil, context: "", audioSamples: retry)
-                let confirmation = acousticRecognition(retry, using: russian, session: model)
+                let checked = try await generate(language: nil, context: "", audioSamples: retry, c1Reason: .earlyFiller)
+                let confirmation = acousticRecognition(retry, using: russian, session: model, caller: "filler-retry")
                 if BackchannelLanguage.hasNoSpeechEvidence(language: checked.language,
                     text: checked.text, corroboration: confirmation?.text) {
                     let coreSamples: [Float] = SpeechCoverage.unpaddedTurn(
@@ -6327,7 +6422,7 @@ actor Transcriber {
             if alternative == nil, decoded.language?.lowercased() != "russian", !decodedIsSilent,
                BackchannelLanguage.canVerifyAlternative(original: text, corroboration: independent.text) {
                 if !collectC1 || BackchannelLanguage.canVerifyFillerAlternative(original: text, heard: independent.text) {
-                    let checked = try await generate(language: "Russian", context: "")
+                    let checked = try await generate(language: "Russian", context: "", c1Reason: .earlyFiller)
                     alternative = BackchannelLanguage.alternative(original: text, russian: spokenVocabulary.apply(to: checked.text),
                         corroboration: independent.text, vocabulary: vocabulary)
                 } else {
@@ -6346,13 +6441,13 @@ actor Transcriber {
             return RecognizedSpeech(text: text, russianBackchannel: alternative, acoustic: independent)
         }
         if !isMic, BackchannelLanguage.shouldVerifySparseLatinTurn(primaryText, duration: duration) {
-            acoustic = acoustic ?? acousticRecognition(samples, using: russian, session: model)
+            acoustic = acoustic ?? acousticRecognition(samples, using: russian, session: model, caller: "sparse-latin")
             let sourceWordCount = RussianRecognition.words(primaryText).count
             if let heard = acoustic, heard.words.count >= max(8, sourceWordCount * 2),
                let first = heard.words.first, let last = heard.words.last,
                last.start - first.start >= duration * 0.6 {
                 if !collectC1 || RecognitionConsensus.canCorroborateRussianTurn(original: primaryText, corroboration: heard.text) {
-                    let checked = try await generate(language: nil, context: "")
+                    let checked = try await generate(language: nil, context: "", c1Reason: .earlySparseLatin)
                     let candidate = BackchannelLanguage.corroboratedRussianTurn(original: primaryText,
                         language: checked.language, reread: checked.text, corroboration: heard.text, vocabulary: vocabulary)
                     if let diagnostic {
@@ -6375,9 +6470,9 @@ actor Transcriber {
            let range = SpeechCoverage.unpaddedTurn(start: speechStart, duration: duration,
                sampleCount: samples.count, minimumPadding: 0) {
             let core = Array(samples[range])
-            let checked = try await generate(language: nil, context: "", audioSamples: core)
+            let checked = try await generate(language: nil, context: "", audioSamples: core, c1Reason: .earlyMixedFragment)
             let cached = range.count == samples.count ? spellingEvidence : nil
-            let heard = cached ?? acousticRecognition(core, using: russian, session: model)
+            let heard = cached ?? acousticRecognition(core, using: russian, session: model, caller: "mixed-fragment")
             let reading = BackchannelLanguage.mixedFragmentReading(original: primaryText, reread: checked.text,
                 language: checked.language, corroboration: heard?.text)
             if let diagnostic {
@@ -6389,9 +6484,9 @@ actor Transcriber {
                 independentLanguage: false, acoustic: heard?.offsettingWords(by: Double(range.lowerBound) / 16000))
         }
         if let index = BackchannelLanguage.mixedWordIndex(primaryText, duration: duration, vocabulary: vocabulary),
-           let heard = acoustic ?? acousticRecognition(samples, using: russian, session: model) {
+           let heard = acoustic ?? acousticRecognition(samples, using: russian, session: model, caller: "mixed-word") {
             if !collectC1 || BackchannelLanguage.canRestoreMixedWord(primary: primaryText, index: index, heard: heard.text) {
-                let reread = try await generate(language: "Russian", context: "")
+                let reread = try await generate(language: "Russian", context: "", c1Reason: .earlyMixedFragment)
                 let candidate = BackchannelLanguage.restoredMixedWord(primaryText, index: index,
                     reread: reread.text, corroboration: heard.text)
                 if let diagnostic {
@@ -6405,10 +6500,10 @@ actor Transcriber {
             }
             if let range = SpeechCoverage.unpaddedShortTurn(start: speechStart, duration: duration, sampleCount: samples.count) {
                 let core = Array(samples[range])
-                if let isolated = acousticRecognition(core, using: russian, session: model) {
+                if let isolated = acousticRecognition(core, using: russian, session: model, caller: "mixed-word-core") {
                     if !collectC1 || BackchannelLanguage.canRestoreMixedWord(primary: primaryText, index: index, heard: isolated.text,
                             fullCorroboration: heard.text) {
-                        let checked = try await generate(language: "Russian", context: "", audioSamples: core)
+                        let checked = try await generate(language: "Russian", context: "", audioSamples: core, c1Reason: .earlyMixedFragment)
                         let recovered = BackchannelLanguage.restoredMixedWord(primaryText, index: index, reread: checked.text,
                             corroboration: heard.text, isolatedCorroboration: isolated.text)
                         if let diagnostic {
@@ -6430,7 +6525,7 @@ actor Transcriber {
         }
         let checkScript = BackchannelLanguage.shouldVerifyShortScript(text, duration: duration, vocabulary: vocabulary)
         if checkScript || needsLexicalCheck {
-            let decoded = try await generate(language: nil, context: "")
+            let decoded = try await generate(language: nil, context: "", c1Reason: .earlyLexicalOrScript)
             if BackchannelLanguage.confirmsCyrillicSource(original: text, reread: decoded.text, language: decoded.language) {
                 return RecognizedSpeech(text: text, acoustic: spellingEvidence)
             }
@@ -6445,7 +6540,7 @@ actor Transcriber {
                 guard forceShortDiscourseCheck,
                       let evidence, ParakeetRecognitionPolicy.hasRussianTextEvidence(evidence.text) else { return nil }
                 if !collectC1 || BackchannelLanguage.canCorroborateShortDiscourseRussian(heard: evidence.text) {
-                    let forced = try await generate(language: "Russian", context: "", audioSamples: audio)
+                    let forced = try await generate(language: "Russian", context: "", audioSamples: audio, c1Reason: .earlyLexicalOrScript)
                     let forcedText = spokenVocabulary.apply(to: forced.text)
                     if let agreed = BackchannelLanguage.corroboratedShortDiscourseRussian(original: text, russian: forcedText,
                             corroboration: evidence.text, vocabulary: vocabulary) {
@@ -6479,16 +6574,16 @@ actor Transcriber {
                 let sameAudio = range.count == samples.count
                 let core = sameAudio ? samples : Array(samples[range])
                 let existing = sameAudio ? acoustic ?? spellingEvidence : nil
-                let isolated = existing ?? acousticRecognition(core, using: russian, session: model)
+                let isolated = existing ?? acousticRecognition(core, using: russian, session: model, caller: "isolated-reading")
                 if sameAudio { acoustic = isolated }
                 guard forceShortDiscourseCheck || BackchannelLanguage.needsIsolatedLanguageRead(
                     latin: latinTurn, paddedConfirmsSource: paddedConfirmsSource, isolatedAcoustic: isolated?.text) else { return nil }
-                let reread = sameAudio ? decoded : try await generate(language: nil, context: "", audioSamples: core)
+                let reread = sameAudio ? decoded : try await generate(language: nil, context: "", audioSamples: core, c1Reason: .earlyLexicalOrScript)
                 let reading = BackchannelLanguage.isolatedLatinReading(original: text, reread: reread.text,
                     language: reread.language, corroboration: isolated?.text, vocabulary: vocabulary)
                 let retainedEvidence = isolated?.offsettingWords(by: Double(range.lowerBound) / 16000)
                 if forceShortDiscourseCheck {
-                    let checkEvidence = isolated ?? (sameAudio ? nil : acoustic ?? acousticRecognition(samples, using: russian, session: model))
+                    let checkEvidence = isolated ?? (sameAudio ? nil : acoustic ?? acousticRecognition(samples, using: russian, session: model, caller: "short-discourse"))
                     let checkRetained = retainedEvidence ?? checkEvidence
                     if let verified = try await verifyShortDiscourse(evidence: checkEvidence, audio: core,
                             retainedEvidence: checkRetained) {
@@ -6543,8 +6638,8 @@ actor Transcriber {
                     if (!sameAudio && confirms(core)) || confirms(silence + core + silence) { candidate = evidence.text }
                 }
                 if candidate == nil, reading == .disputed, duration <= 2, let expandedSamples {
-                    let expandedEvidence = acousticRecognition(expandedSamples, using: russian, session: model)
-                    let expandedReread = try await generate(language: nil, context: "", audioSamples: expandedSamples)
+                    let expandedEvidence = acousticRecognition(expandedSamples, using: russian, session: model, caller: "disputed-expanded")
+                    let expandedReread = try await generate(language: nil, context: "", audioSamples: expandedSamples, c1Reason: .earlyLexicalOrScript)
                     let expandedDecision = BackchannelLanguage.isolatedLatinReading(
                         original: text, reread: expandedReread.text, language: expandedReread.language,
                         corroboration: expandedEvidence?.text, vocabulary: vocabulary
@@ -6582,7 +6677,7 @@ actor Transcriber {
             if latinTurn, let reading = try await isolatedReading() { return reading }
             if paddedConfirmsSource {
                 if forceShortDiscourseCheck {
-                    let independent = acoustic ?? spellingEvidence ?? acousticRecognition(samples, using: russian, session: model)
+                    let independent = acoustic ?? spellingEvidence ?? acousticRecognition(samples, using: russian, session: model, caller: "confirmed-latin")
                     acoustic = independent
                     if let verified = try await verifyShortDiscourse(evidence: independent, audio: samples,
                             retainedEvidence: independent) {
@@ -6595,7 +6690,7 @@ actor Transcriber {
                 }
                 return RecognizedSpeech(text: text, independentLanguage: true)
             }
-            let independent = acoustic ?? spellingEvidence ?? acousticRecognition(samples, using: russian, session: model)
+            let independent = acoustic ?? spellingEvidence ?? acousticRecognition(samples, using: russian, session: model, caller: "short-language")
             acoustic = independent
             let decodedIsSilent = decoded.language?.lowercased() == "none"
                 && decoded.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -6606,7 +6701,7 @@ actor Transcriber {
                 if alternative == nil, decoded.language?.lowercased() != "russian", !decodedIsSilent,
                    let heard = independent?.text, ParakeetRecognitionPolicy.hasRussianTextEvidence(heard) {
                     if !collectC1 || BackchannelLanguage.canCorroborateScriptReread(heard: heard) {
-                        let checked = try await generate(language: "Russian", context: "")
+                        let checked = try await generate(language: "Russian", context: "", c1Reason: .earlyLexicalOrScript)
                         forced = checked.text
                         alternative = BackchannelLanguage.corroboratedScriptReread(checked.text, corroboration: heard)
                     } else {
@@ -6641,7 +6736,7 @@ actor Transcriber {
                !BackchannelLanguage.isBriefCyrillicSource(text, vocabulary: vocabulary),
                let heard = independent?.text, ParakeetRecognitionPolicy.hasRussianTextEvidence(heard) {
                 if !collectC1 || BackchannelLanguage.canProvideRussianRereadAlternative(heard: heard) {
-                    let checked = try await generate(language: "Russian", context: "")
+                    let checked = try await generate(language: "Russian", context: "", c1Reason: .earlyLexicalOrScript)
                     russianReread = checked.text
                     alternative = BackchannelLanguage.russianRereadAlternative(original: text,
                         russian: spokenVocabulary.apply(to: checked.text), corroboration: heard, vocabulary: vocabulary)
@@ -6673,8 +6768,8 @@ actor Transcriber {
             if isMic, BackchannelLanguage.hasNoSpeechEvidence(language: decoded.language,
                 text: decoded.text, corroboration: independent?.text) {
                 let retry = expandedSamples ?? BackchannelLanguage.retryAudio(samples)
-                let checked = try await generate(language: nil, context: "", audioSamples: retry)
-                let confirmation = acousticRecognition(retry, using: russian, session: model)
+                let checked = try await generate(language: nil, context: "", audioSamples: retry, c1Reason: .earlyLexicalOrScript)
+                let confirmation = acousticRecognition(retry, using: russian, session: model, caller: "short-language-retry")
                 if BackchannelLanguage.confirmsLatinSource(original: text, reread: checked.text) {
                     return RecognizedSpeech(text: text, acoustic: confirmation)
                 }
@@ -6694,10 +6789,10 @@ actor Transcriber {
             }
         }
         if BackchannelLanguage.shouldRecheck(text, duration: duration) {
-            acoustic = acoustic ?? acousticRecognition(samples, using: russian, session: model)
+            acoustic = acoustic ?? acousticRecognition(samples, using: russian, session: model, caller: "short-recheck")
             var alternative: String?
             if BackchannelLanguage.canVerifyAlternative(original: text, corroboration: acoustic?.text) {
-                let decoded = try await generate(language: "Russian", context: "")
+                let decoded = try await generate(language: "Russian", context: "", c1Reason: .earlyShortLatinRecheck)
                 alternative = BackchannelLanguage.alternative(original: text, russian: spokenVocabulary.apply(to: decoded.text),
                     corroboration: acoustic?.text, vocabulary: vocabulary)
             }
@@ -6710,10 +6805,10 @@ actor Transcriber {
                     onVerifierNeeded()
                     throw DeferredVerifier()
                 } else {
-                    independent = acousticRecognition(retry, using: russian, session: model)?.text
+                    independent = acousticRecognition(retry, using: russian, session: model, caller: "short-recheck-retry")?.text
                 }
                 if let independent, BackchannelLanguage.canVerifyAlternative(original: text, corroboration: independent) {
-                    let checked = try await generate(language: "Russian", context: "", audioSamples: retry)
+                    let checked = try await generate(language: "Russian", context: "", audioSamples: retry, c1Reason: .earlyShortLatinRecheck)
                     alternative = BackchannelLanguage.alternative(original: text, russian: spokenVocabulary.apply(to: checked.text),
                         corroboration: independent, vocabulary: vocabulary)
                 }
@@ -6729,13 +6824,13 @@ actor Transcriber {
             && (2...6).contains(RussianRecognition.words(text).count)
         var allowLocalSlavicBareK = true
         if shortRussian || (isRussian && duration >= 2) {
-            acoustic = acoustic ?? acousticRecognition(samples, using: russian, session: model)
+            acoustic = acoustic ?? acousticRecognition(samples, using: russian, session: model, caller: "short-or-russian")
             if duration <= 30, let heard = acoustic?.text,
                let repair = RussianRecognition.embeddedLatinRepair(original: text, heard: heard, vocabulary: vocabulary) {
                 // Cross-check the actual turn without neighboring voices or a
                 // Russian prompt that might translate a genuine code switch.
                 let core = SpeechCoverage.unpaddedTurn(start: speechStart, duration: duration, sampleCount: samples.count)
-                let checked = try await generate(language: nil, context: "", audioSamples: core.map { Array(samples[$0]) })
+                let checked = try await generate(language: nil, context: "", audioSamples: core.map { Array(samples[$0]) }, c1Reason: .earlyEmbeddedLatin)
                 let confirmed = repair.confirmedText(language: checked.language, reread: checked.text)
                 if let diagnostic {
                     contextDiagnostics.append(["kind": "embedded-latin", "start": String(diagnostic.start),
@@ -6747,7 +6842,7 @@ actor Transcriber {
             if let heard = acoustic?.text,
                let repair = RussianRecognition.sharedAlphabetSpelling(original: primaryText, heard: heard, vocabulary: vocabulary) {
                 performanceDiagnostics?["qwenSharedAlphabetChecks", default: 0] += 1
-                let checked = try await generate(language: nil, context: "")
+                let checked = try await generate(language: nil, context: "", c1Reason: .earlySharedAlphabet)
                 let confirmed = repair.confirmedText(language: checked.language, reread: checked.text)
                 if confirmed != nil { performanceDiagnostics?["qwenSharedAlphabetAccepted", default: 0] += 1 }
                 if let diagnostic {
@@ -6784,7 +6879,7 @@ actor Transcriber {
                     onVerifierNeeded()
                     throw DeferredVerifier()
                 } else {
-                    coreReading = acousticRecognition(exact, using: russian, session: model)
+                    coreReading = acousticRecognition(exact, using: russian, session: model, caller: "trailing-core")
                 }
                 // Change only the right edge to verify that the neighboring
                 // word disappeared because its audio was actually removed.
@@ -6799,12 +6894,12 @@ actor Transcriber {
                         onVerifierNeeded()
                         throw DeferredVerifier()
                     } else {
-                        leftReading = acousticRecognition(leftAudio, using: russian, session: model)
+                        leftReading = acousticRecognition(leftAudio, using: russian, session: model, caller: "trailing-left")
                     }
                 }
                 if fragment.matchesCore(coreReading?.text), fragment.matchesCore(leftReading?.text) {
-                    let padded = try await generate(language: nil, context: "")
-                    let reread = try await generate(language: nil, context: "", audioSamples: exact)
+                    let padded = try await generate(language: nil, context: "", c1Reason: .earlyShortRussian)
+                    let reread = try await generate(language: nil, context: "", audioSamples: exact, c1Reason: .earlyShortRussian)
                     if let verified = fragment.confirmedText(padded: padded.text, paddedLanguage: padded.language,
                                                             exact: reread.text, exactLanguage: reread.language) {
                         if let diagnostic {
@@ -6818,17 +6913,17 @@ actor Transcriber {
             }
             let hints = spokenVocabulary.relevantTerms(in: [text, independent])
             if !hints.isEmpty {
-                let checked = try await generate(language: "Russian", context: hints, promptVocabulary: hints)
+                let checked = try await generate(language: "Russian", context: hints, promptVocabulary: hints, c1Reason: .earlyShortRussian)
                 let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
                 if let revised = RecognitionConsensus.revisedText(original: text, candidate: candidate,
                     corroboration: independent, vocabulary: vocabulary, allowShortTurn: true) {
                     return RecognizedSpeech(text: revised)
                 }
             }
-            if let expandedSamples, let independent = acousticRecognition(expandedSamples, using: russian, session: model)?.text {
+            if let expandedSamples, let independent = acousticRecognition(expandedSamples, using: russian, session: model, caller: "short-russian-expanded")?.text {
                 if !collectC1 || RecognitionConsensus.canReviseExpandedShortTurn(
                     original: text, corroboration: independent, vocabulary: vocabulary) {
-                    let checked = try await generate(language: "Russian", context: "", audioSamples: expandedSamples)
+                    let checked = try await generate(language: "Russian", context: "", audioSamples: expandedSamples, c1Reason: .earlyShortRussian)
                     let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
                     if let revised = RecognitionConsensus.revisedText(original: text, candidate: candidate,
                         corroboration: independent, vocabulary: vocabulary, allowShortTurn: true, expandedAudio: true) {
@@ -6909,6 +7004,7 @@ actor Transcriber {
                             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                     }
                     var handledByCrop = false
+                    var cropAttempted = false
                     let cropDuration = Double(samples.count) / 16_000
                     let primarySentenceBounds: [FirstPassCrop.PrimarySentenceRange] = (result.segments ?? []).compactMap { dict in
                         let startVal = (dict["start"] as? Double)
@@ -6923,6 +7019,9 @@ actor Transcriber {
                     }
                     let projected = allowVerifier && cropDuration >= FirstPassCrop.minimumDuration
                         ? spokenVocabulary.projectedAcoustic(rawResult, canonicalText: canonical) : nil
+                    if projected == nil {
+                        recordC1CropSkip(.duration2To5s)
+                    }
                     if isPureSuspiciousOOV, let projected {
                         let suspicious = Set(RussianLexicon.suspiciousGarbledWords(in: text, vocabulary: vocabulary).map(\.word))
                         if !suspicious.isEmpty {
@@ -6931,29 +7030,42 @@ actor Transcriber {
                             let focusWindows = RecognitionAudioFocus.windows(
                                 original: text, targets: targetRanges, words: projected.words, duration: cropDuration)
                             if !focusWindows.isEmpty {
+                                cropAttempted = true
                                 let normalizedTokenRanges = tokenRanges.map { $0 }
                                 var spliceEdits: [(Range<String.Index>, String)] = []
                                 var allWindowsClean = true
+                                var oovFailureReasons: [C1CropFallbackReason] = []
                                 for window in focusWindows {
                                     let lo = max(0, min(samples.count, Int((window.audioRange.lowerBound * 16_000).rounded())))
                                     let hi = max(lo, min(samples.count, Int((window.audioRange.upperBound * 16_000).rounded())))
-                                    guard hi > lo else { allWindowsClean = false; continue }
+                                    guard hi > lo else {
+                                        allWindowsClean = false
+                                        oovFailureReasons.append(.oovAnchorFailed)
+                                        continue
+                                    }
                                     let cropClip = Array(samples[lo..<hi])
                                     let cropDur = Double(cropClip.count) / 16_000
                                     let cropMaxTokens = min(64, max(32, Int(cropDur * 12) + 8))
                                     performanceDiagnostics?["qwenFirstPassCropCalls", default: 0] += 1
                                     let cropChecked = try await generate(language: "Russian", context: "",
                                                                          audioSamples: cropClip, promptVocabulary: "",
-                                                                         maxTokensOverride: cropMaxTokens)
-                                    guard (cropChecked.language?.lowercased() ?? "russian") == "russian",
-                                          cropChecked.generationTokens < cropMaxTokens else {
+                                                                         maxTokensOverride: cropMaxTokens,
+                                                                         c1Reason: .firstPassOovCrop)
+                                    guard (cropChecked.language?.lowercased() ?? "russian") == "russian" else {
                                         allWindowsClean = false
+                                        oovFailureReasons.append(.nonRussianLanguage)
+                                        continue
+                                    }
+                                    guard cropChecked.generationTokens < cropMaxTokens else {
+                                        allWindowsClean = false
+                                        oovFailureReasons.append(.maxTokensHit)
                                         continue
                                     }
                                     let cropText = cropChecked.text.trimmingCharacters(in: .whitespacesAndNewlines)
                                     guard let firstTok = normalizedTokenRanges.firstIndex(where: { $0.overlaps(window.target) }),
                                           let lastTok = normalizedTokenRanges.lastIndex(where: { $0.overlaps(window.target) }) else {
                                         allWindowsClean = false
+                                        oovFailureReasons.append(.oovAnchorFailed)
                                         continue
                                     }
                                     let keyOf: (String) -> String = { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
@@ -6998,8 +7110,11 @@ actor Transcriber {
                                         }
                                     }
                                     allWindowsClean = false
+                                    oovFailureReasons.append(.oovAnchorFailed)
                                 }
                                 let ordered = spliceEdits.sorted { $0.0.lowerBound < $1.0.lowerBound }
+                                var oovRevisedRejected = false
+                                var oovConfirmedEdit = false
                                 if !ordered.isEmpty,
                                    zip(ordered, ordered.dropFirst()).allSatisfy({ $0.0.upperBound <= $1.0.lowerBound }) {
                                     var splicedCandidate = text
@@ -7011,114 +7126,170 @@ actor Transcriber {
                                         corroboration: rawHypothesis, vocabulary: vocabulary,
                                         dictionaryCorroboration: canonical, isShortCrop: true) {
                                         text = revised
+                                        oovConfirmedEdit = true
                                         if allWindowsClean {
                                             handledByCrop = true
                                             performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
                                         }
                                     } else if splicedCandidate == text && allWindowsClean {
+                                        oovConfirmedEdit = true
                                         handledByCrop = true
                                         performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
+                                    } else {
+                                        oovRevisedRejected = true
                                     }
                                 }
-                                if !handledByCrop {
+                                if handledByCrop {
+                                    if collectC1 { c1Diagnostics.cropAcceptedJobs += 1 }
+                                } else {
                                     performanceDiagnostics?["qwenFirstPassCropFallbacks", default: 0] += 1
+                                    let fallbackReason = oovFailureReasons.first
+                                        ?? (oovRevisedRejected ? .oovRevisedRejected : .oovAnchorFailed)
+                                    recordC1CropFallback(fallbackReason, partialSuccess: oovConfirmedEdit && !spliceEdits.isEmpty)
                                 }
+                            } else if !rawResult.words.isEmpty && projected.words.isEmpty {
+                                recordC1CropSkip(.projectedAcousticDroppedWords)
+                            } else {
+                                recordC1CropSkip(.oovNoWindows)
                             }
-                        }
-                    } else if let projected,
-                       let cropWindows = FirstPassCrop.plan(original: text, canonicalAcoustic: projected,
-                                                            duration: cropDuration, rawAcoustic: rawResult, agreeingEdges: unlistedEdges,
-                                                            primarySentenceBounds: primarySentenceBounds, spokenVocabulary: spokenVocabulary),
-                       FirstPassCrop.covers(cyrillicSites, in: canonical, words: projected.words, windows: cropWindows) {
-                        if checkUnlistedEdge {
-                            performanceDiagnostics?["qwenUnlistedEdgeCropAttempts", default: 0] += 1
-                        }
-                        var cropOutputs: [String] = []
-                        cropOutputs.reserveCapacity(cropWindows.count)
-                        var windowClean: [Bool] = []
-                        windowClean.reserveCapacity(cropWindows.count)
-                        var cropHasCyrillicHints = false
-                        var cropPromptTermsByWindow: [[String]] = []
-                        for window in cropWindows {
-                            let lo = max(0, min(samples.count, Int((window.audioRange.lowerBound * 16_000).rounded())))
-                            let hi = max(lo, min(samples.count, Int((window.audioRange.upperBound * 16_000).rounded())))
-                            guard hi > lo else {
-                                windowClean.append(false)
-                                cropOutputs.append("")
-                                cropPromptTermsByWindow.append([])
-                                continue
-                            }
-                            let cropClip = Array(samples[lo..<hi])
-                            let cropDur = Double(cropClip.count) / 16_000
-                            let cropMaxTokens = min(64, max(32, Int(cropDur * 12) + 8))
-                            let cropVocab = spokenVocabulary.verificationVocabulary(in: [window.cropSourceText, window.cropHeardText])
-                            let (cropHyp, hasCyrillicHints) = spokenVocabulary.promptResult(window.cropHeardText)
-                            cropHasCyrillicHints = cropHasCyrillicHints || hasCyrillicHints
-                            let cropPrompt = RussianRecognition.context(vocabulary: cropVocab, hypothesis: cropHyp)
-                            performanceDiagnostics?["qwenFirstPassCropCalls", default: 0] += 1
-                            let cropChecked = try await generate(language: nil, context: cropPrompt,
-                                                                 audioSamples: cropClip, promptVocabulary: cropVocab,
-                                                                 maxTokensOverride: cropMaxTokens)
-                            let cleanWindow = cropChecked.language?.lowercased() == "russian"
-                                && cropChecked.generationTokens < cropMaxTokens
-                                && !RecognitionPromptEcho.isEcho(cropChecked.text, context: cropPrompt, vocabulary: cropVocab)
-                            guard cleanWindow else {
-                                windowClean.append(false)
-                                cropOutputs.append("")
-                                cropPromptTermsByWindow.append([])
-                                continue
-                            }
-                            windowClean.append(true)
-                            cropOutputs.append(cropChecked.text)
-                            cropPromptTermsByWindow.append(spokenVocabulary.matchingPromptTerms(
-                                promptTerms(cropVocab), inAny: [cropHyp, window.cropSourceText]))
-                        }
-                        let originalText = text
-                        var acceptedWindowIndices: Set<Int> = []
-                        if let spliced = FirstPassCrop.spliceIndependentlyWithEvidence(original: text, windows: cropWindows,
-                                cropOutputs: cropOutputs, normalizeOutput: spokenVocabulary.apply(to:)) {
-                            var cropPromptTerms: Set<String> = []
-                            for idx in spliced.acceptedIndices {
-                                cropPromptTerms.formUnion(cropPromptTermsByWindow[idx])
-                            }
-                            // The planner accounted for every disagreement. A term
-                            // in the full shortlist can also be accounted for by
-                            // agreement between both acoustic reads outside the crop.
-                            cropPromptTerms.formUnion(spokenVocabulary.matchingPromptTerms(
-                                promptTerms(compactVocabulary), inAll: [canonical, text]))
-                            if !cropPromptTerms.isEmpty { recordPromptedTerms(cropPromptTerms.sorted()) }
-                            if let revised = RussianRecognition.revisedText(original: text, candidate: spliced.normalized,
-                                corroboration: rawHypothesis, hypothesis: hypothesis, vocabulary: vocabulary,
-                                usesCyrillicHints: cropHasCyrillicHints, dictionaryCorroboration: canonical,
-                                rawCandidate: spliced.raw, isShortCrop: true) {
-                                text = revised
-                                acceptedWindowIndices = Set(spliced.acceptedIndices)
-                            } else if spliced.normalized == originalText {
-                                acceptedWindowIndices = Set(spliced.acceptedIndices)
-                            }
-                        }
-                        let everyWindowHandled = cropWindows.indices.allSatisfy { idx in
-                            windowClean[idx] && (
-                                acceptedWindowIndices.contains(idx)
-                                || FirstPassCrop.cropConfirmsSource(
-                                    cropOutput: cropOutputs[idx],
-                                    sourceText: cropWindows[idx].cropSourceText,
-                                    normalizeOutput: spokenVocabulary.apply(to:)
-                                )
-                            )
-                        }
-                        if everyWindowHandled {
-                            handledByCrop = true
-                            performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
                         } else {
-                            handledByCrop = false
-                            performanceDiagnostics?["qwenFirstPassCropFallbacks", default: 0] += 1
+                            recordC1CropSkip(.oovNoWindows)
+                        }
+                    } else if let projected {
+                        let planResult = FirstPassCrop.planWithReason(
+                            original: text, canonicalAcoustic: projected,
+                            duration: cropDuration, rawAcoustic: rawResult, agreeingEdges: unlistedEdges,
+                            primarySentenceBounds: primarySentenceBounds, spokenVocabulary: spokenVocabulary)
+                        if let cropWindows = planResult.windows {
+                            if FirstPassCrop.covers(cyrillicSites, in: canonical, words: projected.words, windows: cropWindows) {
+                                cropAttempted = true
+                                if checkUnlistedEdge {
+                                    performanceDiagnostics?["qwenUnlistedEdgeCropAttempts", default: 0] += 1
+                                }
+                                var cropOutputs: [String] = []
+                                cropOutputs.reserveCapacity(cropWindows.count)
+                                var windowClean: [Bool] = []
+                                windowClean.reserveCapacity(cropWindows.count)
+                                var windowFailureReasons: [C1CropFallbackReason?] = []
+                                windowFailureReasons.reserveCapacity(cropWindows.count)
+                                var cropHasCyrillicHints = false
+                                var cropPromptTermsByWindow: [[String]] = []
+                                for window in cropWindows {
+                                    let lo = max(0, min(samples.count, Int((window.audioRange.lowerBound * 16_000).rounded())))
+                                    let hi = max(lo, min(samples.count, Int((window.audioRange.upperBound * 16_000).rounded())))
+                                    guard hi > lo else {
+                                        windowClean.append(false)
+                                        windowFailureReasons.append(.spliceFailed)
+                                        cropOutputs.append("")
+                                        cropPromptTermsByWindow.append([])
+                                        continue
+                                    }
+                                    let cropClip = Array(samples[lo..<hi])
+                                    let cropDur = Double(cropClip.count) / 16_000
+                                    let cropMaxTokens = min(64, max(32, Int(cropDur * 12) + 8))
+                                    let cropVocab = spokenVocabulary.verificationVocabulary(in: [window.cropSourceText, window.cropHeardText])
+                                    let (cropHyp, hasCyrillicHints) = spokenVocabulary.promptResult(window.cropHeardText)
+                                    cropHasCyrillicHints = cropHasCyrillicHints || hasCyrillicHints
+                                    let cropPrompt = RussianRecognition.context(vocabulary: cropVocab, hypothesis: cropHyp)
+                                    performanceDiagnostics?["qwenFirstPassCropCalls", default: 0] += 1
+                                    let cropChecked = try await generate(language: nil, context: cropPrompt,
+                                                                         audioSamples: cropClip, promptVocabulary: cropVocab,
+                                                                         maxTokensOverride: cropMaxTokens,
+                                                                         c1Reason: .firstPassCrop)
+                                    let windowFailReason: C1CropFallbackReason?
+                                    if cropChecked.language?.lowercased() != "russian" {
+                                        windowFailReason = .nonRussianLanguage
+                                    } else if cropChecked.generationTokens >= cropMaxTokens {
+                                        windowFailReason = .maxTokensHit
+                                    } else if RecognitionPromptEcho.isEcho(cropChecked.text, context: cropPrompt, vocabulary: cropVocab) {
+                                        windowFailReason = .promptEcho
+                                    } else {
+                                        windowFailReason = nil
+                                    }
+                                    guard windowFailReason == nil else {
+                                        windowClean.append(false)
+                                        windowFailureReasons.append(windowFailReason)
+                                        cropOutputs.append("")
+                                        cropPromptTermsByWindow.append([])
+                                        continue
+                                    }
+                                    windowClean.append(true)
+                                    windowFailureReasons.append(nil)
+                                    cropOutputs.append(cropChecked.text)
+                                    cropPromptTermsByWindow.append(spokenVocabulary.matchingPromptTerms(
+                                        promptTerms(cropVocab), inAny: [cropHyp, window.cropSourceText]))
+                                }
+                                let originalText = text
+                                var acceptedWindowIndices: Set<Int> = []
+                                var sawRevisedRejected = false
+                                if let spliced = FirstPassCrop.spliceIndependentlyWithEvidence(original: text, windows: cropWindows,
+                                        cropOutputs: cropOutputs, normalizeOutput: spokenVocabulary.apply(to:)) {
+                                    var cropPromptTerms: Set<String> = []
+                                    for idx in spliced.acceptedIndices {
+                                        cropPromptTerms.formUnion(cropPromptTermsByWindow[idx])
+                                    }
+                                    // The planner accounted for every disagreement. A term
+                                    // in the full shortlist can also be accounted for by
+                                    // agreement between both acoustic reads outside the crop.
+                                    cropPromptTerms.formUnion(spokenVocabulary.matchingPromptTerms(
+                                        promptTerms(compactVocabulary), inAll: [canonical, text]))
+                                    if !cropPromptTerms.isEmpty { recordPromptedTerms(cropPromptTerms.sorted()) }
+                                    if let revised = RussianRecognition.revisedText(original: text, candidate: spliced.normalized,
+                                        corroboration: rawHypothesis, hypothesis: hypothesis, vocabulary: vocabulary,
+                                        usesCyrillicHints: cropHasCyrillicHints, dictionaryCorroboration: canonical,
+                                        rawCandidate: spliced.raw, isShortCrop: true) {
+                                        text = revised
+                                        acceptedWindowIndices = Set(spliced.acceptedIndices)
+                                    } else if spliced.normalized == originalText {
+                                        acceptedWindowIndices = Set(spliced.acceptedIndices)
+                                    } else {
+                                        sawRevisedRejected = true
+                                    }
+                                }
+                                func isWindowHandled(_ idx: Int) -> Bool {
+                                    windowClean[idx] && (
+                                        acceptedWindowIndices.contains(idx)
+                                        || FirstPassCrop.cropConfirmsSource(
+                                            cropOutput: cropOutputs[idx],
+                                            sourceText: cropWindows[idx].cropSourceText,
+                                            normalizeOutput: spokenVocabulary.apply(to:)
+                                        )
+                                    )
+                                }
+                                let everyWindowHandled = cropWindows.indices.allSatisfy(isWindowHandled)
+                                if everyWindowHandled {
+                                    handledByCrop = true
+                                    performanceDiagnostics?["qwenFirstPassCropAccepted", default: 0] += 1
+                                    if collectC1 { c1Diagnostics.cropAcceptedJobs += 1 }
+                                } else {
+                                    handledByCrop = false
+                                    performanceDiagnostics?["qwenFirstPassCropFallbacks", default: 0] += 1
+                                    if collectC1 {
+                                        let fallbackReason: C1CropFallbackReason = cropWindows.indices.compactMap { idx -> C1CropFallbackReason? in
+                                            if let failReason = windowFailureReasons[idx] { return failReason }
+                                            if !isWindowHandled(idx) {
+                                                return sawRevisedRejected ? .revisedTextRejected : .spliceFailed
+                                            }
+                                            return nil
+                                        }.first ?? (sawRevisedRejected ? .revisedTextRejected : .spliceFailed)
+                                        let partialSuccess = cropWindows.indices.contains(where: isWindowHandled)
+                                        recordC1CropFallback(fallbackReason, partialSuccess: partialSuccess)
+                                    }
+                                }
+                            } else {
+                                recordC1CropSkip(.cyrillicSitesNotCovered)
+                            }
+                        } else if !rawResult.words.isEmpty && projected.words.isEmpty {
+                            recordC1CropSkip(.projectedAcousticDroppedWords)
+                        } else if let skipReason = planResult.skipReason {
+                            recordC1CropSkip(C1CropSkipReason(skipReason))
                         }
                     }
                     if !handledByCrop {
                         performanceDiagnostics?["qwenFirstPassFullAttempts", default: 0] += 1
                         if isPureSuspiciousOOV {
-                            let checked = try await generate(language: "Russian", context: "", promptVocabulary: "")
+                            let checked = try await generate(language: "Russian", context: "", promptVocabulary: "",
+                                                             c1Reason: .firstPassOovFull)
                             if (checked.language?.lowercased() ?? "russian") == "russian" {
                                 let rawCandidate = checked.text.trimmingCharacters(in: .whitespacesAndNewlines)
                                 if let revised = RecognitionConsensus.revisedText(
@@ -7134,7 +7305,8 @@ actor Transcriber {
                             }
                         } else {
                             let promptContext = RussianRecognition.context(vocabulary: compactVocabulary, hypothesis: hypothesis, previousTail: priorSpeakerTail())
-                            let checked = try await generate(language: nil, context: promptContext, promptVocabulary: compactVocabulary)
+                            let checked = try await generate(language: nil, context: promptContext, promptVocabulary: compactVocabulary,
+                                                             c1Reason: cropAttempted ? .firstPassFullAfterCropFallback : .firstPassFullDirect)
                             let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
                             if checked.language?.lowercased() == "russian" {
                                 let terms = promptTerms(compactVocabulary)
@@ -7163,7 +7335,7 @@ actor Transcriber {
                         throw DeferredVerifier()
                     }
                     let compactVocabulary = spokenVocabulary.verificationVocabulary(in: [text, rawHypothesis])
-                    let focused = try await generate(language: nil, context: RussianRecognition.context(vocabulary: compactVocabulary, hypothesis: focusedName), promptVocabulary: compactVocabulary)
+                    let focused = try await generate(language: nil, context: RussianRecognition.context(vocabulary: compactVocabulary, hypothesis: focusedName), promptVocabulary: compactVocabulary, c1Reason: .postFocusedName)
                     let candidate = spokenVocabulary.apply(to: focused.text.trimmingCharacters(in: .whitespacesAndNewlines))
                     if focused.language?.lowercased() == "russian",
                        let revised = RussianRecognition.revisedText(original: text, candidate: candidate,
@@ -7177,7 +7349,7 @@ actor Transcriber {
         }
         if isRussian, duration >= 2, let acoustic,
            let reading = spokenVocabulary.cyrillicNameReading(original: text, acoustic: acoustic.text, primary: primaryText) {
-            let checked = try await generate(language: nil, context: reading.context, promptVocabulary: reading.context)
+            let checked = try await generate(language: nil, context: reading.context, promptVocabulary: reading.context, c1Reason: .postCyrillicName)
             if let revised = reading.confirmedText(checked.text, language: checked.language) {
                 text = revised
             }
@@ -7187,7 +7359,7 @@ actor Transcriber {
         // accept the same form only at matching, unique neighboring words.
         if isRussian,
            let numericContext = spokenVocabulary.numericRepairContext(in: text) {
-            let checked = try await generate(language: "Russian", context: numericContext, promptVocabulary: numericContext)
+            let checked = try await generate(language: "Russian", context: numericContext, promptVocabulary: numericContext, c1Reason: .postNumericRepair)
             if let revised = spokenVocabulary.restoringNumericName(original: text, candidate: checked.text) {
                 text = revised
             }
@@ -7200,7 +7372,7 @@ actor Transcriber {
            spokenVocabulary.needsNumericEndingCheck(in: text) {
             let numericVocabulary = spokenVocabulary.numericEndingVocabulary(in: text)
             let checked = try await generate(language: "Russian", context: numericVocabulary,
-                promptVocabulary: numericVocabulary)
+                promptVocabulary: numericVocabulary, c1Reason: .postNumericEnding)
             let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
             if let revised = RussianRecognition.restoringNumericEndings(original: text, candidate: candidate, vocabulary: vocabulary) {
                 text = revised
@@ -7211,7 +7383,7 @@ actor Transcriber {
             let corroboration = spokenVocabulary.apply(to: acoustic.text)
             if !collectC1 || RecognitionContext.canReviseTechnicalTerm(original: text, corroboration: corroboration, term: hint.term,
                 sourceRange: hint.range, vocabulary: vocabulary) {
-                let checked = try await generate(language: "Russian", context: hint.term, promptVocabulary: hint.term)
+                let checked = try await generate(language: "Russian", context: hint.term, promptVocabulary: hint.term, c1Reason: .postTechnologyHint)
                 let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
                 if let revised = RecognitionContext.revisedTechnicalTerm(original: text, candidate: candidate,
                     corroboration: corroboration, term: hint.term, sourceRange: hint.range, vocabulary: vocabulary) {
