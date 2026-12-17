@@ -256,13 +256,16 @@ final class RecognitionScalingPerformanceTests: XCTestCase {
     }
 
     func testDictionaryScalingSuggestionIndexAndLearnedHints() {
-        let probes = ["Екома", "HRPP", "RD", "рps", "Опенроутером", "Билтадзе", "Якомовское", "Лунограф", "Сбером", "Геопэем"]
+        let probes = ["Екома", "HRPP", "RD", "рps", "Опенроутером", "Билтадзе", "Якомовское", "Лунограф", "Сбером", "Геопэем", "2DIS", "Deep-C", "D-PC", "СТОР", "DAO"]
         assertDictionaryScaling("dictionary suggestion index and learned hints", limit: 4.0) { vocabulary in
-            let extendedVocab = vocabulary + ", E-COM, HRBP, RND, RPS, OpenRouter, Белтадзе"
+            let extendedVocab = vocabulary + ", E-COM, HRBP, RND, RPS, OpenRouter, Белтадзе, 2ГИС, DeepSeek, DAU, СТО"
             let hints = ["E-COM": ["Якомовское", "Яковом"], "HRBP": ["HRPP", "HRP"], "RND": ["RD"]]
             let spoken = SpokenVocabulary(extendedVocab, learnedHints: hints)
             let index = TranscriptTerms.DictionarySuggestionIndex(vocabulary: extendedVocab, learnedHints: hints)
-            let turns = Self.turns(containing: "Якомовское и HRPP")
+            let turns = Self.turns(containing: "Якомовское и HRPP с B200 и Б200")
+            let segments = turns.enumerated().map { idx, text in
+                TranscriptSegment(start: Double(idx * 5), end: Double(idx * 5 + 4), speaker: "А", text: text)
+            }
             return {
                 for probe in probes {
                     _ = index.bestMatch(for: probe)
@@ -272,6 +275,7 @@ final class RecognitionScalingPerformanceTests: XCTestCase {
                     _ = spoken.learnedHintHits(in: turn)
                     _ = spoken.verificationVocabulary(in: [turn], maxTerms: 12)
                 }
+                _ = TranscriptOrthography.unifyAlphanumericCodes(in: segments, vocabulary: extendedVocab)
             }
         }
     }

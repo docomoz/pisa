@@ -1615,8 +1615,10 @@ final class AppState: ObservableObject {
                             }
                             let sortedSnapshot = snapshotSegments.sorted { $0.start < $1.start }
                             let currentProfiles = voiceProfiles
+                            let finalVocabulary = preferences.vocabulary
                             let clusteredSnapshot = await Task.detached(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) {
-                                SpeakerClustering.assign(sortedSnapshot, profiles: currentProfiles)
+                                let clustered = SpeakerClustering.assign(sortedSnapshot, profiles: currentProfiles)
+                                return TranscriptOrthography.unifyAlphanumericCodes(in: clustered, vocabulary: finalVocabulary)
                             }.value
                             try Task.checkCancellation()
                             do {
@@ -1629,7 +1631,8 @@ final class AppState: ObservableObject {
                                     } else if attempt == 0 {
                                         throw StaleSnapshotError()
                                     } else {
-                                        meeting.segments = SpeakerClustering.assign(meeting.segments.sorted { $0.start < $1.start }, profiles: voiceProfiles)
+                                        let clustered = SpeakerClustering.assign(meeting.segments.sorted { $0.start < $1.start }, profiles: voiceProfiles)
+                                        meeting.segments = TranscriptOrthography.unifyAlphanumericCodes(in: clustered, vocabulary: finalVocabulary)
                                     }
                                     meeting.duration = max(meeting.duration, available)
                                     meeting.finishTranscription()

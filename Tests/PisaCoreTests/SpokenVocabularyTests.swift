@@ -1245,4 +1245,20 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertTrue(shortlist.contains("E-COM"), "Expected E-COM in \(shortlist)")
         XCTAssertLessThanOrEqual(shortlist.count, 4)
     }
+
+    func testIOSSpokenInflectionsAndFusedPrepositionPreserveOrdinaryRussianWords() {
+        let spoken = SpokenVocabulary("iOS, Стор")
+        XCTAssertEqual(
+            spoken.apply(to: "Когда мы по иосу раскатимся и если пойосу не успеем, а на айосе и по IOSу готово."),
+            "Когда мы по iOS раскатимся и если по iOS не успеем, а на iOS и по iOS готово."
+        )
+        XCTAssertEqual(
+            spoken.apply(to: "Пойосу мы ждём ревью в стор, по поясу затянули ремень."),
+            "По iOS мы ждём ревью в стор, по поясу затянули ремень."
+        )
+        XCTAssertEqual(
+            spoken.apply(to: "Вышли в стор и со сторами нет проблем. Стор работает."),
+            "Вышли в стор и со сторами нет проблем. Стор работает."
+        )
+    }
 }

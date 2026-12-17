@@ -164,7 +164,7 @@ final class AbbreviationFamiliesTests: XCTestCase {
         let prep2GIS = AbbreviationFamilies.Form(base: "2GIS", ending: "е")
         let base2CYR = AbbreviationFamilies.Form(base: "2ГИС", ending: "")
 
-        for hit in ["2GC", "2GS", "2GС", "2GI", "2ГС", "2ГИ", "2ГЕС", "2ГИЗ", "2ГЕЗ"] {
+        for hit in ["2GC", "2GS", "2GС", "2GI", "2ГС", "2ГИ", "2ГЕС", "2ГИЗ", "2ГЕЗ", "2DIS", "2ДИС", "2KIS", "2КИС"] {
             XCTAssertTrue(AbbreviationFamilies.isNumericAcronymNearMiss(hit, of: base2GIS), hit)
             XCTAssertTrue(AbbreviationFamilies.isNumericAcronymNearMiss(hit, of: base2CYR), hit)
         }
@@ -175,7 +175,7 @@ final class AbbreviationFamiliesTests: XCTestCase {
             XCTAssertTrue(AbbreviationFamilies.isNumericAcronymNearMiss(hit, of: prep2GIS), hit)
         }
 
-        for rejected in ["2G", "2Gе", "3G", "4G", "5G", "3ГИС", "12ГИС", "2ВИС", "2ГБ", "2ГК", "2гес", "2GC"] {
+        for rejected in ["2G", "2Gе", "3G", "4G", "5G", "3ГИС", "3DIS", "12ГИС", "2ВИС", "2IS", "2ГБ", "2ГК", "2гес", "2GC"] {
             if rejected != "2GC" {
                 XCTAssertFalse(AbbreviationFamilies.isNumericAcronymNearMiss(rejected, of: base2GIS), rejected)
             }

@@ -185,6 +185,148 @@ public enum TranscriptOrthography {
         return normalizeNumericSpacing(in: punctuation, vocabulary: vocabulary)
     }
 
+    private static let cyrillicCodeToLatin: [Character: [Character]] = [
+        "А": ["A"], "Б": ["B"], "В": ["B", "V"], "Г": ["G"], "Е": ["E"],
+        "К": ["K"], "Л": ["L"], "М": ["M"], "Н": ["H", "N"], "П": ["P"],
+        "Р": ["P", "R"], "С": ["C", "S"], "Т": ["T"], "Х": ["H", "X"]
+    ]
+
+    private enum AlphanumericCodeKind {
+        case upperLatin(String)
+        case lowerLatin(String)
+        case upperCyrillic(prefix: String, digits: String, suffix: String)
+    }
+
+    private static func classifyAlphanumericCode(_ token: String) -> AlphanumericCodeKind? {
+        guard (3...7).contains(token.count),
+              let first = token.first, first.isLetter else { return nil }
+        var prefixEnd = token.startIndex
+        while prefixEnd < token.endIndex, token[prefixEnd].isLetter {
+            token.formIndex(after: &prefixEnd)
+        }
+        let prefix = token[..<prefixEnd]
+        guard (1...2).contains(prefix.count) else { return nil }
+        var digitsEnd = prefixEnd
+        while digitsEnd < token.endIndex, token[digitsEnd].isASCII && token[digitsEnd].isNumber {
+            token.formIndex(after: &digitsEnd)
+        }
+        let digits = token[prefixEnd..<digitsEnd]
+        guard (2...4).contains(digits.count) else { return nil }
+        let suffix = token[digitsEnd...]
+        guard suffix.count <= 1, suffix.allSatisfy(\.isLetter) else { return nil }
+
+        let allLetters = String(prefix) + String(suffix)
+        if allLetters.unicodeScalars.allSatisfy({ (65...90).contains($0.value) }) {
+            return .upperLatin(token)
+        }
+        if allLetters.unicodeScalars.allSatisfy({ (97...122).contains($0.value) }) {
+            return .lowerLatin(token.uppercased())
+        }
+        if allLetters.unicodeScalars.allSatisfy({ (0x410...0x42F).contains($0.value) }) {
+            return .upperCyrillic(prefix: String(prefix), digits: String(digits), suffix: String(suffix))
+        }
+        return nil
+    }
+
+    private static func latinCodeCandidates(prefix: String, digits: String, suffix: String) -> [String] {
+        var prefixes = [""]
+        for ch in prefix {
+            guard let choices = cyrillicCodeToLatin[ch] else { return [] }
+            prefixes = prefixes.flatMap { p in choices.map { p + String($0) } }
+        }
+        var suffixes = [""]
+        for ch in suffix {
+            guard let choices = cyrillicCodeToLatin[ch] else { return [] }
+            suffixes = suffixes.flatMap { s in choices.map { s + String($0) } }
+        }
+        return prefixes.flatMap { p in suffixes.map { p + digits + $0 } }
+    }
+
+    /// Unifies meeting-wide script and case variants of alphanumeric model codes
+    /// (e.g. `Б200` and `b200` -> `B200`) when the uppercase Latin code is already
+    /// established in at least 2 distinct segments of the same meeting and the
+    /// variant is not explicitly saved in the user's personal vocabulary.
+    public static func unifyAlphanumericCodes(
+        in segments: [TranscriptSegment],
+        preceding: [TranscriptSegment] = [],
+        vocabulary: String = ""
+    ) -> [TranscriptSegment] {
+        guard !segments.isEmpty else { return segments }
+        var segmentCounts: [String: Int] = [:]
+        for segment in preceding + segments {
+            let text = segment.text
+            guard text.utf8.contains(where: { (0x30...0x39).contains($0) }) else { continue }
+            let literals = literalRanges(in: text)
+            var seenInSegment: Set<String> = []
+            RecognitionVocabulary.scanWordTokens(in: text) { word, nsRange, stringRange in
+                guard case .upperLatin(let code) = classifyAlphanumericCode(word) else { return }
+                guard !literals.contains(where: { NSIntersectionRange($0, nsRange).length > 0 }) else { return }
+                let attached = "_/@\\-‐‑"
+                if stringRange.lowerBound > text.startIndex,
+                   attached.contains(text[text.index(before: stringRange.lowerBound)]) { return }
+                if stringRange.upperBound < text.endIndex,
+                   attached.contains(text[stringRange.upperBound]) { return }
+                if seenInSegment.insert(code).inserted {
+                    segmentCounts[code, default: 0] += 1
+                }
+            }
+        }
+        let established = Set(segmentCounts.compactMap { $0.value >= 2 ? $0.key : nil })
+        guard !established.isEmpty else { return segments }
+
+        var explicitVocabFolded: Set<String> = []
+        if !vocabulary.isEmpty {
+            for raw in vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n\r")) {
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    explicitVocabFolded.insert(RecognitionVocabulary.fold(trimmed))
+                }
+            }
+        }
+
+        var updated = segments
+        var anyChanged = false
+        for i in updated.indices {
+            let text = updated[i].text
+            guard text.utf8.contains(where: { (0x30...0x39).contains($0) }) else { continue }
+            var replacements: [(NSRange, String)] = []
+            var cachedLiterals: [NSRange]?
+            RecognitionVocabulary.scanWordTokens(in: text) { word, nsRange, stringRange in
+                guard let kind = classifyAlphanumericCode(word) else { return }
+                let target: String
+                switch kind {
+                case .upperLatin:
+                    return
+                case .lowerLatin(let upper):
+                    guard established.contains(upper) else { return }
+                    target = upper
+                case .upperCyrillic(let prefix, let digits, let suffix):
+                    let matches = latinCodeCandidates(prefix: prefix, digits: digits, suffix: suffix)
+                        .filter(established.contains)
+                    guard matches.count == 1, let unique = matches.first else { return }
+                    target = unique
+                }
+                guard !explicitVocabFolded.contains(RecognitionVocabulary.fold(word)) else { return }
+                let attached = "_/@\\-‐‑"
+                if stringRange.lowerBound > text.startIndex,
+                   attached.contains(text[text.index(before: stringRange.lowerBound)]) { return }
+                if stringRange.upperBound < text.endIndex,
+                   attached.contains(text[stringRange.upperBound]) { return }
+                if cachedLiterals == nil { cachedLiterals = literalRanges(in: text) }
+                guard !cachedLiterals!.contains(where: { NSIntersectionRange($0, nsRange).length > 0 }) else { return }
+                replacements.append((nsRange, target))
+            }
+            guard !replacements.isEmpty else { continue }
+            let mutable = NSMutableString(string: text)
+            for (range, replacement) in replacements.reversed() {
+                mutable.replaceCharacters(in: range, with: replacement)
+            }
+            updated[i].text = mutable as String
+            anyChanged = true
+        }
+        return anyChanged ? updated : segments
+    }
+
     private static func normalizeNumericSpacing(in text: String, vocabulary: String) -> String {
         guard text.utf8.contains(where: { $0 == 36 || $0 == 37 }) else { return text }
         let full = NSRange(text.startIndex..., in: text)

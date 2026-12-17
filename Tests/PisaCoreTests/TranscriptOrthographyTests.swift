@@ -273,4 +273,30 @@ final class TranscriptOrthographyTests: XCTestCase {
         XCTAssertEqual(TranscriptOrthography.normalize("Yeah через", vocabulary: "Yeah"), "Yeah через")
         XCTAssertEqual(TranscriptOrthography.normalize("Yeah, понятно.", vocabulary: "Yeah"), "Yeah, понятно.")
     }
+
+    func testUnifyAlphanumericCodesAlignsCyrillicAndLowercaseVariantsAcrossMeeting() {
+        let segments = [
+            TranscriptSegment(start: 10, end: 15, speaker: "А", text: "Один сервер B200 занят помощником."),
+            TranscriptSegment(start: 20, end: 25, speaker: "А", text: "Освобождается 4 b200 и 4 карточки Б200."),
+            TranscriptSegment(start: 30, end: 35, speaker: "Б", text: "Если 4 карточки от B200 дадут, под Б200 и `Б200` хватит."),
+            TranscriptSegment(start: 40, end: 45, speaker: "Б", text: "Трасса М11 и тариф Т2, а также H100 один раз.")
+        ]
+        let unified = TranscriptOrthography.unifyAlphanumericCodes(in: segments)
+        XCTAssertEqual(unified[0].text, "Один сервер B200 занят помощником.")
+        XCTAssertEqual(unified[1].text, "Освобождается 4 B200 и 4 карточки B200.")
+        XCTAssertEqual(unified[2].text, "Если 4 карточки от B200 дадут, под B200 и `Б200` хватит.")
+        XCTAssertEqual(unified[3].text, "Трасса М11 и тариф Т2, а также H100 один раз.")
+
+        // Explicit Cyrillic code in personal vocabulary stays protected.
+        let protected = TranscriptOrthography.unifyAlphanumericCodes(in: segments, vocabulary: "Б200")
+        XCTAssertEqual(protected[1].text, "Освобождается 4 B200 и 4 карточки Б200.")
+
+        // Ambiguous Cyrillic В100 stays untouched when both B100 and V100 are established.
+        let ambiguous = [
+            TranscriptSegment(start: 1, end: 2, speaker: "А", text: "Сравнили B100 и V100."),
+            TranscriptSegment(start: 3, end: 4, speaker: "А", text: "Ещё раз B100 и V100."),
+            TranscriptSegment(start: 5, end: 6, speaker: "А", text: "Заказали В100.")
+        ]
+        XCTAssertEqual(TranscriptOrthography.unifyAlphanumericCodes(in: ambiguous)[2].text, "Заказали В100.")
+    }
 }

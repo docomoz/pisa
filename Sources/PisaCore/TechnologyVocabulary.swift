@@ -50,6 +50,7 @@ struct TechnologyVocabulary {
     private static let sizeTokens: Set<String> = ["XS", "XXS", "XXL", "XXXL", "S", "M", "L", "XL"]
     private static let twoGisLocativePrepositions: Set<String> = ["в", "во", "на"]
     private static let twoGisFusedTokens: Set<String> = ["2g'се", "2g’се", "2g'сё", "2g’сё", "2gсе", "2gсё"]
+    private static let iosFusedPrepositionTokens: Set<String> = ["пойосу", "поиосу", "пойосе", "поиосе"]
     private static let dockerCue = try! NSRegularExpression(pattern:
         #"(?i)\b(?:кубернетес[а-яё]*|kubernetes|dockerfile|podman|депло[яй][а-яё]*|образ[а-яё]*\p{Zs}+контейнер[а-яё]*|контейнеризац[а-яё]*|кластер[а-яё]*|микросервис[а-яё]*|бэкенд[а-яё]*|сервис[а-яё]*|запусти[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*|поднял[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*|собра[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*|крутит[а-яё]*\p{Zs}+в\p{Zs}+докер[а-яё]*)\b"#)
     private static let redisCue = try! NSRegularExpression(pattern:
@@ -352,8 +353,13 @@ struct TechnologyVocabulary {
                         nextWord: nextToken?.1, nextRange: nextToken.map { NSRange($0.0, in: text) }
                     ) { continue }
                 }
+                let samePersonalTermInflected = !ending.isEmpty
+                    && !pattern.spoken
+                    && Self.key(base) == Self.key(pattern.term)
+                    && !personalKeys.contains(Self.key(source))
                 guard !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
-                      !personalKeys.contains(Self.key(source)), !personalKeys.contains(Self.key(base)),
+                      !personalKeys.contains(Self.key(source)),
+                      (!personalKeys.contains(Self.key(base)) || samePersonalTermInflected),
                       personalFamilies.known(source).map({ Self.key($0.text) == Self.key(source) }) != true else { continue }
                 if pattern.term == "XL" {
                     guard Self.isSizeRangeContext(tokens: tokenStrings, startIndex: index, endIndex: lastIndex) else { continue }
@@ -407,6 +413,18 @@ struct TechnologyVocabulary {
                ) {
                 found.append(special.match)
                 index += special.width
+                continue
+            }
+            if let specialIOS = Self.matchSpecialFusedIOS(
+                in: text,
+                tokens: tokens,
+                at: index,
+                preferredSpelling: preferredSpellings["ios"] ?? "iOS",
+                protected: protected,
+                personalKeys: personalKeys
+            ) {
+                found.append(specialIOS)
+                index += 1
                 continue
             }
             index += 1
@@ -724,6 +742,30 @@ struct TechnologyVocabulary {
             }
         }
         return nil
+    }
+
+    private static func matchSpecialFusedIOS(
+        in text: String,
+        tokens: [(Range<String.Index>, String)],
+        at index: Int,
+        preferredSpelling: String,
+        protected: [NSRange],
+        personalKeys: Set<String>
+    ) -> Match? {
+        let start = tokens[index].1.lowercased()
+        guard iosFusedPrepositionTokens.contains(start) else { return nil }
+        let first = tokens[index].0.lowerBound
+        let last = tokens[index].0.upperBound
+        let after = text[last...].first
+        guard after.map({ !Self.isWordCharacter($0) && !Self.attached.contains($0) && !"+#&'’".contains($0) && !Self.hyphens.contains($0) }) != false else {
+            return nil
+        }
+        let range = NSRange(first..<last, in: text)
+        let source = String(text[first..<last])
+        guard !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
+              !personalKeys.contains(Self.key(source)) else { return nil }
+        let prep = tokens[index].1.first?.isUppercase == true ? "По " : "по "
+        return Match(term: preferredSpelling, range: range, ending: "", replacement: prep + preferredSpelling)
     }
 
     private static func resolvedNumericTerm(for pattern: Pattern, spellings: [String]) -> String? {

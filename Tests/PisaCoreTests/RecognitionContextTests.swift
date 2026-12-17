@@ -2725,4 +2725,151 @@ final class RecognitionContextTests: XCTestCase {
         XCTAssertNil(acousticYakov)
     }
 
+    func testAcousticEstablishedAcronymNearMissAndNarrowedEvidenceAnchors() throws {
+        let vocab = "DAU, MAU, RND, 2ГИС, DeepSeek, DevOps, Дептранс"
+        let spoken = SpokenVocabulary(vocab)
+
+        // 1) DAO -> DAU when unprompted first-pass acoustic audio (GigaAM) hears «Дау» nearby,
+        //    and when evidence has an outer anchor mismatch («МАО» vs «MAU»).
+        let seg1 = segment(1886, 1908, "Мы почему-то сейчас меряем нагрузку, MAU, хотя должны мерить нагрузку всё-таки DAO, и в моменте.")
+        let seg2 = segment(1908, 1921, "К общему, уникальному MAU. И мы оптимизируем запрос. Я поняла, DAO должен был у вас")
+        let seg3 = segment(1921, 1926, "был у вас быть меньше. То есть у вас DAO меньше, MAU при этом набирается.")
+        let indepByID: [UUID: String] = [
+            seg1.id: "Мы почему то сейчас мерим нагрузку Мау хотя должны мерить нагрузку всё таки Дао и в моменте",
+            seg2.id: "К общему уникальному Мау И мы оптимизируем запасы Я поняла Дао должен был у вас",
+            seg3.id: "был у вас быть меньше То есть у вас Дау меньше МАО при этом набирается"
+        ]
+        let ctx = RecognitionContext(segments: [seg1, seg2, seg3], independentBySegmentID: indepByID)
+        for seg in [seg1, seg2, seg3] {
+            let retry = try XCTUnwrap(ctx.plan(
+                for: seg,
+                independent: indepByID[seg.id],
+                vocabulary: vocab,
+                spokenVocabulary: spoken
+            ))
+            XCTAssertTrue(retry.acronymNearMissTerms.contains("DAU"))
+            XCTAssertTrue(retry.established.contains("DAU"))
+        }
+
+        // Verify narrowed 3-word two-sided evidence anchor repairs seg3 even with МАО vs MAU in evidence.
+        let retry3 = try XCTUnwrap(ctx.plan(for: seg3, independent: indepByID[seg3.id], vocabulary: vocab, spokenVocabulary: spoken))
+        let canonicalIndep3 = spoken.apply(to: indepByID[seg3.id]!)
+        let revised3 = RecognitionContext.revisedText(
+            original: seg3.text,
+            candidate: "должен был у вас быть меньше, то есть у вас DAU меньше MAU при этом набирается",
+            corroboration: canonicalIndep3,
+            retry: retry3,
+            vocabulary: vocab,
+            candidateIsAcoustic: true,
+            rawCorroboration: indepByID[seg3.id]
+        )
+        XCTAssertEqual(revised3, "был у вас быть меньше. То есть у вас DAU меньше, MAU при этом набирается.")
+
+        // Negative control: Java DAO meeting where GigaAM never hears «Дау» must NOT trigger DAU.
+        let javaIndep: [UUID: String] = [
+            seg1.id: "Мы почему то сейчас мерим нагрузку Мау хотя должны мерить нагрузку всё таки Дао и в моменте",
+            seg3.id: "был у вас быть меньше То есть у вас Дао меньше Мау при этом набирается"
+        ]
+        let javaCtx = RecognitionContext(segments: [seg1, seg3], independentBySegmentID: javaIndep)
+        let javaPlan = javaCtx.plan(for: seg3, independent: javaIndep[seg3.id], vocabulary: vocab, spokenVocabulary: spoken)
+        XCTAssertTrue(javaPlan?.acronymNearMissTerms.isEmpty ?? true)
+
+        // Negative control: uppercase English stopword AND never matches RND.
+        let families = AbbreviationFamilies(vocab)
+        XCTAssertFalse(RecognitionContext.isLatinAcronymNearMiss("AND", of: "RND", families: families))
+
+        // 2) 2DIS -> 2ГИС with stop-substitution near-miss and narrowed 3-word anchor when left outer word differs.
+        let twoDisSeg = segment(1061, 1083, "Хорошо, но типа. Сотрудников 2DIS, которые пользуются внутренними сервисами.")
+        let twoDisIndep = "Хорошо значит два сотрудников 2 ГИС которые пользуются внутренними сервисами"
+        let twoDisCtx = RecognitionContext(segments: [twoDisSeg], independentBySegmentID: [twoDisSeg.id: twoDisIndep])
+        let twoDisRetry = try XCTUnwrap(twoDisCtx.plan(
+            for: twoDisSeg,
+            independent: twoDisIndep,
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        ))
+        XCTAssertTrue(twoDisRetry.plannedTerms.contains("2ГИС"))
+        let canonicalTwoDis = spoken.apply(to: twoDisIndep)
+        XCTAssertFalse(twoDisRetry.targetSpans(in: twoDisSeg.text, corroboration: canonicalTwoDis).isEmpty)
+        let twoDisRevised = RecognitionContext.revisedText(
+            original: twoDisSeg.text,
+            candidate: "Хорошо, но типа сотрудников 2ГИС, которые пользуются внутренними сервисами.",
+            corroboration: canonicalTwoDis,
+            retry: twoDisRetry,
+            vocabulary: vocab,
+            candidateIsAcoustic: true,
+            rawCorroboration: twoDisIndep
+        )
+        XCTAssertEqual(twoDisRevised, "Хорошо, но типа. Сотрудников 2ГИС, которые пользуются внутренними сервисами.")
+        let twoDisRevisedAltAnchor = RecognitionContext.revisedText(
+            original: twoDisSeg.text,
+            candidate: "Хорошо, значит два сотрудников 2ГИС, которые пользуются внутренними сервисами.",
+            corroboration: canonicalTwoDis,
+            retry: twoDisRetry,
+            vocabulary: vocab,
+            candidateIsAcoustic: true,
+            rawCorroboration: twoDisIndep
+        )
+        XCTAssertEqual(twoDisRevisedAltAnchor, "Хорошо, но типа. Сотрудников 2ГИС, которые пользуются внутренними сервисами.")
+
+        // 3) Hyphenated / abbreviated Latin brand splits: Deep-C + DepCaca and D-PC + DPS -> DeepSeek.
+        let deepCSeg = segment(147, 165, "В идеале, нам бы сейчас по-быстрому согласовать доступ до Deep-C, который мы не согласовали.")
+        let deepCIndep = "В идеале нам бы сейчас бы по быстрому согласовать доступ до DepCaca который мы не согласовали"
+        let deepCRetry = try XCTUnwrap(RecognitionContext(segments: [deepCSeg]).plan(
+            for: deepCSeg,
+            independent: deepCIndep,
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        ))
+        XCTAssertTrue(deepCRetry.glossaryNearMissTerms.contains("DeepSeek"))
+        let deepCRevised = RecognitionContext.revisedText(
+            original: deepCSeg.text,
+            candidate: "В идеале нам бы сейчас по-быстрому согласовать доступ до DeepSeek, который мы не согласовали.",
+            corroboration: deepCIndep,
+            retry: deepCRetry,
+            vocabulary: vocab,
+            candidateIsAcoustic: true
+        )
+        XCTAssertEqual(deepCRevised, "В идеале, нам бы сейчас по-быстрому согласовать доступ до DeepSeek, который мы не согласовали.")
+
+        let dpcSeg = segment(202, 221, "Но там проблемы — это бюджет и производительность, то есть доступ до D-PC. Нужен.")
+        let dpcIndep = "Но там проблемы это бюджет и производительность то есть доступ до DPS нужен"
+        let dpcRetry = try XCTUnwrap(RecognitionContext(segments: [dpcSeg]).plan(
+            for: dpcSeg,
+            independent: dpcIndep,
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        ))
+        XCTAssertTrue(dpcRetry.glossaryNearMissTerms.contains("DeepSeek"))
+        let dpcRevised = RecognitionContext.revisedText(
+            original: dpcSeg.text,
+            candidate: "Но там проблемы это бюджет и производительность то есть доступ до DeepSeek нужен",
+            corroboration: dpcIndep,
+            retry: dpcRetry,
+            vocabulary: vocab,
+            candidateIsAcoustic: true
+        )
+        XCTAssertEqual(dpcRevised, "Но там проблемы — это бюджет и производительность, то есть доступ до DeepSeek. Нужен.")
+
+        // 4) Truncated hyphenated initialism ending (RPS-м -> RPS'ам) preserves agreed source flexion («которая»).
+        let rpsSeg = segment(147, 165, "Второе: что OpenRouter не держит ту нагрузку по RPS-м, которая нам нужна.")
+        let rpsIndep = "Второе что OpenRouter не держит ту нагрузку по RPS которая нам нужна"
+        let rpsRetry = try XCTUnwrap(RecognitionContext(segments: [rpsSeg]).plan(
+            for: rpsSeg,
+            independent: rpsIndep,
+            vocabulary: vocab,
+            spokenVocabulary: spoken,
+            extraTerms: ["RPS"]
+        ))
+        let rpsRevised = RecognitionContext.revisedText(
+            original: rpsSeg.text,
+            candidate: "держит ту нагрузку по RPS'ам, которую нам нужна.",
+            corroboration: "держит ту нагрузку по RPS, которая нам нужна в эти",
+            retry: rpsRetry,
+            vocabulary: vocab,
+            candidateIsAcoustic: true
+        )
+        XCTAssertEqual(rpsRevised, "Второе: что OpenRouter не держит ту нагрузку по RPS'ам, которая нам нужна.")
+    }
+
 }

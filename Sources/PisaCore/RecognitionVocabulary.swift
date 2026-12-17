@@ -894,12 +894,17 @@ enum RecognitionVocabulary {
         "деплой", "мердж", "стейдж", "бэклог", "беклог", "стендап", "митап",
         "оффер", "онбординг", "промпт", "токен", "продакт", "проджект",
         "апдейт", "роутер", "хедер", "кеш", "кэш", "лид", "тренд", "скрипт",
-        "сервер", "клиент", "синк", "дашборд", "ревшер", "рефшер", "аквиз",
+        "сервер", "клиент", "синк", "стор", "дашборд", "ревшер", "рефшер", "аквиз",
         "скоуп", "драфт", "флоу", "трек", "пилот", "инсайт", "през",
         "бэкенд", "фронтенд", "дедлайн", "роадмап", "воркшоп",
         "дискавери", "деливери", "матчинг", "ретеншн", "эквайринг",
         "ассистент", "агент"
     ]
+
+    static func isCommonITNoun(_ foldedWord: String) -> Bool {
+        if commonITNounStems.contains(foldedWord) { return true }
+        return cyrillicBaseStems(for: foldedWord).contains(where: commonITNounStems.contains)
+    }
 
     private static func preservesLowercaseCommonNoun(_ term: String) -> Bool {
         guard term.count >= 3,

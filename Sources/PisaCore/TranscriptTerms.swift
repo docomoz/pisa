@@ -76,6 +76,10 @@ public enum TranscriptTerms {
         "up", "us", "use", "want", "way", "we", "where", "while", "who", "whom", "why",
         "work", "yes", "yet"
     ])
+
+    static func isLatinStopword(_ folded: String) -> Bool {
+        phraseStopwordsLatin.contains(folded)
+    }
     private static let entityFormsData = wordFormData(named: "PisaEntityForms")
     private static let commonForms = wordFormData(named: "PisaCommonForms")
     private static let russianParticles = ["-то", "-либо", "-нибудь", "-ка"]
@@ -1114,6 +1118,8 @@ public enum TranscriptTerms {
         private let entriesByNeutralPhoneticKey: [String: [Int]]
         private let latinAcronymIndices: [Int]
         private let cyrillicAcronymIndices: [Int]
+        private let numericAcronymIndices: [Int]
+        private let latinBrandSkeletonsByBucket: [Character: [(index: Int, skeleton: String)]]
         private let singleWordByFirstChar: [Character: [Int]]
         private let learnedByKey: [String: [Int]]
         private let families: AbbreviationFamilies
@@ -1129,6 +1135,8 @@ public enum TranscriptTerms {
             var byNeutralPhonetic: [String: [Int]] = [:]
             var latinAcronyms: [Int] = []
             var cyrillicAcronyms: [Int] = []
+            var numericAcronyms: [Int] = []
+            var latinBrandsByBucket: [Character: [(index: Int, skeleton: String)]] = [:]
             var byFirstChar: [Character: [Int]] = [:]
 
             func appendUnique(_ idx: Int, to table: inout [String: [Int]], key: String) {
@@ -1147,10 +1155,17 @@ public enum TranscriptTerms {
                 let isSingleWord = !folded.contains(" ")
                 let isCyrillicSingle = isSingleWord && Self.isPureCyrillic(folded)
                 let isLatinSingle = isSingleWord && Self.isPureLatin(folded)
-                let isLatinAcr = (3...6).contains(text.count) && text.allSatisfy { ("A"..."Z").contains($0) }
-                let isCyrillicAcr = (3...6).contains(text.count) && text.unicodeScalars.allSatisfy {
-                    (0x410...0x42F).contains($0.value) || $0.value == 0x401
-                }
+                let isLatinAcr = (3...6).contains(text.count)
+                    && text.allSatisfy { ("A"..."Z").contains($0) }
+                    && !TranscriptTerms.isLatinStopword(folded)
+                let isCyrillicAcr = (3...6).contains(text.count)
+                    && text.unicodeScalars.allSatisfy {
+                        (0x410...0x42F).contains($0.value) || $0.value == 0x401
+                    }
+                    && !AbbreviationFamilies.isRussianNumeralHomograph(text)
+                    && !AbbreviationFamilies.isRussianFunctionWord(text)
+                    && !TranscriptTerms.isCommonRussianWord(folded)
+                let isNumericAcr = text.first?.isNumber == true && AbbreviationFamilies.isBase(text)
                 builtEntries.append(Entry(
                     text: text,
                     folded: folded,
@@ -1175,6 +1190,13 @@ public enum TranscriptTerms {
 
                 if isLatinAcr { latinAcronyms.append(idx) }
                 if isCyrillicAcr { cyrillicAcronyms.append(idx) }
+                if isNumericAcr { numericAcronyms.append(idx) }
+                if isLatinSingle && !isLatinAcr && foldedChars.count >= 6 {
+                    let skel = RecognitionContext.consonantSkeleton(text)
+                    if skel.count >= 4, let bucket = RecognitionContext.articulatoryBucketKey(skel) {
+                        latinBrandsByBucket[bucket, default: []].append((idx, skel))
+                    }
+                }
                 if (isCyrillicSingle || isLatinSingle), foldedChars.count >= 5, let first = foldedChars.first {
                     byFirstChar[first, default: []].append(idx)
                 }
@@ -1226,6 +1248,8 @@ public enum TranscriptTerms {
             self.entriesByNeutralPhoneticKey = byNeutralPhonetic
             self.latinAcronymIndices = latinAcronyms
             self.cyrillicAcronymIndices = cyrillicAcronyms
+            self.numericAcronymIndices = numericAcronyms
+            self.latinBrandSkeletonsByBucket = latinBrandsByBucket
             self.singleWordByFirstChar = byFirstChar
             self.learnedByKey = learned
             self.families = AbbreviationFamilies(vocabulary)
@@ -1346,9 +1370,33 @@ public enum TranscriptTerms {
                     }
                 }
             }
+            if queryBase.first?.isNumber == true, !families.isExplicit(queryBase), !numericAcronymIndices.isEmpty {
+                let queryHasLatin = queryBase.unicodeScalars.contains { (65...90).contains($0.value) || (97...122).contains($0.value) }
+                var sameScript: [Int] = []
+                var otherScript: [Int] = []
+                for idx in numericAcronymIndices {
+                    let target = entries[idx].text
+                    if AbbreviationFamilies.isNumericAcronymNearMiss(
+                        queryBase, of: AbbreviationFamilies.Form(base: target, ending: ""), allowEndingMismatch: true
+                    ) {
+                        let targetHasLatin = target.unicodeScalars.contains { (65...90).contains($0.value) || (97...122).contains($0.value) }
+                        if targetHasLatin == queryHasLatin {
+                            sameScript.append(idx)
+                        } else {
+                            otherScript.append(idx)
+                        }
+                    }
+                }
+                if recordAll(sameScript) { return matched }
+                if recordAll(otherScript) { return matched }
+            }
             if (3...6).contains(queryBase.count),
                queryBase.unicodeScalars.allSatisfy({ (0x410...0x42F).contains($0.value) || $0.value == 0x401 }),
-               !families.isExplicit(queryBase) {
+               !families.isExplicit(queryBase),
+               !TranscriptTerms.isCommonRussianWord(queryBaseFolded),
+               !AbbreviationFamilies.isRussianFunctionWord(queryBaseFolded),
+               !AbbreviationFamilies.isRussianNumeralHomograph(queryBaseFolded),
+               !RecognitionVocabulary.isCommonITNoun(queryBaseFolded) {
                 let queryChars = Array(queryBaseFolded)
                 for idx in cyrillicAcronymIndices {
                     let entryChars = entries[idx].foldedChars
@@ -1357,6 +1405,28 @@ public enum TranscriptTerms {
                         if record(idx) { return matched }
                     }
                 }
+            }
+            if !queryBaseFolded.contains(" "),
+               !latinBrandSkeletonsByBucket.isEmpty,
+               !families.isExplicit(queryBase),
+               RecognitionContext.isNonLexicalLatinNearMissSpan(queryBase) {
+                let querySkels = RecognitionContext.nearMissSkeletons(for: queryBase)
+                var uniqueBrands: [Int] = []
+                var seenBrands: Set<Int> = []
+                for skel in querySkels where skel.count >= 3 {
+                    guard let bucket = RecognitionContext.articulatoryBucketKey(skel),
+                          let candidates = latinBrandSkeletonsByBucket[bucket] else { continue }
+                    for (idx, entrySkel) in candidates {
+                        let matchedBrand = skel == entrySkel
+                            || (entrySkel.count == 4 && skel.count == 3
+                                && skel.prefix(2) == entrySkel.prefix(2)
+                                && RecognitionContext.isSubsequence(skel, of: entrySkel))
+                        if matchedBrand, seenBrands.insert(idx).inserted {
+                            uniqueBrands.append(idx)
+                        }
+                    }
+                }
+                if uniqueBrands.count == 1, record(uniqueBrands[0]) { return matched }
             }
             if !queryBaseFolded.contains(" ") {
                 let isCyrillicQuery = Self.isPureCyrillic(queryBaseFolded)

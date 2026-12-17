@@ -366,6 +366,7 @@ struct RecognitionContext {
 
     private final class Turn {
         let segment: TranscriptSegment
+        let rawIndependent: String?
         lazy var plainText = RecognitionContext.withoutLiterals(segment.text)
         lazy var normalizedFolded = plainText.lowercased().replacingOccurrences(of: "ё", with: "е")
         lazy var wordPairs = RecognitionContext.wordPairs(in: segment.text)
@@ -375,8 +376,13 @@ struct RecognitionContext {
         lazy var tail = RecognitionContext.excerpt(segment.text, plainText: plainText, useTail: true)
         private var establishedTerms: [Data: Bool] = [:]
         private var cachedObservedTechTerms: [String]?
+        private var cachedNormalizedIndependent: (vocabKey: Data, text: String, folded: String)?
+        private var independentEstablishedTerms: [Data: Bool] = [:]
 
-        init(_ segment: TranscriptSegment) { self.segment = segment }
+        init(_ segment: TranscriptSegment, rawIndependent: String? = nil) {
+            self.segment = segment
+            self.rawIndependent = rawIndependent
+        }
 
         func observedTechTerms(using spokenVocabulary: SpokenVocabulary) -> [String] {
             if let cachedObservedTechTerms { return cachedObservedTechTerms }
@@ -393,6 +399,30 @@ struct RecognitionContext {
             }
             let established = RecognitionContext.establishesTerm(entry.term, in: plainText)
             establishedTerms[entry.termDataKey] = established
+            return established
+        }
+
+        func establishesInIndependent(_ entry: PreparedLexicon.Entry, using spokenVocabulary: SpokenVocabulary, vocabKey: Data) -> Bool {
+            guard let rawIndependent, !rawIndependent.isEmpty else { return false }
+            let normalized: String
+            let folded: String
+            if let cached = cachedNormalizedIndependent, cached.vocabKey == vocabKey {
+                if let known = independentEstablishedTerms[entry.termDataKey] { return known }
+                normalized = cached.text
+                folded = cached.folded
+            } else {
+                let plain = RecognitionContext.withoutLiterals(RecognitionContext.acousticText(rawIndependent))
+                normalized = spokenVocabulary.apply(to: plain)
+                folded = normalized.lowercased().replacingOccurrences(of: "ё", with: "е")
+                cachedNormalizedIndependent = (vocabKey, normalized, folded)
+                independentEstablishedTerms.removeAll(keepingCapacity: true)
+            }
+            guard entry.mightEstablish(inFolded: folded) else {
+                independentEstablishedTerms[entry.termDataKey] = false
+                return false
+            }
+            let established = RecognitionContext.establishesTerm(entry.term, in: normalized)
+            independentEstablishedTerms[entry.termDataKey] = established
             return established
         }
     }
@@ -444,11 +474,12 @@ struct RecognitionContext {
         return lexicon.rawTerms.filter { established.contains($0) }
     }
 
-    init(segments: [TranscriptSegment], preceding: [TranscriptSegment] = []) {
+    init(segments: [TranscriptSegment], preceding: [TranscriptSegment] = [],
+         independentBySegmentID: [UUID: String] = [:]) {
         let current = Set(segments.map(\.id))
-        let turns = segments.map(Turn.init)
+        let turns = segments.map { Turn($0, rawIndependent: independentBySegmentID[$0.id]) }
         byStart = turns.sorted { $0.segment.start < $1.segment.start }
-        byEnd = (turns + preceding.filter { !current.contains($0.id) }.map(Turn.init))
+        byEnd = (turns + preceding.filter { !current.contains($0.id) }.map { Turn($0, rawIndependent: independentBySegmentID[$0.id]) })
             .sorted { $0.segment.end < $1.segment.end }
         turnsByID = Dictionary(turns.map { ($0.segment.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
@@ -1498,13 +1529,19 @@ struct RecognitionContext {
         let families = RecognitionVocabulary.abbreviationFamilies(for: vocabulary)
 
         // Recover 1-edit / dropped-letter typos of established Latin acronyms
-        // (e.g. HRPP/HRP -> HRBP, RD -> RND) via focused Qwen audio confirmation.
+        // (e.g. HRPP/HRP -> HRBP, RD -> RND, DAO -> DAU) via focused Qwen audio
+        // confirmation. Unprompted first-pass acoustic evidence (GigaAM) within
+        // the ±120s entity window can also establish an acronym that the primary
+        // pass consistently misspelled (e.g. DAO when GigaAM heard «Дау» -> DAU).
         var acronymNearMisses: [String: Range<Int>] = [:]
+        var acousticallyEstablishedAcronyms: Set<String> = []
         let candidateAcronymEntries = baseLexicon.establishedAcronymEntries
             + extraEntries.filter { $0.isLatinInitialism && $0.term.count >= 3 }
         if !candidateAcronymEntries.isEmpty && !targetWords.isEmpty {
             let targetLiterals = TranscriptOrthography.literalRanges(in: target.text)
-            var establishedAcronyms: [PreparedLexicon.Entry]?
+            let vocabKey = Data(vocabulary.utf8)
+            var activeAcronyms: [PreparedLexicon.Entry]?
+            var acousticEstablishedSet: Set<String> = []
             var matchesByAcronym: [String: [Range<Int>]] = [:]
             var matchedTermsBySpan: [Range<Int>: Set<String>] = [:]
             for idx in targetWords.indices {
@@ -1512,11 +1549,21 @@ struct RecognitionContext {
                 guard Self.isPotentialLatinAcronymNearMissToken(tokenText) else { continue }
                 let span = idx..<(idx + 1)
                 guard Self.safe(span, in: targetWords, text: target.text, literals: targetLiterals) else { continue }
-                if establishedAcronyms == nil {
-                    establishedAcronyms = candidateAcronymEntries.filter { isEstablished($0) }
+                if activeAcronyms == nil {
+                    var eligible: [PreparedLexicon.Entry] = []
+                    for entry in candidateAcronymEntries {
+                        if isEstablished(entry) {
+                            eligible.append(entry)
+                        } else if entry.containsTerm.matches(in: acoustic, foldedText: acousticFolded)
+                            || entityContext.contains(where: { $0.establishesInIndependent(entry, using: spokenVocabulary, vocabKey: vocabKey) }) {
+                            eligible.append(entry)
+                            acousticEstablishedSet.insert(entry.term)
+                        }
+                    }
+                    activeAcronyms = eligible
                 }
-                guard let activeAcronyms = establishedAcronyms, !activeAcronyms.isEmpty else { break }
-                for entry in activeAcronyms where Self.isLatinAcronymNearMiss(tokenText, of: entry.term, families: families) {
+                guard let establishedOrAcoustic = activeAcronyms, !establishedOrAcoustic.isEmpty else { break }
+                for entry in establishedOrAcoustic where Self.isLatinAcronymNearMiss(tokenText, of: entry.term, families: families) {
                     matchedTermsBySpan[span, default: []].insert(entry.term)
                     guard let (left, right) = Self.anchors(around: span, in: targetWords),
                           left.count + right.count >= 2,
@@ -1527,6 +1574,9 @@ struct RecognitionContext {
             for (term, spans) in matchesByAcronym {
                 if let uniqueSpan = spans.first(where: { (matchedTermsBySpan[$0]?.count ?? 0) == 1 }) {
                     acronymNearMisses[term] = uniqueSpan
+                    if acousticEstablishedSet.contains(term) {
+                        acousticallyEstablishedAcronyms.insert(term)
+                    }
                 }
             }
         }
@@ -1619,9 +1669,20 @@ struct RecognitionContext {
             let missing = heard && (!entry.containsTerm.matches(in: source, foldedText: sourceFolded)
                 || Self.occurrenceCount(of: term, width: entry.wordCount, in: acoustic, words: acousticWords)
                     > Self.occurrenceCount(of: term, width: entry.wordCount, in: source, words: words))
-            let fused = hasHyphen && independent != nil && !heard
+            let hasTruncatedHyphenatedEnding = hasHyphen && independent != nil && entry.isLatinInitialism
+                && words.indices.dropLast().contains { idx in
+                    words[idx].text == term
+                        && (1...2).contains(words[idx + 1].text.count)
+                        && words[idx + 1].text.allSatisfy(\.isLowercase)
+                        && Self.isRussianWord(words[idx + 1].text)
+                        && AbbreviationFamilies.ending(words[idx + 1].text, numeric: false) == nil
+                        && source[words[idx].range.upperBound..<words[idx + 1].range.lowerBound].count == 1
+                        && source[words[idx].range.upperBound..<words[idx + 1].range.lowerBound].allSatisfy(AbbreviationFamilies.hyphens.contains)
+                }
+            let fused = (hasHyphen && independent != nil && !heard
                 && source.range(of: NSRegularExpression.escapedPattern(for: term) + "[-‐‑][а-яё]+",
-                                options: [.regularExpression, .caseInsensitive]) != nil
+                                options: [.regularExpression, .caseInsensitive]) != nil)
+                || hasTruncatedHyphenatedEnding
             let hasNearMiss = sharedNearMisses[term] != nil
             let hasAcronymNearMiss = acronymNearMisses[term] != nil
             let hasLearnedHint = learnedHintSourcesByTerm[term] != nil
@@ -1735,7 +1796,7 @@ struct RecognitionContext {
                     })
             }.prefix(2).map(\.0)
             guard missing || fused || hasNearMiss || hasAcronymNearMiss || hasLearnedHint || !compatible.isEmpty || endingSite != nil || numericConflict || phoneticBoundary else { continue }
-            let established = resolvedEstablished()
+            let established = resolvedEstablished() || acousticallyEstablishedAcronyms.contains(term)
             var hints = compatible
             if numericConflict {
                 hints += forms.filter { form in words.contains { Self.numericEndingConflict($0.text, form: form, term: term) } }
@@ -1855,7 +1916,7 @@ struct RecognitionContext {
         return "аеиоуыэюя".contains(last)
     }
 
-    private static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
+    static func isSubsequence(_ needle: String, of haystack: String) -> Bool {
         var idx = haystack.startIndex
         for ch in needle {
             guard let found = haystack[idx...].firstIndex(of: ch) else { return false }
@@ -2063,7 +2124,7 @@ struct RecognitionContext {
         return consonantSkeleton(spoken)
     }
 
-    private static func articulatoryBucketKey(_ skeleton: String) -> Character? {
+    static func articulatoryBucketKey(_ skeleton: String) -> Character? {
         guard let first = skeleton.first else { return nil }
         return RussianLexicon.articulatoryConsonantSkeleton(String(first)).first ?? first
     }
@@ -2088,6 +2149,20 @@ struct RecognitionContext {
                 let skel = consonantSkeleton(form)
                 if skel.count >= 3, seen.insert(skel).inserted {
                     skeletons.append(skel)
+                }
+            }
+        }
+        // Hyphenated or mixed-case Latin ASR splits (e.g. Deep-C -> дипси -> дпс,
+        // D-PC -> диписи -> дпс) pronounce letter names like C as «си» rather than «к».
+        if text.contains(where: { "-‐‑".contains($0) })
+            || text.dropFirst().contains(where: { ("A"..."Z").contains($0) }) {
+            let hasLatin = text.unicodeScalars.contains { (65...90).contains($0.value) || (97...122).contains($0.value) }
+            if hasLatin {
+                for variant in SpokenVocabulary.phoneticVariants(for: text).prefix(4) {
+                    let skel = consonantSkeleton(variant)
+                    if skel.count >= 3, seen.insert(skel).inserted {
+                        skeletons.append(skel)
+                    }
                 }
             }
         }
@@ -2409,6 +2484,17 @@ struct RecognitionContext {
         if termLetters >= 8 && term.contains(where: \.isWhitespace),
            let last = termSkeleton.last, "тд".contains(last),
            minSkel >= 3 && skel == String(termSkeleton.dropLast()) {
+            return true
+        }
+        // A 4-consonant dictionary brand (>= 6 letters, e.g. DeepSeek -> дпск)
+        // can lose one trailing consonant in a non-lexical Latin/hyphenated ASR
+        // split (Deep-C, D-PC, DPS -> дпс/дпк). Require exact 4->3 drop with
+        // intact leading 2-consonant onset (so дпс matches DeepSeek дпск without
+        // colliding with DevOps двпс or 6-consonant Дептранс дптрнс).
+        if termLetters >= 6, termCount == 4, candidateCount == 3,
+           skel.prefix(2) == termSkeleton.prefix(2),
+           isSubsequence(skel, of: termSkeleton),
+           isNonLexicalLatinNearMissSpan(spanText, excluding: term) {
             return true
         }
         if termLetters < 6 || minSkel < 4 {
@@ -2833,11 +2919,31 @@ struct RecognitionContext {
                       retry.terms.contains(term) else { continue }
                 let proposed = contraction?.form ?? candidateForm
                 let normalizedTarget = nearMissTerm.flatMap { unstressedVowelVocabularyForm(proposed, of: $0) } ?? proposed
-                guard let (left, rawRight) = anchors(around: span, in: decoded),
-                      matches(in: decoded, left: left, right: rawRight) == [span] else { continue }
+                guard let (rawLeft, rawRight) = anchors(around: span, in: decoded),
+                      matches(in: decoded, left: rawLeft, right: rawRight) == [span] else { continue }
                 let maximumWidth = modTerm != nil ? 4 : 3
+                var left = rawLeft
                 var right = rawRight
                 var exactSource = matches(in: source, left: left, right: right, maximumWidth: maximumWidth)
+                var narrowedThreeWordBracket = false
+                if exactSource.isEmpty, candidateIsAcoustic, left.count == 2, right.count == 2 {
+                    let narrowedPairs: [([String], [String])] = [
+                        (Array(left.dropFirst()), right),
+                        (left, Array(right.dropLast()))
+                    ]
+                    for (nLeft, nRight) in narrowedPairs {
+                        guard matches(in: decoded, left: nLeft, right: nRight) == [span] else { continue }
+                        let nSource = matches(in: source, left: nLeft, right: nRight, maximumWidth: maximumWidth)
+                        guard nSource.count == 1 else { continue }
+                        let nEvidence = matches(in: evidence, left: nLeft, right: nRight)
+                        guard nEvidence.count == 1 else { continue }
+                        left = nLeft
+                        right = nRight
+                        exactSource = nSource
+                        narrowedThreeWordBracket = true
+                        break
+                    }
+                }
                 if exactSource.isEmpty, right.isEmpty, left.count >= 2, end == decoded.count,
                    (conjunctionTerm != nil || retry.glossaryNearMissTerms.contains(term)),
                    candidate.trimmingCharacters(in: .whitespacesAndNewlines).last.map({ ".!?…".contains($0) }) == true {
@@ -2866,9 +2972,10 @@ struct RecognitionContext {
                 let matchesInSource = needsFlexion
                     ? matches(in: source, left: left, right: right, maximumWidth: maximumWidth, allowingAdjacentFlexion: true)
                     : exactSource
-                guard uniqueBoundaryAnchor(left: left, right: right, in: source, allowingFlexion: needsFlexion),
-                      uniqueBoundaryAnchor(left: left, right: right, in: decoded),
-                      uniqueBoundaryAnchor(left: left, right: right, in: evidence),
+                guard (narrowedThreeWordBracket
+                       || (uniqueBoundaryAnchor(left: left, right: right, in: source, allowingFlexion: needsFlexion)
+                           && uniqueBoundaryAnchor(left: left, right: right, in: decoded)
+                           && uniqueBoundaryAnchor(left: left, right: right, in: evidence))),
                       matchesInSource.count == 1, let old = matchesInSource.first,
                       safe(old, in: source, text: original),
                       preservesTerms(source, old, text: original, lexicon: lexicon, replacing: term) else { continue }
@@ -2943,14 +3050,46 @@ struct RecognitionContext {
                 let inflected = #"[\p{L}\p{N}]+['’][\p{L}]+"#
                 if previous.range(of: inflected, options: .regularExpression) != nil,
                    proposed.range(of: inflected, options: .regularExpression) == nil { continue }
-                let matchesInEvidence = matches(in: evidence, left: left, right: right)
+                var evidenceLeft = left
+                var evidenceRight = right
+                var matchesInEvidence = matches(in: evidence, left: evidenceLeft, right: evidenceRight)
+                if matchesInEvidence.isEmpty, left.count == 2, right.count == 2, !needsFlexion {
+                    let narrowedPairs: [([String], [String])] = [
+                        (Array(left.dropFirst()), right),
+                        (left, Array(right.dropLast()))
+                    ]
+                    for (nLeft, nRight) in narrowedPairs {
+                        guard matches(in: decoded, left: nLeft, right: nRight) == [span],
+                              matches(in: source, left: nLeft, right: nRight, maximumWidth: maximumWidth) == [old] else { continue }
+                        let nEvidence = matches(in: evidence, left: nLeft, right: nRight)
+                        if nEvidence.count == 1 {
+                            evidenceLeft = nLeft
+                            evidenceRight = nRight
+                            matchesInEvidence = nEvidence
+                            break
+                        }
+                    }
+                }
+                var preserveSourceFlexionAnchor = false
+                if needsFlexion, matchesInEvidence.isEmpty, candidateIsAcoustic,
+                   Self.isTruncatedHyphenatedInitialism(previous, proposed: proposed, term: term),
+                   let (sLeft, sRight) = anchors(around: old, in: source),
+                   matches(in: source, left: sLeft, right: sRight, maximumWidth: maximumWidth) == [old] {
+                    let sourceEvidence = matches(in: evidence, left: sLeft, right: sRight)
+                    if sourceEvidence.count == 1 {
+                        evidenceLeft = sLeft
+                        evidenceRight = sRight
+                        matchesInEvidence = sourceEvidence
+                        preserveSourceFlexionAnchor = true
+                    }
+                }
                 let heard = acoustic.flatMap { text -> String? in
                     guard matchesInEvidence.count == 1, let heardSpan = matchesInEvidence.first,
                           safe(heardSpan, in: evidence, text: text) else { return nil }
                     return String(text[range(in: evidence, heardSpan)])
                 }
                 let rawHeard: String? = rawAcoustic.flatMap { rawText in
-                    let matchesInRaw = matches(in: rawEvidence, left: left, right: right)
+                    let matchesInRaw = matches(in: rawEvidence, left: evidenceLeft, right: evidenceRight)
                     guard matchesInRaw.count == 1, let rawSpan = matchesInRaw.first,
                           safe(rawSpan, in: rawEvidence, text: rawText) else { return nil }
                     return String(rawText[range(in: rawEvidence, rawSpan)])
@@ -3042,7 +3181,7 @@ struct RecognitionContext {
                 }
                 guard var replacement else { continue }
                 var editRange = sourceRange
-                if needsFlexion {
+                if needsFlexion && !preserveSourceFlexionAnchor {
                     guard let heard, heard.lowercased() == proposed.lowercased() || technologyConfirmed,
                           !source[old].contains(where: { RecognitionConsensus.isSensitiveAtCut($0.key) }),
                           rawCorroboration == nil,
@@ -3925,7 +4064,13 @@ struct RecognitionContext {
             }
             if technologyConfirmed { return canonical }
             if isTermForm(heard, of: term) {
-                return equivalentForm(heard, canonical, term: term) || complementaryNumericEnding ? canonical : nil
+                if equivalentForm(heard, canonical, term: term) || complementaryNumericEnding {
+                    return canonical
+                }
+                if candidateIsAcoustic, Self.isTruncatedHyphenatedInitialism(previous, proposed: canonical, term: term) {
+                    return canonical
+                }
+                return nil
             }
             if glossaryNearMiss, candidateIsAcoustic {
                 let spanDisagrees = tokens(heard).map(\.key) != tokens(previous).map(\.key)
@@ -4285,8 +4430,48 @@ struct RecognitionContext {
         return (2...7).contains(base.count) && base.allSatisfy { ("A"..."Z").contains($0) }
     }
 
+    static func isNonLexicalLatinNearMissSpan(_ spanText: String, excluding term: String = "") -> Bool {
+        var latinCount = 0
+        for scalar in spanText.unicodeScalars {
+            let v = scalar.value
+            if (65...90).contains(v) || (97...122).contains(v) {
+                latinCount += 1
+            } else if (0x400...0x4FF).contains(v) {
+                return false
+            }
+        }
+        guard latinCount >= 3 else { return false }
+        let trimmed = spanText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        guard !TranscriptTerms.isLatinStopword(lower),
+              !commonTwoLetterLatinTokens.contains(trimmed.uppercased()),
+              !TechnologyVocabulary.isCuratedTerm(trimmed),
+              !TechnologyVocabulary.matchesIndependentCatalogForm(lower, excluding: term) else {
+            return false
+        }
+        return true
+    }
+
+    private static func isTruncatedHyphenatedInitialism(_ previous: String, proposed: String, term: String) -> Bool {
+        guard isLatinInitialism(term),
+              previous.hasPrefix(term),
+              let sepIndex = previous.index(previous.startIndex, offsetBy: term.count, limitedBy: previous.endIndex),
+              sepIndex < previous.endIndex,
+              AbbreviationFamilies.hyphens.contains(previous[sepIndex]) else { return false }
+        let tail = String(previous[previous.index(after: sepIndex)...])
+        guard (1...2).contains(tail.count),
+              tail.allSatisfy(\.isLowercase),
+              isRussianWord(tail),
+              AbbreviationFamilies.ending(tail, numeric: false) == nil,
+              let parsed = AbbreviationFamilies.parse(proposed, as: term),
+              !parsed.ending.isEmpty,
+              parsed.ending.hasSuffix(tail) else { return false }
+        return true
+    }
+
     static func isLatinAcronymNearMiss(_ source: String, of term: String, families: AbbreviationFamilies) -> Bool {
-        guard isLatinInitialism(term), (3...6).contains(term.count) else { return false }
+        guard isLatinInitialism(term), (3...6).contains(term.count),
+              !TranscriptTerms.isLatinStopword(term.lowercased()) else { return false }
         let srcBase: String
         if let apos = source.lastIndex(where: { $0 == "'" || $0 == "’" }) {
             let tail = String(source[source.index(after: apos)...])
@@ -4299,6 +4484,7 @@ struct RecognitionContext {
               srcBase != term,
               srcBase.allSatisfy({ ("A"..."Z").contains($0) }),
               !commonTwoLetterLatinTokens.contains(srcBase),
+              !TranscriptTerms.isLatinStopword(srcBase.lowercased()),
               !families.isExplicit(srcBase),
               !TechnologyVocabulary.isCuratedTerm(srcBase),
               !TechnologyVocabulary.matchesIndependentCatalogForm(srcBase, excluding: term) else {

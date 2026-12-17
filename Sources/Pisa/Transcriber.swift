@@ -4512,7 +4512,12 @@ actor Transcriber {
             keepGenerated = true
         }
         let clusteredSegments = (!live && profiles != nil) ? SpeakerClustering.assign(localized, profiles: profiles!) : localized
-        let finalSegments = RecognitionOverlapFilter.filter(clusteredSegments, preceding: live ? preceding : [])
+        let filteredSegments = RecognitionOverlapFilter.filter(clusteredSegments, preceding: live ? preceding : [])
+        let finalSegments = TranscriptOrthography.unifyAlphanumericCodes(
+            in: filteredSegments,
+            preceding: live ? preceding : [],
+            vocabulary: recognitionVocabulary
+        )
         await reportUpdate(1, 1, "Расшифровка готова", false)
         return WindowPass(segments: finalSegments)
     }
@@ -4602,8 +4607,9 @@ actor Transcriber {
         var ignoredSubtitles: [DeferredSubtitleFallback] = []
         let credited = try await verifySubtitleCredits(resolved, files: files, model: model, russian: russian, vocabulary: vocabulary,
             performance: replayPerformance, diagnostics: true, selected: selected, deferredFallbacks: &ignoredSubtitles)
-        return try await verifyMeetingLanguage(credited, firstPass: firstPass.segments, files: files, model: model, russian: russian, vocabulary: vocabulary,
+        let languageVerified = try await verifyMeetingLanguage(credited, firstPass: firstPass.segments, files: files, model: model, russian: russian, vocabulary: vocabulary,
             performance: replayPerformance, diagnostics: true, selected: selected, allowMeetingFallback: true)
+        return TranscriptOrthography.unifyAlphanumericCodes(in: languageVerified, vocabulary: vocabulary)
     }
 
     private func meetingLanguageNeighbors(_ segments: [TranscriptSegment]) -> [UUID: (Double?, Double?)] {
@@ -5078,7 +5084,11 @@ actor Transcriber {
             return (segments, [])
         }
         let baseVocabulary = vocabulary
-        let snapshot = RecognitionContext(segments: segments, preceding: preceding)
+        let snapshot = RecognitionContext(
+            segments: segments,
+            preceding: preceding,
+            independentBySegmentID: hypotheses.mapValues(\.text)
+        )
         var revised = segments
         var deferredPrimaryRevisions: [(index: Int, apply: () -> (text: String, independentLanguage: Bool?)?)] = []
         do {

@@ -305,7 +305,7 @@ enum TechnologyVocabularyCatalog {
     C#||си шарп
     F#||эф шарп
     .NET||дот нет;дотнэт;дотнет
-    iOS||ай оу эс;ай ос;айос
+    iOS|i|ай оу эс;ай ос;айос;иос;йос;=IOS
     iPadOS||айпад оу эс;айпад ос
     macOS||мак ос;мак оу эс;макось;=MacOS
     watchOS||вотч ос

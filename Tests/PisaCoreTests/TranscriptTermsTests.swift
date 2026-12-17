@@ -730,6 +730,33 @@ final class TranscriptTermsTests: XCTestCase {
         XCTAssertTrue(index.suggestions(for: "аза з").isEmpty)
     }
 
+    func testDictionarySuggestionIndexGuardsHomographAcronymsAndMatchesNumericAndSplitBrands() {
+        let vocab = [
+            "СТО", "ЛПР", "КЭДО", "DAU", "RND", "2ГИС", "2GIS", "DeepSeek", "DevOps", "Дептранс"
+        ].joined(separator: "\n")
+        let index = TranscriptTerms.DictionarySuggestionIndex(vocabulary: vocab)
+
+        // Numeral homograph СТО and common/IT words must never produce false 1-edit quick-binds.
+        XCTAssertNil(index.bestMatch(for: "СТОР"))
+        XCTAssertNil(index.bestMatch(for: "СТОЛ"))
+        // Uppercase English stopwords must never match Latin acronyms at 1 edit.
+        XCTAssertNil(index.bestMatch(for: "AND"))
+
+        // True Cyrillic acronym 1-edit, Latin acronym, numeric acronym (preferring same script),
+        // and hyphenated Latin brand splits all resolve cleanly.
+        XCTAssertEqual(index.bestMatch(for: "ЛПН"), "ЛПР")
+        XCTAssertEqual(index.bestMatch(for: "КЭД"), "КЭДО")
+        XCTAssertEqual(index.bestMatch(for: "DAO"), "DAU")
+        XCTAssertEqual(index.bestMatch(for: "2DIS"), "2GIS")
+        XCTAssertEqual(index.bestMatch(for: "2ДИС"), "2ГИС")
+        XCTAssertEqual(index.bestMatch(for: "Deep-C"), "DeepSeek")
+        XCTAssertEqual(index.bestMatch(for: "D-PC"), "DeepSeek")
+
+        // When only Cyrillic 2ГИС is in dictionary, 2DIS resolves to 2ГИС.
+        let cyrillicOnly = TranscriptTerms.DictionarySuggestionIndex(vocabulary: "2ГИС")
+        XCTAssertEqual(cyrillicOnly.bestMatch(for: "2DIS"), "2ГИС")
+    }
+
     private func segment(_ text: String) -> TranscriptSegment {
         var segment = TranscriptSegment(start: 2, end: 4, speaker: "Участник", text: text)
         segment.audioFile = "recording.wav"

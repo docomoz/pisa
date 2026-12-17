@@ -273,19 +273,48 @@ struct AbbreviationFamilies: Sendable {
             }
         }) else { return false }
 
-        guard let sourceFirst = sourceAcronym.first, let targetFirst = targetAcronym.first,
-              numericAcronymFirstLettersMatch(sourceFirst, targetFirst) else { return false }
-
+        guard let sourceFirst = sourceAcronym.first, let targetFirst = targetAcronym.first else { return false }
+        let firstMatches = numericAcronymFirstLettersMatch(sourceFirst, targetFirst)
         let sourceVariants = cyrillicAcronymVariants(sourceAcronym)
         let targetVariants = cyrillicAcronymVariants(targetAcronym)
+        if firstMatches {
+            for src in sourceVariants {
+                for dst in targetVariants {
+                    if matchesNumericAcronymNearMiss(source: src, target: dst) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+        // Allow a single phonetically confusable stop substitution on the initial
+        // letter (e.g. 2DIS/2ДИС -> 2ГИС/2GIS, 2KIS -> 2GIS) when the remaining
+        // suffix of length >= 2 matches identically. Fricatives like 2ВИС stay rejected.
+        guard sourceAcronym.count == targetAcronym.count, sourceAcronym.count >= 3 else { return false }
         for src in sourceVariants {
             for dst in targetVariants {
-                if matchesNumericAcronymNearMiss(source: src, target: dst) {
+                if let sFirst = src.first, let dFirst = dst.first,
+                   areConfusableNumericAcronymStops(sFirst, dFirst),
+                   src.dropFirst() == dst.dropFirst() {
                     return true
                 }
             }
         }
         return false
+    }
+
+    private static func areConfusableNumericAcronymStops(_ lhs: Character, _ rhs: Character) -> Bool {
+        if lhs == rhs { return true }
+        let voicedStops: Set<Character> = ["Б", "Д", "Г"]
+        let voicelessStops: Set<Character> = ["П", "Т", "К"]
+        if voicedStops.contains(lhs) && voicedStops.contains(rhs) { return true }
+        if voicelessStops.contains(lhs) && voicelessStops.contains(rhs) { return true }
+        switch (lhs, rhs) {
+        case ("Б", "П"), ("П", "Б"), ("Д", "Т"), ("Т", "Д"), ("Г", "К"), ("К", "Г"):
+            return true
+        default:
+            return false
+        }
     }
 
     private static func numericAcronymFirstLettersMatch(_ lhs: Character, _ rhs: Character) -> Bool {
