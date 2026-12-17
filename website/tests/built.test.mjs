@@ -432,3 +432,25 @@ test('script.js toggles .feature-toggle and .faq-toggle accordion items only on 
     assert.equal(items[1].item.classList.contains('is-open'), false);
   }
 });
+
+test('serves /privacy/ page with 301 redirect from /privacy and Mac App Store privacy details', async () => {
+  const redirect = await worker.fetch(request('/privacy'), {}, {});
+  assert.equal(redirect.status, 301);
+  assert.equal(redirect.headers.get('location'), '/privacy/');
+
+  const getRes = await worker.fetch(request('/privacy/'), {}, {});
+  assert.equal(getRes.status, 200);
+  assert.match(getRes.headers.get('content-type'), /text\/html/);
+  const bodyBytes = new Uint8Array(await getRes.arrayBuffer());
+  assert.equal(getRes.headers.get('content-length'), String(bodyBytes.byteLength));
+  const html = new TextDecoder().decode(bodyBytes);
+  assert.match(html, /Политика конфиденциальности Pisa/);
+  assert.match(html, /Mac App Store/);
+  assert.match(html, /127\.0\.0\.1/);
+  assert.match(html, /maxim@docomoz\.com/);
+
+  const headRes = await worker.fetch(request('/privacy/', 'HEAD'), {}, {});
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get('content-length'), String(bodyBytes.byteLength));
+  assert.equal((await headRes.arrayBuffer()).byteLength, 0);
+});

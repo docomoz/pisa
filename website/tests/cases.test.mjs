@@ -187,11 +187,12 @@ test('homepage keeps scenarios link quietly in footer only', async () => {
   assert.match(footerHtml, /href="\/cases\/"/);
 });
 
-test('sitemap.xml contains all 18 URLs and robots.txt references sitemap.xml', async () => {
+test('sitemap.xml contains all 19 URLs and robots.txt references sitemap.xml', async () => {
   const sitemap = await (await get('/sitemap.xml')).text();
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
   const expected = [
     `${ORIGIN}/`,
+    `${ORIGIN}/privacy/`,
     `${ORIGIN}/cases/`,
     ...SLUGS.map(slug => `${ORIGIN}/cases/${slug}/`),
   ];

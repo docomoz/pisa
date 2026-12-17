@@ -8,6 +8,7 @@ import { CASE_OG_CARDS } from '../content/cases/og.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const publicFiles = {
   '/index.html': 'text/html; charset=utf-8',
+  '/privacy/index.html': 'text/html; charset=utf-8',
   '/style.css': 'text/css; charset=utf-8',
   '/script.js': 'application/javascript; charset=utf-8',
   '/analytics.js': 'application/javascript; charset=utf-8',

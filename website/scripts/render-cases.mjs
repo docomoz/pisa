@@ -159,6 +159,7 @@ function renderFooter() {
       </div>
       <div class="footer-links">
         <a href="/cases/">Сценарии</a>
+        <a href="/privacy/">Конфиденциальность</a>
         <a href="https://github.com/docomoz/pisa/releases/latest" data-analytics-destination="source">Версии</a>
         <a href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
         <a href="https://t.me/docomoz">Написать автору</a>
@@ -667,6 +668,7 @@ ${renderLightbox()}
 function renderSitemap(cases) {
   const urls = [
     `${SITE_ORIGIN}/`,
+    `${SITE_ORIGIN}/privacy/`,
     `${SITE_ORIGIN}/cases/`,
     ...cases.map(item => `${SITE_ORIGIN}/cases/${item.slug}/`),
   ];

@@ -135,6 +135,9 @@ export async function handleRequest(request, fetchFeed = fetch) {
     }
   }
   const assetMap = typeof ASSETS !== 'undefined' ? ASSETS : {};
+  if (pathname === '/privacy' || pathname === '/privacy/index.html') {
+    return new Response(null, { status: 301, headers: { Location: '/privacy/', 'Cache-Control': 'no-cache' } });
+  }
   if (pathname === '/cases' || pathname === '/cases/index.html') {
     return new Response(null, { status: 301, headers: { Location: '/cases/', 'Cache-Control': 'no-cache' } });
   }
