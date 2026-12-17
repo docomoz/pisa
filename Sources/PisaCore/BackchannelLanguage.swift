@@ -56,6 +56,7 @@ enum BackchannelLanguage {
     private static let literalMarks = try! NSRegularExpression(pattern:
         #"[/\\`"«»“”‘~@]|(?<![A-Za-z])['’]|['’](?![A-Za-z])|(?<=[A-Za-z])\.(?=[A-Za-z])"#)
     private static let fillerWords = try! NSRegularExpression(pattern: #"\p{L}+"#)
+    private static let acronymFillerTokens = try! NSRegularExpression(pattern: #"[\p{L}\p{N}]+"#)
     private static let latinSpeech = try! NSRegularExpression(pattern: #"\A[\P{L}\p{Latin}]*\p{Latin}[\P{L}\p{Latin}]*\z"#)
     private static let latinLetter = try! NSRegularExpression(pattern: #"\p{Latin}"#)
     private static let lexicalLiteralMarks = CharacterSet(charactersIn: "_+#$%=<>[]{}|‹›„")
@@ -175,7 +176,7 @@ enum BackchannelLanguage {
             && (distinctCyrillic || leadingDiscourseOrFiller
                 || words.filter({ word in word.unicodeScalars.allSatisfy { (0x400...0x52f).contains($0.value) } }).count <= 1)
             && !words.contains(where: { $0.dropFirst().contains(where: \.isUppercase) })
-            && !words.dropFirst().contains(where: { $0.first?.isUppercase == true })
+            && !words.dropFirst().contains(where: { $0.first?.isUppercase == true && $0 != "I" })
             && RussianRecognition.preservesVocabulary(candidate: "", original: text, vocabulary: vocabulary)
     }
 
@@ -212,7 +213,7 @@ enum BackchannelLanguage {
         let tokens = text.split(whereSeparator: { !$0.isLetter })
         guard !tokens.isEmpty, tokens.count <= 5,
               !tokens.contains(where: { $0.dropFirst().contains(where: \.isUppercase) }),
-              tokens.dropFirst().allSatisfy({ $0.first?.isLowercase == true }) else { return false }
+              tokens.dropFirst().allSatisfy({ $0.first?.isLowercase == true || $0 == "I" }) else { return false }
         if tokens.count == 1 {
             return isLatinSpeech(text) && tokens[0].count >= 4
                 && (!tokens[0].allSatisfy(\.isASCII)
@@ -346,14 +347,34 @@ enum BackchannelLanguage {
               RussianRecognition.preservesVocabulary(candidate: "", original: text, vocabulary: vocabulary) else { return false }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?…")))
         let words = body.split(whereSeparator: { $0.isWhitespace || $0 == "," })
-        // A word can switch scripts twice mid-stem in a longer turn. A
-        // foreign sentence with an ordinary loanword has no such corruption.
+        func isCorruptedLatinCyrillicStem(_ token: Substring) -> Bool {
+            let stem = token.prefix(while: \.isASCII), suffix = token.dropFirst(stem.count)
+            guard stem.count >= 2, stem.allSatisfy(\.isLetter), stem.dropFirst().allSatisfy(\.isLowercase),
+                  suffix.count >= 2, suffix.unicodeScalars.allSatisfy({ (0x430...0x44f).contains($0.value) || $0.value == 0x451 }),
+                  !AbbreviationFamilies.caseEndings.contains(String(suffix)),
+                  !AbbreviationFamilies.diminutiveEndings.contains(String(suffix)), !TechnologyVocabulary.isCanonical(String(stem)),
+                  RussianRecognition.preservesVocabulary(candidate: "", original: String(stem), vocabulary: vocabulary) else { return false }
+            return true
+        }
+        // A word can switch scripts twice mid-stem in a longer turn, or fuse a
+        // Latin prefix onto Cyrillic letters inside a brief English-looking turn.
+        // A foreign sentence with an ordinary loanword has no such corruption.
         if (2...5).contains(words.count),
            let last = words.last, last.allSatisfy(\.isLowercase),
            last.range(of: #"^\p{Latin}{2,}\p{Cyrillic}+\p{Latin}{2,}$"#, options: .regularExpression) != nil {
             return words.dropLast().enumerated().allSatisfy { index, token in
                 token.allSatisfy { $0.isASCII && $0.isLetter }
                     && (index == 0 ? token.dropFirst().allSatisfy(\.isLowercase) : token.allSatisfy(\.isLowercase))
+            }
+        }
+        if (2...5).contains(words.count) {
+            let corruptedIndices = words.indices.filter { words[$0].allSatisfy(\.isLowercase) && isCorruptedLatinCyrillicStem(words[$0]) }
+            if corruptedIndices.count == 1, let bad = corruptedIndices.first {
+                let othersAreAscii = words.enumerated().allSatisfy { index, token in
+                    index == bad || (token.allSatisfy({ $0.isASCII && $0.isLetter })
+                        && (index == 0 ? token.dropFirst().allSatisfy(\.isLowercase) : (token == "I" || token.allSatisfy(\.isLowercase))))
+                }
+                if othersAreAscii { return true }
             }
         }
         if words.count == 2 {
@@ -363,13 +384,7 @@ enum BackchannelLanguage {
                 && ParakeetRecognitionPolicy.hasDistinctCyrillicLetters(String(words[1]))
         }
         guard words.count == 1, let word = words.first, word == body else { return false }
-        let stem = word.prefix(while: \.isASCII), suffix = word.dropFirst(stem.count)
-        guard stem.count >= 2, stem.allSatisfy(\.isLetter), stem.dropFirst().allSatisfy(\.isLowercase),
-              suffix.count >= 2, suffix.unicodeScalars.allSatisfy({ (0x430...0x44f).contains($0.value) || $0.value == 0x451 }),
-              !AbbreviationFamilies.caseEndings.contains(String(suffix)),
-              !AbbreviationFamilies.diminutiveEndings.contains(String(suffix)), !TechnologyVocabulary.isCanonical(String(stem)),
-              RussianRecognition.preservesVocabulary(candidate: "", original: String(stem), vocabulary: vocabulary) else { return false }
-        return true
+        return isCorruptedLatinCyrillicStem(word)
     }
 
     /// A multilingual recognizer retaining the foreign spelling is positive
@@ -1161,9 +1176,13 @@ enum BackchannelLanguage {
     /// Contextual rereads and restored checkpoints retain segment IDs. Their
     /// revised words cannot be the source of an earlier language alternative.
     static func resolve(_ segments: [TranscriptSegment], evidence: BatchTranscriptionCheckpoint.FirstPass,
-                        preceding: [TranscriptSegment], vocabulary: String) -> [TranscriptSegment] {
+                        preceding: [TranscriptSegment], vocabulary: String,
+                        allowMeetingFallback: Bool = false) -> [TranscriptSegment] {
         let pending = Set(evidence.backchannels.keys).union(evidence.lexicalBackchannels.keys).union(evidence.uncertainShortLanguage)
-        if pending.isEmpty { return resolve(segments, alternatives: [:], preceding: preceding, vocabulary: vocabulary) }
+        if pending.isEmpty {
+            return resolve(segments, alternatives: [:], preceding: preceding, vocabulary: vocabulary,
+                           allowMeetingFallback: allowMeetingFallback)
+        }
         let original = Dictionary(evidence.segments.lazy.filter { pending.contains($0.id) }.map { ($0.id, $0.text) },
                                   uniquingKeysWith: { first, _ in first })
         let stale = Set(segments.compactMap { pending.contains($0.id) && original[$0.id] != $0.text ? $0.id : nil })
@@ -1171,7 +1190,8 @@ enum BackchannelLanguage {
         for i in current.indices where stale.contains(current[i].id) { current[i].independentRecognitionLanguage = false }
         return resolve(current, alternatives: evidence.backchannels.filter { !stale.contains($0.key) },
             lexicalAlternatives: evidence.lexicalBackchannels.filter { !stale.contains($0.key) },
-            uncertain: evidence.uncertainShortLanguage.subtracting(stale), preceding: preceding, vocabulary: vocabulary)
+            uncertain: evidence.uncertainShortLanguage.subtracting(stale), preceding: preceding, vocabulary: vocabulary,
+            allowMeetingFallback: allowMeetingFallback)
     }
 
     /// Reconcile pending language candidates from earlier anchorless live
@@ -1190,7 +1210,8 @@ enum BackchannelLanguage {
     }
 
     static func resolve(_ segments: [TranscriptSegment], alternatives: [UUID: String], lexicalAlternatives: [UUID: String] = [:],
-                        uncertain: Set<UUID> = [], preceding: [TranscriptSegment], vocabulary: String = "") -> [TranscriptSegment] {
+                        uncertain: Set<UUID> = [], preceding: [TranscriptSegment], vocabulary: String = "",
+                        allowMeetingFallback: Bool = false) -> [TranscriptSegment] {
         var verifiedLexical: [UUID: String] = [:]
         var unconfirmed: Set<UUID> = []
         for segment in segments {
@@ -1215,10 +1236,11 @@ enum BackchannelLanguage {
             if isUncertain { unconfirmed.insert(segment.id) }
         }
         var replacements: [UUID: String] = [:]
+        var fillerLocalizedIDs: Set<UUID> = []
         for segment in segments {
             let duration = segment.end - segment.start
             let audio = shouldRecheck(segment.text, duration: duration) ? alternatives[segment.id] : nil
-            let filler = localizedFiller(segment.text)
+            let filler = localizedFiller(segment.text) ?? localizedAcronymFiller(segment.text)
             let noiseUnclear = verifiedLexical[segment.id] == nil
                 && audio == nil
                 && filler == nil
@@ -1228,10 +1250,11 @@ enum BackchannelLanguage {
             if let replacement = verifiedLexical[segment.id] ?? audio ?? fallback,
                preservesLexicalVocabulary(candidate: replacement, original: segment.text, vocabulary: vocabulary) {
                 replacements[segment.id] = replacement
+                if filler != nil { fillerLocalizedIDs.insert(segment.id) }
             }
         }
         guard !replacements.isEmpty else { return segments }
-        let anchors = (preceding + segments).compactMap { anchor -> (segment: TranscriptSegment, language: ConversationLanguage)? in
+        let anchors = (preceding + segments).compactMap { anchor -> (segment: TranscriptSegment, language: ConversationLanguage, substantiveOther: Int)? in
             // A disputed reading, proposed correction, or quote cannot
             // establish the language used to resolve neighboring turns.
             guard anchor.independentRecognitionLanguage != false,
@@ -1257,9 +1280,39 @@ enum BackchannelLanguage {
             // a language switch. Nor does an unfinished subject/auxiliary pair.
             let nonFillers = words.filter { fillerSpellings[$0] == nil && !russianFillers.contains($0) }
             guard nonFillers.count >= 2 else { return nil }
-            if language == .other, words.count == 2, questionAuxiliaries.contains(words[0]), questionSubjects.contains(words[1]),
-               text.last?.isLetter == true { return nil }
-            return (anchor, language)
+            let substantiveOther = language == .other ? substantiveOtherWordCount(in: text) : 0
+            if language == .other {
+                if words.count == 2 {
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    // Declarative 2-word English clichés ("You know.", "Thank you.")
+                    // are frequent short-audio hallucinations and must not establish a
+                    // 60-second English anchor in a Russian conversation.
+                    if !trimmed.hasSuffix("?") { return nil }
+                    if questionAuxiliaries.contains(words[0]), questionSubjects.contains(words[1]),
+                       text.last?.isLetter == true { return nil }
+                }
+                // A filler-led English snippet ("Uh uh we Huawei very", "Yeah, please put IT.")
+                // needs a substantial clause before acting as a 60-second English anchor.
+                if let first = words.first, fillerSpellings[first] != nil, substantiveOther < 4 {
+                    return nil
+                }
+            }
+            return (anchor, language, substantiveOther)
+        }
+        var trackAnchorCounts: [String: (russian: Int, other: Int)] = [:]
+        let decisiveMeetingAnchors: [(segment: TranscriptSegment, language: ConversationLanguage, substantiveOther: Int)]
+        if allowMeetingFallback {
+            for item in anchors {
+                let anchorTrack = track(item.segment)
+                if item.language == .russian {
+                    trackAnchorCounts[anchorTrack, default: (0, 0)].russian += 1
+                } else if item.language == .other {
+                    trackAnchorCounts[anchorTrack, default: (0, 0)].other += 1
+                }
+            }
+            decisiveMeetingAnchors = anchors.filter { $0.language != .uncertain }
+        } else {
+            decisiveMeetingAnchors = []
         }
         return segments.map { segment in
             guard let alternative = replacements[segment.id] else { return segment }
@@ -1271,28 +1324,46 @@ enum BackchannelLanguage {
             // Overlapping Russian speech can establish the context for a
             // neutral sound or an acoustically corroborated Russian reading.
             let supportedAcknowledgment = alternatives[segment.id] == alternative && russianSpelling(ofFiller: segment.text) != nil
-            if nearby.contains(where: { $0.language == .russian && track($0.segment) != segmentTrack
-                && $0.segment.start < segment.end && segment.start < $0.segment.end }),
+            let overlapsRussianOtherTrack = nearby.contains(where: { $0.language == .russian && track($0.segment) != segmentTrack
+                && $0.segment.start < segment.end && segment.start < $0.segment.end })
+            if overlapsRussianOtherTrack,
                !nearby.contains(where: { $0.language == .other && gap($0.segment) <= 2 }),
                isNeutralVocalization(segment.text) || supportedAcknowledgment || verifiedLexical[segment.id] != nil
                     || (unconfirmed.contains(segment.id) && shortMixedFragment(segment.text,
                         duration: segment.end - segment.start, vocabulary: vocabulary)) {
                 return revised
             }
+            if allowMeetingFallback,
+               overlapsRussianOtherTrack,
+               fillerLocalizedIDs.contains(segment.id) {
+                let counts = trackAnchorCounts[segmentTrack] ?? (0, 0)
+                if counts.russian >= 3 && counts.russian >= counts.other * 3,
+                   !nearby.contains(where: { $0.language == .other && $0.substantiveOther >= 4 }) {
+                    return revised
+                }
+            }
             let sameTrack = nearby.filter { track($0.segment) == segmentTrack }
             let relevant = sameTrack.isEmpty ? nearby : sameTrack
-            guard let nearest = relevant.map({ gap($0.segment) }).min() else { return segment }
+            guard let nearest = relevant.map({ gap($0.segment) }).min() else {
+                guard allowMeetingFallback, !decisiveMeetingAnchors.isEmpty else { return segment }
+                let counts = trackAnchorCounts[segmentTrack] ?? (0, 0)
+                if counts.other > 0 && counts.russian <= counts.other { return segment }
+                let candidates = decisiveMeetingAnchors.filter { $0.segment.id != segment.id }
+                guard let nearestMeeting = candidates.map({ gap($0.segment) }).min() else { return segment }
+                let closestMeeting = candidates.filter { gap($0.segment) == nearestMeeting }
+                return closestMeeting.allSatisfy({ $0.language == .russian }) ? revised : segment
+            }
             let closest = relevant.filter { gap($0.segment) == nearest }
             if !closest.allSatisfy({ $0.language == .russian }) {
                 // An unknown name or a clipped Cyrillic phrase does not
                 // establish a language switch. Require Russian speech on
                 // *both* sides nearby; audible foreign speech still vetoes it.
                 guard !closest.contains(where: { $0.language == .other }) else { return segment }
-                func hasRussianOnBothSides(in pool: [(segment: TranscriptSegment, language: ConversationLanguage)]) -> Bool {
+                func hasRussianOnBothSides(in pool: [(segment: TranscriptSegment, language: ConversationLanguage, substantiveOther: Int)]) -> Bool {
                     let decisive = pool.filter { $0.language != .uncertain && gap($0.segment) <= 10 }
                     let left = decisive.filter { $0.segment.start <= segment.start }
                     let right = decisive.filter { $0.segment.start > segment.start }
-                    func nearestIsRussian(_ side: [(segment: TranscriptSegment, language: ConversationLanguage)]) -> Bool {
+                    func nearestIsRussian(_ side: [(segment: TranscriptSegment, language: ConversationLanguage, substantiveOther: Int)]) -> Bool {
                         guard let best = side.map({ gap($0.segment) }).min() else { return false }
                         return side.filter { gap($0.segment) == best }.allSatisfy { $0.language == .russian }
                     }
@@ -1307,6 +1378,95 @@ enum BackchannelLanguage {
             }
             return revised
         }
+    }
+
+    private static func isAllCapsAcronymToken(_ token: Substring) -> Bool {
+        guard (2...6).contains(token.count) else { return false }
+        var hasUpper = false
+        for scalar in token.unicodeScalars {
+            if (0x41...0x5A).contains(scalar.value) || (0x0410...0x042F).contains(scalar.value) || scalar.value == 0x0401 {
+                hasUpper = true
+            } else if !(0x30...0x39).contains(scalar.value) {
+                return false
+            }
+        }
+        return hasUpper
+    }
+
+    private static func substantiveOtherWordCount(in text: String) -> Int {
+        var count = 0
+        for raw in text.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" && $0 != "’" }) {
+            let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: "'’"))
+            guard !token.isEmpty else { continue }
+            let lower = token.lowercased()
+            if fillerSpellings[lower] != nil || russianFillers.contains(lower) { continue }
+            if isAllCapsAcronymToken(Substring(token)) || TechnologyVocabulary.isCanonical(token) { continue }
+            count += 1
+        }
+        return count
+    }
+
+    /// Localize isolated English fillers paired exclusively with acronyms or
+    /// canonical tech terms (e.g. "B2G, yeah." → "B2G, да.") in Russian context.
+    private static func localizedAcronymFiller(_ text: String) -> String? {
+        guard text.utf8.contains(where: { (65...90).contains($0) || (97...122).contains($0) }),
+              !containsLiteralMarks(text),
+              text.rangeOfCharacter(from: lexicalLiteralMarks) == nil else { return nil }
+        let matches = acronymFillerTokens.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        guard (2...4).contains(matches.count) else { return nil }
+        let source = text as NSString
+        var edits: [(NSRange, String)] = []
+        var termCount = 0
+        var index = 0
+        while index < matches.count {
+            let current = matches[index].range
+            let word = source.substring(with: current)
+            let lower = word.lowercased()
+            var range = current
+            var replacement = fillerSpellings[lower]
+            var nextIndex = index + 1
+            if index + 1 < matches.count {
+                let next = matches[index + 1].range
+                let sep = source.substring(with: NSRange(location: NSMaxRange(current), length: next.location - NSMaxRange(current)))
+                let pair = lower + " " + source.substring(with: next).lowercased()
+                if sep.allSatisfy({ $0.isWhitespace || "-‐‑".contains($0) }), let paired = fillerSpellings[pair] {
+                    range = NSUnionRange(current, next)
+                    replacement = paired
+                    nextIndex = index + 2
+                }
+            }
+            if let replacement {
+                let beforeGap: String = index > 0
+                    ? source.substring(with: NSRange(location: NSMaxRange(matches[index - 1].range),
+                                                     length: range.location - NSMaxRange(matches[index - 1].range)))
+                    : ""
+                let afterGap: String = nextIndex < matches.count
+                    ? source.substring(with: NSRange(location: NSMaxRange(range),
+                                                     length: matches[nextIndex].range.location - NSMaxRange(range)))
+                    : ""
+                let boundaryMarks = ",.!?…"
+                let leftIsolated = index == 0 || beforeGap.contains(where: { boundaryMarks.contains($0) })
+                let rightIsolated = nextIndex == matches.count || afterGap.contains(where: { boundaryMarks.contains($0) })
+                guard leftIsolated && rightIsolated else { return nil }
+                let cased = word.first?.isUppercase == true ? replacement.prefix(1).uppercased() + replacement.dropFirst() : replacement
+                edits.append((range, cased))
+            } else if russianFillers.contains(lower) {
+                // Existing Russian filler coexisting with acronym + English filler.
+            } else if isAllCapsAcronymToken(Substring(word))
+                        || TechnologyVocabulary.isCanonical(word)
+                        || word.allSatisfy(\.isNumber) {
+                termCount += 1
+            } else {
+                return nil
+            }
+            index = nextIndex
+        }
+        guard !edits.isEmpty, (1...2).contains(termCount) else { return nil }
+        let result = NSMutableString(string: text)
+        for (range, replacement) in edits.reversed() {
+            result.replaceCharacters(in: range, with: replacement)
+        }
+        return result as String
     }
 
     private static func isNonEnglishShortNoiseTurn(_ text: String, duration: Double, vocabulary: String) -> Bool {

@@ -995,6 +995,37 @@ final class SpokenVocabularyTests: XCTestCase {
         XCTAssertEqual(cx.apply(to: "Внедрили си икс и цэ икс."), "Внедрили CX и CX.")
     }
 
+    func testStandaloneDigitsAndEnglishSixNeverTurnIntoCXOrOtherTerms() {
+        let vocab = SpokenVocabulary("CX, Zero, Xero, Seven, Four, Five, FAR, 2ГИС, 3D")
+        let protectedCases = [
+            "Полосенко хочет 6 окладов, мы согласны на 2-3.",
+            "Я просыпаюсь в 6 утра и еду на работу.",
+            "Ну, пусть хоть 6, хоть 5, хоть 1.",
+            "Для меня там 8 или 6, 4 из 6, штук 5, наверное, 6 будет.",
+            "Условно, там 6 тем и 6 общественный транспорт.",
+            "Yeah, 6.",
+            "Yeah, six.",
+            "Sex and six.",
+            "Цифры: 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 42.",
+        ]
+        for text in protectedCases {
+            XCTAssertEqual(vocab.apply(to: text), text, text)
+            XCTAssertEqual(vocab.promptHypothesis(text), text, text)
+            XCTAssertEqual(vocab.relevantTerms(in: [text]), "", text)
+        }
+        // Real CX and multi-word numeric acronyms keep working.
+        XCTAssertEqual(vocab.apply(to: "Улучшаем пользовательский CX и внедряем си икс."), "Улучшаем пользовательский CX и внедряем CX.")
+        XCTAssertEqual(vocab.apply(to: "Обсудили сиэкс и 2 гис в 3 дэ."), "Обсудили CX и 2ГИС в 3D.")
+
+        // Large vocabulary verification shortlist must not inject CX for "6" or "six".
+        let fillerTerms = (1...30).map { "Термин\($0)" }
+        let largeVocab = SpokenVocabulary((["CX"] + fillerTerms).joined(separator: ", "))
+        let digitShortlist = largeVocab.verificationVocabulary(in: ["Полосенко хочет 6 окладов.", "Yeah, six."], maxTerms: 16)
+        XCTAssertFalse(digitShortlist.contains("CX"), digitShortlist)
+        let spokenShortlist = largeVocab.verificationVocabulary(in: ["Обсудили си икс вчера."], maxTerms: 16)
+        XCTAssertTrue(spokenShortlist.contains("CX"), spokenShortlist)
+    }
+
     func testLoanwordsFollowUpClickOutFinModelStayProtectedAgainstGlossaryTerms() {
         let vocab = SpokenVocabulary(
             "FuelUp, ClickHouse, Фид-модели",

@@ -1440,6 +1440,7 @@ struct SpokenVocabulary {
                 var candidateInitialismKeys: [(span: String, key: String, scalars: [UInt32])] = []
                 if hasAnyInitKeys {
                     for word in rawWords {
+                        if word.allSatisfy(\.isNumber) { continue }
                         let folded = word.lowercased().replacingOccurrences(of: "ё", with: "е")
                         guard !AbbreviationFamilies.isRussianFunctionWord(folded),
                               !TranscriptTerms.isCommonRussianWord(folded) else { continue }
@@ -1830,7 +1831,15 @@ struct SpokenVocabulary {
         ) else { return false }
 
         if spanWords.count == 1 {
-            let foldedWord = spanWords[0].text.lowercased().replacingOccurrences(of: "ё", with: "е")
+            let rawWord = spanWords[0].text
+            let foldedWord = rawWord.lowercased().replacingOccurrences(of: "ё", with: "е")
+            if rawWord.allSatisfy(\.isNumber) { return foldedWord == foldedTerm }
+            if Self.isInitialism(term), term.count == 2,
+               term.unicodeScalars.allSatisfy({ $0.value < 0x80 }),
+               foldedWord != foldedTerm,
+               !aliases.contains(Self.sound(rawWord, phones: phones)) {
+                return false
+            }
             if isExplicitFormOfAnotherTerm(foldedWord, excluding: term) { return false }
             if TechnologyVocabulary.matchesIndependentCatalogForm(foldedWord, excluding: term) { return false }
             if (TranscriptTerms.isCommonRussianWord(foldedWord) || AbbreviationFamilies.isRussianFunctionWord(foldedWord)),
@@ -2505,6 +2514,7 @@ struct SpokenVocabulary {
     }
 
     private func matched(_ source: String, entry: Entry, soundKey: (String) -> String, allowLeadingConsonant: Bool = false) -> (prefix: String, suffix: String)? {
+        guard !source.isEmpty, !source.allSatisfy(\.isNumber) else { return nil }
         var variants = [(source, "")]
         // A preposition sometimes sticks to a following foreign name. Only
         // split с when a complete dictionary pronunciation follows it.
@@ -2612,14 +2622,13 @@ struct SpokenVocabulary {
                     // In a short name or two-letter code, folding vowels can
                     // erase the only distinction between an acronym and a word.
                     // Additionally, a 2-letter Latin initialism (e.g. CX) must not
-                    // absorb an unrelated single-word Cyrillic token (e.g. сикс/секс/шесть).
-                    let isSingleCyrillicForTwoLetterLatin = entry.initialism && entry.term.count == 2
+                    // absorb an unrelated single-word token (e.g. сикс/секс/шесть/six/sex/6).
+                    let isSingleTokenForTwoLetterLatin = entry.initialism && entry.term.count == 2
                         && entry.term.unicodeScalars.allSatisfy({ $0.value < 0x80 })
                         && !source.contains(where: \.isWhitespace)
                         && !source.contains("-")
-                        && Self.isRussianWord(source)
                     if directKeyMatch,
-                       isSingleCyrillicForTwoLetterLatin || (key.count <= 3 && (!entry.initialism || entry.term.count <= 2 || entry.term.contains(where: \.isNumber))),
+                       isSingleTokenForTwoLetterLatin || (key.count <= 3 && (!entry.initialism || entry.term.count <= 2 || entry.term.contains(where: \.isNumber))),
                        !entry.pronunciations.contains(Self.sound(stem, phones: phones)) { continue }
                 }
                 if literal != entry.term.lowercased(), BackchannelLanguage.russianSpelling(ofFiller: source) != nil { continue }

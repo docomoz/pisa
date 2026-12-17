@@ -4328,7 +4328,8 @@ actor Transcriber {
             }
         }
         let languageResolved = BackchannelLanguage.resolve(sorted, evidence: firstPass,
-            preceding: live ? recentLanguageSegments : [], vocabulary: recognitionVocabulary)
+            preceding: live ? recentLanguageSegments : [], vocabulary: recognitionVocabulary,
+            allowMeetingFallback: !live)
         var localized = zip(sorted, languageResolved).map { original, segment in
                 var revised = segment
                 if live {
@@ -4422,7 +4423,7 @@ actor Transcriber {
         let meetingLangResult = try await verifyMeetingLanguageCore(localized, firstPass: firstPass.segments, files: preparedFiles, model: model, russian: russian,
             vocabulary: recognitionVocabulary, performance: performance, diagnostics: collectDiagnostics,
             skipping: deferredSubtitleIDs.union(deferredPrimaryIDs), preceding: live ? recentLanguageSegments : [],
-            deferPrimaryBatch: !model.keepPrimaryResident)
+            deferPrimaryBatch: !model.keepPrimaryResident, allowMeetingFallback: !live)
         localized = meetingLangResult.segments
         let deferredLanguageFallbacks = meetingLangResult.deferredFallbacks
         let deferredLanguageMasks = meetingLangResult.maskedParts
@@ -4456,7 +4457,8 @@ actor Transcriber {
                     model: model,
                     vocabulary: recognitionVocabulary,
                     performance: performance,
-                    diagnostics: collectDiagnostics
+                    diagnostics: collectDiagnostics,
+                    allowMeetingFallback: !live
                 )
             }
         }
@@ -4579,7 +4581,8 @@ actor Transcriber {
             hypotheses: firstPass.hypotheses, model: model, russian: russian, vocabulary: vocabulary,
             scriptReadings: scriptReadings, performance: replayPerformance, collectDiagnostics: true, selected: selected,
             progressScale: BatchProgressScale(hasEchoCancellation: false, contextualVerification: true)) { _, _, _ in }
-        let languageResolved = BackchannelLanguage.resolve(revised, evidence: firstPass, preceding: [], vocabulary: vocabulary)
+        let languageResolved = BackchannelLanguage.resolve(revised, evidence: firstPass, preceding: [],
+            vocabulary: vocabulary, allowMeetingFallback: true)
         let resolved = zip(revised, languageResolved).map { original, segment in
             guard selected.contains(segment.id) else { return original }
             var turn = segment
@@ -4590,7 +4593,7 @@ actor Transcriber {
         let credited = try await verifySubtitleCredits(resolved, files: files, model: model, russian: russian, vocabulary: vocabulary,
             performance: replayPerformance, diagnostics: true, selected: selected, deferredFallbacks: &ignoredSubtitles)
         return try await verifyMeetingLanguage(credited, firstPass: firstPass.segments, files: files, model: model, russian: russian, vocabulary: vocabulary,
-            performance: replayPerformance, diagnostics: true, selected: selected)
+            performance: replayPerformance, diagnostics: true, selected: selected, allowMeetingFallback: true)
     }
 
     private func meetingLanguageNeighbors(_ segments: [TranscriptSegment]) -> [UUID: (Double?, Double?)] {
@@ -4640,16 +4643,18 @@ actor Transcriber {
     /// The first turn in a live window gets the same language policy as a turn in a completed meeting.
     private func verifyMeetingLanguage(_ segments: [TranscriptSegment], firstPass: [TranscriptSegment], files: [(URL, Double)], model: ParakeetRecognitionSession,
         russian: RussianSpeechRecognizer?, vocabulary: String, performance: TranscriptionPerformance,
-        diagnostics: Bool, selected: Set<UUID>? = nil, skipping: Set<UUID> = [], preceding: [TranscriptSegment] = []) async throws -> [TranscriptSegment] {
+        diagnostics: Bool, selected: Set<UUID>? = nil, skipping: Set<UUID> = [], preceding: [TranscriptSegment] = [],
+        allowMeetingFallback: Bool = false) async throws -> [TranscriptSegment] {
         try await verifyMeetingLanguageCore(segments, firstPass: firstPass, files: files, model: model,
             russian: russian, vocabulary: vocabulary, performance: performance, diagnostics: diagnostics,
-            selected: selected, skipping: skipping, preceding: preceding, deferPrimaryBatch: false).segments
+            selected: selected, skipping: skipping, preceding: preceding, deferPrimaryBatch: false,
+            allowMeetingFallback: allowMeetingFallback).segments
     }
 
     private func verifyMeetingLanguageCore(_ segments: [TranscriptSegment], firstPass: [TranscriptSegment], files: [(URL, Double)], model: ParakeetRecognitionSession,
         russian: RussianSpeechRecognizer?, vocabulary: String, performance: TranscriptionPerformance,
         diagnostics: Bool, selected: Set<UUID>? = nil, skipping: Set<UUID> = [], preceding: [TranscriptSegment] = [],
-        deferPrimaryBatch: Bool = false) async throws
+        deferPrimaryBatch: Bool = false, allowMeetingFallback: Bool = false) async throws
         -> (segments: [TranscriptSegment], deferredFallbacks: [DeferredMeetingLanguageFallback], maskedParts: [UUID: [String]]) {
         var verified = segments
         var maskedParts: [Int: [String]] = [:]
@@ -4769,7 +4774,8 @@ actor Transcriber {
         }
         guard !maskedParts.isEmpty else { return (verified, [], maskedByID) }
         let resolved = MeetingRecognitionLanguage.resolveRevisedFillers(verified, maskedParts: maskedParts,
-            originals: originals, preceding: preceding, vocabulary: vocabulary)
+            originals: originals, preceding: preceding, vocabulary: vocabulary,
+            allowMeetingFallback: allowMeetingFallback)
         return (resolved, [], maskedByID)
     }
 
@@ -4782,7 +4788,8 @@ actor Transcriber {
         model: ParakeetRecognitionSession,
         vocabulary: String,
         performance: TranscriptionPerformance,
-        diagnostics: Bool
+        diagnostics: Bool,
+        allowMeetingFallback: Bool = false
     ) async throws -> [TranscriptSegment] {
         guard !fallbacks.isEmpty else { return segments }
         var verified = segments
@@ -4818,7 +4825,8 @@ actor Transcriber {
         }
         guard !maskedByIndex.isEmpty else { return verified }
         return MeetingRecognitionLanguage.resolveRevisedFillers(verified, maskedParts: maskedByIndex,
-            originals: originals, preceding: preceding, vocabulary: vocabulary)
+            originals: originals, preceding: preceding, vocabulary: vocabulary,
+            allowMeetingFallback: allowMeetingFallback)
     }
 
     private func applyDeferredContextualRevisions(

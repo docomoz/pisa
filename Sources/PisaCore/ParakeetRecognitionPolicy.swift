@@ -605,7 +605,8 @@ enum MeetingRecognitionLanguage {
     /// A final mask or new acoustic reading can expose an isolated filler after
     /// the usual language pass. Only the newly exposed words may be respelled.
     static func resolveRevisedFillers(_ segments: [TranscriptSegment], maskedParts: [Int: [String]],
-        originals: [UUID: String], preceding: [TranscriptSegment], vocabulary: String) -> [TranscriptSegment] {
+        originals: [UUID: String], preceding: [TranscriptSegment], vocabulary: String,
+        allowMeetingFallback: Bool = false) -> [TranscriptSegment] {
         var candidates: [TranscriptSegment] = []
         var edits: [(index: Int, range: Range<String.Index>)] = []
         for (index, masked) in maskedParts {
@@ -625,7 +626,8 @@ enum MeetingRecognitionLanguage {
             guard segment.independentRecognitionLanguage != false, let original = originals[segment.id] else { return false }
             return segment.text == original || segment.text == TranscriptOrthography.normalize(original, vocabulary: vocabulary)
         }
-        let resolved = BackchannelLanguage.resolve(candidates, alternatives: [:], preceding: preceding + anchors, vocabulary: vocabulary)
+        let resolved = BackchannelLanguage.resolve(candidates, alternatives: [:], preceding: preceding + anchors,
+            vocabulary: vocabulary, allowMeetingFallback: allowMeetingFallback)
         var result = segments
         for (edit, turn) in zip(edits, resolved) {
             result[edit.index].text.replaceSubrange(edit.range, with: turn.text)

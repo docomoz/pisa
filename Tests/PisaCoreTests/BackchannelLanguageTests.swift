@@ -1752,4 +1752,147 @@ final class BackchannelLanguageTests: XCTestCase {
             englishWord
         )
     }
+
+    func testMeetingWideFallbackLocalizesOpeningAndTrailingFillersBeyondSixtySeconds() {
+        let oh = segment(35.5, "Oh", mic: false)
+        let yeahSix = segment(41.9, "Yeah, 6.", mic: false)
+        let okay = segment(65.3, "Okay.", mic: false)
+        let greeting = segment(142.4, "Привет.", mic: false)
+        let russianStart = segment(144.4, "Привет, Макс, пока есть время, давай обсудим рабочие вопросы.", mic: false)
+        let russianEnd = segment(1853.1, "Я сейчас скажу, когда будет следующая встреча.", mic: false)
+        let trailingYeah = segment(2077.6, "Yeah.", mic: true)
+
+        // Batch / full meeting mode falls back to meeting anchors when the 60s window is empty.
+        let batchResolved = BackchannelLanguage.resolve(
+            [oh, yeahSix, okay, greeting, russianStart, russianEnd, trailingYeah],
+            alternatives: [:],
+            preceding: [],
+            vocabulary: "",
+            allowMeetingFallback: true
+        )
+        XCTAssertEqual(batchResolved[0].text, "О")
+        XCTAssertEqual(batchResolved[1].text, "Да, 6.")
+        XCTAssertEqual(batchResolved[2].text, "Окей.")
+        XCTAssertEqual(batchResolved[6].text, "Да.")
+
+        // Default live-window mode preserves the strict 60s horizon.
+        let liveResolved = BackchannelLanguage.resolve(
+            [oh, okay, russianStart],
+            alternatives: [:],
+            preceding: []
+        )
+        XCTAssertEqual(liveResolved[0].text, "Oh")
+        XCTAssertEqual(liveResolved[1].text, "Okay.")
+
+        // Negative control: waiting-room fillers in an English meeting stay English.
+        let englishStart = segment(144.4, "Hello everyone, let us review the quarterly roadmap before noon.", mic: false)
+        let englishBatch = BackchannelLanguage.resolve(
+            [oh, yeahSix, okay, englishStart],
+            alternatives: [:],
+            preceding: [],
+            vocabulary: "",
+            allowMeetingFallback: true
+        )
+        XCTAssertEqual(englishBatch[0].text, "Oh")
+        XCTAssertEqual(englishBatch[1].text, "Yeah, 6.")
+        XCTAssertEqual(englishBatch[2].text, "Okay.")
+
+        // Negative control: English-only mic participant is not overridden by remote Russian speech.
+        let englishMic = segment(300.0, "Please send the updated report before Friday afternoon.", mic: true)
+        let bilingualBatch = BackchannelLanguage.resolve(
+            [russianStart, trailingYeah, englishMic],
+            alternatives: [:],
+            preceding: [],
+            vocabulary: "",
+            allowMeetingFallback: true
+        )
+        XCTAssertEqual(bilingualBatch[1].text, "Yeah.")
+    }
+
+    func testShortEnglishMicHallucinationsDoNotPoisonOverlappingRussianFillers() {
+        var remote1 = segment(13.2, "Да, чтобы проработать вопрос юридической обвязки, потому что технически всё возможно.", mic: false)
+        remote1.end = 20.1
+        let micOkay1 = segment(18.6, "Okay.", mic: true)
+        let micSlip1 = segment(29.9, "I don't know.", mic: true)
+        var remote2 = segment(62.2, "Вот этот матчинг стреляет много где, но мы постоянно натыкаемся на организационные проблемы.", mic: false)
+        remote2.end = 79.8
+        let micYeah1 = segment(64.9, "Yeah,", mic: true)
+        let micOkay2 = segment(67.1, "Okay.", mic: true)
+        let micNoise = segment(74.2, "Uh uh we Huawei very", mic: true)
+        var remote3 = segment(81.3, "Давай на шаг назад, в банке есть пять миллионов организаций, о которых мы знаем.", mic: false)
+        remote3.end = 93.4
+        let micYeah2 = segment(92.1, "Yeah.", mic: true)
+
+        // Declarative 2-word cliché and filler-led IT snippet must not act as 60s English anchors.
+        let micCliche = segment(547.5, "You know.", mic: true)
+        let micFillerIT = segment(566.2, "Yeah, please put IT.", mic: true)
+        var remote4 = segment(544.5, "Как отдельную единицу, да, но потом решили всё-таки зашить внутрь.", mic: false)
+        remote4.end = 549.2
+        let micYeah3 = segment(546.1, "Yeah.", mic: true)
+        var remote5 = segment(566.9, "Компонент качественного результата — это то, с каким осмысленным действием мы приходим.", mic: false)
+        remote5.end = 571.4
+        let micYeah4 = segment(569.8, "Yeah.", mic: true)
+
+        // Speaker speaks Russian later in the same meeting (Russian-dominant mic track).
+        let micRussian1 = segment(200.0, "Надо с коллегами обсудить, я там уже запутался в текущих правилах.", mic: true)
+        let micRussian2 = segment(240.0, "Давайте проверим показатели по всем направлениям перед запуском проекта.", mic: true)
+        let micRussian3 = segment(280.0, "Согласен, давай тогда зафиксируем план работы на следующую неделю.", mic: true)
+
+        let resolved = BackchannelLanguage.resolve(
+            [remote1, micOkay1, micSlip1, remote2, micYeah1, micOkay2, micNoise, remote3, micYeah2,
+             micRussian1, micRussian2, micRussian3, remote4, micYeah3, micCliche, micFillerIT, remote5, micYeah4],
+            alternatives: [:],
+            preceding: [],
+            vocabulary: "IT",
+            allowMeetingFallback: true
+        )
+        let byID = Dictionary(uniqueKeysWithValues: resolved.map { ($0.id, $0.text) })
+        XCTAssertEqual(byID[micOkay1.id], "Окей.")
+        XCTAssertEqual(byID[micYeah1.id], "Да,")
+        XCTAssertEqual(byID[micOkay2.id], "Окей.")
+        XCTAssertEqual(byID[micYeah2.id], "Да.")
+        XCTAssertEqual(byID[micYeah3.id], "Да.")
+        XCTAssertEqual(byID[micYeah4.id], "Да.")
+
+        // Negative control: genuine substantial English sentence on mic still keeps nearby fillers English.
+        let genuineEnglish = segment(25.0, "Please send the updated proposal before Friday afternoon.", mic: true)
+        let withGenuineEnglish = BackchannelLanguage.resolve(
+            [remote1, micOkay1, genuineEnglish, micRussian1, micRussian2, micRussian3],
+            alternatives: [:],
+            preceding: [],
+            vocabulary: "",
+            allowMeetingFallback: true
+        )
+        XCTAssertEqual(withGenuineEnglish[1].text, "Okay.")
+    }
+
+    func testCapitalPronounIAndAcronymFillerPairsInRussianContext() {
+        // Mixed-script turn with capitalized English pronoun "I" triggers verification and mixed-fragment checks.
+        XCTAssertTrue(BackchannelLanguage.shouldVerifyShortScript("No, I poня, okay.", duration: 1.1, vocabulary: ""))
+        XCTAssertTrue(BackchannelLanguage.shouldVerifyTimedClause("No, I poня, okay.", duration: 1.1, vocabulary: ""))
+        XCTAssertTrue(BackchannelLanguage.shortMixedFragment("No, I poня, okay.", duration: 1.1, vocabulary: ""))
+        XCTAssertFalse(BackchannelLanguage.shortMixedFragment("Use dockerом please.", duration: 1.1, vocabulary: ""))
+        XCTAssertFalse(BackchannelLanguage.shouldVerifyShortScript("No, John poня, okay.", duration: 1.1, vocabulary: ""))
+
+        // Acronym/term + isolated filler localizes in Russian context and stays English in English context.
+        let russian = segment(10, "Сейчас какая транзакционка, первое второе давай посмотрим по направлению.", mic: false)
+        let english = segment(10, "Let us review the B2G pipeline before Friday afternoon.", mic: false)
+        for (original, expected) in [
+            ("B2G, yeah.", "B2G, да."),
+            ("Yeah, B2G.", "Да, B2G."),
+            ("API, okay.", "API, окей."),
+            ("CX, uh-huh.", "CX, угу."),
+        ] {
+            let turn = segment(12, original, mic: false)
+            XCTAssertEqual(BackchannelLanguage.resolve([russian, turn], alternatives: [:], preceding: [], vocabulary: "B2G, CX")[1].text, expected, original)
+            XCTAssertEqual(BackchannelLanguage.resolve([english, turn], alternatives: [:], preceding: [], vocabulary: "B2G, CX")[1].text, original, original)
+        }
+        // Negative controls: ordinary names/words, unpunctuated pairs, quotes, and explicit vocabulary fillers stay untouched.
+        for untouched in ["Uh-huh, John.", "Well, Jira.", "B2G yeah.", "«B2G», yeah.", "Yeah, send the report."] {
+            let turn = segment(12, untouched, mic: false)
+            XCTAssertEqual(BackchannelLanguage.resolve([russian, turn], alternatives: [:], preceding: [], vocabulary: "B2G, Jira")[1].text, untouched, untouched)
+        }
+        let protectedFiller = segment(12, "B2G, yeah.", mic: false)
+        XCTAssertEqual(BackchannelLanguage.resolve([russian, protectedFiller], alternatives: [:], preceding: [], vocabulary: "B2G, yeah")[1].text, "B2G, yeah.")
+    }
 }
