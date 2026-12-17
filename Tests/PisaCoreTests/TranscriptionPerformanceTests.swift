@@ -27,21 +27,22 @@ final class TranscriptionPerformanceTests: XCTestCase {
 
     func testBatchRecognitionWorkerCountRespectsPerformanceMode() {
         typealias Mode = TranscriptionPerformance.Mode
-        for (processors, turbo, normal) in [(1, 1, 1), (4, 1, 1), (7, 1, 1), (8, 2, 2), (10, 3, 2), (12, 3, 2)] {
+        for (processors, turbo, normal) in [(1, 1, 1), (4, 1, 1), (7, 1, 1), (8, 3, 3), (10, 3, 3), (12, 3, 3)] {
             XCTAssertEqual(Mode.turbo.batchAcousticWorkerCount(activeProcessors: processors, isConstrainedMemory: false), turbo)
             XCTAssertEqual(Mode.normal.batchAcousticWorkerCount(activeProcessors: processors, isConstrainedMemory: false), normal)
             XCTAssertEqual(Mode.quiet.batchAcousticWorkerCount(activeProcessors: processors, isConstrainedMemory: false), 1)
         }
     }
 
-    func testBatchEmbeddingWorkerCountKeepsQuietSerialAndUsesTwoWorkersOnEightCores() {
+    func testBatchEmbeddingWorkerCountKeepsQuietSerialAndUsesThreeWorkersOnEightCores() {
         typealias Mode = TranscriptionPerformance.Mode
         for mode in [Mode.normal, .turbo] {
             XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 4, isConstrainedMemory: false), 1)
             XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 7, isConstrainedMemory: false), 1)
-            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 2)
-            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 16, isConstrainedMemory: false), 2)
+            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 3)
+            XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: 16, isConstrainedMemory: false), 3)
         }
+        XCTAssertEqual(Mode.quiet.batchEmbeddingWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 1)
         XCTAssertEqual(Mode.quiet.batchEmbeddingWorkerCount(activeProcessors: 16, isConstrainedMemory: false), 1)
     }
 
@@ -85,9 +86,11 @@ final class TranscriptionPerformanceTests: XCTestCase {
                 XCTAssertEqual(mode.batchEmbeddingWorkerCount(activeProcessors: processors, isConstrainedMemory: true), 1)
             }
         }
+        XCTAssertEqual(Mode.turbo.batchAcousticWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 3)
         XCTAssertEqual(Mode.turbo.batchAcousticWorkerCount(activeProcessors: 10, isConstrainedMemory: false), 3)
-        XCTAssertEqual(Mode.normal.batchAcousticWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 2)
-        XCTAssertEqual(Mode.turbo.batchEmbeddingWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 2)
+        XCTAssertEqual(Mode.normal.batchAcousticWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 3)
+        XCTAssertEqual(Mode.turbo.batchEmbeddingWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 3)
+        XCTAssertEqual(Mode.normal.batchEmbeddingWorkerCount(activeProcessors: 8, isConstrainedMemory: false), 3)
     }
 
     func testPreferencesBackgroundTranscriptionFollowsMemoryPolicyUntilOverridden() {

@@ -129,18 +129,17 @@ public final class TranscriptionPerformance: TaskExecutor {
 
         public func batchAcousticWorkerCount(activeProcessors: Int,
                                              isConstrainedMemory: Bool = SystemMemoryPolicy.current.isConstrained) -> Int {
-            if isConstrainedMemory { return 1 }
-            switch self {
-            case .turbo: return activeProcessors >= 10 ? 3 : (activeProcessors >= 8 ? 2 : 1)
-            case .normal: return activeProcessors >= 8 ? 2 : 1
-            case .quiet: return 1
-            }
+            batchCPUWorkerCount(activeProcessors: activeProcessors, isConstrainedMemory: isConstrainedMemory)
         }
 
         public func batchEmbeddingWorkerCount(activeProcessors: Int,
                                               isConstrainedMemory: Bool = SystemMemoryPolicy.current.isConstrained) -> Int {
-            if isConstrainedMemory { return 1 }
-            return self == .quiet ? 1 : min(2, max(1, activeProcessors / 4))
+            batchCPUWorkerCount(activeProcessors: activeProcessors, isConstrainedMemory: isConstrainedMemory)
+        }
+
+        private func batchCPUWorkerCount(activeProcessors: Int, isConstrainedMemory: Bool) -> Int {
+            if isConstrainedMemory || self == .quiet { return 1 }
+            return activeProcessors >= 8 ? 3 : 1
         }
 
         public func batchEmbeddingThreadCount(activeProcessors: Int,
