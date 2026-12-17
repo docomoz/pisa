@@ -310,6 +310,7 @@ test('script.js hub filter updates aria-pressed, hidden sections, status, and UR
     ];
     const status = makeEl({});
     const historyCalls = [];
+    const tracked = [];
     const hubFilters = { querySelectorAll: selector => (selector === '.hub-filter' ? buttons : []) };
     const document = {
       querySelectorAll: selector => (selector === '.hub-group' ? groups : []),
@@ -323,32 +324,39 @@ test('script.js hub filter updates aria-pressed, hidden sections, status, and UR
     const window = {
       location: { pathname: '/cases/', search: '', hash: initialHash },
       history: { replaceState: (_s, _t, url) => historyCalls.push(url) },
+      pisaTrack: (name, value) => tracked.push([name, value]),
       setTimeout,
       clearTimeout,
     };
 
     runInNewContext(scriptSource, { document, window, navigator: {}, URL });
-    return { buttons, groups, status, historyCalls };
+    return { buttons, groups, status, historyCalls, tracked };
   };
 
   const state = runFilterHarness();
+  state.buttons[2].click();
   state.buttons[2].click();
   assert.equal(state.buttons[0].getAttribute('aria-pressed'), 'false');
   assert.equal(state.buttons[2].getAttribute('aria-pressed'), 'true');
   assert.deepEqual(state.groups.map(g => g.hidden), [true, false, true]);
   assert.equal(state.status.textContent, 'Показана категория: ИИ и база знаний');
-  assert.deepEqual(state.historyCalls, ['/cases/#cat-ai']);
+  assert.deepEqual(state.historyCalls, ['/cases/#cat-ai', '/cases/#cat-ai']);
 
   state.buttons[0].click();
   assert.equal(state.buttons[0].getAttribute('aria-pressed'), 'true');
   assert.deepEqual(state.groups.map(g => g.hidden), [false, false, false]);
   assert.equal(state.status.textContent, 'Показаны все сценарии');
-  assert.deepEqual(state.historyCalls, ['/cases/#cat-ai', '/cases/']);
+  assert.deepEqual(state.historyCalls, ['/cases/#cat-ai', '/cases/#cat-ai', '/cases/']);
+  assert.deepEqual(state.tracked, [
+    ['cases_filter_select', 'ai'],
+    ['cases_filter_select', 'all'],
+  ]);
 
   const prefiltered = runFilterHarness('#cat-calls');
   assert.equal(prefiltered.buttons[3].getAttribute('aria-pressed'), 'true');
   assert.deepEqual(prefiltered.groups.map(g => g.hidden), [true, true, false]);
   assert.equal(prefiltered.historyCalls.length, 0);
+  assert.deepEqual(prefiltered.tracked, []);
 });
 
 test('it-meetings uses dark screenshot inside .case-shot-dark', async () => {

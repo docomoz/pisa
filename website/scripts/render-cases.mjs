@@ -543,7 +543,7 @@ ${renderHeader({ isHub: false })}
       <div class="case-hero-actions">
         <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
         <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
-        <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
+        <a class="button button-secondary button-large" href="/#mcp" data-analytics-location="hero">Подключить MCP</a>
       </div>
       <p class="requirements">${item.requirements ?? DEFAULT_REQUIREMENTS}</p>
 ${heroShotHtml}

@@ -34,15 +34,18 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
   // Only fixed event names and enumerated values are sent, never user input or URLs.
   const locations = new Set(['header', 'hero', 'install']);
   const destinations = new Set(['source', 'install_guide', 'privacy', 'issues']);
+  const caseCategories = new Set(['all', 'it', 'management', 'ai', 'business', 'calls']);
   const simpleEvents = new Set(['copy_install_command', 'copy_mcp_command', 'copy_prompt', 'contact_click']);
   window.pisaTrack = (name, value) => {
-    if (name === 'install_guide_click' && locations.has(value)) {
+    if ((name === 'install_guide_click' || name === 'mcp_guide_click') && locations.has(value)) {
       gtag('event', name, { cta_location: value });
     } else if (name === 'download_click' || name === 'copy_site_link') {
       if (locations.has(value)) gtag('event', name, { cta_location: value });
       else gtag('event', name);
     } else if (name === 'github_click' && destinations.has(value)) {
       gtag('event', name, { github_destination: value });
+    } else if (name === 'cases_filter_select' && caseCategories.has(value)) {
+      gtag('event', name, { case_category: value });
     } else if (simpleEvents.has(name)) {
       gtag('event', name);
     }
@@ -53,6 +56,8 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
     const href = link.getAttribute('href');
     if (href === '#install-guide' || href === '/#install-guide') {
       window.pisaTrack('install_guide_click', link.getAttribute('data-analytics-location'));
+    } else if (href === '#mcp' || href === '/#mcp') {
+      window.pisaTrack('mcp_guide_click', link.getAttribute('data-analytics-location'));
     } else if (href === '/download') {
       const location = link.getAttribute('data-analytics-location');
       const params = locations.has(location) ? { cta_location: location } : {};

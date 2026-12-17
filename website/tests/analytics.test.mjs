@@ -81,6 +81,8 @@ test('analytics sends only allowed events and enumerated link values', () => {
   });
   for (const location of ['header', 'hero', 'install']) click('#install-guide', { 'data-analytics-location': location });
   click('/#install-guide', { 'data-analytics-location': 'hero' });
+  click('/#mcp', { 'data-analytics-location': 'hero' });
+  click('/#mcp');
   click('/download', { 'data-analytics-location': 'header' }, { button: 0, metaKey: true });
   for (const destination of ['source', 'install_guide', 'privacy', 'issues']) click('https://github.com/docomoz/pisa', { 'data-analytics-destination': destination });
   click('https://t.me/docomoz');
@@ -90,6 +92,11 @@ test('analytics sends only allowed events and enumerated link values', () => {
   state.window.pisaTrack('copy_prompt');
   state.window.pisaTrack('copy_site_link', 'hero');
   state.window.pisaTrack('copy_site_link', 'secret');
+  for (const category of ['all', 'it', 'management', 'ai', 'business', 'calls']) {
+    state.window.pisaTrack('cases_filter_select', category);
+  }
+  state.window.pisaTrack('cases_filter_select', 'secret');
+  state.window.pisaTrack('mcp_guide_click', 'secret');
   state.window.pisaTrack('private_event', { text: 'secret' });
   state.window.pisaTrack('github_click', 'secret');
   state.window.pisaTrack('install_guide_click', 'secret');
@@ -98,20 +105,23 @@ test('analytics sends only allowed events and enumerated link values', () => {
   const events = state.window.dataLayer.filter(args => args[0] === 'event');
   assert.deepEqual(Array.from(events, args => args[1]), [
     'install_guide_click', 'install_guide_click', 'install_guide_click', 'install_guide_click',
+    'mcp_guide_click',
     'download_click',
     'github_click', 'github_click', 'github_click', 'github_click',
     'contact_click', 'contact_click',
     'copy_install_command', 'copy_mcp_command', 'copy_prompt',
     'copy_site_link', 'copy_site_link',
+    'cases_filter_select', 'cases_filter_select', 'cases_filter_select', 'cases_filter_select', 'cases_filter_select', 'cases_filter_select',
     'download_click', 'download_click',
   ]);
-  assert.deepEqual(Array.from(events.slice(0, 4), args => args[2].cta_location), ['header', 'hero', 'install', 'hero']);
-  assert.equal(events[4][2].cta_location, 'header');
-  assert.deepEqual(Array.from(events.slice(5, 9), args => args[2].github_destination), ['source', 'install_guide', 'privacy', 'issues']);
-  assert.equal(events[14][2].cta_location, 'hero');
-  assert.equal(events[15][2], undefined);
-  assert.equal(events[16][2].cta_location, 'hero');
-  assert.equal(events[17][2], undefined);
+  assert.deepEqual(Array.from(events.slice(0, 5), args => args[2].cta_location), ['header', 'hero', 'install', 'hero', 'hero']);
+  assert.equal(events[5][2].cta_location, 'header');
+  assert.deepEqual(Array.from(events.slice(6, 10), args => args[2].github_destination), ['source', 'install_guide', 'privacy', 'issues']);
+  assert.equal(events[15][2].cta_location, 'hero');
+  assert.equal(events[16][2], undefined);
+  assert.deepEqual(Array.from(events.slice(17, 23), args => args[2].case_category), ['all', 'it', 'management', 'ai', 'business', 'calls']);
+  assert.equal(events[23][2].cta_location, 'hero');
+  assert.equal(events[24][2], undefined);
 });
 
 test('all tracked page links and mobile copy CTAs have an allowed classification', async () => {
@@ -150,6 +160,9 @@ test('all tracked page links and mobile copy CTAs have an allowed classification
     for (const button of copyButtons) {
       const location = button.match(/data-analytics-location="([^"]+)"/)?.[1];
       assert.ok(allowedLocations.has(location), `Unexpected mobile copy-link location in ${rel}: ${location}`);
+    }
+    if (rel.startsWith('../dist/cases/') && rel !== '../dist/cases/index.html') {
+      assert.match(pageHtml, /<a\b[^>]*href="\/#mcp"[^>]*data-analytics-location="hero"[^>]*>Подключить MCP<\/a>/, `Expected tracked MCP CTA in ${rel}`);
     }
   }
 });

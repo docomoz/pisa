@@ -362,7 +362,12 @@ if (hubFilters) {
   };
 
   buttons.forEach(button => {
-    button.addEventListener('click', () => applyFilter(getFilter(button)));
+    button.addEventListener('click', () => {
+      const next = getFilter(button);
+      const changed = button.getAttribute('aria-pressed') !== 'true';
+      applyFilter(next);
+      if (changed) window.pisaTrack?.('cases_filter_select', validFilters.has(next) ? next : 'all');
+    });
   });
 
   const hashMatch = window.location.hash?.match(/^#cat-([a-z0-9-]+)$/i);
