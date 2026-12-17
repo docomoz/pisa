@@ -122,7 +122,8 @@ actor Transcriber {
         }
     }
 
-    private var batchVerifyCalls = 0
+    // Disabled after B837E9CE profiling showed FirstPassCrop increased net Qwen latency via fallbacks.
+    private static let enableFirstPassCrop = false
     private var recentLanguageSegments: [TranscriptSegment] = []
     private var pendingLiveLanguage = PendingLiveLanguageEvidence()
     private var previousLiveCacheLimit: Int?
@@ -508,11 +509,6 @@ actor Transcriber {
                     if constrained {
                         Memory.clearCache()
                         drainMemoryPressureCacheFlush()
-                    } else if !session.keepPrimaryResident {
-                        batchVerifyCalls += 1
-                        if batchVerifyCalls % 16 == 0 {
-                            Memory.clearCache()
-                        }
                     }
                     return out
                 }
@@ -1273,7 +1269,6 @@ actor Transcriber {
             trackReaders.removeAll()
             precomputedPrimary.removeAll()
             precomputedAcoustic.removeAll()
-            batchVerifyCalls = 0
             if let scratch { try? FileManager.default.removeItem(at: scratch) }
             else if !keepGenerated, let generated { try? FileManager.default.removeItem(at: generated) }
         }
@@ -7006,20 +7001,10 @@ actor Transcriber {
                     var handledByCrop = false
                     var cropAttempted = false
                     let cropDuration = Double(samples.count) / 16_000
-                    let primarySentenceBounds: [FirstPassCrop.PrimarySentenceRange] = (result.segments ?? []).compactMap { dict in
-                        let startVal = (dict["start"] as? Double)
-                            ?? (dict["start"] as? Float).map(Double.init)
-                            ?? (dict["start"] as? NSNumber)?.doubleValue
-                        let endVal = (dict["end"] as? Double)
-                            ?? (dict["end"] as? Float).map(Double.init)
-                            ?? (dict["end"] as? NSNumber)?.doubleValue
-                        let segText = dict["text"] as? String ?? ""
-                        guard let startVal, let endVal, startVal.isFinite, endVal.isFinite, endVal >= startVal else { return nil }
-                        return FirstPassCrop.PrimarySentenceRange(start: startVal, end: endVal, text: segText)
-                    }
-                    let projected = allowVerifier && cropDuration >= FirstPassCrop.minimumDuration
+                    let projected = (isPureSuspiciousOOV || Self.enableFirstPassCrop)
+                        && allowVerifier && cropDuration >= FirstPassCrop.minimumDuration
                         ? spokenVocabulary.projectedAcoustic(rawResult, canonicalText: canonical) : nil
-                    if projected == nil {
+                    if projected == nil && (isPureSuspiciousOOV || Self.enableFirstPassCrop) {
                         recordC1CropSkip(.duration2To5s)
                     }
                     if isPureSuspiciousOOV, let projected {
@@ -7155,7 +7140,18 @@ actor Transcriber {
                         } else {
                             recordC1CropSkip(.oovNoWindows)
                         }
-                    } else if let projected {
+                    } else if Self.enableFirstPassCrop, let projected {
+                        let primarySentenceBounds: [FirstPassCrop.PrimarySentenceRange] = (result.segments ?? []).compactMap { dict in
+                            let startVal = (dict["start"] as? Double)
+                                ?? (dict["start"] as? Float).map(Double.init)
+                                ?? (dict["start"] as? NSNumber)?.doubleValue
+                            let endVal = (dict["end"] as? Double)
+                                ?? (dict["end"] as? Float).map(Double.init)
+                                ?? (dict["end"] as? NSNumber)?.doubleValue
+                            let segText = dict["text"] as? String ?? ""
+                            guard let startVal, let endVal, startVal.isFinite, endVal.isFinite, endVal >= startVal else { return nil }
+                            return FirstPassCrop.PrimarySentenceRange(start: startVal, end: endVal, text: segText)
+                        }
                         let planResult = FirstPassCrop.planWithReason(
                             original: text, canonicalAcoustic: projected,
                             duration: cropDuration, rawAcoustic: rawResult, agreeingEdges: unlistedEdges,
@@ -7371,11 +7367,44 @@ actor Transcriber {
         if isRussian,
            spokenVocabulary.needsNumericEndingCheck(in: text) {
             let numericVocabulary = spokenVocabulary.numericEndingVocabulary(in: text)
-            let checked = try await generate(language: "Russian", context: numericVocabulary,
-                promptVocabulary: numericVocabulary, c1Reason: .postNumericEnding)
-            let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
-            if let revised = RussianRecognition.restoringNumericEndings(original: text, candidate: candidate, vocabulary: vocabulary) {
-                text = revised
+            let cropDuration = Double(samples.count) / 16_000
+            let windows: [RecognitionAudioFocus.Window]
+            if allowVerifier, cropDuration >= FirstPassCrop.minimumDuration, let rawResult = acoustic {
+                let canonical = spokenVocabulary.apply(to: rawResult.text)
+                let projected = spokenVocabulary.projectedAcoustic(rawResult, canonicalText: canonical)
+                if !projected.words.isEmpty {
+                    let targets = RussianRecognition.numericBaseRanges(in: text, vocabulary: vocabulary)
+                    windows = RecognitionAudioFocus.windows(
+                        original: text, targets: targets, words: projected.words, duration: cropDuration)
+                } else {
+                    windows = []
+                }
+            } else {
+                windows = []
+            }
+            if !windows.isEmpty {
+                for window in windows {
+                    let lo = max(0, min(samples.count, Int((window.audioRange.lowerBound * 16_000).rounded())))
+                    let hi = max(lo, min(samples.count, Int((window.audioRange.upperBound * 16_000).rounded())))
+                    guard hi > lo else { continue }
+                    let cropClip = Array(samples[lo..<hi])
+                    let cropDur = Double(cropClip.count) / 16_000
+                    let cropMaxTokens = min(64, max(32, Int(cropDur * 12) + 8))
+                    let checked = try await generate(language: "Russian", context: numericVocabulary,
+                        audioSamples: cropClip, promptVocabulary: numericVocabulary,
+                        maxTokensOverride: cropMaxTokens, c1Reason: .postNumericEnding)
+                    let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                    if let revised = RussianRecognition.restoringNumericEndings(original: text, candidate: candidate, vocabulary: vocabulary) {
+                        text = revised
+                    }
+                }
+            } else {
+                let checked = try await generate(language: "Russian", context: numericVocabulary,
+                    promptVocabulary: numericVocabulary, c1Reason: .postNumericEnding)
+                let candidate = spokenVocabulary.apply(to: checked.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                if let revised = RussianRecognition.restoringNumericEndings(original: text, candidate: candidate, vocabulary: vocabulary) {
+                    text = revised
+                }
             }
         }
         if isRussian, duration >= 2, let acoustic,

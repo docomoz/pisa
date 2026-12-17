@@ -1171,4 +1171,64 @@ final class RussianRecognitionTests: XCTestCase {
         ))
     }
 
+    func testSingleWordGlossaryRepairPreservesOuterSentenceBoundaryWhenRetryUsesComma() {
+        let original = "... какие-то доп. соглашения через СБР. Ну, короче, вместе со Сбером это прорабатывают."
+        let candidate = "... какие-то доп. соглашения через Сбер, ну, короче, вместе со Сбером это прорабатывают."
+        let corroboration = "... какие то доп соглашения через сбер ну короче вместе со сбером это прорабатывают"
+        let canonical = "... какие то доп соглашения через Сбер ну короче вместе со сбером это прорабатывают"
+        let expected = "... какие-то доп. соглашения через Сбер. Ну, короче, вместе со Сбером это прорабатывают."
+
+        XCTAssertEqual(
+            revisedText(
+                original: original,
+                candidate: candidate,
+                corroboration: corroboration,
+                hypothesis: corroboration,
+                vocabulary: "Сбер",
+                usesCyrillicHints: false
+            ),
+            expected
+        )
+        XCTAssertEqual(
+            RecognitionConsensus.revisedText(
+                original: original,
+                candidate: candidate,
+                corroboration: corroboration,
+                vocabulary: "Сбер",
+                dictionaryCorroboration: canonical
+            ),
+            expected
+        )
+    }
+
+    func testCanReviseLosslesslyCoversNumericEndingsAndNumericBaseRanges() throws {
+        let endingSource = "Мы открыли 2GS'е вчера вечером."
+        XCTAssertTrue(
+            RussianRecognition.canRevise(
+                original: endingSource,
+                corroboration: endingSource,
+                hypothesis: endingSource,
+                vocabulary: "2GIS",
+                dictionaryCorroboration: endingSource
+            )
+        )
+
+        let quoted = "Мы вчера протестировали «Моптех» на сервере."
+        XCTAssertFalse(
+            RussianRecognition.canRevise(
+                original: quoted,
+                corroboration: quoted,
+                hypothesis: "Мы вчера протестировали «Маптех» на сервере.",
+                vocabulary: "Маптех",
+                dictionaryCorroboration: quoted
+            )
+        )
+
+        let text = "Мы вчера открыли 2ГИС на новом сайте."
+        let ranges = RussianRecognition.numericBaseRanges(in: text, vocabulary: "2ГИС")
+        XCTAssertEqual(ranges.count, 1)
+        let matched = try XCTUnwrap(ranges.first)
+        XCTAssertEqual(String(text[matched]), "2ГИС")
+    }
+
 }

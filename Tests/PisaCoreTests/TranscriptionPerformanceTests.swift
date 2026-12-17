@@ -70,7 +70,7 @@ final class TranscriptionPerformanceTests: XCTestCase {
             XCTAssertFalse(policy.prefersSequentialBatchModels)
             XCTAssertEqual(policy.mlxSessionCacheLimitBytes, 256 * 1024 * 1024)
             XCTAssertEqual(policy.mlxPrimaryCacheLimitBytes, 64 * 1024 * 1024)
-            XCTAssertEqual(policy.mlxVerifierCacheLimitBytes, 32 * 1024 * 1024)
+            XCTAssertEqual(policy.mlxVerifierCacheLimitBytes, 256 * 1024 * 1024)
             XCTAssertEqual(policy.mlxTitleCacheLimitBytes, 128 * 1024 * 1024)
             XCTAssertEqual(policy.verificationCacheClipLimit, 4)
             XCTAssertEqual(policy.verificationCacheSampleBudget, 48 * 16_000)

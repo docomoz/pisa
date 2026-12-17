@@ -45,12 +45,12 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
 +        let (input, mask, tokenCount) = preprocessAudio(audio)
 +        if audio.dim(0) >= 16_000 * 10 {
 +            eval(input, mask)
-+            Memory.clearCache()
++            if Memory.cacheLimit < 128 * 1024 * 1024 { Memory.clearCache() }
 +        }
 +        let features = getAudioFeatures(input, featureAttentionMask: mask)
 +        eval(features)
 +        if audio.dim(0) >= 16_000 * 8 {
-+            Memory.clearCache()
++            if Memory.cacheLimit < 128 * 1024 * 1024 { Memory.clearCache() }
 +        }
 +        return (features, tokenCount)
 +    }

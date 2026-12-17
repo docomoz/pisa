@@ -835,9 +835,20 @@ enum RecognitionConsensus {
                         }
                         let sourceRange = source[leftIdx].range.upperBound..<source[rightIdx].range.lowerBound
                         let evidenceRange = corrTokens[new.lowerBound - 1].range.upperBound..<corrTokens[new.upperBound].range.lowerBound
+                        let isSingleWordVocabEdit = old.count == 1 && new.count == 1 && !vocabTerms.isEmpty
+                            && (vocabReplaceable || canReplaceWithVocabularyTerm(
+                                oldRange: old,
+                                oldText: String(original[wordRange(old, tokens: source)]),
+                                newText: String(corrText[wordRange(new, tokens: corrTokens)]),
+                                source: source, first: first, original: original,
+                                protected: protected, families: families, terms: vocabTerms) != nil)
+                        let preserveOuterBoundary = isSingleWordVocabEdit
+                            && boundaryMarks(corrText[evidenceRange]).isEmpty
+                            && boundaryMarks(original[wordRange(old, tokens: source)]).isEmpty
                         guard !intersects(sourceRange, in: original, literals: originalLiterals),
                               !intersects(evidenceRange, in: corrText, literals: corrLiterals),
-                              boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
+                              boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange])
+                                  || preserveOuterBoundary else { continue }
                         return true
                     }
                 }
@@ -1112,7 +1123,41 @@ enum RecognitionConsensus {
                           !intersectsLiteral(evidenceRange, in: corrText) else { continue }
                     // Include the word separators, so a split can remove a stale hyphen.
                     // Avoid moving a sentence or opening quote across an anchor.
-                    guard boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange]) else { continue }
+                    let boundariesMatch = boundaryMarks(original[sourceRange]) == boundaryMarks(corrText[evidenceRange])
+                    let oldWordSpan: Range<String.Index>?
+                    let preserveOuterBoundary: Bool
+                    if old.count == 1 && new.count == 1 && !vocabTerms.isEmpty {
+                        let span = wordRange(old, tokens: source)
+                        let isVocabEdit: Bool
+                        if vocabReplaceable {
+                            isVocabEdit = true
+                        } else {
+                            let evidenceText = String(corrText[wordRange(new, tokens: corrTokens)])
+                            let candidateText = String(candidate[wordRange(position, tokens: retry)])
+                            isVocabEdit = evidenceText == candidateText
+                                && canReplaceWithVocabularyTerm(
+                                    oldRange: old,
+                                    oldText: String(original[span]),
+                                    newText: evidenceText,
+                                    source: source, first: first, original: original,
+                                    protected: protected, families: families, terms: vocabTerms) != nil
+                        }
+                        if isVocabEdit,
+                           boundaryMarks(corrText[evidenceRange]).isEmpty,
+                           boundaryMarks(original[span]).isEmpty,
+                           (boundaryMarks(original[sourceRange]) == boundaryMarks(candidate[candidateRange])
+                               || boundaryMarks(candidate[candidateRange]).isEmpty) {
+                            oldWordSpan = span
+                            preserveOuterBoundary = true
+                        } else {
+                            oldWordSpan = nil
+                            preserveOuterBoundary = false
+                        }
+                    } else {
+                        oldWordSpan = nil
+                        preserveOuterBoundary = false
+                    }
+                    guard boundariesMatch || preserveOuterBoundary else { continue }
                     if isShortCrop, !vocabReplaceable,
                        !isSafeStandardRussianReplacement(
                            original: original, source: source, first: first, old: old, sourceRange: sourceRange,
@@ -1121,6 +1166,15 @@ enum RecognitionConsensus {
                            vocabTerms: vocabTerms
                        ) {
                         continue
+                    }
+                    if !boundariesMatch, let oldWordSpan {
+                        let wordEvidenceRange = wordRange(new, tokens: corrTokens)
+                        let replacement = spanPreservingYo(
+                            from: original, source: source, old: old, first: first,
+                            into: corrText, evidenceTokens: corrTokens, new: new, evidenceKeys: corrKeys,
+                            evidenceRange: wordEvidenceRange,
+                            candidate: candidate, candidateTokens: retry, candidateSpan: position, candidateKeys: checked)
+                        return String(original[..<oldWordSpan.lowerBound]) + replacement + original[oldWordSpan.upperBound...]
                     }
                     let useCandidateSpan = !corrText.contains(where: { ",.!?;:«»“”\"()".contains($0) })
                         && candidate[candidateRange].contains(",")

@@ -36,11 +36,11 @@ diff --git a/Sources/MLXAudioSTT/Models/Qwen3ASR/Qwen3ASR.swift b/Sources/MLXAud
 +            prefillChunk(chunkEmbeds, cache: cache)
              processedTokens += n
 +            if totalTokens - processedTokens > 1 {
-+                Memory.clearCache()
++                if Memory.cacheLimit < 128 * 1024 * 1024 { Memory.clearCache() }
 +            }
          }
 +        if totalTokens >= 256 {
-+            Memory.clearCache()
++            if Memory.cacheLimit < 128 * 1024 * 1024 { Memory.clearCache() }
 +        }
 
          let lastIds = inputIds[0..., processedTokens..<totalTokens]
