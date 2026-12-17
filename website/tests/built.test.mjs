@@ -149,9 +149,9 @@ test('interactive script switches tablist panels on click and keyboard navigatio
     ['panel-2', { id: 'panel-2', hidden: true }],
     ['panel-3', { id: 'panel-3', hidden: true }],
   ]);
-  const makeTab = (id, controls, active) => {
+  const makeTab = (id, controls, active, analyticsTab) => {
     const listeners = {};
-    const attrs = { 'aria-controls': controls, 'aria-selected': String(active) };
+    const attrs = { 'aria-controls': controls, 'aria-selected': String(active), 'data-analytics-tab': analyticsTab };
     return {
       id,
       tabIndex: active ? 0 : -1,
@@ -164,24 +164,47 @@ test('interactive script switches tablist panels on click and keyboard navigatio
     };
   };
   const tabs = [
-    makeTab('tab-1', 'panel-1', true),
-    makeTab('tab-2', 'panel-2', false),
-    makeTab('tab-3', 'panel-3', false),
+    makeTab('tab-1', 'panel-1', true, 'mcp_day'),
+    makeTab('tab-2', 'panel-2', false, 'mcp_promises'),
+    makeTab('tab-3', 'panel-3', false, 'mcp_spec'),
   ];
+  const tracked = [];
+  const spoilerListeners = {};
+  const homebrewSpoiler = {
+    open: false,
+    addEventListener: (type, fn) => { spoilerListeners[type] = fn; },
+  };
   const tablist = { querySelectorAll: selector => selector === '[role="tab"]' ? tabs : [] };
   const document = {
     querySelectorAll: selector => selector === '[role="tablist"]' ? [tablist] : [],
-    querySelector: () => null,
+    querySelector: selector => selector === 'details.install-alt' ? homebrewSpoiler : null,
     getElementById: id => panels.get(id) ?? null,
     documentElement: { classList: { add() {}, remove() {} } },
   };
-  runInNewContext(script, { document, window: { setTimeout() {}, location: { origin: 'https://pisa.example' } }, navigator: {} });
+  runInNewContext(script, {
+    document,
+    window: {
+      setTimeout() {},
+      location: { origin: 'https://pisa.example' },
+      pisaTrack: (name, value) => tracked.push([name, value]),
+    },
+    navigator: {},
+  });
 
+  tabs[1].dispatch('click');
   tabs[1].dispatch('click');
   assert.deepEqual(tabs.map(t => [t.getAttribute('aria-selected'), t.tabIndex]), [
     ['false', -1], ['true', 0], ['false', -1],
   ]);
   assert.deepEqual([...panels.values()].map(p => p.hidden), [true, false, true]);
+  homebrewSpoiler.open = true;
+  spoilerListeners.toggle?.();
+  homebrewSpoiler.open = false;
+  spoilerListeners.toggle?.();
+  assert.deepEqual(tracked, [
+    ['tab_select', 'mcp_promises'],
+    ['homebrew_spoiler_open', undefined],
+  ]);
 
   tabs[1].dispatch('keydown', { key: 'ArrowRight' });
   assert.equal(tabs[2].getAttribute('aria-selected'), 'true');

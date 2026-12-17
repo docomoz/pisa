@@ -59,6 +59,7 @@ document.querySelectorAll('[role="tablist"]').forEach(tablist => {
   const tabs = [...tablist.querySelectorAll('[role="tab"]')];
   if (!tabs.length) return;
   const selectTab = next => {
+    const changed = next.getAttribute('aria-selected') !== 'true';
     tabs.forEach(tab => {
       const active = tab === next;
       tab.setAttribute('aria-selected', String(active));
@@ -66,6 +67,10 @@ document.querySelectorAll('[role="tablist"]').forEach(tablist => {
       const panel = document.getElementById(tab.getAttribute('aria-controls'));
       if (panel) panel.hidden = !active;
     });
+    if (changed) {
+      const tabId = next.dataset?.analyticsTab ?? next.getAttribute?.('data-analytics-tab');
+      if (tabId) window.pisaTrack?.('tab_select', tabId);
+    }
     if (typeof CustomEvent === 'function' && typeof tablist.dispatchEvent === 'function') {
       tablist.dispatchEvent(new CustomEvent('pisa:tabchange', { detail: { tab: next } }));
     }
@@ -274,9 +279,11 @@ if (heroVideo) {
     if (heroVideo.paused) {
       userPaused = false;
       playVideo();
+      window.pisaTrack?.('demo_video_interaction', 'play');
     } else {
       userPaused = true;
       heroVideo.pause?.();
+      window.pisaTrack?.('demo_video_interaction', 'pause');
     }
     syncToggle();
   };
@@ -295,11 +302,13 @@ if (heroVideo) {
   chapters.forEach(chapter => {
     chapter.addEventListener('click', () => {
       const start = Number(chapter.dataset?.start ?? chapter.getAttribute('data-start') ?? 0);
+      const chapterKey = chapter.dataset?.analyticsChapter ?? chapter.getAttribute?.('data-analytics-chapter');
       heroVideo.currentTime = start;
       userPaused = false;
       updateChapters(start);
       playVideo();
       syncToggle();
+      if (chapterKey) window.pisaTrack?.('demo_video_interaction', `chapter_${chapterKey}`);
     });
   });
 
@@ -396,3 +405,9 @@ const wireMobileAccordion = (toggles, itemSelector) => {
 };
 wireMobileAccordion([...document.querySelectorAll('.feature-toggle')], 'article');
 wireMobileAccordion([...document.querySelectorAll('.faq-grid .faq-toggle')], '.faq-item');
+
+// Track opening the alternative Homebrew installation spoiler.
+const homebrewSpoiler = document.querySelector?.('details.install-alt');
+homebrewSpoiler?.addEventListener?.('toggle', () => {
+  if (homebrewSpoiler.open) window.pisaTrack?.('homebrew_spoiler_open');
+});

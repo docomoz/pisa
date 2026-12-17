@@ -96,6 +96,13 @@ test('analytics sends only allowed events and enumerated link values', () => {
     state.window.pisaTrack('cases_filter_select', category);
   }
   state.window.pisaTrack('cases_filter_select', 'secret');
+  state.window.pisaTrack('tab_select', 'theme_dark');
+  state.window.pisaTrack('tab_select', 'case_mcp_2');
+  state.window.pisaTrack('tab_select', 'secret');
+  state.window.pisaTrack('demo_video_interaction', 'pause');
+  state.window.pisaTrack('demo_video_interaction', 'chapter_voices');
+  state.window.pisaTrack('demo_video_interaction', 'secret');
+  state.window.pisaTrack('homebrew_spoiler_open');
   state.window.pisaTrack('mcp_guide_click', 'secret');
   state.window.pisaTrack('private_event', { text: 'secret' });
   state.window.pisaTrack('github_click', 'secret');
@@ -112,6 +119,9 @@ test('analytics sends only allowed events and enumerated link values', () => {
     'copy_install_command', 'copy_mcp_command', 'copy_prompt',
     'copy_site_link', 'copy_site_link',
     'cases_filter_select', 'cases_filter_select', 'cases_filter_select', 'cases_filter_select', 'cases_filter_select', 'cases_filter_select',
+    'tab_select', 'tab_select',
+    'demo_video_interaction', 'demo_video_interaction',
+    'homebrew_spoiler_open',
     'download_click', 'download_click',
   ]);
   assert.deepEqual(Array.from(events.slice(0, 5), args => args[2].cta_location), ['header', 'hero', 'install', 'hero', 'hero']);
@@ -120,8 +130,11 @@ test('analytics sends only allowed events and enumerated link values', () => {
   assert.equal(events[15][2].cta_location, 'hero');
   assert.equal(events[16][2], undefined);
   assert.deepEqual(Array.from(events.slice(17, 23), args => args[2].case_category), ['all', 'it', 'management', 'ai', 'business', 'calls']);
-  assert.equal(events[23][2].cta_location, 'hero');
-  assert.equal(events[24][2], undefined);
+  assert.deepEqual(Array.from(events.slice(23, 25), args => args[2].tab_id), ['theme_dark', 'case_mcp_2']);
+  assert.deepEqual(Array.from(events.slice(25, 27), args => args[2].video_action), ['pause', 'chapter_voices']);
+  assert.equal(events[27][2], undefined);
+  assert.equal(events[28][2].cta_location, 'hero');
+  assert.equal(events[29][2], undefined);
 });
 
 test('all tracked page links and mobile copy CTAs have an allowed classification', async () => {
@@ -138,6 +151,25 @@ test('all tracked page links and mobile copy CTAs have an allowed classification
   }
   assert.deepEqual([...foundLocations].sort(), ['header', 'hero', 'install']);
   const allowedDestinations = new Set(['source', 'install_guide', 'privacy', 'issues']);
+  const allowedTabs = new Set([
+    'demo', 'theme_light', 'theme_dark',
+    'mcp_day', 'mcp_promises', 'mcp_spec',
+    'gallery_labeling', 'gallery_navigation', 'gallery_settings',
+    'case_mcp_1', 'case_mcp_2',
+  ]);
+  const allowedChapters = new Set(['player', 'search', 'voices', 'terms']);
+  const homeTabs = [...html.matchAll(/<button\b([^>]*role="tab"[^>]*)>/g)].map(match => match[1]);
+  assert.equal(homeTabs.length, 9);
+  for (const tab of homeTabs) {
+    const tabId = tab.match(/data-analytics-tab="([^"]+)"/)?.[1];
+    assert.ok(allowedTabs.has(tabId), `Unexpected homepage tab id: ${tabId}`);
+  }
+  const homeChapters = [...html.matchAll(/<button\b([^>]*class="video-chapter[^"]*"[^>]*)>/g)].map(match => match[1]);
+  assert.equal(homeChapters.length, 4);
+  for (const chapter of homeChapters) {
+    const chapterKey = chapter.match(/data-analytics-chapter="([^"]+)"/)?.[1];
+    assert.ok(allowedChapters.has(chapterKey), `Unexpected video chapter key: ${chapterKey}`);
+  }
 
   const { CASES } = await import('../content/cases/index.mjs');
   const pageFiles = [

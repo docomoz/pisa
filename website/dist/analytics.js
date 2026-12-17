@@ -35,7 +35,14 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
   const locations = new Set(['header', 'hero', 'install']);
   const destinations = new Set(['source', 'install_guide', 'privacy', 'issues']);
   const caseCategories = new Set(['all', 'it', 'management', 'ai', 'business', 'calls']);
-  const simpleEvents = new Set(['copy_install_command', 'copy_mcp_command', 'copy_prompt', 'contact_click']);
+  const tabIds = new Set([
+    'demo', 'theme_light', 'theme_dark',
+    'mcp_day', 'mcp_promises', 'mcp_spec',
+    'gallery_labeling', 'gallery_navigation', 'gallery_settings',
+    'case_mcp_1', 'case_mcp_2',
+  ]);
+  const videoActions = new Set(['play', 'pause', 'chapter_player', 'chapter_search', 'chapter_voices', 'chapter_terms']);
+  const simpleEvents = new Set(['copy_install_command', 'copy_mcp_command', 'copy_prompt', 'contact_click', 'homebrew_spoiler_open']);
   window.pisaTrack = (name, value) => {
     if ((name === 'install_guide_click' || name === 'mcp_guide_click') && locations.has(value)) {
       gtag('event', name, { cta_location: value });
@@ -46,6 +53,10 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
       gtag('event', name, { github_destination: value });
     } else if (name === 'cases_filter_select' && caseCategories.has(value)) {
       gtag('event', name, { case_category: value });
+    } else if (name === 'tab_select' && tabIds.has(value)) {
+      gtag('event', name, { tab_id: value });
+    } else if (name === 'demo_video_interaction' && videoActions.has(value)) {
+      gtag('event', name, { video_action: value });
     } else if (simpleEvents.has(name)) {
       gtag('event', name);
     }

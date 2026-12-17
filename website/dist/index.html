@@ -79,9 +79,9 @@
       <div class="hero-product wrap">
         <div class="hero-theme-head">
           <div class="gallery-tabs shot-tabs" role="tablist" aria-label="Демо и темы оформления окна Pisa">
-            <button class="gallery-tab" type="button" role="tab" id="tab-demo" aria-selected="true" aria-controls="panel-demo">Демо</button>
-            <button class="gallery-tab" type="button" role="tab" id="tab-theme-light" aria-selected="false" aria-controls="panel-theme-light" tabindex="-1">Светлая тема</button>
-            <button class="gallery-tab" type="button" role="tab" id="tab-theme-dark" aria-selected="false" aria-controls="panel-theme-dark" tabindex="-1">Тёмная тема</button>
+            <button class="gallery-tab" type="button" role="tab" id="tab-demo" aria-selected="true" aria-controls="panel-demo" data-analytics-tab="demo">Демо</button>
+            <button class="gallery-tab" type="button" role="tab" id="tab-theme-light" aria-selected="false" aria-controls="panel-theme-light" tabindex="-1" data-analytics-tab="theme_light">Светлая тема</button>
+            <button class="gallery-tab" type="button" role="tab" id="tab-theme-dark" aria-selected="false" aria-controls="panel-theme-dark" tabindex="-1" data-analytics-tab="theme_dark">Тёмная тема</button>
           </div>
         </div>
         <div class="hero-demo" role="tabpanel" id="panel-demo" aria-labelledby="tab-demo">
@@ -94,19 +94,19 @@
               <svg class="icon video-icon-play" aria-hidden="true"><use href="#i-play"/></svg>
             </button>
             <div class="video-chapters" role="group" aria-label="Главы демо">
-              <button class="video-chapter is-active" type="button" data-start="0" data-end="6.5" aria-current="true">
+              <button class="video-chapter is-active" type="button" data-start="0" data-end="6.5" data-analytics-chapter="player" aria-current="true">
                 <span class="video-chapter-label">Плеер</span>
                 <span class="video-chapter-bar" aria-hidden="true"></span>
               </button>
-              <button class="video-chapter" type="button" data-start="6.5" data-end="14.0">
+              <button class="video-chapter" type="button" data-start="6.5" data-end="14.0" data-analytics-chapter="search">
                 <span class="video-chapter-label">Поиск</span>
                 <span class="video-chapter-bar" aria-hidden="true"></span>
               </button>
-              <button class="video-chapter" type="button" data-start="14.0" data-end="20.8">
+              <button class="video-chapter" type="button" data-start="14.0" data-end="20.8" data-analytics-chapter="voices">
                 <span class="video-chapter-label">Голоса</span>
                 <span class="video-chapter-bar" aria-hidden="true"></span>
               </button>
-              <button class="video-chapter" type="button" data-start="20.8" data-end="28.0">
+              <button class="video-chapter" type="button" data-start="20.8" data-end="28.0" data-analytics-chapter="terms">
                 <span class="video-chapter-label">Термины</span>
                 <span class="video-chapter-bar" aria-hidden="true"></span>
               </button>
@@ -136,9 +136,9 @@
       <div class="chat" aria-label="Примеры работы ИИ-агента с библиотекой встреч Pisa по MCP">
         <div class="chat-bar">
           <div class="chat-tabs" role="tablist" aria-label="Сценарии запросов к ИИ-агенту">
-            <button class="chat-tab" type="button" role="tab" id="tab-day" aria-selected="true" aria-controls="panel-day">Итоги дня</button>
-            <button class="chat-tab" type="button" role="tab" id="tab-promises" aria-selected="false" aria-controls="panel-promises" tabindex="-1">Договорённости</button>
-            <button class="chat-tab" type="button" role="tab" id="tab-spec" aria-selected="false" aria-controls="panel-spec" tabindex="-1">Сверка с&nbsp;брифом</button>
+            <button class="chat-tab" type="button" role="tab" id="tab-day" aria-selected="true" aria-controls="panel-day" data-analytics-tab="mcp_day">Итоги дня</button>
+            <button class="chat-tab" type="button" role="tab" id="tab-promises" aria-selected="false" aria-controls="panel-promises" tabindex="-1" data-analytics-tab="mcp_promises">Договорённости</button>
+            <button class="chat-tab" type="button" role="tab" id="tab-spec" aria-selected="false" aria-controls="panel-spec" tabindex="-1" data-analytics-tab="mcp_spec">Сверка с&nbsp;брифом</button>
           </div>
           <span class="chat-meta" aria-hidden="true"><span class="nowrap">ИИ-агент</span> · MCP Pisa</span>
         </div>
@@ -259,9 +259,9 @@
       </div>
       <div class="gallery-head">
         <div class="gallery-tabs" role="tablist" aria-label="Снимки экрана разметки, поиска и настроек">
-          <button class="gallery-tab" type="button" role="tab" id="tab-labeling" aria-selected="true" aria-controls="panel-labeling">Разметка во&nbsp;встрече</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-navigation" aria-selected="false" aria-controls="panel-navigation" tabindex="-1">Поиск и&nbsp;фильтр</button>
-          <button class="gallery-tab" type="button" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings" tabindex="-1">В&nbsp;настройках</button>
+          <button class="gallery-tab" type="button" role="tab" id="tab-labeling" aria-selected="true" aria-controls="panel-labeling" data-analytics-tab="gallery_labeling">Разметка во&nbsp;встрече</button>
+          <button class="gallery-tab" type="button" role="tab" id="tab-navigation" aria-selected="false" aria-controls="panel-navigation" tabindex="-1" data-analytics-tab="gallery_navigation">Поиск и&nbsp;фильтр</button>
+          <button class="gallery-tab" type="button" role="tab" id="tab-settings" aria-selected="false" aria-controls="panel-settings" tabindex="-1" data-analytics-tab="gallery_settings">В&nbsp;настройках</button>
         </div>
       </div>
       <div class="feature-gallery" role="tabpanel" id="panel-labeling" aria-labelledby="tab-labeling">

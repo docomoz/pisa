@@ -582,7 +582,7 @@ ${tabs.map((tab, index) => {
   const label = tab.label ?? tab.title ?? tab.tab ?? `Сценарий ${index + 1}`;
   const selected = index === 0 ? 'true' : 'false';
   const tabindexAttr = index > 0 ? ' tabindex="-1"' : '';
-  return `            <button class="chat-tab" type="button" role="tab" id="tab-${escapeHtml(slug)}-${index}" aria-selected="${selected}" aria-controls="panel-${escapeHtml(slug)}-${index}"${tabindexAttr}>${label}</button>`;
+  return `            <button class="chat-tab" type="button" role="tab" id="tab-${escapeHtml(slug)}-${index}" aria-selected="${selected}" aria-controls="panel-${escapeHtml(slug)}-${index}"${tabindexAttr} data-analytics-tab="case_mcp_${index + 1}">${label}</button>`;
 }).join('\n')}
           </div>
           <span class="chat-meta" aria-hidden="true">ИИ&#8209;агент · MCP Pisa</span>

@@ -332,18 +332,19 @@ test('script.js manages hero demo video playback, chapters, tab switching, and r
 
     const panelDemo = makeEl({ id: 'panel-demo', hidden: false });
     const panelLight = makeEl({ id: 'panel-theme-light', hidden: true });
-    const tabDemo = makeEl({ id: 'tab-demo', 'aria-controls': 'panel-demo', 'aria-selected': 'true' });
-    const tabLight = makeEl({ id: 'tab-theme-light', 'aria-controls': 'panel-theme-light', 'aria-selected': 'false' });
+    const tabDemo = makeEl({ id: 'tab-demo', 'aria-controls': 'panel-demo', 'aria-selected': 'true', 'data-analytics-tab': 'demo' });
+    const tabLight = makeEl({ id: 'tab-theme-light', 'aria-controls': 'panel-theme-light', 'aria-selected': 'false', 'data-analytics-tab': 'theme_light' });
     const tablist = makeEl({ class: 'shot-tabs' });
     tablist.querySelectorAll = selector => (selector === '[role="tab"]' ? [tabDemo, tabLight] : []);
 
     const toggleButton = makeEl({ class: 'video-toggle', 'aria-label': 'Пауза' });
     const chapters = [
-      makeEl({ 'data-start': '0', 'data-end': '6.5' }),
-      makeEl({ 'data-start': '6.5', 'data-end': '14.0' }),
-      makeEl({ 'data-start': '14.0', 'data-end': '20.8' }),
-      makeEl({ 'data-start': '20.8', 'data-end': '28.0' }),
+      makeEl({ 'data-start': '0', 'data-end': '6.5', 'data-analytics-chapter': 'player' }),
+      makeEl({ 'data-start': '6.5', 'data-end': '14.0', 'data-analytics-chapter': 'search' }),
+      makeEl({ 'data-start': '14.0', 'data-end': '20.8', 'data-analytics-chapter': 'voices' }),
+      makeEl({ 'data-start': '20.8', 'data-end': '28.0', 'data-analytics-chapter': 'terms' }),
     ];
+    const tracked = [];
 
     const byId = new Map([
       ['hero-demo-video', video],
@@ -369,6 +370,7 @@ test('script.js manages hero demo video playback, chapters, tab switching, and r
     const window = {
       location: { origin: ORIGIN, pathname: '/', search: '', hash: '' },
       matchMedia: query => ({ matches: query.includes('prefers-reduced-motion') ? reducedMotion : false }),
+      pisaTrack: (name, value) => tracked.push([name, value]),
       setTimeout,
       clearTimeout,
     };
@@ -381,7 +383,7 @@ test('script.js manages hero demo video playback, chapters, tab switching, and r
     }
 
     runInNewContext(scriptSource, { document, window, navigator: {}, CustomEvent, URL });
-    return { video, toggleButton, chapters, tabDemo, tabLight, panelDemo, panelLight, getCounts: () => ({ playCalls, pauseCalls }) };
+    return { video, toggleButton, chapters, tabDemo, tabLight, panelDemo, panelLight, tracked, getCounts: () => ({ playCalls, pauseCalls }) };
   };
 
   const normal = createHarness({ reducedMotion: false });
@@ -419,6 +421,14 @@ test('script.js manages hero demo video playback, chapters, tab switching, and r
   normal.tabLight.dispatchEvent({ type: 'click' });
   normal.tabDemo.dispatchEvent({ type: 'click' });
   assert.equal(normal.video.paused, true);
+  assert.deepEqual(normal.tracked, [
+    ['demo_video_interaction', 'chapter_search'],
+    ['tab_select', 'theme_light'],
+    ['tab_select', 'demo'],
+    ['demo_video_interaction', 'pause'],
+    ['tab_select', 'theme_light'],
+    ['tab_select', 'demo'],
+  ]);
 
   // Reduced motion prevents autoplay on load.
   const reduced = createHarness({ reducedMotion: true });
