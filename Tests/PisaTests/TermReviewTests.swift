@@ -233,7 +233,31 @@ enum TermReviewTests {
         try check(try state.library.read(savedMixedEcom.id).segments == afterPartialEcom.segments,
                   "Undo did not restore partial replacement state")
 
-        print("TERM_REVIEW_TEST_OK grouped_family persisted_replacement preserved_endings stale_rejection no_op undo dictionary_base restart built_in_terms multi_word_terms homogeneous_word_replacement partial_mixed_replacement")
+        // Replacing a misrecognized term with an existing dictionary term learns the hint and rolls back on Undo.
+        try state.addRecognitionTerm("E-COM")
+        try state.addRecognitionTerm("HRBP")
+        var learnedMeeting = Meeting(title: "Запоминание исправлений", source: "Проверка замены")
+        learnedMeeting.status = .ready
+        learnedMeeting.segments = [
+            TranscriptSegment(start: 0, end: 5, speaker: "Участник", text: "Обсудили Якомовское направление и план с HRPP'ом.")
+        ]
+        state.update(learnedMeeting)
+        let savedLearned = try state.library.read(learnedMeeting.id)
+        let hrppMatches = TranscriptTerms.matches("HRPP", in: savedLearned.segments, vocabulary: state.preferences.vocabulary)
+        try check(hrppMatches.map(\.text) == ["HRPP'ом"], "Expected HRPP'ом match")
+        try state.replaceTerms(hrppMatches, with: "HRBP", meetingID: savedLearned.id)
+        try check(try state.library.read(savedLearned.id).segments[0].text == "Обсудили Якомовское направление и план с HRBP'ом.",
+                  "HRPP'ом did not replace to HRBP'ом preserving ending")
+        try check(state.preferences.learnedTermHints["HRBP"]?.contains("HRPP") == true,
+                  "Replacing HRPP'ом with HRBP did not persist learned hint")
+        let reloaded = AppState(rootURL: root)
+        try check(reloaded.preferences.learnedTermHints["HRBP"]?.contains("HRPP") == true,
+                  "Learned hint did not survive AppState reload")
+        try state.undoTermReplacement(meetingID: savedLearned.id)
+        try check(state.preferences.learnedTermHints["HRBP"] == nil,
+                  "Undo did not roll back learned hint")
+
+        print("TERM_REVIEW_TEST_OK grouped_family persisted_replacement preserved_endings stale_rejection no_op undo dictionary_base restart built_in_terms multi_word_terms homogeneous_word_replacement partial_mixed_replacement learned_hints")
     }
 
     private static func unwrap<T>(_ value: T?, _ message: String) throws -> T {

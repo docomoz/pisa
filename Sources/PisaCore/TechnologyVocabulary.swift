@@ -182,7 +182,7 @@ struct TechnologyVocabulary {
         personalPhrases = phrases.isEmpty ? nil : try? NSRegularExpression(pattern:
             #"(?<![\p{L}\p{M}\p{N}_/\\@\-‐‑])(?<![\p{L}\p{M}\p{N}]['’])(?:"#
             + phrases.joined(separator: "|")
-            + #")(?![\p{L}\p{M}\p{N}_/\\@\-‐‑])(?!['’][\p{L}\p{M}\p{N}])"#,
+            + #")(?:['’][\p{L}]+)?(?![\p{L}\p{M}\p{N}_/\\@\-‐‑])(?!['’][\p{L}\p{M}\p{N}])"#,
             options: .caseInsensitive)
     }
 
@@ -225,13 +225,22 @@ struct TechnologyVocabulary {
                 continue
             }
             let start = tokens[index].1.lowercased()
-            var patterns = (Self.index[start] ?? []).filter { !$0.vowelStem }
-            if Self.mayHaveEnding(start) {
-                for (stem, _) in Self.declinedForms(start, includeDerived: true) {
-                    patterns += (Self.index[stem] ?? []).filter { $0.words.count == 1 && $0.inflectable }
+            let startCandidates: [String]
+            if let homoglyphs = RecognitionVocabulary.mixedScriptHomoglyphVariants(of: tokens[index].1) {
+                startCandidates = [start] + homoglyphs.map { $0.lowercased() }
+            } else {
+                startCandidates = [start]
+            }
+            var patterns: [Pattern] = []
+            for candidateStart in startCandidates {
+                patterns += (Self.index[candidateStart] ?? []).filter { !$0.vowelStem }
+                if Self.mayHaveEnding(candidateStart) {
+                    for (stem, _) in Self.declinedForms(candidateStart, includeDerived: true) {
+                        patterns += (Self.index[stem] ?? []).filter { $0.words.count == 1 && $0.inflectable }
+                    }
                 }
             }
-            var choices: [(match: Match, width: Int, spoken: Bool)] = []
+            var choices: [(match: Match, width: Int, spoken: Bool, homoglyph: Bool)] = []
             for pattern in patterns {
                 let lastIndex = index + pattern.words.count - 1
                 guard lastIndex < tokens.count else { continue }
@@ -252,15 +261,30 @@ struct TechnologyVocabulary {
                        Self.isSpokenGap(text[tokens[lastIndex].0.upperBound..<tokens[next].0.lowerBound]) { continue }
                 }
                 guard tokens[index..<lastIndex].map({ $0.1.lowercased() }).elementsEqual(pattern.words.dropLast()) else { continue }
-                let lastToken = tokens[lastIndex].1.lowercased()
-                var ending: String
-                if !pattern.vowelStem && lastToken == pattern.words.last {
-                    ending = ""
-                } else if pattern.inflectable {
-                    let allowed = Self.declinedForms(lastToken, includeDerived: pattern.isAbbreviation, vowelStem: pattern.vowelStem)
-                    guard let suffix = allowed.first(where: { $0.0 == pattern.words.last })?.1 else { continue }
-                    ending = suffix
-                } else { continue }
+                let rawLastToken = tokens[lastIndex].1
+                let lastTokenCandidates: [String]
+                if let homoglyphs = RecognitionVocabulary.mixedScriptHomoglyphVariants(of: rawLastToken) {
+                    lastTokenCandidates = [rawLastToken.lowercased()] + homoglyphs.map { $0.lowercased() }
+                } else {
+                    lastTokenCandidates = [rawLastToken.lowercased()]
+                }
+                var ending: String?
+                var matchedHomoglyph = false
+                for (candidateIdx, lastToken) in lastTokenCandidates.enumerated() {
+                    if !pattern.vowelStem && lastToken == pattern.words.last {
+                        ending = ""
+                        matchedHomoglyph = candidateIdx > 0
+                        break
+                    } else if pattern.inflectable {
+                        let allowed = Self.declinedForms(lastToken, includeDerived: pattern.isAbbreviation, vowelStem: pattern.vowelStem)
+                        if let suffix = allowed.first(where: { $0.0 == pattern.words.last })?.1 {
+                            ending = suffix
+                            matchedHomoglyph = candidateIdx > 0
+                            break
+                        }
+                    }
+                }
+                guard var ending else { continue }
 
                 let last = tokens[lastIndex].0.upperBound
                 let after = text[last...].first
@@ -316,7 +340,7 @@ struct TechnologyVocabulary {
                             }
                         }
                     }
-                } else if !Self.writtenMatch(base, spelling: pattern.spelling) { continue }
+                } else if !matchedHomoglyph, !Self.writtenMatch(base, spelling: pattern.spelling) { continue }
 
                 let range = NSRange(first..<last, in: text)
                 if pattern.spoken, pattern.words.count == 1, pattern.requiresContext {
@@ -330,7 +354,7 @@ struct TechnologyVocabulary {
                 }
                 guard !protected.contains(where: { NSIntersectionRange($0, range).length > 0 }),
                       !personalKeys.contains(Self.key(source)), !personalKeys.contains(Self.key(base)),
-                      personalFamilies.known(source) == nil else { continue }
+                      personalFamilies.known(source).map({ Self.key($0.text) == Self.key(source) }) != true else { continue }
                 if pattern.term == "XL" {
                     guard Self.isSizeRangeContext(tokens: tokenStrings, startIndex: index, endIndex: lastIndex) else { continue }
                 } else {
@@ -343,7 +367,7 @@ struct TechnologyVocabulary {
                 if pattern.term == "Excel", pattern.spoken, ending.isEmpty,
                    Self.isSizeRangeContext(tokens: tokenStrings, startIndex: index, endIndex: lastIndex) {
                     let match = Match(term: "XL", range: range, ending: "", replacement: "XL")
-                    choices.append((match, pattern.words.count, pattern.spoken))
+                    choices.append((match, pattern.words.count, pattern.spoken, matchedHomoglyph))
                     continue
                 }
                 // A personal entry chooses the spelling; it must not disable
@@ -352,14 +376,16 @@ struct TechnologyVocabulary {
                 // Abbreviations keep apostrophe + Russian ending (API'шкой, 2ГИС'ом);
                 // non-abbreviation Latin brands stay in invariant base form (в Jira, из Kafka, на HeadHunter).
                 let canonical = ending.isEmpty || !AbbreviationFamilies.isBase(term) ? term : AbbreviationFamilies.Form(base: term, ending: ending).text
-                let replacement = pattern.spoken || !ending.isEmpty || pattern.spelling != pattern.term ? canonical : nil
+                let replacement = pattern.spoken || matchedHomoglyph || !ending.isEmpty || pattern.spelling != pattern.term ? canonical : nil
                 let match = Match(term: term, range: range, ending: ending, replacement: replacement)
-                choices.append((match, pattern.words.count, pattern.spoken))
+                choices.append((match, pattern.words.count, pattern.spoken, matchedHomoglyph))
             }
             if let longest = choices.max(by: { $0.match.range.length < $1.match.range.length }) {
                 let sameSpan = choices.filter { $0.match.range.length == longest.match.range.length }
-                let written = sameSpan.filter { !$0.spoken }
-                let preferred = written.isEmpty ? sameSpan : written
+                let direct = sameSpan.filter { !$0.homoglyph }
+                let nonHomoglyph = direct.isEmpty ? sameSpan : direct
+                let written = nonHomoglyph.filter { !$0.spoken }
+                let preferred = written.isEmpty ? nonHomoglyph : written
                 // An exact pronunciation wins over a shorter alias plus a
                 // guessed suffix: пи оу is PO, not пи о + the ending у.
                 let exact = preferred.filter { $0.match.ending.isEmpty }

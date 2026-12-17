@@ -255,6 +255,27 @@ final class RecognitionScalingPerformanceTests: XCTestCase {
         XCTAssertLessThan(elapsed, 6.0, String(format: "Hot-path took %.3f s (>= 6.0 s)", elapsed))
     }
 
+    func testDictionaryScalingSuggestionIndexAndLearnedHints() {
+        let probes = ["Екома", "HRPP", "RD", "рps", "Опенроутером", "Билтадзе", "Якомовское", "Лунограф", "Сбером", "Геопэем"]
+        assertDictionaryScaling("dictionary suggestion index and learned hints", limit: 4.0) { vocabulary in
+            let extendedVocab = vocabulary + ", E-COM, HRBP, RND, RPS, OpenRouter, Белтадзе"
+            let hints = ["E-COM": ["Якомовское", "Яковом"], "HRBP": ["HRPP", "HRP"], "RND": ["RD"]]
+            let spoken = SpokenVocabulary(extendedVocab, learnedHints: hints)
+            let index = TranscriptTerms.DictionarySuggestionIndex(vocabulary: extendedVocab, learnedHints: hints)
+            let turns = Self.turns(containing: "Якомовское и HRPP")
+            return {
+                for probe in probes {
+                    _ = index.bestMatch(for: probe)
+                    _ = index.suggestions(for: probe)
+                }
+                for turn in turns {
+                    _ = spoken.learnedHintHits(in: turn)
+                    _ = spoken.verificationVocabulary(in: [turn], maxTerms: 12)
+                }
+            }
+        }
+    }
+
     private func assertDictionaryScaling(_ name: String, limit: Double, makeWork: (String) -> () -> Void) {
         XCTAssertEqual(Set(Self.terms).count, 200)
         assertScaling(name, sizes: (50, 200), limit: limit) { count in

@@ -40,6 +40,7 @@ struct SpokenVocabulary {
         var vowelStemKeys: Set<String>
         var pronunciations: Set<String>
         var initialism: Bool
+        var preservesDerivedEndings: Bool
         var cyrillicSpelling: String?
         var protectsEntrenchedRussianNouns: Bool
     }
@@ -131,7 +132,17 @@ struct SpokenVocabulary {
         let validFirstChars: Set<Character>
         let minStemLength: Int
     }
+    struct LearnedHintHit: Sendable {
+        let range: NSRange
+        let observed: String
+        let target: String
+        let isNonLexical: Bool
+    }
+
     private let vocabulary: String
+    let learnedHints: [String: [String]]
+    private let learnedTargetsByKey: [String: [String]]
+    private let learnedMaxWords: Int
     let decodingVocabulary: String
     public let hasNumericTerms: Bool
     private let terms: [String]
@@ -155,6 +166,7 @@ struct SpokenVocabulary {
     private let nonInitialismTargetsByLenFirst: [SoundLenFirstKey: [SuggestionKeyTarget]]
     private let hasIYEntry: Bool
     private let hasInitialismEntry: Bool
+    private let hasDerivedEndingEntry: Bool
     private let hasVowelStemEntry: Bool
     private let phones: [String: [String]]
     private let soundKeyCache = BoundedCache<Data, String>(countLimit: 4096)
@@ -279,8 +291,13 @@ struct SpokenVocabulary {
         return result
     }
 
-    init(_ vocabulary: String, pronunciations: String = "") {
+    init(_ vocabulary: String, pronunciations: String = "", learnedHints: [String: [String]] = [:]) {
         self.vocabulary = vocabulary
+        let prunedHints = LearnedTermHints.pruned(learnedHints, vocabulary: vocabulary)
+        self.learnedHints = prunedHints
+        let invertedHints = LearnedTermHints.invertedIndex(prunedHints, vocabulary: vocabulary)
+        self.learnedTargetsByKey = invertedHints
+        self.learnedMaxWords = invertedHints.keys.map { $0.split(separator: " ").count }.max() ?? 0
         technologyVocabulary = TechnologyVocabulary.cached(personalVocabulary: vocabulary)
         let terms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -663,7 +680,9 @@ struct SpokenVocabulary {
                     return TranscriptTerms.isEntrenchedRussianNoun(f) || TranscriptTerms.isEntrenchedRussianNoun(f + "ь")
                 }
             return Entry(term: term, keys: keys, keyInfos: keyInfoList, vowelStemKeys: vowelStemKeys,
-                         pronunciations: Set(sounds), initialism: initialism, cyrillicSpelling: spelling,
+                         pronunciations: Set(sounds), initialism: initialism,
+                         preservesDerivedEndings: initialism || AbbreviationFamilies.isBase(term),
+                         cyrillicSpelling: spelling,
                          protectsEntrenchedRussianNouns: protectsEntrenched)
         }
         pronunciationsByTermFolded = Dictionary(
@@ -677,9 +696,11 @@ struct SpokenVocabulary {
         var nonInitTargetsByLenFirst: [SoundLenFirstKey: [SuggestionKeyTarget]] = [:]
         var iy = false
         var initEntry = false
+        var derivedEndingEntry = false
         var vowelStemEntry = false
         for (idx, entry) in self.entries.enumerated() {
             if ["I", "Y"].contains(Self.parts(entry.term).first?.uppercased() ?? "") { iy = true }
+            if entry.preservesDerivedEndings { derivedEndingEntry = true }
             if entry.initialism {
                 initEntry = true
                 byLiteral[entry.term.lowercased(), default: []].append(idx)
@@ -717,6 +738,7 @@ struct SpokenVocabulary {
         nonInitialismTargetsByLenFirst = nonInitTargetsByLenFirst
         hasIYEntry = iy
         hasInitialismEntry = initEntry
+        hasDerivedEndingEntry = derivedEndingEntry
         hasVowelStemEntry = vowelStemEntry
         var twoConsonantMap: [String: [Int]] = [:]
         var longArticMap: [Character: [Int]] = [:]
@@ -1379,13 +1401,73 @@ struct SpokenVocabulary {
     /// by both primary models (e.g. «Эгиопой» -> «Геопэй») stay visible; large
     /// dictionaries are shortlisted to observed, phonetic-hint, and near-miss
     /// candidates so prompt prefill stays fast without losing recall.
-    func verificationVocabulary(in texts: [String], maxTerms: Int = 24) -> String {
+    var hasLearnedHints: Bool { !learnedTargetsByKey.isEmpty }
+
+    func learnedHintHits(in text: String) -> [LearnedHintHit] {
+        guard !learnedTargetsByKey.isEmpty, learnedMaxWords > 0, !text.isEmpty else { return [] }
+        let words = Self.words(text)
+        guard !words.isEmpty else { return [] }
+        let ns = text as NSString
+        var cachedProtected: [NSRange]?
+        var hits: [LearnedHintHit] = []
+        var index = 0
+        while index < words.count {
+            var matched: (LearnedHintHit, Int)?
+            let maxCount = min(learnedMaxWords, words.count - index)
+            for count in stride(from: maxCount, through: 1, by: -1) {
+                let range = NSRange(
+                    location: words[index].range.location,
+                    length: NSMaxRange(words[index + count - 1].range) - words[index].range.location
+                )
+                let observed = ns.substring(with: range)
+                if count > 1 && !Self.joinable(observed) { continue }
+                let key = LearnedTermHints.normalizedKey(observed)
+                var targets = learnedTargetsByKey[key]
+                if targets == nil, count == 1,
+                   let apos = observed.lastIndex(where: { $0 == "'" || $0 == "’" }) {
+                    let tail = String(observed[observed.index(after: apos)...])
+                    if AbbreviationFamilies.ending(tail, numeric: false) != nil {
+                        let baseKey = LearnedTermHints.normalizedKey(String(observed[..<apos]))
+                        targets = learnedTargetsByKey[baseKey]
+                    }
+                }
+                guard let targets, targets.count == 1, let target = targets.first else { continue }
+                if cachedProtected == nil {
+                    cachedProtected = TranscriptOrthography.literalRanges(in: text)
+                }
+                guard !cachedProtected!.contains(where: { NSIntersectionRange($0, range).length > 0 }) else { continue }
+                matched = (LearnedHintHit(
+                    range: range,
+                    observed: observed,
+                    target: target,
+                    isNonLexical: LearnedTermHints.isSafeNonLexicalHint(observed)
+                ), count)
+                break
+            }
+            if let (hit, count) = matched {
+                hits.append(hit)
+                index += count
+            } else {
+                index += 1
+            }
+        }
+        return hits
+    }
+
+    func verificationVocabulary(in texts: [String], maxTerms: Int = 24, priorityTerms: [String] = []) -> String {
         guard maxTerms > 0 else { return "" }
         var seen: Set<String> = []
         var selected: [String] = []
         func append(_ term: String) {
             guard selected.count < maxTerms else { return }
             if seen.insert(term.lowercased()).inserted { selected.append(term) }
+        }
+        if !learnedTargetsByKey.isEmpty {
+            for text in texts {
+                for hit in learnedHintHits(in: text) {
+                    append(hit.target)
+                }
+            }
         }
         if terms.count <= maxTerms {
             for term in terms {
@@ -1401,6 +1483,14 @@ struct SpokenVocabulary {
             let observedFolded = observed.map { $0.lowercased().replacingOccurrences(of: "ё", with: "е") }
             for info in termVerificationInfo where zip(observed, observedFolded).contains(where: { info.containsTerm.matches(in: $0.0, foldedText: $0.1) }) {
                 append(info.term)
+            }
+            if selected.count < maxTerms && !priorityTerms.isEmpty {
+                for term in priorityTerms {
+                    if TechnologyVocabulary.requiresCompanyContext(term) || TechnologyVocabulary.requiresNearbyContext(term) {
+                        continue
+                    }
+                    append(term)
+                }
             }
             if selected.count < maxTerms {
                 var rawWords: [String] = []
@@ -2495,7 +2585,7 @@ struct SpokenVocabulary {
                     consider(String(variant.dropLast(ending.count)), hasSuffix: true, vowelEnding: true)
                 }
             }
-            if hasInitialismEntry {
+            if hasDerivedEndingEntry {
                 for ending in AbbreviationFamilies.matchingDerivedEndings(in: lower) {
                     consider(String(variant.dropLast(ending.count)), hasSuffix: true)
                 }
@@ -2542,18 +2632,19 @@ struct SpokenVocabulary {
             if entry.initialism, entry.term.first?.isNumber == true, variant.first?.isNumber == true,
                variant.prefix(while: { !$0.isWhitespace }).contains(where: \.isLetter) { continue }
             let lower = variant.lowercased()
+            let preservesEnding = entry.preservesDerivedEndings
             var stems: [(text: String, phoneticSuffix: String, literalSuffix: String, vowelStem: Bool)] = [(variant, "", "", false)]
             for ending in AbbreviationFamilies.caseEndings where lower.hasSuffix(ending) {
                 let dropped = String(variant.dropLast(ending.count))
                 guard (dropped.split(whereSeparator: \.isWhitespace).last?.count ?? 0) >= 2 else { continue }
-                stems.append((dropped, entry.initialism ? "'" + ending : "", "'" + ending, false))
+                stems.append((dropped, preservesEnding ? "'" + ending : "", "'" + ending, false))
             }
             if !entry.initialism, !entry.vowelStemKeys.isEmpty {
                 for ending in Self.vowelDeclensionEndings where lower.hasSuffix(ending) {
                     stems.append((String(variant.dropLast(ending.count)), "", "'" + ending, true))
                 }
             }
-            if entry.initialism {
+            if preservesEnding {
                 for ending in AbbreviationFamilies.matchingDerivedEndings(in: lower) {
                     stems.append((String(variant.dropLast(ending.count)), "'" + ending, "'" + ending, false))
                 }
@@ -2873,14 +2964,32 @@ struct SpokenVocabulary {
     private static func soundVariants(_ text: String, pronunciations: (String) -> [String]?) -> [String] {
         let tokenParts = parts(text)
         guard !tokenParts.isEmpty else { return [] }
+        let latinVowels = Set("AEIOUY")
         var combos = [""]
-        for part in tokenParts {
+        for (partIndex, part) in tokenParts.enumerated() {
             let lower = part.lowercased()
             var options: [String] = []
             if part.count == 1, let letter = letterNames[lower.first!] {
                 options = [letter]
+                // Leading single-letter `E` in compounds (e.g. `E-COM`, `E-mail`)
+                // is routinely pronounced both /i:/ («иком») and /je/ («еком»).
+                if tokenParts.count >= 2 && partIndex == 0 && lower == "e" {
+                    options.append(contentsOf: ["е", "э"])
+                }
             } else if isInitialism(part) {
                 options = [lower.compactMap { letterNames[$0] }.joined()]
+                // Pronounceable all-caps segments inside non-numeric multi-part terms
+                // (e.g. `COM` in `E-COM`, `OPS` in `ML-OPS`, `PAY` in `SBER-PAY`)
+                // are spoken as words, not only spelled letter by letter.
+                if tokenParts.count >= 2,
+                   !tokenParts.contains(where: { $0.allSatisfy(\.isNumber) }),
+                   part.count >= 3,
+                   part.contains(where: latinVowels.contains) {
+                    if let cmu = pronunciations(lower), !cmu.isEmpty {
+                        options.append(contentsOf: cmu.prefix(2))
+                    }
+                    options.append(contentsOf: transliterateVariants(lower).prefix(3))
+                }
             } else {
                 if let cmu = pronunciations(lower), !cmu.isEmpty {
                     options.append(contentsOf: cmu.prefix(3))

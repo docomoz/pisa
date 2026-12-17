@@ -144,6 +144,7 @@ enum TechnologyVocabularyCatalog {
     churn rate||чёрн рейт;черн рейт
     retention rate||ретеншн рейт;ретэншн рейт
     conversion rate||конвершн рейт;конвёршн рейт
+    E-com|i|еком;иком;е ком;и ком;=e-com
     revenue share||ревенью шеар;ревенью шер;ревенью шэр;ревеню шер;ревеню шэр
     retail media||ритейл медиа;ритэйл медиа;ретейл медиа
     work-life balance||ворк лайф бэланс;ворк лайф баланс;уорк лайф баланс;уорк лайф бэланс;work life balance;=work‑life balance
@@ -273,6 +274,8 @@ enum TechnologyVocabularyCatalog {
     ЛК||эл ка;эль ка
     # Software architecture, development, interfaces and platforms
     API|+|апи;а пи ай;а пэ и;эй пи и;=АПИ
+    APK|+|а пэ ка;эй пи кей
+    RPS|+|эр пэ эс;ар пи эс
     SDK|+|эс дэ ка;эс де ка;эс ди ка;эс дэ кей
     IDE|+|ай ди и
     GUI|+|джи ю ай

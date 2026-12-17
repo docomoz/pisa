@@ -236,4 +236,30 @@ final class AbbreviationFamiliesTests: XCTestCase {
             XCTAssertEqual(TranscriptOrthography.normalize(spatial, vocabulary: vocab), spatial, spatial)
         }
     }
+
+    func testHyphenatedUppercaseAcronymsPreserveEndingsAndNormalizeHomoglyphs() {
+        XCTAssertTrue(AbbreviationFamilies.isBase("E-COM"))
+        XCTAssertTrue(AbbreviationFamilies.isBase("HR-BP"))
+        XCTAssertTrue(AbbreviationFamilies.isBase("CI-CD"))
+        XCTAssertFalse(AbbreviationFamilies.isBase("CEO-1"))
+        XCTAssertFalse(AbbreviationFamilies.isBase("GPT-4"))
+        XCTAssertFalse(AbbreviationFamilies.isBase("21-го"))
+        XCTAssertFalse(AbbreviationFamilies.isBase("E-"))
+        XCTAssertFalse(AbbreviationFamilies.isBase("-COM"))
+
+        let ecomFamilies = AbbreviationFamilies("E-COM")
+        XCTAssertEqual(
+            ecomFamilies.normalize(in: "У E-COMа, с E-COMом, в E-COM'е и E-COM-овское направление."),
+            "У E-COM'а, с E-COM'ом, в E-COM'е и E-COM'овское направление."
+        )
+        XCTAssertEqual(ecomFamilies.known("E-COM'ом"), AbbreviationFamilies.Form(base: "E-COM", ending: "ом"))
+        XCTAssertEqual(AbbreviationFamilies.inferred("E-COM'ом"), AbbreviationFamilies.Form(base: "E-COM", ending: "ом"))
+
+        // Mixed-script homoglyphs: Cyrillic С in СRM and Latin S in 2ГИS.
+        let homoglyphFamilies = AbbreviationFamilies("CRM, 2ГИС")
+        XCTAssertEqual(
+            homoglyphFamilies.normalize(in: "Завели в СRM'ку и выгрузили 2ГИS'ом."),
+            "Завели в CRM'ку и выгрузили 2ГИС'ом."
+        )
+    }
 }

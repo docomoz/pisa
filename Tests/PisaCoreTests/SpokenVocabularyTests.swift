@@ -1205,4 +1205,44 @@ final class SpokenVocabularyTests: XCTestCase {
             ["Фёкла", "7АБВ"]
         )
     }
+
+    func testHyphenatedPronounceableAcronymCatalogTermsAndPersonalPhraseEndings() {
+        let ecom = SpokenVocabulary("E-COM")
+        XCTAssertEqual(
+            ecom.apply(to: "Внутри екома, с екомом и про еком."),
+            "Внутри E-COM'а, с E-COM'ом и про E-COM."
+        )
+
+        let tech = TechnologyVocabulary(personalVocabulary: "RPS, APK, Travel Hub")
+        XCTAssertEqual(
+            tech.apply(to: "Считаем рps, эр пэ эс и собираем а пэ ка."),
+            "Считаем RPS, RPS и собираем APK."
+        )
+        let phraseText = "Интеграция с Travel Hub'ом уже работает."
+        let ranges = tech.personalPhraseRanges(in: phraseText)
+        XCTAssertEqual(ranges.count, 1)
+        XCTAssertEqual((phraseText as NSString).substring(with: ranges[0]), "Travel Hub'ом")
+    }
+
+    func testLearnedHintsPrioritizePromptBudgetAndClassifyLexicalSafety() {
+        let fillerTerms = (1...30).map { "Термин\($0)" }
+        let vocab = (fillerTerms + ["E-COM", "HRBP"]).joined(separator: ", ")
+        let hints = [
+            "E-COM": ["Якомовское", "Яковом"],
+            "HRBP": ["HRPP"]
+        ]
+        let spoken = SpokenVocabulary(vocab, learnedHints: hints)
+        XCTAssertTrue(spoken.hasLearnedHints)
+
+        let hits = spoken.learnedHintHits(in: "Обсудили Якомовское, HRPP и поговорили с Яковом.")
+        XCTAssertEqual(hits.map(\.target), ["E-COM", "HRBP", "E-COM"])
+        XCTAssertEqual(hits.map(\.isNonLexical), [true, true, false])
+
+        // Even with 30 filler terms ahead of E-COM and maxTerms = 4, learned hint prioritizes E-COM.
+        let shortlist = spoken.verificationVocabulary(in: ["Проверили Якомовское направление."], maxTerms: 4)
+            .components(separatedBy: ", ")
+            .filter { !$0.isEmpty }
+        XCTAssertTrue(shortlist.contains("E-COM"), "Expected E-COM in \(shortlist)")
+        XCTAssertLessThanOrEqual(shortlist.count, 4)
+    }
 }

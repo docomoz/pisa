@@ -190,6 +190,7 @@ enum RecognitionVocabulary {
         let directRules: [DirectRule]
         let multiWordRules: [DirectRule]
         let cyrillicRules: [CyrillicRule]
+        let explicitByFolded: [String: String]
 
         init(_ vocabulary: String) {
             let terms = vocabulary.components(separatedBy: CharacterSet(charactersIn: ",;\n"))
@@ -258,6 +259,16 @@ enum RecognitionVocabulary {
                                              expression: expression, prefixKey: prefixKey, suffixKey: suffixKey))
             }
             cyrillicRules = cyrillic
+            var byFolded: [String: String] = [:]
+            for term in terms where !term.contains(where: \.isWhitespace) {
+                let folded = RecognitionVocabulary.fold(term)
+                if byFolded[folded] == nil { byFolded[folded] = term }
+                for form in RecognitionVocabulary.cyrillicInflections(of: term) {
+                    let f = RecognitionVocabulary.fold(form)
+                    if byFolded[f] == nil { byFolded[f] = form }
+                }
+            }
+            explicitByFolded = byFolded
         }
     }
 
@@ -400,6 +411,7 @@ enum RecognitionVocabulary {
             phraseRanges = multiWordRanges(in: text, folded: f, rules: vocab.multiWordRules)
         }
         var result = vocab.families.normalize(in: text, protecting: phraseRanges)
+        result = normalizeMixedScriptTokens(in: result, explicitByFolded: vocab.explicitByFolded, protecting: phraseRanges)
         var folded = (result == text ? initialFolded : nil) ?? fold(result)
         for rule in vocab.directRules {
             if !rule.requiredSubstrings.isEmpty && !rule.requiredSubstrings.contains(where: folded.contains) {
@@ -488,6 +500,48 @@ enum RecognitionVocabulary {
         guard (2...8).contains(acronym.count),
               acronym.allSatisfy(\.isLetter), acronym == acronym.uppercased(), acronym != acronym.lowercased() else { return nil }
         return cardinalForms[number]
+    }
+
+    private static func normalizeMixedScriptTokens(
+        in text: String,
+        explicitByFolded: [String: String],
+        protecting phraseRanges: [NSRange]
+    ) -> String {
+        guard !explicitByFolded.isEmpty else { return text }
+        var hasLatin = false
+        var hasCyrillic = false
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (65...90).contains(v) || (97...122).contains(v) { hasLatin = true }
+            else if (0x410...0x44F).contains(v) || v == 0x401 || v == 0x451 || v == 0x406 || v == 0x456 { hasCyrillic = true }
+            if hasLatin && hasCyrillic { break }
+        }
+        guard hasLatin && hasCyrillic else { return text }
+        var replacements: [(NSRange, String)] = []
+        var cachedProtected: [NSRange]?
+        scanWordTokens(in: text) { word, range, _ in
+            guard let variants = mixedScriptHomoglyphVariants(of: word) else { return }
+            for variant in variants {
+                let folded = fold(variant)
+                if let canonical = explicitByFolded[folded] {
+                    if cachedProtected == nil {
+                        cachedProtected = TranscriptOrthography.literalRanges(in: text) + phraseRanges
+                    }
+                    guard !cachedProtected!.contains(where: { NSIntersectionRange($0, range).length > 0 }) else { return }
+                    let rendered = sentenceCase(canonical, replacing: range, in: text)
+                    if rendered != word {
+                        replacements.append((range, rendered))
+                    }
+                    return
+                }
+            }
+        }
+        guard !replacements.isEmpty else { return text }
+        let output = NSMutableString(string: text)
+        for (range, replacement) in replacements.reversed() {
+            output.replaceCharacters(in: range, with: replacement)
+        }
+        return output as String
     }
 
     private static func normalizeCyrillicSpelling(
@@ -632,6 +686,134 @@ enum RecognitionVocabulary {
         }
     }
 
+    private static let cyrillicToLatinHomoglyphs: [Character: Character] = [
+        "А": "A", "а": "a", "В": "B", "Е": "E", "е": "e", "К": "K", "к": "k",
+        "М": "M", "м": "m", "Н": "H", "О": "O", "о": "o", "Р": "P", "р": "p",
+        "С": "C", "с": "c", "Т": "T", "т": "t", "У": "Y", "у": "y", "Х": "X", "х": "x",
+        "І": "I", "і": "i"
+    ]
+    private static let latinToCyrillicHomoglyphs: [Character: Character] = [
+        "A": "А", "a": "а", "B": "В", "E": "Е", "e": "е", "K": "К", "k": "к",
+        "M": "М", "m": "м", "H": "Н", "O": "О", "o": "о", "P": "Р", "p": "р",
+        "C": "С", "c": "с", "T": "Т", "t": "т", "Y": "У", "y": "у", "X": "Х", "x": "х"
+    ]
+    private static let cyrillicToLatinPhoneticSlips: [Character: Character] = [
+        "А": "A", "а": "a", "Б": "B", "б": "b", "В": "V", "в": "v", "Г": "G", "г": "g",
+        "Д": "D", "д": "d", "Е": "E", "е": "e", "З": "Z", "з": "z", "И": "I", "и": "i",
+        "К": "K", "к": "k", "Л": "L", "л": "l", "М": "M", "м": "m", "Н": "N", "н": "n",
+        "О": "O", "о": "o", "П": "P", "п": "p", "Р": "R", "р": "r", "С": "S", "с": "s",
+        "Т": "T", "т": "t", "У": "U", "у": "u", "Ф": "F", "ф": "f", "Х": "H", "х": "h"
+    ]
+    private static let latinToCyrillicPhoneticSlips: [Character: Character] = [
+        "A": "А", "a": "а", "B": "Б", "b": "б", "C": "С", "c": "с", "D": "Д", "d": "д",
+        "E": "Е", "e": "е", "F": "Ф", "f": "ф", "G": "Г", "g": "г", "H": "Н", "h": "н",
+        "I": "И", "i": "и", "K": "К", "k": "к", "L": "Л", "l": "л", "M": "М", "m": "м",
+        "N": "Н", "n": "н", "O": "О", "o": "о", "P": "П", "p": "п", "R": "Р", "r": "р",
+        "S": "С", "s": "с", "T": "Т", "t": "т", "U": "У", "u": "у", "V": "В", "v": "в",
+        "X": "Х", "x": "х", "Y": "У", "y": "у", "Z": "З", "z": "з"
+    ]
+
+    /// Converts visually mixed Cyrillic+Latin stems (e.g. `рps` -> `rps`,
+    /// `СRM'ку` -> `CRM'ку`, `2ГИS` -> `2ГИС`) to single-script candidates.
+    /// Returns nil for pure-script stems or normal Latin stems with a Russian suffix.
+    static func mixedScriptHomoglyphVariants(of token: String) -> [String]? {
+        guard !token.isEmpty else { return nil }
+        let stemRange: Range<String.Index>
+        let suffix: Substring
+        if let apos = token.lastIndex(where: { $0 == "'" || $0 == "’" }) {
+            stemRange = token.startIndex..<apos
+            suffix = token[apos...]
+        } else {
+            stemRange = token.startIndex..<token.endIndex
+            suffix = ""
+        }
+        let stem = token[stemRange]
+        var hasLatin = false
+        var hasCyrillic = false
+        for scalar in stem.unicodeScalars {
+            let v = scalar.value
+            if (65...90).contains(v) || (97...122).contains(v) {
+                hasLatin = true
+            } else if (0x410...0x44F).contains(v) || v == 0x401 || v == 0x451 || v == 0x406 || v == 0x456 {
+                hasCyrillic = true
+            }
+            if hasLatin && hasCyrillic { break }
+        }
+        guard hasLatin && hasCyrillic else { return nil }
+        // Keep genuine Latin-acronym + fused lowercase Cyrillic ending (e.g. `LLMки`, `APIшку`)
+        // untouched unless the Latin portion itself has mixed-script letters.
+        let coreStem: Substring
+        let fusedSuffix: Substring
+        if suffix.isEmpty,
+           let lastLatin = stem.lastIndex(where: { ch in
+               ch.unicodeScalars.allSatisfy { (65...90).contains($0.value) || (97...122).contains($0.value) }
+           }),
+           stem.index(after: lastLatin) < stem.endIndex {
+            let afterLatin = stem[stem.index(after: lastLatin)...]
+            if afterLatin.allSatisfy(\.isLowercase),
+               AbbreviationFamilies.ending(String(afterLatin), numeric: stem.first?.isNumber == true) != nil {
+                coreStem = stem[..<stem.index(after: lastLatin)]
+                fusedSuffix = afterLatin
+            } else {
+                coreStem = stem
+                fusedSuffix = ""
+            }
+        } else {
+            coreStem = stem
+            fusedSuffix = ""
+        }
+        var coreHasLatin = false
+        var coreHasCyrillic = false
+        for scalar in coreStem.unicodeScalars {
+            let v = scalar.value
+            if (65...90).contains(v) || (97...122).contains(v) { coreHasLatin = true }
+            else if (0x410...0x44F).contains(v) || v == 0x401 || v == 0x451 || v == 0x406 || v == 0x456 { coreHasCyrillic = true }
+        }
+        guard coreHasLatin && coreHasCyrillic else { return nil }
+
+        var variants: [String] = []
+        var seenVariants: Set<String> = []
+        func appendVariant(_ text: String) {
+            if seenVariants.insert(text).inserted { variants.append(text) }
+        }
+        func mapToLatin(using table: [Character: Character]) {
+            var out = ""
+            out.reserveCapacity(coreStem.count)
+            for ch in coreStem {
+                if let mapped = table[ch] {
+                    out.append(mapped)
+                } else if ch.unicodeScalars.allSatisfy({ $0.value < 0x80 }) {
+                    out.append(ch)
+                } else {
+                    return
+                }
+            }
+            appendVariant(out + fusedSuffix + suffix)
+        }
+        func mapToCyrillic(using table: [Character: Character]) {
+            var out = ""
+            out.reserveCapacity(coreStem.count)
+            for ch in coreStem {
+                if let mapped = table[ch] {
+                    out.append(mapped)
+                } else if ch.unicodeScalars.allSatisfy({
+                    (0x410...0x44F).contains($0.value) || $0.value == 0x401 || $0.value == 0x451
+                        || ($0.value >= 0x30 && $0.value <= 0x39) || $0.value == 0x2D
+                }) {
+                    out.append(ch)
+                } else {
+                    return
+                }
+            }
+            appendVariant(out + fusedSuffix + suffix)
+        }
+        mapToLatin(using: cyrillicToLatinHomoglyphs)
+        mapToCyrillic(using: latinToCyrillicHomoglyphs)
+        mapToLatin(using: cyrillicToLatinPhoneticSlips)
+        mapToCyrillic(using: latinToCyrillicPhoneticSlips)
+        return variants.isEmpty ? nil : variants
+    }
+
     private static func computeCyrillicBaseStems(for form: String) -> [String] {
         let folded = fold(form.trimmingCharacters(in: .whitespacesAndNewlines))
         guard folded.count >= 3, folded.unicodeScalars.allSatisfy({
@@ -650,6 +832,8 @@ enum RecognitionVocabulary {
         let aEndings = ["ами", "ам", "ах", "ою", "ой", "ею", "ей", "а", "ы", "и", "е", "у"]
         let yaEndings = ["ями", "ям", "ях", "ею", "ей", "я", "и", "е", "ю"]
         let softEndings = ["ями", "ям", "ях", "ем", "ей", "ь", "я", "ю", "е", "и"]
+        let yEndings = ["ями", "ям", "ях", "ев", "ем", "й", "я", "ю", "е", "и"]
+        let yStemVowels: Set<Character> = Set("аеёэуюя")
         let stemConsonants = "бвгджзклмнпрстфхцчшщ"
         for ending in consonantEndings where folded.hasSuffix(ending) {
             let stem = String(folded.dropLast(ending.count))
@@ -675,9 +859,17 @@ enum RecognitionVocabulary {
                 append(stem + "ь")
             }
         }
+        for ending in yEndings where folded.hasSuffix(ending) {
+            let stem = String(folded.dropLast(ending.count))
+            if stem.count >= 2, let last = stem.last, yStemVowels.contains(last) {
+                append(stem + "й")
+            }
+        }
         append(folded)
         return stems
     }
+
+    private static let cyrillicYStemVowels: Set<Character> = Set("аеёэуюяАЕЁЭУЮЯ")
 
     static func cyrillicForm(_ term: String) -> (stem: String, endings: [String])? {
         guard term.count >= 3, term != term.uppercased(), term.unicodeScalars.allSatisfy({
@@ -690,6 +882,9 @@ enum RecognitionVocabulary {
         if term.hasSuffix("а") { return (String(term.dropLast()), ["ами", "ам", "ах", "ою", "ой", "ею", "ей", "а", "ы", "и", "е", "у"]) }
         if term.hasSuffix("я") { return (String(term.dropLast()), ["ями", "ям", "ях", "ею", "ей", "я", "и", "е", "ю"]) }
         if term.hasSuffix("ь") { return (String(term.dropLast()), ["ями", "ям", "ях", "ем", "ей", "ь", "я", "ю", "е", "и"]) }
+        if term.hasSuffix("й"), let prev = term.dropLast().last, cyrillicYStemVowels.contains(prev) {
+            return (String(term.dropLast()), ["ями", "ям", "ях", "ев", "ем", "й", "я", "ю", "е", "и"])
+        }
         return (term, term.last.map { "бвгджзклмнпрстфхцчшщ".contains($0) } == true
                 ? ["ами", "ам", "ах", "ов", "ом", "а", "у", "е", "ы", "и", ""] : [""])
     }
@@ -699,7 +894,11 @@ enum RecognitionVocabulary {
         "деплой", "мердж", "стейдж", "бэклог", "беклог", "стендап", "митап",
         "оффер", "онбординг", "промпт", "токен", "продакт", "проджект",
         "апдейт", "роутер", "хедер", "кеш", "кэш", "лид", "тренд", "скрипт",
-        "сервер", "клиент"
+        "сервер", "клиент", "синк", "дашборд", "ревшер", "рефшер", "аквиз",
+        "скоуп", "драфт", "флоу", "трек", "пилот", "инсайт", "през",
+        "бэкенд", "фронтенд", "дедлайн", "роадмап", "воркшоп",
+        "дискавери", "деливери", "матчинг", "ретеншн", "эквайринг",
+        "ассистент", "агент"
     ]
 
     private static func preservesLowercaseCommonNoun(_ term: String) -> Bool {

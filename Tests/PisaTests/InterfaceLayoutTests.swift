@@ -1478,6 +1478,7 @@ enum InterfaceLayoutTests {
             do {
                 try await checkTermReplacement(state: state)
                 try await checkTermTabOrder(state: state)
+                try await checkTermQuickBind(state: state)
                 passed = true
             } catch {
                 fputs("TERM_REVIEW_INTERFACE_FAILED: \(error)\n", stderr)
@@ -1648,6 +1649,158 @@ enum InterfaceLayoutTests {
                 try await tab(.termAdd, backwards: true)
             }
             print("TERM_TAB_ORDER_OK scale=\(percent)")
+        }
+    }
+
+    private static func checkTermQuickBind(state: AppState) async throws {
+        defer { state.stopPlayback() }
+        let layoutScreenshotDirectory = ProcessInfo.processInfo.environment["PISA_LAYOUT_SCREENSHOTS"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        func captureLayout(_ name: String, in host: LayoutHost) throws {
+            guard let layoutScreenshotDirectory else { return }
+            try FileManager.default.createDirectory(at: layoutScreenshotDirectory, withIntermediateDirectories: true)
+            host.settle()
+            try host.savePNG(to: layoutScreenshotDirectory.appendingPathComponent(name + ".png"))
+        }
+
+        let longTerm = "Очень Длинное Корпоративное Название Сервиса"
+        for (percent, scale) in [(100, 1.0), (120, 1.2)] {
+            var meeting = Meeting(title: "Быстрая привязка терминов", source: "Тест интерфейса")
+            meeting.status = .ready
+            meeting.duration = 16
+            meeting.segments = [
+                TranscriptSegment(start: 0, end: 4, speaker: "Анна",
+                                  text: "Обсудили Якомовское направление и согласовали сроки с HRPP'ом."),
+                TranscriptSegment(start: 5, end: 9, speaker: "Максим",
+                                  text: "Потом подключили MapKit, Лунограф и Мегадлинное решение.")
+            ]
+            state.update(meeting)
+            state.preferences.vocabulary = ["E-COM", "HRBP", "MapKit Enterprise", longTerm].joined(separator: "\n")
+            state.preferences.learnedTermHints = [longTerm: ["Мегадлинное"]]
+            let candidates = TermReview.CandidateList()
+            let host = LayoutHost(
+                TermReview(meeting: meeting, candidateList: candidates).environmentObject(state),
+                size: CGSize(width: 940, height: 660),
+                scale: scale,
+                acceptsInactiveClicks: true
+            )
+            defer { host.close() }
+
+            func wait(line: UInt = #line, _ condition: () -> Bool) async throws {
+                for _ in 0..<100 {
+                    try await Task.sleep(for: .milliseconds(20))
+                    host.settle()
+                    if condition() { return }
+                }
+                let actual = candidates.snapshot?.candidates.map(\.observedLabel) ?? []
+                throw PisaError.message("Term quick-bind fixture did not settle at \(percent)% (line \(line), focus: \(String(describing: host.focusedElement)), candidates: \(actual))")
+            }
+
+            try await wait {
+                host.frames[.termCandidate("Якомовское")] != nil &&
+                    host.frames[.termCandidate("HRPP'ом")] != nil &&
+                    host.frames[.termCandidate("MapKit")] != nil &&
+                    host.frames[.termCandidate("Лунограф")] != nil &&
+                    host.frames[.termCandidate("Мегадлинное")] != nil
+            }
+
+            // 1) Candidate with phonetic dictionary match ("Якомовское" -> "E-COM") exposes quick-bind pill.
+            host.click(host.frames[.termCandidate("Якомовское")]!.center)
+            try await wait {
+                host.frames[.termReplacement] != nil &&
+                    host.frames[.termQuickBind] != nil &&
+                    host.frames[.termSuggestionToggle] == nil
+            }
+            guard let field = host.field(in: .zero, placeholder: "Слово"),
+                  let fieldFrame = host.frames[.termReplacement],
+                  let pillFrame = host.frames[.termQuickBind],
+                  let applyFrame = host.frames[.termApply] else {
+                throw PisaError.message("Quick-bind frames missing for Якомовское at \(percent)%")
+            }
+            guard fieldFrame.contains(pillFrame) else {
+                throw PisaError.message("Quick-bind pill escapes replacement field at \(percent)%: field=\(fieldFrame) pill=\(pillFrame)")
+            }
+            guard pillFrame.width < 130 else {
+                throw PisaError.message("Quick-bind pill for E-COM expanded unnecessarily at \(percent)%: width=\(pillFrame.width)")
+            }
+            guard applyFrame.minY >= fieldFrame.maxY && !pillFrame.intersects(applyFrame) else {
+                throw PisaError.message("Quick-bind pill overlaps Apply button at \(percent)%")
+            }
+            if let textBounds = host.glyphRegion(for: field), pillFrame.intersects(textBounds) {
+                throw PisaError.message("Quick-bind pill overlaps replacement text at \(percent)%: text=\(textBounds) pill=\(pillFrame)")
+            }
+            try captureLayout("term-quick-bind-\(percent)", in: host)
+
+            // Verify focus/blur keeps text origin stationary with quick-bind visible.
+            host.blur()
+            if let region = host.glyphRegion(for: field), let blurred = host.textInk(in: region) {
+                guard host.focus(field), let focused = host.textInk(in: region) else {
+                    throw PisaError.message("Replacement field could not focus with quick-bind visible at \(percent)%")
+                }
+                let dx = abs(focused.origin.x - blurred.origin.x)
+                let dy = abs(focused.origin.y - blurred.origin.y)
+                guard dx <= blurred.tolerance && dy <= blurred.tolerance else {
+                    throw PisaError.message("Replacement text shifted on focus with quick-bind at \(percent)%: dx=\(dx), dy=\(dy)")
+                }
+            }
+
+            // Verify keyboard Tab reaches quick-bind with fill (no ring) and Shift+Tab returns.
+            if !WindowTabOrder.disabledForTesting {
+                host.blur()
+                let beforeFocus = host.snapshotBitmap()
+                guard host.focus(field) else {
+                    throw PisaError.message("Could not focus replacement field before quick-bind Tab at \(percent)%")
+                }
+                host.tab()
+                try await wait { host.focusedElement == .termQuickBind }
+                try host.requireFocus(.termQuickBind, line: #line)
+                try host.requireFocusFill(.termQuickBind, from: beforeFocus)
+                host.tab(backwards: true)
+                try await wait { host.focusedElement == .termReplacement }
+                try host.requireFocus(.termReplacement, line: #line)
+            }
+
+            // Clicking quick-bind fills "E-COM", hides quick-bind, keeps focus in field, and shows live green preview.
+            let pillCenter = host.frames[.termQuickBind]!.center
+            host.click(pillCenter, throughApplication: true, queueReleaseForTracking: false)
+            try await wait {
+                (field.currentEditor()?.string ?? field.stringValue) == "E-COM" &&
+                    host.frames[.termQuickBind] == nil &&
+                    host.isEditing(field)
+            }
+            try captureLayout("term-quick-bind-filled-\(percent)", in: host)
+
+            // 2) Long dictionary name stays clamped inside replacement field without colliding with text.
+            host.click(host.frames[.termCandidate("Мегадлинное")]!.center)
+            try await wait {
+                (field.currentEditor()?.string ?? field.stringValue) == "Мегадлинное" &&
+                    host.frames[.termQuickBind] != nil
+            }
+            if let longFieldFrame = host.frames[.termReplacement],
+               let longPillFrame = host.frames[.termQuickBind] {
+                guard longFieldFrame.contains(longPillFrame), longPillFrame.width <= 201 else {
+                    throw PisaError.message("Long quick-bind pill escapes or exceeds max width at \(percent)%: field=\(longFieldFrame) pill=\(longPillFrame)")
+                }
+                if let textBounds = host.glyphRegion(for: field), longPillFrame.intersects(textBounds) {
+                    throw PisaError.message("Long quick-bind pill overlaps text at \(percent)%: text=\(textBounds) pill=\(longPillFrame)")
+                }
+            }
+            try captureLayout("term-quick-bind-long-\(percent)", in: host)
+
+            // 3) Negative controls: loose prefix ("MapKit" vs "MapKit Enterprise") and unrelated ("Лунограф") show no quick-bind.
+            host.click(host.frames[.termCandidate("MapKit")]!.center)
+            try await wait { (field.currentEditor()?.string ?? field.stringValue) == "MapKit" }
+            guard host.frames[.termQuickBind] == nil else {
+                throw PisaError.message("Loose prefix MapKit must not show quick-bind for MapKit Enterprise at \(percent)%")
+            }
+
+            host.click(host.frames[.termCandidate("Лунограф")]!.center)
+            try await wait { (field.currentEditor()?.string ?? field.stringValue) == "Лунограф" }
+            guard host.frames[.termQuickBind] == nil else {
+                throw PisaError.message("Unrelated candidate Лунограф must not show quick-bind at \(percent)%")
+            }
+
+            print("TERM_QUICK_BIND_OK scale=\(percent)")
         }
     }
 

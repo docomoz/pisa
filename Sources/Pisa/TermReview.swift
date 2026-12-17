@@ -145,6 +145,11 @@ struct TermReview: View {
         }
     }
 
+    private struct DictionaryIndexInput: Equatable {
+        let vocabulary: String
+        let learnedHints: [String: [String]]
+    }
+
     @State private var candidateList: CandidateList
     @State private var matchResult: Matches?
     @State private var selectionID = UUID()
@@ -162,8 +167,8 @@ struct TermReview: View {
     @State private var caretEndRequest: UUID?
     @State private var lastReplacement: (source: String, label: String?, correctedSource: String)?
     @State private var dictionary: TranscriptTerms.DictionaryAdditions?
-    @State private var dictionaryTerms: [String] = []
     @State private var dictionaryTermSet: Set<String> = []
+    @State private var dictionaryIndex = TranscriptTerms.DictionarySuggestionIndex(vocabulary: "")
 
     init(meeting: Meeting, candidateList: CandidateList? = nil) {
         self.meeting = meeting
@@ -182,19 +187,25 @@ struct TermReview: View {
     private var term: String { replacement.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var matchingSuggestions: [String] {
-        let term = self.term
-        guard let query = WordPrefixQuery(term) else { return [] }
-        return dictionaryTerms.filter { $0 != term && query.matches($0) }
+        dictionaryIndex.suggestions(for: term)
     }
     private var isExactDictionaryMatch: Bool {
         let term = self.term
         return !term.isEmpty && replacement.last?.isWhitespace != true && dictionaryTermSet.contains(term)
+    }
+    private var bestDictionaryMatch: String? {
+        let term = self.term
+        guard !term.isEmpty, replacement.last?.isWhitespace != true, !isExactDictionaryMatch else { return nil }
+        return dictionaryIndex.bestMatch(for: term)
     }
     private var hasCollapsedSuggestions: Bool {
         isExactDictionaryMatch && !matchingSuggestions.isEmpty && !suggestionSelection.isOpen
     }
     private var showsSuggestionToggle: Bool {
         isExactDictionaryMatch && !matchingSuggestions.isEmpty
+    }
+    private var showsQuickBind: Bool {
+        !showsSuggestionToggle && !suggestionSelection.isOpen && bestDictionaryMatch != nil
     }
     private var suggestions: [String] {
         suggestionSelection.isOpen ? matchingSuggestions : []
@@ -307,12 +318,19 @@ struct TermReview: View {
             onUndo: undo
         ))
         .onChange(of: input, initial: true) { _, input in candidateList.prepare(input) }
-        .onChange(of: input.vocabulary, initial: true) { _, vocabulary in
-            dictionary = TranscriptTerms.DictionaryAdditions(vocabulary)
-            var seen: Set<String> = []
-            dictionaryTerms = VocabularyDictionary.entries(in: vocabulary).map(\.text).filter { seen.insert($0).inserted }
-            dictionaryTermSet = seen
-            suggestionSelection.close()
+        .onChange(
+            of: DictionaryIndexInput(vocabulary: input.vocabulary, learnedHints: state.preferences.learnedTermHints),
+            initial: true
+        ) { previous, current in
+            dictionaryIndex = TranscriptTerms.DictionarySuggestionIndex(
+                vocabulary: current.vocabulary,
+                learnedHints: current.learnedHints
+            )
+            if dictionary == nil || previous.vocabulary != current.vocabulary {
+                dictionary = TranscriptTerms.DictionaryAdditions(current.vocabulary)
+                dictionaryTermSet = Set(VocabularyDictionary.entries(in: current.vocabulary).map(\.text))
+                suggestionSelection.close()
+            }
         }
         .task(id: request) { await refreshMatches(request) }
         .onChange(of: query) { updateLiveSearch() }
@@ -355,6 +373,11 @@ struct TermReview: View {
         }
     }
 
+    private func suggestedMatch(for candidate: TermCandidate) -> String? {
+        dictionaryIndex.bestMatch(for: candidate.observedLabel)
+            ?? (candidate.text != candidate.observedLabel ? dictionaryIndex.bestMatch(for: candidate.text) : nil)
+    }
+
     private func candidateRow(_ candidate: TermCandidate, snapshot: CandidateList.Snapshot, input: ReviewInput) -> some View {
         let isSelected = source == candidate.text
         return Button {
@@ -392,6 +415,13 @@ struct TermReview: View {
                     SupportingText(alternatives, style: PisaDesign.Typography.footnote)
                         .lineLimit(2)
                         .help(alternatives)
+                }
+                if let suggested = suggestedMatch(for: candidate) {
+                    screenText("→ \(suggested)")
+                        .textStyle(PisaDesign.Typography.footnoteMedium)
+                        .foregroundStyle(Color.moss)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
             }
             .padding(.horizontal, PisaDesign.Spacing.related)
@@ -595,6 +625,14 @@ struct TermReview: View {
                     FormSuggestionOverlayBounds.Value(dismissalExcluded: $0)
                 }
                 .measuredForInterfaceTest(.termSuggestionToggle)
+            } else if showsQuickBind, let quickMatch = bestDictionaryMatch {
+                TermQuickBindButton(suggestion: quickMatch) {
+                    chooseSuggestion(quickMatch)
+                }
+                .anchorPreference(key: FormSuggestionOverlayBounds.self, value: .bounds) {
+                    FormSuggestionOverlayBounds.Value(dismissalExcluded: $0)
+                }
+                .measuredForInterfaceTest(.termQuickBind)
             }
         }
         .padding(.horizontal, PisaDesign.Spacing.related)
@@ -866,6 +904,10 @@ struct TermReview: View {
             let previous = input
             let added = TranscriptTerms.dictionaryTerm(term)
             try state.addRecognitionTerm(term)
+            if let lastReplacement,
+               TranscriptTerms.dictionaryTerm(lastReplacement.correctedSource).lowercased() == added.lowercased() {
+                state.recordLearnedTermHint(observed: [lastReplacement.source], as: added)
+            }
             candidateList.apply(.dictionaryAddition(added), from: previous, to: input)
             noticeIsError = false
             notice = "«\(added)» добавлен в словарь"
@@ -912,6 +954,49 @@ private struct TermSuggestionToggle: View {
                 ? "Скрыть похожие записи словаря: ещё \(count)"
                 : "Открыть похожие записи словаря: ещё \(count)"
         ))
+    }
+}
+
+private struct TermQuickBindButton: View {
+    let suggestion: String
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+        ClampedWidthLayout(maxWidth: 200) {
+            Button(action: action) {
+                screenText("→ \(suggestion)")
+                    .textStyle(PisaDesign.Typography.caption)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .foregroundStyle(hovered ? Color.ink : Color.moss)
+                    .padding(.horizontal, PisaDesign.Spacing.inline)
+                    .padding(.vertical, PisaDesign.Spacing.compact)
+                    .background(hovered ? Color.moss.opacity(0.16) : Color.moss.opacity(0.1), in: shape)
+                    .contentShape(shape)
+            }
+            .shapeAwarePlainButton(shape)
+            .onHover { hovered = $0 }
+            .screenHelp("Подставить «\(suggestion)» из словаря")
+            .accessibilityLabel(typographicText("Подставить из словаря: \(suggestion)"))
+        }
+        .layoutPriority(1)
+    }
+}
+
+private struct ClampedWidthLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let clamped = proposal.width.map { min($0, maxWidth) } ?? maxWidth
+        return subview.sizeThatFits(ProposedViewSize(width: clamped, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        subview.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

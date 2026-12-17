@@ -6,6 +6,7 @@ extension AppState {
     func saveVocabulary(_ vocabulary: String) throws {
         var updated = preferences
         updated.vocabulary = vocabulary
+        updated.learnedTermHints = LearnedTermHints.pruned(updated.learnedTermHints, vocabulary: vocabulary)
         if !demo { try library.savePreferences(updated) }
         preferences = updated
     }

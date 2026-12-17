@@ -346,4 +346,60 @@ final class VocabularyDictionaryTests: XCTestCase {
             hasChanges: hasChanges
         )
     }
+
+    func testLearnedTermHintsRecordPruneRebindCapAndPersistInPreferences() throws {
+        let vocab = "E-COM\nHRBP\nСбер\nЕком"
+        var hints = LearnedTermHints.recording(
+            observed: ["Якомовское", "якомовское", "Яковом", "при", "Сбер"],
+            as: "E-COM",
+            vocabulary: vocab,
+            in: [:]
+        )
+        XCTAssertEqual(hints["E-COM"], ["Якомовское", "Яковом"])
+
+        // Acronym apostrophe endings strip to base observed spelling.
+        hints = LearnedTermHints.recording(
+            observed: ["HRPP'ом", "HRPP"],
+            as: "HRBP",
+            vocabulary: vocab,
+            in: hints
+        )
+        XCTAssertEqual(hints["HRBP"], ["HRPP"])
+
+        // Regular Cyrillic inflections of the target itself are not stored as misrecognitions.
+        hints = LearnedTermHints.recording(
+            observed: ["Сбером", "Сберу"],
+            as: "Сбер",
+            vocabulary: vocab,
+            in: hints
+        )
+        XCTAssertNil(hints["Сбер"])
+
+        // Re-binding an observed spelling moves it cleanly to the new target.
+        hints = LearnedTermHints.recording(observed: ["Яком"], as: "Еком", vocabulary: vocab, in: hints)
+        XCTAssertEqual(hints["Еком"], ["Яком"])
+        hints = LearnedTermHints.recording(observed: ["Яком"], as: "E-COM", vocabulary: vocab, in: hints)
+        XCTAssertNil(hints["Еком"])
+        XCTAssertEqual(hints["E-COM"], ["Якомовское", "Яковом", "Яком"])
+
+        // Deleting a term from vocabulary prunes its learned hints.
+        let pruned = LearnedTermHints.pruned(hints, vocabulary: "HRBP\nСбер")
+        XCTAssertNil(pruned["E-COM"])
+        XCTAssertEqual(pruned["HRBP"], ["HRPP"])
+
+        // Per-term cap enforced cleanly.
+        let many = (1...25).map { "Ошибко\($0)xyz" }
+        let capped = LearnedTermHints.recording(observed: many, as: "E-COM", vocabulary: vocab, in: [:])
+        XCTAssertEqual(capped["E-COM"]?.count, LearnedTermHints.maxHintsPerTerm)
+
+        // Preferences Codable round-trip + backward compatibility when key is absent.
+        var prefs = Preferences()
+        prefs.learnedTermHints = hints
+        let data = try JSONEncoder().encode(prefs)
+        let decoded = try JSONDecoder().decode(Preferences.self, from: data)
+        XCTAssertEqual(decoded.learnedTermHints, hints)
+
+        let legacy = try JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
+        XCTAssertTrue(legacy.learnedTermHints.isEmpty)
+    }
 }

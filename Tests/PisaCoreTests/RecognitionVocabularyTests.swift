@@ -189,4 +189,42 @@ final class RecognitionVocabularyTests: XCTestCase {
         XCTAssertEqual(RecognitionVocabulary.apply(to: suffixed, vocabulary: "2ГИС"), "с 2ГИС'ом и 2ГИС'а")
         XCTAssertEqual(RecognitionVocabulary.apply(to: "с 2ГИС'ом-то", vocabulary: "2ГИС"), "с 2ГИС'ом-то")
     }
+
+    func testVowelYDeclensionsHomoglyphsAndCommonITNouns() {
+        // Cyrillic vowel+й proper names (Геопэй) decline without breaking -ий/-ый/-ой adjectives.
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(
+                to: "Подключили геопэй, оплата геопэя, через геопэем и в геопэе.",
+                vocabulary: "Геопэй"
+            ),
+            "Подключили Геопэй, оплата Геопэя, через Геопэем и в Геопэе."
+        )
+        let adjForms = RecognitionVocabulary.cyrillicInflections(of: "Цифровой")
+        XCTAssertFalse(adjForms.contains("Цифровоя"))
+        XCTAssertFalse(adjForms.contains("Цифровоем"))
+
+        // Mixed-script homoglyphs repair to the explicit dictionary term.
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(
+                to: "Сверили Яндeкс, СRM'ку и рps перед релизом.",
+                vocabulary: "Яндекс, CRM, RPS"
+            ),
+            "Сверили Яндекс, CRM'ку и RPS перед релизом."
+        )
+        // Genuine Latin stem + Russian suffix still normalizes through abbreviation families.
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(to: "Запустили LLMки и APIшку.", vocabulary: "LLM, API"),
+            "Запустили LLM'ки и API'шку."
+        )
+
+        // Common IT nouns stay lowercase mid-sentence even when capitalized in user dictionary.
+        let itVocab = "Синк, Дашборд, Ревшер, Драфт, Флоу, Роадмап"
+        XCTAssertEqual(
+            RecognitionVocabulary.apply(
+                to: "Дашборд готов, но обсудим синк, новый дашборд, ревшер, драфт флоу и роадмап.",
+                vocabulary: itVocab
+            ),
+            "Дашборд готов, но обсудим синк, новый дашборд, ревшер, драфт флоу и роадмап."
+        )
+    }
 }

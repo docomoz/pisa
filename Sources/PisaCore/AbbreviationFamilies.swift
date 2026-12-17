@@ -2,7 +2,7 @@ import Foundation
 
 /// Shared spelling families. A suffix is evidence already present in a token,
 /// never a grammatical prediction. Explicit dictionary entries win over aliases.
-struct AbbreviationFamilies {
+struct AbbreviationFamilies: Sendable {
     struct Form: Equatable, Sendable {
         let base: String
         let ending: String
@@ -56,7 +56,7 @@ struct AbbreviationFamilies {
     private static let russianNumeralHomographs: Set<String> = [
         "сто", "два", "три", "пять", "семь"
     ]
-    private struct Entry {
+    private struct Entry: Sendable {
         let base: String
         let aliases: [String]
     }
@@ -89,7 +89,22 @@ struct AbbreviationFamilies {
 
     static func isBase(_ term: String) -> Bool {
         let letters = term.filter(\.isLetter)
-        return (2...12).contains(letters.count) && term.count <= 20 && term.allSatisfy { character in
+        guard (2...12).contains(letters.count), term.count <= 20 else { return false }
+        if term.contains(where: hyphens.contains) {
+            let parts = term.split(whereSeparator: hyphens.contains)
+            guard parts.count == 2,
+                  !term.first.map(hyphens.contains)!, !term.last.map(hyphens.contains)!,
+                  term.filter(hyphens.contains).count == 1,
+                  parts.allSatisfy({ part in
+                      !part.isEmpty && part.allSatisfy { character in
+                          character.isLetter && character.isUppercase && character.unicodeScalars.allSatisfy {
+                              (65...90).contains($0.value) || (0x410...0x42f).contains($0.value) || $0.value == 0x401
+                          }
+                      }
+                  }) else { return false }
+            return true
+        }
+        return term.allSatisfy { character in
             (character.isASCII && character.isNumber) || (character.isLetter && character.isUppercase && character.unicodeScalars.allSatisfy {
                 (65...90).contains($0.value) || (0x410...0x42f).contains($0.value) || $0.value == 0x401
             })
@@ -161,14 +176,22 @@ struct AbbreviationFamilies {
     /// an explicit separator or a lowercase Russian ending. All-uppercase
     /// spellings such as 2GISA may themselves be independent abbreviations.
     static func inferred(_ token: String) -> Form? {
-        if let separator = token.firstIndex(where: { apostrophes.contains($0) || hyphens.contains($0) }) {
+        if isBase(token) { return Form(base: token, ending: "") }
+        if let separator = token.lastIndex(where: apostrophes.contains) {
             let base = String(token[..<separator])
             let tail = String(token[token.index(after: separator)...])
             guard isBase(base), let ending = ending(tail, numeric: base.first?.isNumber == true,
                                                     separator: token[separator]) else { return nil }
             return Form(base: base, ending: ending)
         }
-        if isBase(token) { return Form(base: token, ending: "") }
+        if let separator = token.lastIndex(where: hyphens.contains) {
+            let base = String(token[..<separator])
+            let tail = String(token[token.index(after: separator)...])
+            if isBase(base), let ending = ending(tail, numeric: base.first?.isNumber == true,
+                                                 separator: token[separator]) {
+                return Form(base: base, ending: ending)
+            }
+        }
         if let last = token.last, let candidates = endingsByLastLetter[last] {
             for suffix in candidates where token.hasSuffix(suffix) {
                 let base = String(token.dropLast(suffix.count))
@@ -350,56 +373,80 @@ struct AbbreviationFamilies {
     }
 
     private static func parse(_ token: String, as base: String, aliases: [String]) -> Form? {
-        for alias in aliases {
-            guard token.count >= alias.count else { continue }
-            let prefix = String(token.prefix(alias.count))
-            guard key(prefix) == key(alias), matchesBaseCasing(prefix, as: alias) else { continue }
-            var tail = String(token.dropFirst(alias.count))
-            if tail.isEmpty { return Form(base: base, ending: "") }
-            let separator = tail.first.flatMap { apostrophes.contains($0) || hyphens.contains($0) ? $0 : nil }
-            if separator != nil { tail.removeFirst() }
-            guard let ending = ending(tail, numeric: base.first?.isNumber == true, separator: separator) else { continue }
-            // A lowercase acronym prefix can coincide with an ordinary word,
-            // e.g. a saved СОТ in «сотниками» or ЖД in «ждем». A written
-            // separator or uppercase base establishes an actual abbreviation.
-            if separator == nil, prefix != prefix.uppercased(),
-               TranscriptTerms.isCommonRussianWord(key(token).replacingOccurrences(of: "ё", with: "е")) { continue }
-            return Form(base: base, ending: ending)
+        let tokenVariants: [String]
+        if let homoglyphs = RecognitionVocabulary.mixedScriptHomoglyphVariants(of: token) {
+            tokenVariants = [token] + homoglyphs
+        } else {
+            tokenVariants = [token]
+        }
+        for candidateToken in tokenVariants {
+            for alias in aliases {
+                guard candidateToken.count >= alias.count else { continue }
+                let prefix = String(candidateToken.prefix(alias.count))
+                guard key(prefix) == key(alias), matchesBaseCasing(prefix, as: alias) else { continue }
+                var tail = String(candidateToken.dropFirst(alias.count))
+                if tail.isEmpty { return Form(base: base, ending: "") }
+                let separator = tail.first.flatMap { apostrophes.contains($0) || hyphens.contains($0) ? $0 : nil }
+                if separator != nil { tail.removeFirst() }
+                guard let ending = ending(tail, numeric: base.first?.isNumber == true, separator: separator) else { continue }
+                // A lowercase acronym prefix can coincide with an ordinary word,
+                // e.g. a saved СОТ in «сотниками» or ЖД in «ждем». A written
+                // separator or uppercase base establishes an actual abbreviation.
+                if separator == nil, prefix != prefix.uppercased(),
+                   TranscriptTerms.isCommonRussianWord(key(candidateToken).replacingOccurrences(of: "ё", with: "е")) { continue }
+                return Form(base: base, ending: ending)
+            }
         }
         return nil
     }
 
     private func matchingEntries(for token: String) -> [Entry] {
         guard !entriesByAliasKey.isEmpty, !token.isEmpty else { return [] }
-        if let separatorIndex = token.firstIndex(where: { Self.apostrophes.contains($0) || Self.hyphens.contains($0) }) {
-            let prefix = String(token[..<separatorIndex])
-            return entriesByAliasKey[Self.key(prefix)] ?? []
+        let variants: [String]
+        if let homoglyphs = RecognitionVocabulary.mixedScriptHomoglyphVariants(of: token) {
+            variants = [token] + homoglyphs
+        } else {
+            variants = [token]
         }
         var candidates: [Entry]?
-        if let exact = entriesByAliasKey[Self.key(token)] {
-            candidates = exact
+        func append(_ matched: [Entry]) {
+            if candidates == nil {
+                candidates = matched
+            } else {
+                candidates?.append(contentsOf: matched)
+            }
         }
-        let tokenLower = token.lowercased()
-        if let lowerLast = tokenLower.last, let matchingEndings = Self.endingsByLastLetter[lowerLast] {
-            for suffix in matchingEndings where tokenLower.hasSuffix(suffix) {
-                let prefix = String(token.dropLast(suffix.count))
+        for variant in variants {
+            if let exact = entriesByAliasKey[Self.key(variant)] {
+                append(exact)
+            }
+            if let separatorIndex = variant.lastIndex(where: Self.apostrophes.contains) {
+                let prefix = String(variant[..<separatorIndex])
                 if let matched = entriesByAliasKey[Self.key(prefix)] {
-                    if candidates == nil {
-                        candidates = matched
-                    } else {
-                        candidates?.append(contentsOf: matched)
+                    append(matched)
+                }
+                continue
+            }
+            if let separatorIndex = variant.lastIndex(where: Self.hyphens.contains) {
+                let prefix = String(variant[..<separatorIndex])
+                if let matched = entriesByAliasKey[Self.key(prefix)] {
+                    append(matched)
+                }
+            }
+            let tokenLower = variant.lowercased()
+            if let lowerLast = tokenLower.last, let matchingEndings = Self.endingsByLastLetter[lowerLast] {
+                for suffix in matchingEndings where tokenLower.hasSuffix(suffix) {
+                    let prefix = String(variant.dropLast(suffix.count))
+                    if let matched = entriesByAliasKey[Self.key(prefix)] {
+                        append(matched)
                     }
                 }
             }
-        }
-        if token.first?.isNumber == true {
-            for latinSuffix in Self.latinEndings.keys where tokenLower.hasSuffix(latinSuffix) {
-                let prefix = String(token.dropLast(latinSuffix.count))
-                if let matched = entriesByAliasKey[Self.key(prefix)] {
-                    if candidates == nil {
-                        candidates = matched
-                    } else {
-                        candidates?.append(contentsOf: matched)
+            if variant.first?.isNumber == true {
+                for latinSuffix in Self.latinEndings.keys where tokenLower.hasSuffix(latinSuffix) {
+                    let prefix = String(variant.dropLast(latinSuffix.count))
+                    if let matched = entriesByAliasKey[Self.key(prefix)] {
+                        append(matched)
                     }
                 }
             }

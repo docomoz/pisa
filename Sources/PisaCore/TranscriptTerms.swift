@@ -345,7 +345,8 @@ public enum TranscriptTerms {
                     // join an uppercase acronym through the case-folded key.
                     let plainFunctionWord = (AbbreviationFamilies.isRussianFunctionWord(token) || AbbreviationFamilies.isRussianNumeralHomograph(token)) && token != token.uppercased()
                     if (2...48).contains(token.count), token.contains(where: \.isLetter),
-                       !plainFunctionWord, !known.contains(key(token)), families.known(token) == nil,
+                       !plainFunctionWord, !known.contains(key(token)),
+                       !isKnownApostropheInflection(token, known: known), families.known(token) == nil,
                        !TechnologyVocabulary.isHiddenFromCandidates(token),
                        !isDescriptiveCompound(token), !isSpokenFiller(token),
                        numericExpression.firstMatch(in: token, range: NSRange(location: 0, length: match.range.length)) == nil {
@@ -609,8 +610,10 @@ public enum TranscriptTerms {
                 if knownSpellings[item.spelling] == nil {
                     let spokenBase = String(item.text.dropLast(item.family?.ending.count ?? 0))
                         .trimmingCharacters(in: CharacterSet(charactersIn: "'’" + AbbreviationFamilies.hyphens))
-                    knownSpellings[item.spelling] = known.contains(key(item.text)) || families.known(item.text) != nil ||
-                        (builtIn && technology.hasPersonalSpokenSpelling(spokenBase))
+                    knownSpellings[item.spelling] = known.contains(key(item.text))
+                        || isKnownApostropheInflection(item.text, known: known)
+                        || families.known(item.text) != nil
+                        || (builtIn && technology.hasPersonalSpokenSpelling(spokenBase))
                 }
                 guard knownSpellings[item.spelling] == false else { return false }
                 guard isPhrase else { return true }
@@ -736,6 +739,18 @@ public enum TranscriptTerms {
         // e.g. Сбер → сберовский. These spellings are already ordinary words.
         let derived = regular.contains(term + "а") ? AbbreviationFamilies.adjectiveSuffixes.map { term + $0 } : []
         return [term] + regular + derived
+    }
+
+    private static func isKnownApostropheInflection(_ token: String, known: Set<String>) -> Bool {
+        guard let apos = token.lastIndex(where: { $0 == "'" || $0 == "’" }) else { return false }
+        let stem = String(token[..<apos])
+        let tail = String(token[token.index(after: apos)...])
+        guard !stem.isEmpty, !tail.isEmpty,
+              known.contains(key(stem)),
+              AbbreviationFamilies.ending(tail, numeric: stem.first?.isNumber == true) != nil else {
+            return false
+        }
+        return true
     }
 
     private static func key(_ term: String) -> String {
@@ -1060,7 +1075,7 @@ public enum TranscriptTerms {
         if token.contains(where: \.isNumber) || (letters.first?.isLowercase == true && letters.contains(where: \.isUppercase)) {
             return 3
         }
-        if commonLatin.contains(normalized) { return 0 }
+        if phraseStopwordsLatin.contains(normalized) { return 0 }
         if token.first?.isUppercase == true,
            let previous = preceding.last(where: { !$0.isWhitespace && !"«“\"'([—".contains($0) }),
            !sentenceBreaks.contains(previous) {
@@ -1071,5 +1086,377 @@ public enum TranscriptTerms {
             return 1
         }
         return 0
+    }
+
+    /// Precomputed dictionary lookup for Term Review suggestions and 1-click quick-bind.
+    /// Keeps WordPrefixQuery prefix matches first in original dictionary order, then adds
+    /// ranked matches by learned hints, stem/homoglyph/ё, phonetics, and 1-edit near-misses.
+    public struct DictionarySuggestionIndex: Sendable {
+        private struct Entry: Sendable {
+            let text: String
+            let folded: String
+            let foldedChars: [Character]
+            let isSingleWord: Bool
+            let isCyrillicSingleWord: Bool
+            let isLatinSingleWord: Bool
+            let isCyrillicAcronym: Bool
+            let isLatinAcronym: Bool
+        }
+
+        private static let sortedDerivedEndings = AbbreviationFamilies.derivedEndings.sorted { $0.count > $1.count }
+
+        private let entries: [Entry]
+        private let exactTexts: Set<String>
+        private let entriesByFolded: [String: [Int]]
+        private let entriesByFoldedNoSep: [String: [Int]]
+        private let entriesByInflectedKey: [String: [Int]]
+        private let entriesByPhoneticKey: [String: [Int]]
+        private let entriesByNeutralPhoneticKey: [String: [Int]]
+        private let latinAcronymIndices: [Int]
+        private let cyrillicAcronymIndices: [Int]
+        private let singleWordByFirstChar: [Character: [Int]]
+        private let learnedByKey: [String: [Int]]
+        private let families: AbbreviationFamilies
+
+        public init(vocabulary: String, learnedHints: [String: [String]] = [:]) {
+            var seenExact: Set<String> = []
+            var builtEntries: [Entry] = []
+            var indexByText: [String: Int] = [:]
+            var byFolded: [String: [Int]] = [:]
+            var byFoldedNoSep: [String: [Int]] = [:]
+            var byInflected: [String: [Int]] = [:]
+            var byPhonetic: [String: [Int]] = [:]
+            var byNeutralPhonetic: [String: [Int]] = [:]
+            var latinAcronyms: [Int] = []
+            var cyrillicAcronyms: [Int] = []
+            var byFirstChar: [Character: [Int]] = [:]
+
+            func appendUnique(_ idx: Int, to table: inout [String: [Int]], key: String) {
+                if table[key]?.contains(idx) != true {
+                    table[key, default: []].append(idx)
+                }
+            }
+
+            let rawEntries = VocabularyDictionary.entries(in: vocabulary)
+            builtEntries.reserveCapacity(rawEntries.count)
+            for raw in rawEntries where seenExact.insert(raw.text).inserted {
+                let text = raw.text
+                let idx = builtEntries.count
+                let folded = TranscriptTerms.entityKey(text)
+                let foldedChars = Array(folded)
+                let isSingleWord = !folded.contains(" ")
+                let isCyrillicSingle = isSingleWord && Self.isPureCyrillic(folded)
+                let isLatinSingle = isSingleWord && Self.isPureLatin(folded)
+                let isLatinAcr = (3...6).contains(text.count) && text.allSatisfy { ("A"..."Z").contains($0) }
+                let isCyrillicAcr = (3...6).contains(text.count) && text.unicodeScalars.allSatisfy {
+                    (0x410...0x42F).contains($0.value) || $0.value == 0x401
+                }
+                builtEntries.append(Entry(
+                    text: text,
+                    folded: folded,
+                    foldedChars: foldedChars,
+                    isSingleWord: isSingleWord,
+                    isCyrillicSingleWord: isCyrillicSingle,
+                    isLatinSingleWord: isLatinSingle,
+                    isCyrillicAcronym: isCyrillicAcr,
+                    isLatinAcronym: isLatinAcr
+                ))
+                indexByText[text] = idx
+                appendUnique(idx, to: &byFolded, key: folded)
+
+                let noSep = folded.filter { $0.isLetter || $0.isNumber }
+                if noSep.count >= 4 && noSep != folded {
+                    appendUnique(idx, to: &byFoldedNoSep, key: noSep)
+                }
+
+                for form in TranscriptTerms.dictionaryForms(text) {
+                    appendUnique(idx, to: &byInflected, key: TranscriptTerms.entityKey(form))
+                }
+
+                if isLatinAcr { latinAcronyms.append(idx) }
+                if isCyrillicAcr { cyrillicAcronyms.append(idx) }
+                if (isCyrillicSingle || isLatinSingle), foldedChars.count >= 5, let first = foldedChars.first {
+                    byFirstChar[first, default: []].append(idx)
+                }
+
+                var rawSounds: [String] = []
+                if isCyrillicSingle {
+                    rawSounds.append(folded)
+                }
+                if !isCyrillicSingle || isCyrillicAcr {
+                    rawSounds.append(contentsOf: SpokenVocabulary.phoneticVariants(for: text))
+                }
+                rawSounds.append(contentsOf: TechnologyVocabulary.curatedSpokenAliases(for: text))
+                for sound in rawSounds {
+                    let pk = SpokenVocabulary.phoneticKey(sound)
+                    guard pk.count >= 3 else { continue }
+                    appendUnique(idx, to: &byPhonetic, key: pk)
+                    if pk.count >= 4, pk.last == "A" || pk.last == "E" {
+                        appendUnique(idx, to: &byPhonetic, key: String(pk.dropLast()))
+                    }
+                    let nk = pk.replacingOccurrences(of: "E", with: "A")
+                    if nk.count >= 4 && Self.phoneticConsonantCount(nk) >= 2 {
+                        appendUnique(idx, to: &byNeutralPhonetic, key: nk)
+                        if nk.count >= 5 && nk.last == "A" {
+                            let stripped = String(nk.dropLast())
+                            if Self.phoneticConsonantCount(stripped) >= 2 {
+                                appendUnique(idx, to: &byNeutralPhonetic, key: stripped)
+                            }
+                        }
+                    }
+                }
+            }
+
+            var learned: [String: [Int]] = [:]
+            if !learnedHints.isEmpty {
+                for (observedKey, targets) in LearnedTermHints.invertedIndex(learnedHints, vocabulary: vocabulary) {
+                    let indices = targets.compactMap { indexByText[$0] }
+                    if !indices.isEmpty {
+                        learned[observedKey] = indices
+                    }
+                }
+            }
+
+            self.entries = builtEntries
+            self.exactTexts = seenExact
+            self.entriesByFolded = byFolded
+            self.entriesByFoldedNoSep = byFoldedNoSep
+            self.entriesByInflectedKey = byInflected
+            self.entriesByPhoneticKey = byPhonetic
+            self.entriesByNeutralPhoneticKey = byNeutralPhonetic
+            self.latinAcronymIndices = latinAcronyms
+            self.cyrillicAcronymIndices = cyrillicAcronyms
+            self.singleWordByFirstChar = byFirstChar
+            self.learnedByKey = learned
+            self.families = AbbreviationFamilies(vocabulary)
+        }
+
+        public func suggestions(for query: String, smartLimit: Int = 6) -> [String] {
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !entries.isEmpty else { return [] }
+            var results: [String] = []
+            var seen: Set<Int> = []
+            if let prefixQuery = WordPrefixQuery(trimmed) {
+                for (idx, entry) in entries.enumerated() where entry.text != trimmed && prefixQuery.matches(entry.text) {
+                    if seen.insert(idx).inserted {
+                        results.append(entry.text)
+                    }
+                }
+            }
+            if smartLimit > 0 {
+                let smart = smartMatchIndices(for: trimmed, excluding: seen, limit: smartLimit)
+                for idx in smart {
+                    results.append(entries[idx].text)
+                }
+            }
+            return results
+        }
+
+        /// Returns a high-confidence dictionary target for an observed candidate spelling,
+        /// excluding loose word-prefix expansions (e.g. MapKit -> MapKit Enterprise).
+        public func bestMatch(for candidate: String) -> String? {
+            let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !entries.isEmpty, !exactTexts.contains(trimmed) else { return nil }
+            guard let idx = smartMatchIndices(for: trimmed, excluding: [], limit: 1).first else { return nil }
+            return entries[idx].text
+        }
+
+        private func smartMatchIndices(for trimmed: String, excluding alreadySeen: Set<Int>, limit: Int) -> [Int] {
+            var matched: [Int] = []
+            var seen = alreadySeen
+            func record(_ idx: Int) -> Bool {
+                guard entries[idx].text != trimmed, seen.insert(idx).inserted else { return false }
+                matched.append(idx)
+                return matched.count >= limit
+            }
+            func recordAll(_ indices: [Int]?) -> Bool {
+                guard let indices else { return false }
+                for idx in indices {
+                    if record(idx) { return true }
+                }
+                return false
+            }
+
+            let queryBase = Self.stripApostropheEnding(trimmed)
+            let queryFolded = TranscriptTerms.entityKey(trimmed)
+            let queryBaseFolded = TranscriptTerms.entityKey(queryBase)
+
+            // Tier 1: Learned correction hints.
+            if recordAll(learnedByKey[LearnedTermHints.normalizedKey(trimmed)]) { return matched }
+            if queryBase != trimmed, recordAll(learnedByKey[LearnedTermHints.normalizedKey(queryBase)]) { return matched }
+
+            // Tier 2: Exact folded / ё↔е / family / inflection / mixed-script homoglyph / separator-free.
+            if recordAll(entriesByFolded[queryFolded]) { return matched }
+            if queryBaseFolded != queryFolded, recordAll(entriesByFolded[queryBaseFolded]) { return matched }
+            if let known = families.known(trimmed), recordAll(entriesByFolded[TranscriptTerms.entityKey(known.base)]) {
+                return matched
+            }
+            if recordAll(entriesByInflectedKey[queryFolded]) { return matched }
+            if queryBaseFolded != queryFolded, recordAll(entriesByInflectedKey[queryBaseFolded]) { return matched }
+            if let variants = RecognitionVocabulary.mixedScriptHomoglyphVariants(of: queryBase) {
+                for variant in variants {
+                    if recordAll(entriesByFolded[TranscriptTerms.entityKey(variant)]) { return matched }
+                }
+            }
+            let queryNoSep = queryBaseFolded.filter { $0.isLetter || $0.isNumber }
+            if queryNoSep.count >= 4 {
+                if recordAll(entriesByFolded[queryNoSep]) { return matched }
+                if recordAll(entriesByFoldedNoSep[queryNoSep]) { return matched }
+            }
+
+            let isLowercaseCommonWord = queryBase.first?.isUppercase != true
+                && TranscriptTerms.isCommonRussianWord(queryBaseFolded)
+            let isCommonOrEntity = isLowercaseCommonWord
+                || AbbreviationFamilies.isRussianFunctionWord(queryBaseFolded)
+                || TranscriptTerms.isKnownEntityForm(queryBase)
+            guard !isCommonOrEntity, queryBase.filter(\.isLetter).count >= 2 else { return matched }
+
+            // Tier 3: Phonetic match (exact phonetic key first, then vowel-neutralized).
+            let stems = Self.phoneticQueryStems(for: queryBase, folded: queryBaseFolded)
+            var neutralKeys: [String] = []
+            var seenNeutral: Set<String> = []
+            for stem in stems {
+                let sounds: [String] = Self.isPureCyrillic(stem) ? [stem] : SpokenVocabulary.phoneticVariants(for: stem)
+                for sound in sounds {
+                    let pk = SpokenVocabulary.phoneticKey(sound)
+                    guard pk.count >= 3 else { continue }
+                    if recordAll(entriesByPhoneticKey[pk]) { return matched }
+                    if pk.count >= 4, pk.last == "A" || pk.last == "E",
+                       recordAll(entriesByPhoneticKey[String(pk.dropLast())]) { return matched }
+                    let nk = pk.replacingOccurrences(of: "E", with: "A")
+                    if nk.count >= 4 && Self.phoneticConsonantCount(nk) >= 2 && seenNeutral.insert(nk).inserted {
+                        neutralKeys.append(nk)
+                    }
+                }
+            }
+            for nk in neutralKeys {
+                if recordAll(entriesByNeutralPhoneticKey[nk]) { return matched }
+                if nk.count >= 5 && nk.last == "A" {
+                    let stripped = String(nk.dropLast())
+                    if Self.phoneticConsonantCount(stripped) >= 2,
+                       recordAll(entriesByNeutralPhoneticKey[stripped]) { return matched }
+                }
+            }
+
+            // Tier 4: Acronym near-miss & 1-edit single-word typo.
+            if (2...7).contains(queryBase.count), queryBase.allSatisfy({ ("A"..."Z").contains($0) }) {
+                for idx in latinAcronymIndices {
+                    if RecognitionContext.isLatinAcronymNearMiss(queryBase, of: entries[idx].text, families: families) {
+                        if record(idx) { return matched }
+                    }
+                }
+            }
+            if (3...6).contains(queryBase.count),
+               queryBase.unicodeScalars.allSatisfy({ (0x410...0x42F).contains($0.value) || $0.value == 0x401 }),
+               !families.isExplicit(queryBase) {
+                let queryChars = Array(queryBaseFolded)
+                for idx in cyrillicAcronymIndices {
+                    let entryChars = entries[idx].foldedChars
+                    if (queryChars.first == entryChars.first || queryChars.last == entryChars.last),
+                       Self.editDistanceIsOne(queryChars, entryChars) {
+                        if record(idx) { return matched }
+                    }
+                }
+            }
+            if !queryBaseFolded.contains(" ") {
+                let isCyrillicQuery = Self.isPureCyrillic(queryBaseFolded)
+                let isLatinQuery = Self.isPureLatin(queryBaseFolded)
+                if isCyrillicQuery || isLatinQuery {
+                    let typoStems = isCyrillicQuery
+                        ? Self.cyrillicStemCandidates(for: queryBaseFolded)
+                        : [queryBaseFolded]
+                    for stem in typoStems where stem.count >= 5 {
+                        guard let first = stem.first, let bucket = singleWordByFirstChar[first] else { continue }
+                        let stemChars = Array(stem)
+                        for idx in bucket {
+                            let entry = entries[idx]
+                            guard (isCyrillicQuery && entry.isCyrillicSingleWord)
+                                || (isLatinQuery && entry.isLatinSingleWord) else { continue }
+                            if Self.editDistanceIsOne(stemChars, entry.foldedChars) {
+                                if record(idx) { return matched }
+                            }
+                        }
+                    }
+                }
+            }
+            return matched
+        }
+
+        private static func stripApostropheEnding(_ text: String) -> String {
+            guard let apos = text.lastIndex(where: { $0 == "'" || $0 == "’" }) else { return text }
+            let stem = String(text[..<apos])
+            let tail = String(text[text.index(after: apos)...])
+            guard !stem.isEmpty,
+                  AbbreviationFamilies.ending(tail, numeric: stem.first?.isNumber == true) != nil else { return text }
+            return stem
+        }
+
+        private static func phoneticQueryStems(for original: String, folded: String) -> [String] {
+            if isPureCyrillic(folded) {
+                return cyrillicStemCandidates(for: folded)
+            }
+            return [original]
+        }
+
+        private static func cyrillicStemCandidates(for folded: String) -> [String] {
+            var stems: [String] = [folded]
+            var seen: Set<String> = [folded]
+            for base in RecognitionVocabulary.cyrillicBaseStems(for: folded) where base.count >= 3 && seen.insert(base).inserted {
+                stems.append(base)
+            }
+            for suffix in sortedDerivedEndings where folded.hasSuffix(suffix) {
+                let stem = String(folded.dropLast(suffix.count))
+                if stem.count >= 3 && seen.insert(stem).inserted {
+                    stems.append(stem)
+                }
+            }
+            return stems
+        }
+
+        private static func phoneticConsonantCount(_ key: String) -> Int {
+            key.reduce(0) { count, ch in count + ((ch == "A" || ch == "E") ? 0 : 1) }
+        }
+
+        private static func isPureCyrillic(_ text: String) -> Bool {
+            !text.isEmpty && text.unicodeScalars.allSatisfy {
+                (0x430...0x44F).contains($0.value) || $0.value == 0x451 || $0.value == 0x2D
+            }
+        }
+
+        private static func isPureLatin(_ text: String) -> Bool {
+            !text.isEmpty && text.unicodeScalars.allSatisfy {
+                (97...122).contains($0.value) || $0.value == 0x2D
+            }
+        }
+
+        private static func editDistanceIsOne(_ lhs: [Character], _ rhs: [Character]) -> Bool {
+            let m = lhs.count
+            let n = rhs.count
+            if abs(m - n) > 1 { return false }
+            if m == n {
+                var diffs = 0
+                for i in 0..<m where lhs[i] != rhs[i] {
+                    diffs += 1
+                    if diffs > 1 { return false }
+                }
+                return diffs == 1
+            }
+            let shorter = m < n ? lhs : rhs
+            let longer = m < n ? rhs : lhs
+            var i = 0
+            var j = 0
+            var skipped = false
+            while i < shorter.count && j < longer.count {
+                if shorter[i] == longer[j] {
+                    i += 1
+                    j += 1
+                } else {
+                    if skipped { return false }
+                    skipped = true
+                    j += 1
+                }
+            }
+            return true
+        }
     }
 }

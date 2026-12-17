@@ -50,7 +50,7 @@ enum InterfaceLayoutElement: Hashable {
     case dictionarySearch, dictionaryEntry, dictionaryAdd, dictionaryHint(String), dictionaryEmptySearch, dictionaryResult, dictionaryEdit, dictionaryRow(Int)
     case dictionaryListToggle, dictionaryListEditor, dictionaryListSave, dictionaryUndo, dictionaryNotice, dictionaryDelete(Int)
     case dictionaryTerm(Int), dictionaryEditSave, dictionaryEditCancel, dictionaryListCancel, dictionaryDiscard, dictionaryKeepEditing
-    case termSearch, termReplacement, termSuggestionToggle, termApply, termAdd, termUndo, termDone
+    case termSearch, termReplacement, termSuggestionToggle, termQuickBind, termApply, termAdd, termUndo, termDone
     case termCandidate(String), termSuggestion(String), termOccurrence(String)
     case renameField, folderName, voiceName, voiceSample(UUID), savedVoiceSearch, savedVoiceName
     case folderIcon(String), folderCancel, folderSave

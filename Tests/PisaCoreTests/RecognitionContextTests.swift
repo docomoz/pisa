@@ -2576,4 +2576,153 @@ final class RecognitionContextTests: XCTestCase {
         }
     }
 
+    func testMeetingWideEstablishedTermsAndLatinAcronymNearMissRecovery() throws {
+        let vocab = "HRBP, RND, CRM"
+        let spoken = SpokenVocabulary(vocab)
+        let first = segment(10, 16, "Мы обсудили план найма вместе с HRBP и RND.")
+        let second = segment(30, 36, "Завтра HRBP и RND снова соберутся на синхронизацию.")
+        let farTarget = segment(400, 406, "Нужно отправить этот отчёт в HRPP, также в HRP и передать в RD.")
+        let context = RecognitionContext(segments: [first, second, farTarget])
+
+        let established = context.meetingEstablishedTerms(vocabulary: vocab)
+        XCTAssertTrue(established.contains("HRBP"))
+        XCTAssertTrue(established.contains("RND"))
+        XCTAssertFalse(established.contains("CRM"))
+
+        let retry = try XCTUnwrap(context.plan(
+            for: farTarget,
+            independent: "нужно отправить этот отчет в hrpp также в hrp и передать в rd",
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        ))
+        XCTAssertTrue(retry.acronymNearMissTerms.contains("HRBP"))
+        XCTAssertTrue(retry.acronymNearMissTerms.contains("RND"))
+        XCTAssertFalse(retry.targetSpans(in: farTarget.text, corroboration: "нужно отправить этот отчет в hrpp также в hrp и передать в rd").isEmpty)
+
+        // Acoustic Qwen confirmation repairs the acronym near-misses.
+        let confirmed = RecognitionContext.revisedText(
+            original: farTarget.text,
+            candidate: "Нужно отправить этот отчёт в HRBP, также в HRBP и передать в RND.",
+            corroboration: "нужно отправить этот отчет в hrpp также в hrp и передать в rd",
+            retry: retry,
+            vocabulary: vocab,
+            candidateIsAcoustic: true
+        )
+        XCTAssertEqual(confirmed, "Нужно отправить этот отчёт в HRBP, также в HRBP и передать в RND.")
+
+        // Non-acoustic text-only guess must NOT rewrite established acronym near-misses.
+        let nonAcoustic = RecognitionContext.revisedText(
+            original: farTarget.text,
+            candidate: "Нужно отправить этот отчёт в HRBP, также в HRBP и передать в RND.",
+            corroboration: "нужно отправить этот отчет в hrpp также в hrp и передать в rd",
+            retry: retry,
+            vocabulary: vocab,
+            candidateIsAcoustic: false
+        )
+        XCTAssertNil(nonAcoustic)
+
+        // Negative controls:
+        // 1) Curated catalog acronym HR is never treated as a near-miss of HRBP.
+        let hrTarget = segment(410, 416, "Мы передали анкету в HR утром.")
+        let hrPlan = RecognitionContext(segments: [first, second, hrTarget]).plan(
+            for: hrTarget,
+            independent: "мы передали анкету в hr утром",
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        )
+        XCTAssertTrue(hrPlan?.acronymNearMissTerms.isEmpty ?? true)
+
+        // 2) Single-mention unestablished acronym far away (> 45s) does NOT trigger acronym near-miss.
+        let singleMentionPlan = RecognitionContext(segments: [first, farTarget]).plan(
+            for: farTarget,
+            independent: "нужно отправить этот отчет в hrpp hrp и rd",
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        )
+        XCTAssertTrue(singleMentionPlan?.acronymNearMissTerms.isEmpty ?? true)
+    }
+
+    func testAcousticVerifiedLearnedTermHints() throws {
+        let vocab = "E-COM, HRBP"
+        let hints = [
+            "E-COM": ["Якомовское", "Яковом"],
+            "HRBP": ["HRPP"]
+        ]
+        let spoken = SpokenVocabulary(vocab, learnedHints: hints)
+
+        // 1) Non-lexical observed hint ("Якомовское") triggers focused reread even without prior mention.
+        let nonLexTarget = segment(50, 56, "Проверили Якомовское направление в отчёте.")
+        let nonLexRetry = try XCTUnwrap(RecognitionContext(segments: [nonLexTarget]).plan(
+            for: nonLexTarget,
+            independent: "проверили якомовское направление в отчете",
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        ))
+        XCTAssertTrue(nonLexRetry.learnedHintTerms.contains("E-COM"))
+        XCTAssertFalse(nonLexRetry.targetSpans(in: nonLexTarget.text, corroboration: "проверили якомовское направление в отчете").isEmpty)
+
+        let nonLexConfirmed = RecognitionContext.revisedText(
+            original: nonLexTarget.text,
+            candidate: "Проверили E-COM'овское направление в отчёте.",
+            corroboration: "проверили якомовское направление в отчете",
+            retry: nonLexRetry,
+            vocabulary: vocab,
+            candidateIsAcoustic: true
+        )
+        XCTAssertEqual(nonLexConfirmed, "Проверили E-COM'овское направление в отчёте.")
+
+        // Text-only non-acoustic candidate must never apply a learned hint blindly.
+        let nonLexBlind = RecognitionContext.revisedText(
+            original: nonLexTarget.text,
+            candidate: "Проверили E-COM'овское направление в отчёте.",
+            corroboration: "проверили якомовское направление в отчете",
+            retry: nonLexRetry,
+            vocabulary: vocab,
+            candidateIsAcoustic: false
+        )
+        XCTAssertNil(nonLexBlind)
+
+        // 2) Homonym hint ("Яковом" is a known Russian personal name form) stays quiet when E-COM is not established.
+        let homonymTarget = segment(120, 126, "Поговорили с Яковом перед встречей.")
+        let unestablishedPlan = RecognitionContext(segments: [homonymTarget]).plan(
+            for: homonymTarget,
+            independent: "поговорили с яковом перед встречей",
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        )
+        XCTAssertTrue(unestablishedPlan?.learnedHintTerms.isEmpty ?? true)
+
+        // When E-COM is established in the meeting, homonym hint triggers verification;
+        // audio confirming E-COM applies it, while audio confirming "Яковом" keeps the person's name untouched.
+        let ecom1 = segment(10, 15, "Сегодня обсуждаем стратегию E-COM на квартал.")
+        let ecom2 = segment(25, 30, "По цифрам E-COM вырос на двадцать процентов.")
+        let establishedRetry = try XCTUnwrap(RecognitionContext(segments: [ecom1, ecom2, homonymTarget]).plan(
+            for: homonymTarget,
+            independent: "поговорили с яковом перед встречей",
+            vocabulary: vocab,
+            spokenVocabulary: spoken
+        ))
+        XCTAssertTrue(establishedRetry.learnedHintTerms.contains("E-COM"))
+
+        let acousticEcom = RecognitionContext.revisedText(
+            original: homonymTarget.text,
+            candidate: "Поговорили с E-COM'ом перед встречей.",
+            corroboration: "поговорили с яковом перед встречей",
+            retry: establishedRetry,
+            vocabulary: vocab,
+            candidateIsAcoustic: true
+        )
+        XCTAssertEqual(acousticEcom, "Поговорили с E-COM'ом перед встречей.")
+
+        let acousticYakov = RecognitionContext.revisedText(
+            original: homonymTarget.text,
+            candidate: "Поговорили с Яковом перед встречей.",
+            corroboration: "поговорили с яковом перед встречей",
+            retry: establishedRetry,
+            vocabulary: vocab,
+            candidateIsAcoustic: true
+        )
+        XCTAssertNil(acousticYakov)
+    }
+
 }

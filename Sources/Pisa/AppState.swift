@@ -24,7 +24,7 @@ final class AppState: ObservableObject {
     @Published private var emptySceneAssignments: EmptyStateSceneAssignments
     private let emptySceneDefaults: UserDefaults?
     private static let emptySceneDefaultsKey = "emptyStateSceneAssignments"
-    private var termReplacementUndo: [UUID: (before: [UUID: String], after: [UUID: String])] = [:]
+    private var termReplacementUndo: [UUID: (before: [UUID: String], after: [UUID: String], previousHints: [String: [String]]?)] = [:]
     private let searchIndex = LibrarySearchIndex()
     private var searchGeneration = 0
     private var searchAnalyticsTask: Task<Void, Never>?
@@ -1511,6 +1511,7 @@ final class AppState: ObservableObject {
                                 files: tracks.map { ($0.url, $0.offset) },
                                 modelDirectory: model,
                                 context: currentContext,
+                                learnedHints: preferences.learnedTermHints,
                                 speakerDirectory: speakerDirectory,
                                 verifierDirectory: verifierDirectory,
                                 performance: transcriptionPerformance
@@ -1730,7 +1731,8 @@ final class AppState: ObservableObject {
         }
         var pass = try await transcriber.transcribeWindow(files: files.map { ($0.url, $0.offset) },
             echoHistory: capture.echoHistory, modelDirectory: model,
-            context: preferences.vocabulary, speakerDirectory: library.root.appendingPathComponent("Models/Speakers"),
+            context: preferences.vocabulary, learnedHints: preferences.learnedTermHints,
+            speakerDirectory: library.root.appendingPathComponent("Models/Speakers"),
             verifierDirectory: verifierModelURL(),
             performance: transcriptionPerformance, preceding: preceding, boundaryCheck: boundaryCheck,
             progressUpdate: progress)
@@ -1859,6 +1861,7 @@ final class AppState: ObservableObject {
         if request.turbo { setTurboTranscription(true, for: id, userInitiated: false) }
         Analytics.transcriptionStarted(mode: "batch", reprocess: reprocess)
         let vocabulary = preferences.vocabulary
+        let learnedHints = preferences.learnedTermHints
         processingTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor [self] in
             defer {
                 stopBatchProgressPacer()
@@ -1882,6 +1885,7 @@ final class AppState: ObservableObject {
                     result = try await batchTranscribeOverrideForTest(id)
                 } else {
                     result = try await transcriber.transcribe(files: files, modelDirectory: model, context: vocabulary,
+                        learnedHints: learnedHints,
                         speakerDirectory: library.root.appendingPathComponent("Models/Speakers"), verifierDirectory: verifierModelURL(), performance: transcriptionPerformance,
                         retainProcessedMicrophone: m.audioArchive == nil, checkpointURL: checkpointURL,
                         progressUpdate: { [self] update in
@@ -1890,6 +1894,7 @@ final class AppState: ObservableObject {
                 }
 #else
                 result = try await transcriber.transcribe(files: files, modelDirectory: model, context: vocabulary,
+                    learnedHints: learnedHints,
                     speakerDirectory: library.root.appendingPathComponent("Models/Speakers"), verifierDirectory: verifierModelURL(), performance: transcriptionPerformance,
                     retainProcessedMicrophone: m.audioArchive == nil, checkpointURL: checkpointURL,
                     progressUpdate: { [self] update in
@@ -2655,10 +2660,45 @@ final class AppState: ObservableObject {
         guard !before.isEmpty else { return }
         meeting.segments = updated
         try library.save(meeting)
-        termReplacementUndo[meetingID] = (before, after)
+        var previousHints: [String: [String]]?
+        if !demo {
+            let observed = Array(Set(occurrences.map(\.text)))
+            let updatedHints = LearnedTermHints.recording(
+                observed: observed,
+                as: replacement,
+                vocabulary: preferences.vocabulary,
+                in: preferences.learnedTermHints
+            )
+            if updatedHints != preferences.learnedTermHints {
+                previousHints = preferences.learnedTermHints
+                var updatedPreferences = preferences
+                updatedPreferences.learnedTermHints = updatedHints
+                if (try? library.savePreferences(updatedPreferences)) != nil {
+                    preferences = updatedPreferences
+                } else {
+                    previousHints = nil
+                }
+            }
+        }
+        termReplacementUndo[meetingID] = (before, after, previousHints)
         upsert(meeting)
         Analytics.feature(.termsReplaced)
         exportIfConfigured(meeting)
+    }
+    func recordLearnedTermHint(observed: [String], as term: String) {
+        guard !demo, !observed.isEmpty else { return }
+        let updatedHints = LearnedTermHints.recording(
+            observed: observed,
+            as: term,
+            vocabulary: preferences.vocabulary,
+            in: preferences.learnedTermHints
+        )
+        guard updatedHints != preferences.learnedTermHints else { return }
+        var updatedPreferences = preferences
+        updatedPreferences.learnedTermHints = updatedHints
+        if (try? library.savePreferences(updatedPreferences)) != nil {
+            preferences = updatedPreferences
+        }
     }
     func canUndoTermReplacement(meetingID: UUID) -> Bool {
         guard let undo = termReplacementUndo[meetingID],
@@ -2674,6 +2714,13 @@ final class AppState: ObservableObject {
             if let original = undo.before[meeting.segments[index].id] { meeting.segments[index].text = original }
         }
         try library.save(meeting)
+        if !demo, let previousHints = undo.previousHints {
+            var updatedPreferences = preferences
+            updatedPreferences.learnedTermHints = previousHints
+            if (try? library.savePreferences(updatedPreferences)) != nil {
+                preferences = updatedPreferences
+            }
+        }
         termReplacementUndo[meetingID] = nil
         upsert(meeting)
         exportIfConfigured(meeting)

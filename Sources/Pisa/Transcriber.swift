@@ -129,6 +129,7 @@ actor Transcriber {
     private var previousLiveCacheLimit: Int?
     private var activeShortDecodes = 0
     private var vocabularySource: String?
+    private var learnedHintsSource: [String: [String]] = [:]
     private var spokenVocabulary = SpokenVocabulary("")
     private var contextDiagnostics: [[String: String]] = []
     func recognitionContextDiagnostics() -> [[String: String]] { contextDiagnostics }
@@ -654,6 +655,7 @@ actor Transcriber {
         files: [(URL, Double)],
         modelDirectory: URL,
         context: String,
+        learnedHints: [String: [String]] = [:],
         speakerDirectory: URL,
         verifierDirectory: URL? = nil,
         performance: TranscriptionPerformance
@@ -818,7 +820,7 @@ actor Transcriber {
                 return (vector, Double(excerpt.count) / Double(embSampleRate))
             }
 
-            prepareVocabulary(context)
+            prepareVocabulary(context, learnedHints: learnedHints)
 
             let resolvedVerifier = ParakeetRecognitionPolicy.verifierDirectory(
                 explicit: verifierDirectory,
@@ -1114,13 +1116,15 @@ actor Transcriber {
     }
 
     func transcribe(files: [(URL, Double)], modelDirectory: URL, context: String,
+                    learnedHints: [String: [String]] = [:],
                     speakerDirectory: URL, verifierDirectory: URL? = nil, profiles: [VoiceProfile]? = nil, quiet: Bool = true,
                     performance: TranscriptionPerformance? = nil, live: Bool = false, russianVerification: Bool = true,
                     contextualVerification: Bool = true, preceding: [TranscriptSegment] = [], collectDiagnostics: Bool = false,
                     retainProcessedMicrophone: Bool = true, checkpointURL: URL? = nil,
                     progressUpdate: (@Sendable (TranscriptionProgressUpdate) async -> Void)? = nil,
                     progress: @escaping @Sendable (Double, String) async -> Void) async throws -> [TranscriptSegment] {
-        try await transcribeAudio(files: files, modelDirectory: modelDirectory, context: context, speakerDirectory: speakerDirectory, verifierDirectory: verifierDirectory,
+        try await transcribeAudio(files: files, modelDirectory: modelDirectory, context: context, learnedHints: learnedHints,
+            speakerDirectory: speakerDirectory, verifierDirectory: verifierDirectory,
             profiles: profiles, performance: performance ?? TranscriptionPerformance(mode: quiet ? .quiet : .normal, memoryPolicy: defaultMemoryPolicy), live: live,
             russianVerification: russianVerification, contextualVerification: contextualVerification, preceding: preceding,
             collectDiagnostics: collectDiagnostics, retainProcessedMicrophone: retainProcessedMicrophone, checkpointURL: checkpointURL,
@@ -1128,17 +1132,21 @@ actor Transcriber {
     }
 
     func transcribeWindow(files: [(URL, Double)], echoHistory: [CaptureWindowFile] = [],
-                          modelDirectory: URL, context: String, speakerDirectory: URL, verifierDirectory: URL? = nil,
+                          modelDirectory: URL, context: String, learnedHints: [String: [String]] = [:],
+                          speakerDirectory: URL, verifierDirectory: URL? = nil,
                           performance: TranscriptionPerformance, preceding: [TranscriptSegment],
                           boundaryCheck: WindowBoundaryCheck?,
                           progressUpdate: (@Sendable (TranscriptionProgressUpdate) async -> Void)? = nil,
                           progress: @escaping @Sendable (Double, String) async -> Void = { _, _ in }) async throws -> WindowPass {
-        try await transcribeAudio(files: files, modelDirectory: modelDirectory, context: context, speakerDirectory: speakerDirectory, verifierDirectory: verifierDirectory,
+        try await transcribeAudio(files: files, modelDirectory: modelDirectory, context: context, learnedHints: learnedHints,
+            speakerDirectory: speakerDirectory, verifierDirectory: verifierDirectory,
             performance: performance, live: true, preceding: preceding, echoHistory: echoHistory, boundaryCheck: boundaryCheck,
             progressUpdate: progressUpdate, progress: progress)
     }
 
-    private func transcribeAudio(files: [(URL, Double)], modelDirectory: URL, context: String, speakerDirectory: URL, verifierDirectory: URL? = nil,
+    private func transcribeAudio(files: [(URL, Double)], modelDirectory: URL, context: String,
+                                 learnedHints: [String: [String]] = [:],
+                                 speakerDirectory: URL, verifierDirectory: URL? = nil,
                                  profiles: [VoiceProfile]? = nil, performance: TranscriptionPerformance, live: Bool,
                                  russianVerification: Bool = true, contextualVerification: Bool = true,
                                  preceding: [TranscriptSegment], collectDiagnostics: Bool = false, echoHistory: [CaptureWindowFile] = [],
@@ -1260,7 +1268,7 @@ actor Transcriber {
                 await reportUpdate(fraction, ceiling, description, true)
             }
         }
-        prepareVocabulary(recognitionVocabulary)
+        prepareVocabulary(recognitionVocabulary, learnedHints: learnedHints)
         var generated: URL?
         var sourceMicrophone: URL?
         var scratch: URL?
@@ -4509,19 +4517,21 @@ actor Transcriber {
         return WindowPass(segments: finalSegments)
     }
 
-    private func prepareVocabulary(_ vocabulary: String) {
-        guard vocabularySource != vocabulary else { return }
-        spokenVocabulary = SpokenVocabulary(vocabulary)
+    private func prepareVocabulary(_ vocabulary: String, learnedHints: [String: [String]] = [:]) {
+        guard vocabularySource != vocabulary || learnedHintsSource != learnedHints else { return }
+        spokenVocabulary = SpokenVocabulary(vocabulary, learnedHints: learnedHints)
         vocabularySource = vocabulary
+        learnedHintsSource = learnedHints
     }
 
     /// Replay selected turns against a frozen meeting transcript and existing
     /// audio. Caller can supply the exact padded file-local decode intervals.
     func replayRecognitionContext(_ frozen: [TranscriptSegment], files: [(URL, Double)],
-        modelDirectory: URL, speakerDirectory: URL, verifierDirectory: URL? = nil, vocabulary: String, selected: Set<UUID>,
+        modelDirectory: URL, speakerDirectory: URL, verifierDirectory: URL? = nil, vocabulary: String,
+        learnedHints: [String: [String]] = [:], selected: Set<UUID>,
         suppliedBounds: [UUID: Range<Double>], repeatFirstPass: Bool) async throws -> [TranscriptSegment] {
         contextDiagnostics = []
-        prepareVocabulary(vocabulary)
+        prepareVocabulary(vocabulary, learnedHints: learnedHints)
         let replayPressureMonitor = MemoryPressureMonitor()
         let previousBatchPressureMonitor = batchMemoryPressureMonitor
         batchMemoryPressureMonitor = replayPressureMonitor
@@ -5905,7 +5915,8 @@ actor Transcriber {
                 } ?? false
                 let alreadyPromptedAll: Bool = {
                     guard let prompted = verifiedPromptTerms[segment.id], !prompted.isEmpty,
-                          !retry.hasEndingSites, !hasPhoneticBoundary else {
+                          !retry.hasEndingSites, !hasPhoneticBoundary,
+                          !retry.hasLearnedHints, !retry.hasAcronymNearMisses else {
                         return false
                     }
                     return retry.plannedTerms.allSatisfy { prompted.contains($0.lowercased()) }

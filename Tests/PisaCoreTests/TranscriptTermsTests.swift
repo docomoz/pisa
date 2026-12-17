@@ -664,6 +664,72 @@ final class TranscriptTermsTests: XCTestCase {
         XCTAssertEqual(retained.map(\.id), refreshed.map(\.id))
     }
 
+    func testCandidatesSkipKnownApostropheInflectedBrandsAndExpandedEnglishStopwords() {
+        let segments = [
+            segment("Мы работали с OpenRouter'ом и обсудили AcmeBot maybe today maybe today."),
+            segment("Снова проверили OpenRouter'ом и ClickHouse'а before after before after.")
+        ]
+        let candidatesWithOpenRouter = TranscriptTerms.candidates(in: segments, vocabulary: "OpenRouter\nClickHouse")
+        let texts = Set(candidatesWithOpenRouter.map(\.text))
+        XCTAssertTrue(texts.contains("AcmeBot"))
+        XCTAssertFalse(texts.contains("OpenRouter'ом"))
+        XCTAssertFalse(texts.contains("ClickHouse'а"))
+        XCTAssertFalse(texts.contains("maybe"))
+        XCTAssertFalse(texts.contains("today"))
+        XCTAssertFalse(texts.contains("before"))
+        XCTAssertFalse(texts.contains("after"))
+
+        // Adding OpenRouter later removes OpenRouter'ом from retained candidates immediately.
+        let initialCandidates = TranscriptTerms.candidates(in: segments, vocabulary: "ClickHouse")
+        XCTAssertTrue(initialCandidates.contains { $0.text == "OpenRouter'ом" })
+        let afterAdd = TranscriptTerms.retainingCandidates(initialCandidates, afterAdding: "OpenRouter")
+        XCTAssertFalse(afterAdd.contains { $0.text == "OpenRouter'ом" })
+    }
+
+    func testDictionarySuggestionIndexRankingAndBestMatch() {
+        let vocab = [
+            "E-COM", "HRBP", "RND", "RPS", "Jira", "OpenRouter",
+            "Белтадзе", "Ёлка", "Геопэй", "Сбер",
+            "MapKit Enterprise", "База знаний", "База звонков"
+        ].joined(separator: "\n")
+        let index = TranscriptTerms.DictionarySuggestionIndex(
+            vocabulary: vocab,
+            learnedHints: ["E-COM": ["Яковом"]]
+        )
+
+        // Prefix matches preserve exact original dictionary order.
+        XCTAssertEqual(index.suggestions(for: "Баз"), ["База знаний", "База звонков"])
+        XCTAssertEqual(index.suggestions(for: "MapKit"), ["MapKit Enterprise"])
+
+        // Smart bestMatch covers learned hints, ё↔е, inflections, homoglyphs, phonetics, acronyms, and 1-edit typos.
+        XCTAssertEqual(index.bestMatch(for: "Яковом"), "E-COM")
+        XCTAssertEqual(index.bestMatch(for: "Елка"), "Ёлка")
+        XCTAssertEqual(index.bestMatch(for: "Геопэем"), "Геопэй")
+        XCTAssertEqual(index.bestMatch(for: "Сбером"), "Сбер")
+        XCTAssertEqual(index.bestMatch(for: "рps"), "RPS")
+        XCTAssertEqual(index.bestMatch(for: "Екома"), "E-COM")
+        XCTAssertEqual(index.bestMatch(for: "Екомом"), "E-COM")
+        XCTAssertEqual(index.bestMatch(for: "Яком"), "E-COM")
+        XCTAssertEqual(index.bestMatch(for: "Якомовское"), "E-COM")
+        XCTAssertEqual(index.bestMatch(for: "Джирой"), "Jira")
+        XCTAssertEqual(index.bestMatch(for: "Опенроутером"), "OpenRouter")
+        XCTAssertEqual(index.bestMatch(for: "HRPP"), "HRBP")
+        XCTAssertEqual(index.bestMatch(for: "HRP"), "HRBP")
+        XCTAssertEqual(index.bestMatch(for: "RD"), "RND")
+        XCTAssertEqual(index.bestMatch(for: "Билтадзе"), "Белтадзе")
+
+        // Negative controls: exact matches, loose prefix expansions, common Russian words, unrelated fragments, curated acronyms.
+        XCTAssertNil(index.bestMatch(for: "E-COM"))
+        XCTAssertNil(index.bestMatch(for: "Сбер"))
+        XCTAssertNil(index.bestMatch(for: "MapKit"))
+        XCTAssertNil(index.bestMatch(for: "База"))
+        XCTAssertNil(index.bestMatch(for: "Лунограф"))
+        XCTAssertNil(index.bestMatch(for: "аза з"))
+        XCTAssertNil(index.bestMatch(for: "сбор"))
+        XCTAssertNil(index.bestMatch(for: "HR"))
+        XCTAssertTrue(index.suggestions(for: "аза з").isEmpty)
+    }
+
     private func segment(_ text: String) -> TranscriptSegment {
         var segment = TranscriptSegment(start: 2, end: 4, speaker: "Участник", text: text)
         segment.audioFile = "recording.wav"

@@ -488,6 +488,9 @@ public struct Preferences: Codable, Sendable {
     public var vocabulary = ""
     // Retain manually entered variants when saving preferences from older builds.
     private var storedVocabularyVariants: [String: [String]]?
+    /// Observed ASR misrecognitions mapped to explicit user dictionary terms.
+    /// Used as acoustic verification hints and Term Review suggestions, never as blind text replacements.
+    public var learnedTermHints: [String: [String]] = [:]
     public var keepAudio = true
     public var quietProcessing: Bool? = false
     public var usesQuietProcessing: Bool { quietProcessing ?? true }
@@ -503,7 +506,7 @@ public struct Preferences: Codable, Sendable {
         case schemaVersion, automaticRecording, mcpEnabled, mcpAccessVersion
         case exportBookmark, exportDisplayPath, modelBookmark, modelDisplayPath
         case parakeetModelBookmark, parakeetModelDisplayPath, vocabulary
-        case storedVocabularyVariants, keepAudio, quietProcessing, backgroundTranscription
+        case storedVocabularyVariants, learnedTermHints, keepAudio, quietProcessing, backgroundTranscription
     }
 
     public init(from decoder: Decoder) throws {
@@ -528,6 +531,7 @@ public struct Preferences: Codable, Sendable {
         self.parakeetModelDisplayPath = (try? container.decodeIfPresent(String.self, forKey: .parakeetModelDisplayPath)) ?? nil
         self.vocabulary = try container.decodeIfPresent(String.self, forKey: .vocabulary) ?? ""
         self.storedVocabularyVariants = (try? container.decodeIfPresent([String: [String]].self, forKey: .storedVocabularyVariants)) ?? nil
+        self.learnedTermHints = (try? container.decodeIfPresent([String: [String]].self, forKey: .learnedTermHints)) ?? [:]
         self.keepAudio = try container.decodeIfPresent(Bool.self, forKey: .keepAudio) ?? true
         self.quietProcessing = (try? container.decodeIfPresent(Bool.self, forKey: .quietProcessing)) ?? nil
         self.backgroundTranscription = (try? container.decodeIfPresent(Bool.self, forKey: .backgroundTranscription)) ?? nil
@@ -547,6 +551,7 @@ public struct Preferences: Codable, Sendable {
         try container.encodeIfPresent(parakeetModelDisplayPath, forKey: .parakeetModelDisplayPath)
         try container.encode(vocabulary, forKey: .vocabulary)
         try container.encodeIfPresent(storedVocabularyVariants, forKey: .storedVocabularyVariants)
+        try container.encodeIfPresent(learnedTermHints.isEmpty ? nil : learnedTermHints, forKey: .learnedTermHints)
         try container.encode(keepAudio, forKey: .keepAudio)
         try container.encodeIfPresent(quietProcessing, forKey: .quietProcessing)
         try container.encodeIfPresent(backgroundTranscription, forKey: .backgroundTranscription)
