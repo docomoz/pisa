@@ -288,15 +288,17 @@ test('homepage separates desktop download CTAs from mobile copy-link CTAs and av
   assert.match(page, /Откройте ссылку на&nbsp;Mac, чтобы скачать приложение(?!\.)/);
 });
 
-test('script.js copies [data-copy-link] via clipboard or execCommand fallback and resets label', async () => {
+test('script.js copies [data-copy-link] and .code blocks and tracks analytics events', async () => {
   const script = await readFile(new URL('../dist/script.js', import.meta.url), 'utf8');
   const timers = [];
   const copied = [];
+  const tracked = [];
   const labelNode = { textContent: 'Скопировать ссылку для Mac' };
   const attrs = {
     'data-copy-link': 'https://getpisa.app',
     'data-default-label': 'Скопировать ссылку для Mac',
     'data-copied-label': 'Ссылка скопирована',
+    'data-analytics-location': 'hero',
   };
   const listeners = {};
   const btn = {
@@ -304,14 +306,36 @@ test('script.js copies [data-copy-link] via clipboard or execCommand fallback an
       copyLink: attrs['data-copy-link'],
       defaultLabel: attrs['data-default-label'],
       copiedLabel: attrs['data-copied-label'],
+      analyticsLocation: attrs['data-analytics-location'],
     },
     getAttribute: name => attrs[name] ?? null,
     querySelector: sel => (sel === '[data-copy-label]' ? labelNode : null),
     addEventListener: (type, fn) => { listeners[type] = fn; },
   };
+  const makeCodeBlock = (text, isPrompt = false) => {
+    const blockListeners = {};
+    const copyBtn = { textContent: 'Копировать', addEventListener: (type, fn) => { blockListeners[type] = fn; } };
+    const statusNode = { textContent: '' };
+    return {
+      block: {
+        classList: { contains: cls => cls === 'prompt-code' && isPrompt },
+        querySelector: sel => (sel === '.copy' ? copyBtn : sel === 'code' ? { textContent: text } : sel === '.copy-status' ? statusNode : null),
+      },
+      click: () => blockListeners.click(),
+    };
+  };
+  const brewBlock = makeCodeBlock('brew install --cask docomoz/tap/pisa');
+  const mcpBlock = makeCodeBlock('claude mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp');
+  const promptBlock = makeCodeBlock('Собери итоги сегодняшних встреч', true);
   const liveNode = { setAttribute() {}, className: '' };
   const document = {
-    querySelectorAll: sel => (sel === '[data-copy-link]' ? [btn] : []),
+    querySelectorAll: sel => (
+      sel === '[data-copy-link]'
+        ? [btn]
+        : sel === '.code'
+          ? [brewBlock.block, mcpBlock.block, promptBlock.block]
+          : []
+    ),
     querySelector: sel => (sel === '[data-copy-live]' ? liveNode : null),
     createElement: () => ({
       style: {},
@@ -331,6 +355,7 @@ test('script.js copies [data-copy-link] via clipboard or execCommand fallback an
       setTimeout: fn => { timers.push(fn); return timers.length; },
       clearTimeout() {},
       location: { origin: 'https://getpisa.app', href: 'https://getpisa.app/' },
+      pisaTrack: (name, value) => { tracked.push([name, value]); },
     },
     navigator: {
       clipboard: { writeText: async text => { copied.push(text); } },
@@ -342,6 +367,16 @@ test('script.js copies [data-copy-link] via clipboard or execCommand fallback an
   assert.equal(labelNode.textContent, 'Ссылка скопирована');
   timers.at(-1)();
   assert.equal(labelNode.textContent, 'Скопировать ссылку для Mac');
+
+  await brewBlock.click();
+  await mcpBlock.click();
+  await promptBlock.click();
+  assert.deepEqual(tracked, [
+    ['copy_site_link', 'hero'],
+    ['copy_install_command', undefined],
+    ['copy_mcp_command', undefined],
+    ['copy_prompt', undefined],
+  ]);
 });
 
 test('#features renders 6 .feature-toggle accordion items (1st open) and #privacy renders 3 .fact items', async () => {

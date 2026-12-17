@@ -40,6 +40,8 @@ document.querySelectorAll('.code').forEach(block => {
     const copied = await copyText(command.textContent);
     if (copied) {
       if (/^brew /.test(command.textContent)) window.pisaTrack?.('copy_install_command');
+      else if (isPrompt) window.pisaTrack?.('copy_prompt');
+      else if (/\bmcp\s+add\b/.test(command.textContent)) window.pisaTrack?.('copy_mcp_command');
       copy.textContent = 'Скопировано';
       if (status) status.textContent = isPrompt ? 'Промпт скопирован' : 'Команда скопирована';
       window.clearTimeout?.(resetTimer);
@@ -113,6 +115,7 @@ document.querySelectorAll('[data-copy-link]').forEach(button => {
     const copied = await copyText(url);
     window.clearTimeout?.(resetTimer);
     if (copied) {
+      window.pisaTrack?.('copy_site_link', button.dataset?.analyticsLocation ?? button.getAttribute?.('data-analytics-location'));
       labelNode.textContent = copiedLabel;
       announceCopyStatus(copiedLabel);
       resetTimer = window.setTimeout(() => { labelNode.textContent = defaultLabel; }, 2200);

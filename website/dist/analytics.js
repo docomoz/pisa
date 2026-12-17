@@ -9,29 +9,41 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
   window.dataLayer = window.dataLayer || [];
   function gtag() { window.dataLayer.push(arguments); }
   gtag('js', new Date());
-  const pageLocation = window.location.origin + window.location.pathname;
+  const allowedUtmParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term'];
+  let pageLocation = window.location.origin + window.location.pathname;
+  try {
+    const currentUrl = new URL(pageLocation + (window.location.search || ''));
+    const cleanUrl = new URL(pageLocation);
+    for (const key of allowedUtmParams) {
+      const value = currentUrl.searchParams.get(key);
+      if (value) cleanUrl.searchParams.set(key, value);
+    }
+    pageLocation = cleanUrl.href;
+  } catch {}
   let pageReferrer = '';
   try { if (document.referrer) pageReferrer = new URL(document.referrer).origin; } catch {}
+  const pageTitle = document.title?.trim() || 'Pisa';
   gtag('config', measurementId, {
     page_location: pageLocation,
     page_referrer: pageReferrer,
-    page_title: 'Pisa',
+    page_title: pageTitle,
     allow_google_signals: false,
     allow_ad_personalization_signals: false,
   });
 
   // Only fixed event names and enumerated values are sent, never user input or URLs.
   const locations = new Set(['header', 'hero', 'install']);
-  const destinations = new Set(['source', 'install_guide', 'privacy']);
+  const destinations = new Set(['source', 'install_guide', 'privacy', 'issues']);
+  const simpleEvents = new Set(['copy_install_command', 'copy_mcp_command', 'copy_prompt', 'contact_click']);
   window.pisaTrack = (name, value) => {
     if (name === 'install_guide_click' && locations.has(value)) {
       gtag('event', name, { cta_location: value });
-    } else if (name === 'download_click') {
+    } else if (name === 'download_click' || name === 'copy_site_link') {
       if (locations.has(value)) gtag('event', name, { cta_location: value });
       else gtag('event', name);
     } else if (name === 'github_click' && destinations.has(value)) {
       gtag('event', name, { github_destination: value });
-    } else if (name === 'copy_install_command' || name === 'contact_click') {
+    } else if (simpleEvents.has(name)) {
       gtag('event', name);
     }
   };
@@ -58,7 +70,7 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
       }
     } else if (href?.startsWith('https://github.com/docomoz/pisa')) {
       window.pisaTrack('github_click', link.getAttribute('data-analytics-destination'));
-    } else if (href === 'https://t.me/docomoz') {
+    } else if (href === 'https://t.me/docomoz' || href === 'mailto:maxim@docomoz.com') {
       window.pisaTrack('contact_click');
     }
   });

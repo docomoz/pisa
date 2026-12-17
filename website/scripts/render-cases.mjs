@@ -144,7 +144,7 @@ function renderHeader({ isHub = false } = {}) {
         <a class="nav-secondary" href="/#privacy">Приватность</a>
         <a class="header-source" href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
         <a class="button button-small desktop-only" href="/#install-guide" data-analytics-location="header">Скачать</a>
-        <button class="button button-small mobile-only header-copy-link" type="button" data-copy-link="https://getpisa.app" data-default-label="Ссылка" data-copied-label="Скопировано" aria-label="Скопировать ссылку на сайт Pisa"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Ссылка</span></button>
+        <button class="button button-small mobile-only header-copy-link" type="button" data-copy-link="https://getpisa.app" data-default-label="Ссылка" data-copied-label="Скопировано" data-analytics-location="header" aria-label="Скопировать ссылку на сайт Pisa"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Ссылка</span></button>
       </nav>
     </div>
   </header>`;
@@ -318,7 +318,7 @@ ${groupsHtml}
         <h2 id="hub-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
         <p class="requirements">${DEFAULT_REQUIREMENTS}</p>
         <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
-        <button class="button button-large mobile-only" type="button" data-copy-link="https://getpisa.app" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
+        <button class="button button-large mobile-only" type="button" data-copy-link="https://getpisa.app" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
         <p class="install-steps mobile-only">Откройте ссылку на&nbsp;Mac, чтобы скачать приложение</p>
       </div>
     </section>
@@ -542,7 +542,7 @@ ${renderHeader({ isHub: false })}
       <p class="lead case-hero-lead">${item.lead ?? escapeHtml(item.seoDescription)}</p>
       <div class="case-hero-actions">
         <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
-        <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
+        <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
         <a class="button button-secondary button-large" href="/#mcp">Подключить MCP</a>
       </div>
       <p class="requirements">${item.requirements ?? DEFAULT_REQUIREMENTS}</p>
@@ -651,7 +651,7 @@ ${relatedItems.map(renderCaseCardLink).join('\n')}
         <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
         <p class="requirements">${DEFAULT_REQUIREMENTS}</p>
         <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
-        <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
+        <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
         <p class="install-steps mobile-only">Откройте ссылку на&nbsp;Mac, чтобы скачать приложение</p>
       </div>
     </section>
