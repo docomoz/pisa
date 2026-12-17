@@ -62,6 +62,8 @@ CORE_TEST_ALIASES = {
     "VoiceNameDraft.swift": "InterfacePresentationRegressionTests.swift",
     "MCPClientConfiguration.swift": "MCPContextTests.swift",
     "MCP.swift": "MCPContextTests.swift",
+    "MCPHTTP.swift": "MCPHTTPTests.swift",
+    "AppDistribution.swift": "TranscriptLinkTests.swift",
     "MCPSnapshot.swift": "MCPSnapshotTests.swift",
     "MCPXPC.swift": "MCPTransportTests.swift",
 }

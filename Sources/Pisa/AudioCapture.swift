@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import CoreMedia
 import CoreAudio
+import os
 
 struct CaptureMeterSample: Sendable {
     var peak: Float = 0
@@ -64,7 +65,22 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     private var started = Date()
     private var writeError: Error?
     private var isStartingCapture = false
+    private struct TrackDiagnostics {
+        var receivedBuffers = 0
+        var nonZeroBuffers = 0
+        var writtenFrames: Int64 = 0
+        var maxPeak: Float = 0
+        var sumSquares: Double = 0
+        var sampleCount: Int64 = 0
+        var lastLogUptime: Double = 0
+    }
+
+    private static let diagnosticsLog = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.docomoz.pisa",
+        category: "AudioDiagnostics"
+    )
     private var meters: [CaptureTrack: CaptureMeterSample] = [:]
+    private var trackDiagnostics: [CaptureTrack: TrackDiagnostics] = [:]
     var onFailure: ((String) -> Void)?
 #if PISA_TESTS
     struct StartupTestHooks: @unchecked Sendable {
@@ -106,6 +122,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
                 self.pendingFirstTimes = [:]
                 self.writeError = nil
                 self.meters = [:]
+                self.trackDiagnostics = [:]
                 self.started = Date()
                 self.isStartingCapture = true
                 continuation.resume()
@@ -138,6 +155,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
                     self.pendingFirstTimes = [:]
                     self.writeError = nil
                     self.meters = [:]
+                    self.trackDiagnostics = [:]
                     continuation.resume()
                 }
             }
@@ -615,6 +633,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
                 let files = self.paths.values.filter { FileManager.default.fileExists(atPath: $0.path) }.map(\.lastPathComponent).sorted()
                 var offsets: [String: Double] = [:]
                 for (type, time) in self.firstTimes { if let name = self.paths[type]?.lastPathComponent { offsets[name] = time - minimum } }
+                self.logDiagnosticsSummary(reason: "stop", duration: Date().timeIntervalSince(self.started))
                 continuation.resume(returning: CaptureResult(files: files, offsets: offsets, duration: Date().timeIntervalSince(self.started), warning: self.writeError?.localizedDescription))
             }
         }
@@ -757,11 +776,45 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     }
 
     private func updateMeter(for type: CaptureTrack, buffer: AVAudioPCMBuffer, writer: AVAudioFile, sampleRate: Double) {
+        let level = rms(buffer)
+        let now = ProcessInfo.processInfo.systemUptime
         var meter = meters[type] ?? CaptureMeterSample()
-        meter.peak = max(meter.peak, rms(buffer))
+        meter.peak = max(meter.peak, level)
         meter.seconds = Double(writer.length) / sampleRate
-        meter.lastWrite = ProcessInfo.processInfo.systemUptime
+        meter.lastWrite = now
         meters[type] = meter
+
+        var diag = trackDiagnostics[type] ?? TrackDiagnostics(lastLogUptime: now)
+        diag.receivedBuffers += 1
+        if level > 1e-6 { diag.nonZeroBuffers += 1 }
+        diag.writtenFrames = writer.length
+        diag.maxPeak = max(diag.maxPeak, level)
+        let samples = Int64(buffer.frameLength) * Int64(max(1, Int(buffer.format.channelCount)))
+        diag.sumSquares += Double(level) * Double(level) * Double(samples)
+        diag.sampleCount += samples
+        if now - diag.lastLogUptime >= 30 {
+            diag.lastLogUptime = now
+            trackDiagnostics[type] = diag
+            logDiagnosticsSummary(reason: "periodic", duration: Date().timeIntervalSince(started))
+        } else {
+            trackDiagnostics[type] = diag
+        }
+    }
+
+    private func logDiagnosticsSummary(reason: String, duration: Double) {
+        let mic = trackDiagnostics[.microphone] ?? TrackDiagnostics()
+        let sys = trackDiagnostics[.audio] ?? TrackDiagnostics()
+        let micRMS = mic.sampleCount > 0 ? sqrt(mic.sumSquares / Double(mic.sampleCount)) : 0
+        let sysRMS = sys.sampleCount > 0 ? sqrt(sys.sumSquares / Double(sys.sampleCount)) : 0
+        let delta: Double
+        if let micFirst = firstTimes[.microphone], let sysFirst = firstTimes[.audio] {
+            delta = sysFirst - micFirst
+        } else {
+            delta = .nan
+        }
+        Self.diagnosticsLog.notice(
+            "capture[\(reason, privacy: .public)] dur=\(duration, format: .fixed(precision: 1))s delta=\(delta, format: .fixed(precision: 3))s mic(buf=\(mic.receivedBuffers),nz=\(mic.nonZeroBuffers),frames=\(mic.writtenFrames),rms=\(micRMS, format: .fixed(precision: 4)),peak=\(mic.maxPeak, format: .fixed(precision: 4))) sys(buf=\(sys.receivedBuffers),nz=\(sys.nonZeroBuffers),frames=\(sys.writtenFrames),rms=\(sysRMS, format: .fixed(precision: 4)),peak=\(sys.maxPeak, format: .fixed(precision: 4)))"
+        )
     }
 
     private func flushNormalizer(for type: CaptureTrack) {
@@ -819,26 +872,64 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     }
 }
 
+enum CallAudioProbeResult: Equatable, Sendable {
+    case active(inspectedProcesses: Int)
+    case inactive(inspectedProcesses: Int)
+    case unavailable(status: OSStatus, stage: String)
+}
+
 /// Process-level audio state; no screen inspection, keystrokes, or window titles.
 enum CallAudioProbe {
-    static func isActive() -> Bool {
+    static func probe() -> CallAudioProbeResult {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0
         let system = AudioObjectID(kAudioObjectSystemObject)
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr else { return false }
+        let sizeStatus = AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size)
+        guard sizeStatus == noErr else { return .unavailable(status: sizeStatus, stage: "process_list_size") }
         var processes = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes) == noErr else { return false }
+        let listStatus = AudioObjectGetPropertyData(system, &address, 0, nil, &size, &processes)
+        guard listStatus == noErr else { return .unavailable(status: listStatus, stage: "process_list_data") }
+        let ownPrefix = Bundle.main.bundleIdentifier ?? "com.docomoz.pisa"
+        var inspectedProcesses = 0
+        var firstFailureStatus: OSStatus = noErr
+        var firstFailureStage = ""
         for process in processes {
             var bundle: CFString = "" as CFString
             var bundleSize = UInt32(MemoryLayout<CFString>.size)
             var property = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-            guard AudioObjectGetPropertyData(process, &property, 0, nil, &bundleSize, &bundle) == noErr, !(bundle as String).isEmpty, !(bundle as String).hasPrefix(Bundle.main.bundleIdentifier ?? "com.docomoz.pisa") else { continue }
-            // Microphone use is a heuristic for calls, including browser calls. Playback alone must not start recording.
-            for selector in [kAudioProcessPropertyIsRunningInput] {
-                property.mSelector = selector; var running: UInt32 = 0; var count = UInt32(MemoryLayout<UInt32>.size)
-                if AudioObjectGetPropertyData(process, &property, 0, nil, &count, &running) == noErr, running != 0 { return true }
+            let bundleStatus = AudioObjectGetPropertyData(process, &property, 0, nil, &bundleSize, &bundle)
+            guard bundleStatus == noErr else {
+                if firstFailureStatus == noErr {
+                    firstFailureStatus = bundleStatus
+                    firstFailureStage = "process_bundle_id"
+                }
+                continue
             }
+            let bundleID = bundle as String
+            guard !bundleID.isEmpty, !bundleID.hasPrefix(ownPrefix) else { continue }
+            // Microphone use is a heuristic for calls, including browser calls. Playback alone must not start recording.
+            property.mSelector = kAudioProcessPropertyIsRunningInput
+            var running: UInt32 = 0
+            var count = UInt32(MemoryLayout<UInt32>.size)
+            let inputStatus = AudioObjectGetPropertyData(process, &property, 0, nil, &count, &running)
+            guard inputStatus == noErr else {
+                if firstFailureStatus == noErr {
+                    firstFailureStatus = inputStatus
+                    firstFailureStage = "process_is_running_input"
+                }
+                continue
+            }
+            inspectedProcesses += 1
+            if running != 0 { return .active(inspectedProcesses: inspectedProcesses) }
         }
+        if !processes.isEmpty, inspectedProcesses == 0, firstFailureStatus != noErr {
+            return .unavailable(status: firstFailureStatus, stage: firstFailureStage)
+        }
+        return .inactive(inspectedProcesses: inspectedProcesses)
+    }
+
+    static func isActive() -> Bool {
+        if case .active = probe() { return true }
         return false
     }
 }

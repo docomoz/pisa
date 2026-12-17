@@ -65,6 +65,21 @@ DMG для Apple Silicon, подписанный список обновлен�
 3. Проверьте готовый релиз после загрузки DMG из GitHub: убедитесь, что Gatekeeper принимает образ и `Pisa.app` (`spctl --assess` и `xcrun stapler validate`), выполните первый запуск `Pisa.app` из «Программ» без снятия карантина через `xattr` и проверьте «Проверить обновления…» в предыдущей версии с поддержкой Sparkle.
 4. Скопируйте сгенерированный `pisa.rb` в `Casks/` репозитория tap, проверьте `brew audit --cask --strict --online docomoz/tap/pisa` и опубликуйте изменение. Строка `auto_updates true` сообщает Homebrew, что Pisa сама устанавливает новые версии. Для принудительного обновления через Homebrew используйте `brew upgrade --cask --greedy docomoz/tap/pisa`.
 
+## Канал Mac App Store и TestFlight
+
+Для Mac App Store на той же ветке `main` собирается отдельный таргет `PisaAppStore` (`com.docomoz.pisa.mas`, `PisaStore.app`, схема `pisa-store://`, флаг компиляции `PISA_APP_STORE`). В этой сборке исключены Sparkle, переключатель обновлений/бета-канала, TelemetryDeck, App Group, `LaunchAgent` и внешние MCP-хелперы; вместо stdio+XPC работает встроенный Streamable HTTP MCP на `127.0.0.1`.
+
+Для архивирования и экспорта подписанного `.pkg` на Mac нужны сертификаты `Apple Distribution` и `3rd Party Mac Developer Installer`, установленный профиль `Pisa Store Mac App Store` (`MAC_APP_STORE`) и API-ключ App Store Connect:
+
+```sh
+./scripts/archive-app-store.sh --export --build-number <N>
+export API_PRIVATE_KEYS_DIR="$HOME/.appstoreconnect/private_keys"
+xcrun altool --validate-app -f build/appstore/export-<VERSION>-<N>/PisaStore.pkg -t macos --apiKey <KEY_ID> --apiIssuer <ISSUER_ID>
+xcrun altool --upload-app   -f build/appstore/export-<VERSION>-<N>/PisaStore.pkg -t macos --apiKey <KEY_ID> --apiIssuer <ISSUER_ID>
+```
+
+Скрипт `archive-app-store.sh` подготавливает зависимости (`scripts/prepare-dependencies.sh`), собирает `arm64`-архив, проверяет отсутствие Sparkle, `pisa-mcp`, `LaunchAgents`, ключей `SU*` и `temporary-exception`, проверяет наличие `libsherpa-onnx-c-api.dylib`, `libonnxruntime.dylib`, `mlx-swift_Cmlx/.../default.metallib`, `Licenses`, `PrivacyInfo.xcprivacy` и подпись `codesign --verify --deep --strict`.
+
 ## Автоматическая версия коммитов
 
 После клонирования выполните `python3 scripts/versioning/install.py`. Установка действует на все рабочие деревья этой копии Git. При обычном `git commit` хук выбирает следующий patch-номер и номер сборки с учётом локально известных веток, удалённых веток и тегов. Другие неиндексированные изменения файла сохраняются. Перед работой с несколькими копиями обновляйте ссылки через `git fetch --all --tags`: независимые копии без актуальных ссылок могут выбрать одинаковые номера.

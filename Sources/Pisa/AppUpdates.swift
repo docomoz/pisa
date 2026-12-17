@@ -1,7 +1,33 @@
 import Combine
 import Foundation
+#if !PISA_APP_STORE
 import Sparkle
+#endif
 
+#if PISA_APP_STORE
+@MainActor
+final class AppUpdates: NSObject, ObservableObject {
+    static let shared = AppUpdates()
+
+    @Published private(set) var isReady = false
+    @Published private(set) var canCheck = false
+    @Published private(set) var installsAutomatically = false
+    @Published private(set) var phase: AppUpdatePhase = .idle
+
+    var canInstallUpdate: Bool { false }
+    var presentation: AppUpdatePresentation {
+        AppUpdatePresentation(phase: .idle, isReady: false, canCheck: false, canInstallUpdate: false)
+    }
+    var settingsButtonTitle: String { presentation.settingsButtonTitle }
+    var menuItemTitle: String { presentation.menuItemTitle }
+    var isBusy: Bool { false }
+
+    func start() {}
+    func checkAutomatically() {}
+    func check() {}
+    func setAutomaticInstallation(_ enabled: Bool) {}
+}
+#else
 @MainActor
 final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
     static let shared = AppUpdates()
@@ -235,3 +261,4 @@ extension AppUpdates: @preconcurrency SPUStandardUserDriverDelegate {
         }
     }
 }
+#endif

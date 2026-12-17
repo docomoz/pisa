@@ -13,14 +13,14 @@ public struct TranscriptLink: Equatable, Sendable {
 
     public var url: URL {
         var parts = URLComponents()
-        parts.scheme = "pisa"; parts.host = "meeting"; parts.path = "/" + meetingID.uuidString
+        parts.scheme = AppDistribution.urlScheme; parts.host = "meeting"; parts.path = "/" + meetingID.uuidString
         parts.queryItems = [URLQueryItem(name: "segment", value: segmentID.uuidString), URLQueryItem(name: "time", value: String(time))]
         return parts.url!
     }
 
     public init?(url: URL) {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.scheme == "pisa", parts.host == "meeting", parts.user == nil, parts.password == nil,
+              parts.scheme == AppDistribution.urlScheme, parts.host == "meeting", parts.user == nil, parts.password == nil,
               parts.port == nil, parts.fragment == nil,
               parts.percentEncodedPath == parts.path,
               parts.path.first == "/", let meeting = UUID(uuidString: String(parts.path.dropFirst())),

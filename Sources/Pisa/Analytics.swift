@@ -26,7 +26,7 @@ enum Analytics {
     }
 
     private static var isPreview: Bool {
-#if DEBUG || PISA_TESTS
+#if DEBUG || PISA_TESTS || PISA_APP_STORE
         true
 #else
         ProcessInfo.processInfo.environment["PISA_DISABLE_ANALYTICS"] == "1"

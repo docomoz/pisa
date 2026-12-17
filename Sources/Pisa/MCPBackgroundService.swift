@@ -31,6 +31,16 @@ final class MCPBackgroundService {
     func openLoginItemsSettings() {
         openLoginItemsCountForTest += 1
     }
+#elseif PISA_APP_STORE
+    func sync(enabled: Bool) {
+        onStatusChange?(.disabled)
+    }
+
+    func refreshStatus(enabled: Bool) {
+        onStatusChange?(.disabled)
+    }
+
+    func openLoginItemsSettings() {}
 #else
     private var generation: UInt64 = 0
     private var pendingTask: Task<Void, Never>?

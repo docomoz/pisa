@@ -6,9 +6,63 @@ import Darwin
 import Glibc
 #endif
 
+public enum MCPHTTPClientFormat: String, CaseIterable, Hashable, Sendable {
+    case codex = "Codex"
+    case claudeCode = "Claude Code"
+    case json = "JSON"
+}
+
 public enum MCPClientConfiguration {
+    public static let httpTokenEnvironmentVariable = "PISA_MCP_TOKEN"
+    public static let maskedTokenPlaceholder = "••••••••"
+
     public static func toml(commandPath: String) -> String {
-        let escaped = commandPath.unicodeScalars.map { scalar -> String in
+        let escaped = escapeTOML(commandPath)
+        return "[mcp_servers.pisa]\ncommand = \"\(escaped)\""
+    }
+
+    public static func httpURL(port: UInt16) -> String {
+        "http://127.0.0.1:\(port)/mcp"
+    }
+
+    public static func httpConfiguration(for format: MCPHTTPClientFormat, port: UInt16, token: String) -> String {
+        let url = httpURL(port: port)
+        switch format {
+        case .codex:
+            let escapedURL = escapeTOML(url)
+            let escapedToken = escapeTOML(token)
+            return """
+            [mcp_servers.pisa]
+            url = "\(escapedURL)"
+            http_headers = { Authorization = "Bearer \(escapedToken)" }
+            """
+        case .claudeCode:
+            let escapedToken = escapeDoubleQuotedShell(token)
+            return "claude mcp add --transport http pisa \(url) --header \"Authorization: Bearer \(escapedToken)\""
+        case .json:
+            let escapedURL = escapeJSON(url)
+            let escapedToken = escapeJSON(token)
+            return """
+            {
+              "mcpServers": {
+                "pisa": {
+                  "url": "\(escapedURL)",
+                  "headers": {
+                    "Authorization": "Bearer \(escapedToken)"
+                  }
+                }
+              }
+            }
+            """
+        }
+    }
+
+    public static func httpConfigurationPreview(for format: MCPHTTPClientFormat, port: UInt16) -> String {
+        httpConfiguration(for: format, port: port, token: maskedTokenPlaceholder)
+    }
+
+    private static func escapeTOML(_ value: String) -> String {
+        value.unicodeScalars.map { scalar -> String in
             switch scalar.value {
             case 0x22: return "\\\""
             case 0x5C: return "\\\\"
@@ -16,7 +70,19 @@ public enum MCPClientConfiguration {
             default: return String(scalar)
             }
         }.joined()
-        return "[mcp_servers.pisa]\ncommand = \"\(escaped)\""
+    }
+
+    private static func escapeJSON(_ value: String) -> String {
+        escapeTOML(value)
+    }
+
+    private static func escapeDoubleQuotedShell(_ value: String) -> String {
+        value.unicodeScalars.map { scalar -> String in
+            switch scalar {
+            case "\"", "\\", "$", "`": return "\\\(scalar)"
+            default: return String(scalar)
+            }
+        }.joined()
     }
 }
 
@@ -109,11 +175,16 @@ public final class MCPHandler: @unchecked Sendable {
         }
     }
 
-    static func initializeResult(params: [String: Any]) -> [String: Any] {
+    public static func initializeResult(
+        params: [String: Any],
+        supportedProtocolVersions: [String] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+    ) -> [String: Any] {
         let requested = params["protocolVersion"] as? String ?? ""
-        let supported = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+        let negotiated = supportedProtocolVersions.contains(requested)
+            ? requested
+            : (supportedProtocolVersions.first ?? "2025-11-25")
         return [
-            "protocolVersion": supported.contains(requested) ? requested : "2025-11-25",
+            "protocolVersion": negotiated,
             "capabilities": ["tools": ["listChanged": false]],
             "serverInfo": ["name": "pisa", "version": "0.2.0"],
             "instructions": """

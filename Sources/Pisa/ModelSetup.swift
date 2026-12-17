@@ -17,7 +17,7 @@ final class ModelSetup: ObservableObject {
     private(set) var installedUsingCustomVerifier = false
     private let root: URL
     private let manifestURL: URL?
-    private let memoryPolicy: SystemMemoryPolicy
+    let memoryPolicy: SystemMemoryPolicy
     private let customModel: () -> URL?
     private let usesCustomModel: () -> Bool
     private let customVerifier: () -> URL?
@@ -71,6 +71,9 @@ final class ModelSetup: ObservableObject {
             if presentWhenNeeded { presented = true }
             return
         }
+        if FileManager.default.fileExists(atPath: root.path) {
+            ModelInstaller.excludeFromBackup(root)
+        }
         operation = Task { [weak self] in
             // Existing custom MLX folders remain supported, without applying the official
             // download's hashes to a different model version.
@@ -121,6 +124,9 @@ final class ModelSetup: ObservableObject {
         error = nil; progress = nil; phase = .downloading
         missingDownloadBytes = nil
         let token = UUID(); generation = token
+        if FileManager.default.fileExists(atPath: root.path) {
+            ModelInstaller.excludeFromBackup(root)
+        }
         operation = Task { [weak self] in
             let coordinator = self
             let worker = Task.detached(priority: .utility) {
@@ -213,7 +219,17 @@ struct ModelSetupView: View {
                 } else {
                     item("waveform", "Речь и участники", "Русский и английский · локальная обработка")
                     Divider().opacity(0.5)
+#if PISA_APP_STORE
+                    item(
+                        "internaldrive",
+                        setup.memoryPolicy.isConstrained ? "До 6,7 ГБ на Mac" : "До 7,6 ГБ на Mac",
+                        setup.memoryPolicy.isConstrained
+                            ? "4,5 ГБ распознавание речи и 2,3 ГБ названия встреч после расшифровки · загрузка с Hugging Face"
+                            : "5,3 ГБ распознавание речи и 2,3 ГБ названия встреч после расшифровки · загрузка с Hugging Face"
+                    )
+#else
                     item("internaldrive", "Около 5,5 ГБ на Mac", "Загрузка с Hugging Face · аудио остаётся у вас")
+#endif
                 }
             }.padding(PisaDesign.Spacing.content).plainSurface().padding(.bottom, PisaDesign.Spacing.section)
             if setup.busy {

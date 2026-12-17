@@ -116,6 +116,13 @@ public struct ModelInstaller: Sendable {
         }
     }
 
+    public static func excludeFromBackup(_ url: URL) {
+        var target = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? target.setResourceValues(values)
+    }
+
     public func install(progress: @escaping @Sendable (ModelInstallProgress) -> Void = { _ in }) async throws {
         let missing = try missingAssets()
         for asset in assets {
@@ -125,9 +132,13 @@ public struct ModelInstaller: Sendable {
                 Self.removePartialFiles(partURL: partURL, metaURL: Self.metaURL(for: partURL))
             }
         }
+        if FileManager.default.fileExists(atPath: root.path) {
+            Self.excludeFromBackup(root)
+        }
         guard !missing.isEmpty else { return }
 
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        Self.excludeFromBackup(root)
         var computedExpectedBytes: Int64 = 0
         var remainingNeeded: Int64 = 0
         for asset in missing {

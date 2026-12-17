@@ -121,10 +121,17 @@ final class AppState: ObservableObject {
     private var voiceAssignmentRequests: [UUID: UUID] = [:]
     let library: MeetingLibrary
     @Published var mcpAgentStatus: MCPAgentStatus = .disabled
+    @Published var mcpHTTPStatus: MCPHTTPServerStatus = .stopped
     private var preferencesLoaded = false
     private var lastSavedMCPEnabled = false
+    private static let audioDiagnosticsLog = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.docomoz.pisa",
+        category: "AudioDiagnostics"
+    )
+    private var lastCallProbeDiagnostic: String?
     private let mcpSync: MCPSnapshotSyncController?
     private let mcpBackgroundService = MCPBackgroundService()
+    private let mcpHTTPServer: MCPHTTPServer?
     private var effectiveMCPEnabled: Bool {
         preferencesLoaded && preferences.mcpEnabled && preferences.mcpAccessVersion >= Preferences.currentMCPAccessVersion
     }
@@ -321,6 +328,7 @@ final class AppState: ObservableObject {
                 }
             }.value
             guard let self else { return }
+            Self.audioDiagnosticsLog.notice("system_audio_permission_probe status=\(String(describing: status), privacy: .public)")
             self.checkingSystemAudioPermission = false
             guard !self.recording, !self.starting else { return }
             self.systemAudioPermission = status
@@ -751,14 +759,23 @@ final class AppState: ObservableObject {
         self.launchAtLogin = launchAtLogin ?? LaunchAtLogin()
         let root = rootURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa", isDirectory: true)
         do { library = try MeetingLibrary(root: root) } catch { fatalError("Не удалось открыть библиотеку: \(error.localizedDescription)") }
-#if !PISA_TESTS
+#if PISA_APP_STORE
+        let mcpRoot = root.appendingPathComponent("MCPSnapshot", isDirectory: true)
+        try? FileManager.default.createDirectory(at: mcpRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        ModelInstaller.excludeFromBackup(mcpRoot)
+        let mcpStore = MCPSnapshotStore(root: mcpRoot)
+        mcpSync = MCPSnapshotSyncController(library: library, store: mcpStore)
+        mcpHTTPServer = MCPHTTPServer(snapshotStore: mcpStore)
+#elseif !PISA_TESTS
         if let mcpRoot = MCPServiceConstants.defaultAppGroupMCPRoot() {
             mcpSync = MCPSnapshotSyncController(library: library, store: MCPSnapshotStore(root: mcpRoot))
         } else {
             mcpSync = nil
         }
+        mcpHTTPServer = nil
 #else
         mcpSync = nil
+        mcpHTTPServer = nil
 #endif
         var loadPermissionError: String?
         var loadFallbackError: String?
@@ -820,9 +837,19 @@ final class AppState: ObservableObject {
         mcpBackgroundService.onStatusChange = { [weak self] status in
             self?.mcpAgentStatus = status
         }
+        mcpHTTPServer?.onStatusChange = { [weak self] status in
+            Task { @MainActor [weak self] in
+                self?.mcpHTTPStatus = status
+            }
+        }
         let initialMCPEnabled = effectiveMCPEnabled
         mcpSync?.reconcile(library: library, mcpEnabled: initialMCPEnabled, analyticsEnabled: Analytics.isAllowed)
         syncMCPBackgroundService(enabled: initialMCPEnabled)
+        if initialMCPEnabled {
+            mcpHTTPServer?.start()
+        } else {
+            mcpHTTPServer?.stop()
+        }
         replaceSearchIndex()
         selection = filtered.first?.id
         prewarmAudioStatus(for: selected)
@@ -980,6 +1007,7 @@ final class AppState: ObservableObject {
         preferences.mcpAccessVersion = Preferences.currentMCPAccessVersion
         let enabled = preferences.mcpEnabled
         if !enabled {
+            mcpHTTPServer?.stop()
             mcpSync?.setEnabled(false)
             do {
                 try library.savePreferences(preferences)
@@ -1002,10 +1030,35 @@ final class AppState: ObservableObject {
                 lastSavedMCPEnabled = true
                 mcpSync?.setEnabled(true, analyticsEnabled: Analytics.isAllowed)
                 syncMCPBackgroundService(enabled: true)
+                mcpHTTPServer?.start()
             } catch {
                 message = error.localizedDescription
             }
         }
+    }
+
+    var mcpHTTPPort: UInt16? { mcpHTTPServer?.currentPort }
+    var mcpHTTPToken: String? { mcpHTTPServer?.currentToken }
+
+    @discardableResult
+    func rotateMCPHTTPToken() -> Bool {
+        guard let server = mcpHTTPServer else { return false }
+        do {
+            _ = try server.rotateToken()
+            return true
+        } catch {
+            message = error.localizedDescription
+            return false
+        }
+    }
+
+    func restartMCPHTTPOnNewPort() {
+        guard effectiveMCPEnabled else { return }
+        mcpHTTPServer?.start(chooseNewPort: true)
+    }
+
+    func stopMCPHTTPServer() {
+        mcpHTTPServer?.stop()
     }
 
     func refreshMCPAgentStatus() {
@@ -1092,10 +1145,33 @@ final class AppState: ObservableObject {
         runAudioArchive()
         guard preferences.automaticRecording, !demo, !modelSetup.presented, !modelSetup.busy else { return }
         Task {
-            let active = await Task.detached(priority: .utility) { CallAudioProbe.isActive() }.value
+            let probeResult = await Task.detached(priority: .utility) { CallAudioProbe.probe() }.value
             guard preferences.automaticRecording else { return }
-            if callActive != active { callActive = active }
-            handleCallActivity(active)
+            switch probeResult {
+            case .active(let inspected):
+                let summary = "active(\(inspected))"
+                if lastCallProbeDiagnostic != summary {
+                    lastCallProbeDiagnostic = summary
+                    Self.audioDiagnosticsLog.notice("call_probe state=\(summary, privacy: .public)")
+                }
+                if !callActive { callActive = true }
+                handleCallActivity(true)
+            case .inactive(let inspected):
+                let summary = "inactive(\(inspected))"
+                if lastCallProbeDiagnostic != summary {
+                    lastCallProbeDiagnostic = summary
+                    Self.audioDiagnosticsLog.notice("call_probe state=\(summary, privacy: .public)")
+                }
+                if callActive { callActive = false }
+                handleCallActivity(false)
+            case .unavailable(let status, let stage):
+                let summary = "unavailable(\(stage):\(status))"
+                if lastCallProbeDiagnostic != summary {
+                    lastCallProbeDiagnostic = summary
+                    Self.audioDiagnosticsLog.error("call_probe state=\(summary, privacy: .public)")
+                }
+                // Do not treat Core Audio enumeration failures as call-ended while recording.
+            }
         }
     }
     private func handleCallActivity(_ active: Bool) {

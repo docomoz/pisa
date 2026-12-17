@@ -67,8 +67,10 @@ struct PisaApp: App {
                 screenButton("О программе Pisa") {
                     delegate.showAboutWindow()
                 }
+#if !PISA_APP_STORE
                 screenButton(updates.menuItemTitle) { updates.check() }
                     .disabled(!updates.canCheck)
+#endif
             }
             CommandGroup(replacing: .newItem) { screenButton("Импортировать аудио…") { state.importAudio() }.keyboardShortcut("o") }
             CommandGroup(after: .textEditing) {
@@ -210,7 +212,9 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
     }
     func connect(_ state: AppState, openMain: @escaping () -> Void) {
         self.state = state
+#if !PISA_APP_STORE
         Analytics.startMCPTracking(root: MCPServiceConstants.defaultAppGroupMCPRoot(), useSnapshotState: true)
+#endif
         self.openMain = openMain
         connectSettings(state)
         state.onFocusMainWindow = { [weak self] in
@@ -258,6 +262,7 @@ final class PisaDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationWillTerminate(_ notification: Notification) {
         dockIconController?.invalidate()
+        state?.stopMCPHTTPServer()
         state?.flushMCPSnapshot()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }

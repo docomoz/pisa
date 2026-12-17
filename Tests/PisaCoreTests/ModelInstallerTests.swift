@@ -141,6 +141,14 @@ final class ModelInstallerTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), [])
     }
 
+    func testInstallMarksRootExcludedFromBackup() async throws {
+        let (root, asset) = try fixture(); defer { try? FileManager.default.removeItem(at: root) }
+        let data = payload
+        try await ModelInstaller(root: root, assets: [asset]) { _, temporary, _ in try data.write(to: temporary) }.install()
+        let values = try root.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true)
+    }
+
     // MARK: - Range Resume Tests
 
     private static func sha256Hex(_ data: Data) -> String {

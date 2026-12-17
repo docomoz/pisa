@@ -214,6 +214,9 @@ struct SettingsView: View {
     @State private var dateReference: Date
     @State private var mcpCopyFeedback: String?
     @State private var mcpCopyFeedbackID = UUID()
+#if PISA_APP_STORE
+    @State private var mcpHTTPClientFormat: MCPHTTPClientFormat = .codex
+#endif
 
     init(
         initialSection: SettingsSection = .general,
@@ -462,6 +465,8 @@ struct SettingsView: View {
                     .measuredForInterfaceTest(.settingsTextScalePicker)
             }
 
+#if !PISA_APP_STORE
+            // Sparkle updates and any DMG beta-channel controls are excluded from Mac App Store builds.
             FormSection("Обновления Pisa", subtitle: "Новые версии загружаются с GitHub", headingStyle: .settingsSection) {
                 let updatePresentation = self.updatePresentation
                 settingsCheckboxGroup(.automaticUpdates) {
@@ -503,6 +508,7 @@ struct SettingsView: View {
                     )
                 }
             }
+#endif
         }
     }
 
@@ -706,7 +712,11 @@ struct SettingsView: View {
     private var exportAndMCPSettings: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
             exportSettings
+#if PISA_APP_STORE
+            httpMCPSettings
+#else
             mcpSettings
+#endif
         }
     }
 
@@ -859,6 +869,144 @@ struct SettingsView: View {
         mcpCopyFeedback = text
         mcpCopyFeedbackID = UUID()
     }
+
+#if PISA_APP_STORE
+    private var httpMCPSettings: some View {
+        FormSection("Доступ к встречам через MCP", headingStyle: .settingsSection) {
+            settingsCheckboxGroup(.mcpAccess) {
+                screenToggle("Разрешить MCP читать библиотеку", isOn: $state.preferences.mcpEnabled)
+                    .onChange(of: state.preferences.mcpEnabled) { _, enabled in
+                        state.saveMCPSetting()
+                        if !enabled {
+                            mcpCopyFeedback = nil
+                        }
+                    }
+            } details: {
+                SupportingText("Подключённый клиент может искать реплики и читать расшифровки, пока запущена Pisa. Облачная модель клиента может получить прочитанный текст.", style: PisaDesign.Typography.caption)
+                    .measuredForInterfaceTest(.mcpAccessNotice)
+
+                VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                    settingsDisclosureButton(
+                        "Что доступно клиенту",
+                        isExpanded: showMCPDetails,
+                        foreground: Color.moss
+                    ) {
+                        showMCPDetails.toggle()
+                    }
+                    .measuredForInterfaceTest(.settingsMCPDisclosure)
+
+                    if showMCPDetails {
+                        SupportingText("Клиент также видит папки и сведения о полноте расшифровки. Ссылки pisa-store:// открывают нужные фрагменты в Pisa Store. Аудиофайлы и изменение библиотеки недоступны. Локальный HTTP-сервер работает только на 127.0.0.1 с Bearer-токеном и останавливается при выключении переключателя или выходе из Pisa.", style: PisaDesign.Typography.caption)
+                    }
+                }
+            }
+
+            if state.preferences.mcpEnabled {
+                switch state.mcpHTTPStatus {
+                case .running(let port):
+                    let preview = MCPClientConfiguration.httpConfigurationPreview(for: mcpHTTPClientFormat, port: port)
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
+                        SettingsSegmentedPicker(
+                            title: "Клиент MCP",
+                            options: MCPHTTPClientFormat.allCases,
+                            selected: mcpHTTPClientFormat,
+                            select: { mcpHTTPClientFormat = $0 },
+                            label: { $0.rawValue }
+                        )
+
+                        screenText(verbatim: preview)
+                            .textStyle(PisaDesign.Typography.footnoteCode)
+                            .foregroundStyle(PisaDesign.Colors.codeInk)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(PisaDesign.Spacing.related)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(PisaDesign.Colors.codeSurface, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                                    .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
+                                    .allowsHitTesting(false)
+                            }
+
+                        HStack(spacing: PisaDesign.Spacing.content) {
+                            screenButton("Скопировать") {
+                                if let token = state.mcpHTTPToken {
+                                    let configuration = MCPClientConfiguration.httpConfiguration(
+                                        for: mcpHTTPClientFormat,
+                                        port: port,
+                                        token: token
+                                    )
+                                    copyMCPConfiguration(configuration)
+                                    showMCPFeedback("Скопировано")
+                                }
+                            }
+                            .actionButton(size: .small)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .measuredForInterfaceTest(.mcpCopyConfiguration)
+
+                            Button {
+                                if state.rotateMCPHTTPToken() {
+                                    showMCPFeedback("Токен обновлён — старые клиенты отключены")
+                                }
+                            } label: {
+                                screenText("Сбросить токен")
+                                    .textStyle(PisaDesign.Typography.captionMedium)
+                                    .padding(.horizontal, PisaDesign.Spacing.inline)
+                                    .padding(.vertical, PisaDesign.Spacing.compact)
+                                    .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                            }
+                            .shapeAwarePlainButton()
+                            .foregroundStyle(Color.mutedInk)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, -PisaDesign.Spacing.inline)
+                            .padding(.vertical, -PisaDesign.Spacing.compact)
+                        }
+
+                        SupportingText("При копировании в конфигурацию подставится секретный токен", style: PisaDesign.Typography.caption)
+
+                        if let mcpCopyFeedback {
+                            screenText(mcpCopyFeedback)
+                                .textStyle(PisaDesign.Typography.caption)
+                                .foregroundStyle(Color.moss)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .measuredForInterfaceTest(.mcpCopyFeedback)
+                        }
+                    }
+                    .task(id: mcpCopyFeedbackID) {
+                        guard mcpCopyFeedback != nil else { return }
+                        try? await Task.sleep(for: .seconds(3))
+                        if !Task.isCancelled { mcpCopyFeedback = nil }
+                    }
+
+                case .portInUse(let port):
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                        SupportingText("Порт 127.0.0.1:\(port) уже занят другой программой", style: PisaDesign.Typography.caption)
+                        screenButton("Выбрать другой порт") {
+                            state.restartMCPHTTPOnNewPort()
+                        }
+                        .actionButton(size: .small)
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                case .starting:
+                    SupportingText("Запускаем локальный сервер MCP…", style: PisaDesign.Typography.caption)
+
+                case .error(let text):
+                    VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                        SupportingText(text, style: PisaDesign.Typography.caption)
+                        screenButton("Выбрать другой порт") {
+                            state.restartMCPHTTPOnNewPort()
+                        }
+                        .actionButton(size: .small)
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
+
+                case .stopped:
+                    SupportingText("Локальный сервер MCP остановлен", style: PisaDesign.Typography.caption)
+                }
+            }
+        }
+    }
+#endif
 
     // MARK: - 4. Модели и хранилище
 
@@ -1109,43 +1257,54 @@ private struct SettingsSegmentedPicker<Option: Hashable>: View {
     let selected: Option
     let select: (Option) -> Void
     let label: (Option) -> String
-    let measurement: (Option) -> InterfaceLayoutElement
+    var measurement: ((Option) -> InterfaceLayoutElement)? = nil
     @FocusState private var focusedOption: Option?
+
+    @ViewBuilder
+    private func measured<Content: View>(_ content: Content, for value: Option) -> some View {
+        if let measurement {
+            content.measuredForInterfaceTest(measurement(value))
+        } else {
+            content
+        }
+    }
 
     var body: some View {
         HStack(spacing: PisaDesign.Spacing.compact) {
             ForEach(options, id: \.self) { value in
                 let isSelected = selected == value
-                Button { select(value) } label: {
-                    ZStack {
-                        screenText(label(value))
-                            .textStyle(PisaDesign.Typography.captionMedium)
-                            .opacity(isSelected ? 0 : 1)
-                            .accessibilityHidden(isSelected)
-                        screenText(label(value))
-                            .textStyle(PisaDesign.Typography.captionStrong)
-                            .opacity(isSelected ? 1 : 0)
-                            .accessibilityHidden(!isSelected)
-                    }
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, PisaDesign.Spacing.inline)
-                    .frame(maxWidth: .infinity, minHeight: PisaDesign.Metrics.smallHeight)
-                    .foregroundStyle(Color.ink)
-                    .background(isSelected ? PisaDesign.Colors.segmentedSelection : .clear,
-                                in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-                    .overlay {
-                        if isSelected {
-                            RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                                .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
-                                .allowsHitTesting(false)
+                measured(
+                    Button { select(value) } label: {
+                        ZStack {
+                            screenText(label(value))
+                                .textStyle(PisaDesign.Typography.captionMedium)
+                                .opacity(isSelected ? 0 : 1)
+                                .accessibilityHidden(isSelected)
+                            screenText(label(value))
+                                .textStyle(PisaDesign.Typography.captionStrong)
+                                .opacity(isSelected ? 1 : 0)
+                                .accessibilityHidden(!isSelected)
                         }
-                    }
-                    .shadow(color: isSelected ? PisaDesign.Colors.ink.opacity(0.06) : .clear, radius: 1, y: 1)
-                    .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
-                }
-                .measuredForInterfaceTest(measurement(value))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, PisaDesign.Spacing.inline)
+                        .frame(maxWidth: .infinity, minHeight: PisaDesign.Metrics.smallHeight)
+                        .foregroundStyle(Color.ink)
+                        .background(isSelected ? PisaDesign.Colors.segmentedSelection : .clear,
+                                    in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                        .overlay {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                                    .strokeBorder(PisaDesign.Colors.border, lineWidth: 1)
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .shadow(color: isSelected ? PisaDesign.Colors.ink.opacity(0.06) : .clear, radius: 1, y: 1)
+                        .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                    },
+                    for: value
+                )
                 .shapeAwarePlainButton()
                 .focused($focusedOption, equals: value)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
