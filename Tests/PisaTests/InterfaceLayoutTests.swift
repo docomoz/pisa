@@ -290,6 +290,8 @@ enum InterfaceLayoutTests {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
+        PisaL10n.setTestOverride(.russian)
+        defer { PisaL10n.setTestOverride(nil) }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Website-Render-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -684,6 +686,8 @@ enum InterfaceLayoutTests {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
+        PisaL10n.setTestOverride(.russian)
+        defer { PisaL10n.setTestOverride(nil) }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Pisa-Website-Screencast-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1181,6 +1185,7 @@ enum InterfaceLayoutTests {
         "voice-suggestions",
         "voice-sample",
         "term-review",
+        "english-layout",
     ]
 
     static func run() -> Int32 {
@@ -1198,6 +1203,8 @@ enum InterfaceLayoutTests {
         }
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
+        PisaL10n.setTestOverride(.russian)
+        defer { PisaL10n.setTestOverride(nil) }
         let frontmostBefore = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let activationObserver = environment["PISA_LAYOUT_STOP_IF_FRONTMOST_CHANGES"] == "1"
             ? NSWorkspace.shared.notificationCenter.addObserver(
@@ -1278,6 +1285,9 @@ enum InterfaceLayoutTests {
             settingsMeeting.duration = 1
             settingsMeeting.segments = [.init(start: 0, end: 1, speaker: "Анна", text: "Обсудили сроки и проверили написание названия Pisa.")]
 
+            if runAll || tokens.contains("english-layout") {
+                try suite.checkEnglishLayout(root: root.appendingPathComponent("english-layout"))
+            }
             if runAll || tokens.contains("appearance") {
                 try suite.checkAppearance(state: AppState(rootURL: root.appendingPathComponent("appearance"),
                                                           launchAtLogin: LaunchAtLogin(service: LayoutLoginItem())))
@@ -4499,7 +4509,7 @@ private final class LayoutSuite {
             .padding(.horizontal, PisaDesign.Spacing.content)
             .fixedSize()
             .environment(\.appTextScale, scale)
-            .environment(\.locale, Locale(identifier: "ru_RU"))
+            .environment(\.locale, PisaL10n.currentLocale)
         )
         probe.sizingOptions = [.intrinsicContentSize]
         probe.layoutSubtreeIfNeeded()
@@ -6229,7 +6239,7 @@ private final class LayoutSuite {
             let probe = NSHostingView(
                 rootView: AboutView(version: "0.4.6", build: build)
                     .environment(\.appTextScale, scale)
-                    .environment(\.locale, Locale(identifier: "ru_RU"))
+                    .environment(\.locale, PisaL10n.currentLocale)
                     .preferredColorScheme(.light)
             )
             probe.sizingOptions = [.intrinsicContentSize]
@@ -6242,7 +6252,7 @@ private final class LayoutSuite {
                 rootView: content
                     .fixedSize()
                     .environment(\.appTextScale, scale)
-                    .environment(\.locale, Locale(identifier: "ru_RU"))
+                    .environment(\.locale, PisaL10n.currentLocale)
             )
             probe.sizingOptions = [.intrinsicContentSize]
             probe.layoutSubtreeIfNeeded()
@@ -7050,6 +7060,105 @@ private final class LayoutSuite {
         SettingsSection.allCases.map { .settingsTab($0.rawValue) } + [.settingsVersionButton]
     }
 
+    func checkEnglishLayout(root: URL) throws {
+        try PisaL10n.withLanguage(.english) {
+            let state = AppState(
+                rootURL: root.appendingPathComponent("app"),
+                launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
+                memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+            )
+            state.modelSetup.phase = .ready
+            state.preferences.vocabulary = "ClickHouse\nKubernetes"
+
+            // 1. Settings -> General (100% & 120%) including Interface Language picker
+            for scale: CGFloat in [1.0, 1.2] {
+                let percent = Int((scale * 100).rounded())
+                scenario = "english settings general, \(percent)%"
+                let host = LayoutHost(
+                    SettingsView(initialSection: .general).environmentObject(state),
+                    size: SettingsWindowController.defaultSize,
+                    scale: scale
+                )
+                defer { host.close() }
+                if let content = frames([.settingsContent("Основные")], in: host)?.first,
+                   let langOptions = frames([
+                       .settingsInterfaceLanguageOption(.system),
+                       .settingsInterfaceLanguageOption(.russian),
+                       .settingsInterfaceLanguageOption(.english),
+                   ], in: host) {
+                    check(!langOptions[0].intersects(langOptions[1]) && !langOptions[1].intersects(langOptions[2]),
+                          "English interface language options do not overlap at \(percent)%")
+                    check(langOptions.allSatisfy { content.minX <= $0.minX + 0.5 && $0.maxX <= content.maxX + 0.5 },
+                          "English interface language options fit inside column at \(percent)%")
+                    equal(langOptions[0].height, langOptions[1].height, "English interface language options share height")
+                    equal(langOptions[1].height, langOptions[2].height, "English interface language options share height")
+                }
+                try saveScreenshot("en-settings-general-\(percent)", in: host)
+            }
+
+            // 2. Settings -> Recording (100% & 120%)
+            for scale: CGFloat in [1.0, 1.2] {
+                let percent = Int((scale * 100).rounded())
+                scenario = "english settings recording, \(percent)%"
+                let host = LayoutHost(
+                    SettingsView(initialSection: .recording).environmentObject(state),
+                    size: SettingsWindowController.defaultSize,
+                    scale: scale
+                )
+                defer { host.close() }
+                _ = host.scrollToBottom()
+                if let content = frames([.settingsContent("Запись")], in: host)?.first,
+                   let langs = frames([.settingsMeetingLanguageOption(.russian), .settingsMeetingLanguageOption(.english)], in: host) {
+                    check(!langs[0].intersects(langs[1]), "English meeting language options do not overlap at \(percent)%")
+                    check(langs.allSatisfy { content.minX <= $0.minX + 0.5 && $0.maxX <= content.maxX + 0.5 },
+                          "English meeting language options fit inside column at \(percent)%")
+                }
+                try saveScreenshot("en-settings-recording-\(percent)", in: host)
+            }
+
+            // 3. Settings -> Export & MCP (100%)
+            do {
+                scenario = "english settings export, 100%"
+                let host = LayoutHost(
+                    SettingsView(initialSection: .exportAndMCP).environmentObject(state),
+                    size: SettingsWindowController.defaultSize,
+                    scale: 1.0
+                )
+                defer { host.close() }
+                try saveScreenshot("en-settings-export-100", in: host)
+            }
+
+            // 4. Main window with English Demo Meeting (100%)
+            do {
+                scenario = "english main window demo, 100%"
+                state.showDemo()
+                let host = LayoutHost(
+                    MainView(installUpdate: {}, canInstallUpdate: false).environmentObject(state),
+                    size: CGSize(width: 1200, height: 800),
+                    scale: 1.0
+                )
+                defer { host.close(); if state.demo { state.showDemo() } }
+                check(frames([.meetingTitle, .meetingMetadata], in: host) != nil,
+                      "English main window renders meeting title and metadata")
+                try saveScreenshot("en-main-100", in: host)
+            }
+
+            // 5. About window (100%)
+            do {
+                scenario = "english about window, 100%"
+                let host = LayoutHost(
+                    AboutView(version: "1.2.0", build: "732"),
+                    size: CGSize(width: AboutView.defaultWidth, height: 320),
+                    scale: 1.0
+                )
+                defer { host.close() }
+                check(frames([.aboutHeading, .aboutTagline, .aboutAuthorCard], in: host) != nil,
+                      "English About window renders heading, tagline, and author card")
+                try saveScreenshot("en-about-100", in: host)
+            }
+        }
+    }
+
     func checkSettingsGeneralTabOrder(state: AppState) throws {
         let first = settingsSidebarFocusOrder[0]
         let updatesReady = AppUpdates.shared.isReady
@@ -7078,6 +7187,9 @@ private final class LayoutSuite {
                 .settingsAppearanceOption(.system),
                 .settingsAppearanceOption(.light),
                 .settingsAppearanceOption(.dark),
+                .settingsInterfaceLanguageOption(.system),
+                .settingsInterfaceLanguageOption(.russian),
+                .settingsInterfaceLanguageOption(.english),
                 .settingsTextScaleOption(80),
                 .settingsTextScaleOption(90),
                 .settingsTextScaleOption(100),
@@ -7649,7 +7761,7 @@ private final class LayoutSuite {
                     .lineLimit(1)
                     .fixedSize()
                     .environment(\.appTextScale, scale)
-                    .environment(\.locale, Locale(identifier: "ru_RU"))
+                    .environment(\.locale, PisaL10n.currentLocale)
             )
             probe.sizingOptions = [.intrinsicContentSize]
             probe.layoutSubtreeIfNeeded()
@@ -9166,7 +9278,7 @@ private final class LayoutHost {
             .environment(\.interfaceSheetFrameReporter, InterfaceSheetFrameReporter { [weak self] in
                 self?.sheetFrames = $0
             })
-            .environment(\.locale, Locale(identifier: "ru_RU"))
+            .environment(\.locale, PisaL10n.currentLocale)
             .background(Color.paper)
             .onPreferenceChange(InterfaceFrames.self) { [weak self] in self?.frames = $0 }
             .onPreferenceChange(InterfaceHelps.self) { [weak self] in self?.helps = $0 }

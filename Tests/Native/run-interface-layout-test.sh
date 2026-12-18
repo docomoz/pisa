@@ -93,7 +93,8 @@ if (( list_scenarios )); then
     "voice-rename-entry" \
     "voice-suggestions" \
     "voice-sample" \
-    "term-review"
+    "term-review" \
+    "english-layout"
   exit 0
 fi
 
