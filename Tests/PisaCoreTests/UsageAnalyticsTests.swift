@@ -85,6 +85,7 @@ final class UsageAnalyticsTests: XCTestCase {
         events.append(contentsOf: AppAppearance.allCases.map(UsageEvent.appearanceChanged))
         events.append(contentsOf: TrackedTextSize.allCases.map(UsageEvent.textSizeChanged))
         events.append(contentsOf: MeetingLanguage.allCases.map(UsageEvent.meetingLanguageChanged))
+        events.append(contentsOf: AppInterfaceLanguage.allCases.map(UsageEvent.interfaceLanguageChanged))
         events.append(contentsOf: MCPTrackedTool.allCases.flatMap {
             [UsageEvent.mcpToolCall(.init(tool: $0, succeeded: true)),
              UsageEvent.mcpToolCall(.init(tool: $0, succeeded: false))]

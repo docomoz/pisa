@@ -61,6 +61,14 @@ targets:
         buildPhase: resources
       - path: Resources/PisaPlain.icns
         buildPhase: resources
+      - path: Sources/PisaCore/Resources
+        includes:
+          - "**/*.lproj/*.strings"
+        buildPhase: resources
+      - path: Resources
+        includes:
+          - "**/*.lproj/*.strings"
+        buildPhase: resources
     dependencies:
       - framework: Vendor/WebRTCAEC/libPisyaAEC.a
         embed: false
@@ -139,6 +147,14 @@ targets:
         buildPhase: resources
       - path: Resources/PrivacyInfo.xcprivacy
         buildPhase: resources
+      - path: Sources/PisaCore/Resources
+        includes:
+          - "**/*.lproj/*.strings"
+        buildPhase: resources
+      - path: Resources
+        includes:
+          - "**/*.lproj/*.strings"
+        buildPhase: resources
     dependencies:
       - framework: Vendor/WebRTCAEC/libPisyaAEC.a
         embed: false
@@ -216,6 +232,14 @@ targets:
         type: folder
         buildPhase: resources
       - path: Resources/PisaPlain.icns
+        buildPhase: resources
+      - path: Sources/PisaCore/Resources
+        includes:
+          - "**/*.lproj/*.strings"
+        buildPhase: resources
+      - path: Resources
+        includes:
+          - "**/*.lproj/*.strings"
         buildPhase: resources
     dependencies:
       - framework: Vendor/WebRTCAEC/libPisyaAEC.a

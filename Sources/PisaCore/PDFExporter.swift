@@ -108,14 +108,15 @@ public enum PDFExporter {
         _ meeting: Meeting,
         brandMarkBars: [[Double]] = defaultBrandMarkBars,
         calendar: Calendar = .current,
-        locale: Locale = Locale(identifier: "ru_RU")
+        locale: Locale = PisaL10n.currentLocale
     ) -> Data {
         let palette = Palette()
         let fonts = FontSet()
+        let language = ResolvedInterfaceLanguage(locale: locale)
 
         let trimmedTitle = singleLine(meeting.title)
-        let metadataTitle = trimmedTitle.isEmpty ? "Расшифровка встречи" : trimmedTitle
-        let displayTitle = typographicText(trimmedTitle.isEmpty ? "Без названия" : trimmedTitle)
+        let metadataTitle = trimmedTitle.isEmpty ? PisaL10n.tr("Расшифровка встречи", language: language) : trimmedTitle
+        let displayTitle = typographicText(trimmedTitle.isEmpty ? PisaL10n.tr("Без названия", language: language) : trimmedTitle)
 
         let titleAttr = makeTitleAttributedString(displayTitle, fonts: fonts, palette: palette)
         let titleFramesetter = CTFramesetterCreateWithAttributedString(titleAttr)
@@ -141,6 +142,7 @@ public enum PDFExporter {
         let pages = paginateSegments(
             meeting.segments,
             firstPageStartY: firstTurnY,
+            language: language,
             fonts: fonts,
             palette: palette
         )
@@ -167,6 +169,7 @@ public enum PDFExporter {
                 in: context,
                 pageIndex: pageIndex,
                 displayTitle: displayTitle,
+                language: language,
                 brandMarkBars: brandMarkBars,
                 fonts: fonts,
                 palette: palette
@@ -210,6 +213,7 @@ public enum PDFExporter {
     private static func paginateSegments(
         _ segments: [TranscriptSegment],
         firstPageStartY: CGFloat,
+        language: ResolvedInterfaceLanguage,
         fonts: FontSet,
         palette: Palette
     ) -> [PageLayout] {
@@ -247,8 +251,9 @@ public enum PDFExporter {
             let speechFramesetter = CTFramesetterCreateWithAttributedString(speechAttr)
 
             let primarySpeakerColor = segment.speaker == "Я" ? palette.meSpeakerInk : palette.ink
+            let displaySpeaker = PisaL10n.displaySpeakerName(segment.speaker, language: language)
             let primarySpeakerAttr = NSAttributedString(
-                string: segment.speaker,
+                string: displaySpeaker,
                 attributes: [
                     speakerAttrKey: fonts.speaker,
                     colorAttrKey: primarySpeakerColor,
@@ -256,7 +261,7 @@ public enum PDFExporter {
                 ]
             )
             let continuationSpeakerAttr = NSAttributedString(
-                string: segment.speaker,
+                string: displaySpeaker,
                 attributes: [
                     speakerAttrKey: fonts.speaker,
                     colorAttrKey: palette.headerRightInk,
@@ -452,6 +457,7 @@ public enum PDFExporter {
         in context: CGContext,
         pageIndex: Int,
         displayTitle: String,
+        language: ResolvedInterfaceLanguage,
         brandMarkBars: [[Double]],
         fonts: FontSet,
         palette: Palette
@@ -486,7 +492,7 @@ public enum PDFExporter {
         CTLineDraw(brandLine, context)
         context.restoreGState()
 
-        let rightText = pageIndex == 0 ? "Расшифровка встречи" : displayTitle
+        let rightText = pageIndex == 0 ? PisaL10n.tr("Расшифровка встречи", language: language) : displayTitle
         let rightAttrs: [NSAttributedString.Key: Any] = [
             fontKey: fonts.headerRight,
             colorKey: palette.headerRightInk,
@@ -741,24 +747,26 @@ public enum PDFExporter {
         fonts: FontSet,
         palette: Palette
     ) -> NSAttributedString {
+        let language = ResolvedInterfaceLanguage(locale: locale)
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
-        formatter.dateFormat = "d MMMM yyyy, HH:mm"
+        formatter.dateFormat = language == .english ? "MMMM d, yyyy, HH:mm" : "d MMMM yyyy, HH:mm"
 
         var parts: [String] = [typographicText(formatter.string(from: meeting.date))]
 
         if meeting.duration.isFinite, meeting.duration > 0 {
+            let secUnit = language == .english ? "sec" : "сек"
             let durationLabel = meeting.duration >= 60
-                ? sidebarDuration(meeting.duration)
-                : "\(max(1, Int(meeting.duration.rounded()))) сек"
+                ? sidebarDuration(meeting.duration, language: language)
+                : "\(max(1, Int(meeting.duration.rounded()))) \(secUnit)"
             parts.append(durationLabel)
         }
 
         let speakerCount = meeting.speakers.count
         if speakerCount > 0 {
-            parts.append(participantCountLabel(speakerCount))
+            parts.append(PisaL10n.participantCount(speakerCount, language: language))
         }
 
         let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
@@ -785,18 +793,6 @@ public enum PDFExporter {
             result.append(NSAttributedString(string: part, attributes: textAttrs))
         }
         return result
-    }
-
-    private static func participantCountLabel(_ count: Int) -> String {
-        let n = abs(count)
-        let ending: String
-        switch (n % 100, n % 10) {
-        case (11...14, _): ending = "участников"
-        case (_, 1): ending = "участник"
-        case (_, 2...4): ending = "участника"
-        default: ending = "участников"
-        }
-        return "\(count)\u{00A0}\(ending)"
     }
 
     private static func singleLine(_ value: String) -> String {

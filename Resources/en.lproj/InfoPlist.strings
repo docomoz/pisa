@@ -1,0 +1,4 @@
+/* System permission prompts and document types — English */
+"NSMicrophoneUsageDescription" = "Pisa records your voice during meetings. Recordings stay on this Mac.";
+"NSAudioCaptureUsageDescription" = "Pisa captures system audio on this Mac during meetings for local transcription";
+"Аудио и видео" = "Audio and Video";

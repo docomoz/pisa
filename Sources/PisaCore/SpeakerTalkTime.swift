@@ -7,15 +7,19 @@ struct SpeakerTalkTime {
     let share: Double
 
     var durationLabel: String {
+        let target = PisaL10n.currentLanguage
+        let secUnit = target == .english ? "s" : "с"
+        let minUnit = target == .english ? "min" : "мин"
+        let hourUnit = target == .english ? "hr" : "ч"
         guard seconds < Double(Int.max) else { return "—" }
         let wholeSeconds = Int(seconds)
-        if wholeSeconds < 60 { return "\(wholeSeconds)\u{00A0}с" }
+        if wholeSeconds < 60 { return "\(wholeSeconds)\u{00A0}\(secUnit)" }
         let minutes = wholeSeconds / 60
         let hours = minutes / 60
         let remainder = minutes % 60
-        if hours == 0 { return "\(minutes)\u{00A0}мин" }
-        if remainder == 0 { return "\(hours)\u{00A0}ч" }
-        return "\(hours)\u{00A0}ч\u{00A0}\(remainder)\u{00A0}мин"
+        if hours == 0 { return "\(minutes)\u{00A0}\(minUnit)" }
+        if remainder == 0 { return "\(hours)\u{00A0}\(hourUnit)" }
+        return "\(hours)\u{00A0}\(hourUnit)\u{00A0}\(remainder)\u{00A0}\(minUnit)"
     }
 
     var percentageLabel: String { "\(Int((share * 100).rounded()))%" }
@@ -33,7 +37,7 @@ struct SpeakerTalkTime {
 
         let order = Dictionary((preferredOrder ?? []).enumerated().map { ($0.element, $0.offset) },
                                uniquingKeysWith: { first, _ in first })
-        let locale = Locale(identifier: "ru_RU")
+        let locale = PisaL10n.currentLocale
         return totals.map { speaker, total in
             Self(speaker: speaker, seconds: total.seconds, segmentCount: total.count,
                  share: totalSeconds > 0 && totalSeconds.isFinite ? total.seconds / totalSeconds : 0)

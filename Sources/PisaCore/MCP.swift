@@ -226,7 +226,7 @@ public final class MCPHandler: @unchecked Sendable {
     ) -> [String: Any] {
         var trackedTool: MCPTrackedTool?
         do {
-            guard try library.preferences().mcpEnabled else { return error(-32001, "MCP отключён в настройках Pisa") }
+            guard try library.preferences().mcpEnabled else { return error(-32001, PisaL10n.tr("MCP отключён в настройках Pisa")) }
             if method == "tools/list" { return result(["tools": Self.definitions]) }
             guard method == "tools/call" else { return error(-32601, "Method not found") }
             let (name, args, tool) = try parseToolCall(request: request)
@@ -252,8 +252,8 @@ public final class MCPHandler: @unchecked Sendable {
                 cause = current.userInfo[NSUnderlyingErrorKey] as? NSError
             }
             let message = permissionDenied
-                ? "Доступ к библиотеке Pisa запрещён. Разрешите MCP-клиенту доступ к Pisa в настройках macOS: Конфиденциальность и безопасность → Файлы и папки."
-                : "Не удалось прочитать локальную библиотеку"
+                ? PisaL10n.tr("Доступ к библиотеке Pisa запрещён. Разрешите MCP-клиенту доступ к Pisa в настройках macOS: Конфиденциальность и безопасность → Файлы и папки.")
+                : PisaL10n.tr("Не удалось прочитать локальную библиотеку")
             if method != "tools/call" { return error(-32603, message) }
             return result(["content": [["type": "text", "text": message]],
                            "isError": true])
@@ -440,10 +440,10 @@ public final class MCPHandler: @unchecked Sendable {
                 case .failure(let failure):
                     switch failure {
                     case .availability(.mcpDisabled):
-                        commit(error(-32001, "MCP отключён в настройках Pisa"))
+                        commit(error(-32001, PisaL10n.tr("MCP отключён в настройках Pisa")))
 
                     case .availability(.stateMissing):
-                        commit(error(-32001, "Снимок библиотеки MCP недоступен. Откройте Pisa и включите доступ через MCP в «Настройки → Экспорт и MCP»."))
+                        commit(error(-32001, PisaL10n.tr("Снимок библиотеки MCP недоступен. Откройте Pisa и включите доступ через MCP в «Настройки → Экспорт и MCP».")))
 
                     case .availability(.syncUnhealthy),
                          .availability(.incompatibleSchemaVersion),
@@ -452,7 +452,7 @@ public final class MCPHandler: @unchecked Sendable {
                         if let tool = preparedTool {
                             committedCallOutcome = .init(tool: tool, succeeded: false)
                         }
-                        let message = "Снимок библиотеки MCP временно недоступен. Откройте Pisa, чтобы обновить доступ."
+                        let message = PisaL10n.tr("Снимок библиотеки MCP временно недоступен. Откройте Pisa, чтобы обновить доступ.")
                         if method != "tools/call" {
                             commit(error(-32603, message))
                         } else {

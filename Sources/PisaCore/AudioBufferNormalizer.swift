@@ -63,7 +63,7 @@ public final class AudioBufferNormalizer {
             } else {
                 guard let mono = Self.extractMonoFloatBuffer(from: buffer),
                       let monoConverter = Self.makeConverter(from: mono.format, to: outputFormat) else {
-                    throw PisaError.message("Источник звука передал неподдерживаемый формат")
+                    throw PisaError.message(PisaL10n.tr("Источник звука передал неподдерживаемый формат"))
                 }
                 inputFormat = buffer.format
                 inputStride = buffer.stride
@@ -73,7 +73,7 @@ public final class AudioBufferNormalizer {
             }
         } else if intermediateMonoFormat != nil {
             guard let mono = Self.extractMonoFloatBuffer(from: buffer) else {
-                throw PisaError.message("Источник звука передал неподдерживаемый формат")
+                throw PisaError.message(PisaL10n.tr("Источник звука передал неподдерживаемый формат"))
             }
             sourceBuffer = mono
         } else {
@@ -81,7 +81,7 @@ public final class AudioBufferNormalizer {
         }
 
         guard let activeConverter = converter else {
-            throw PisaError.message("Не удалось подготовить конвертер аудио")
+            throw PisaError.message(PisaL10n.tr("Не удалось подготовить конвертер аудио"))
         }
 
         let totalFrames = Int(sourceBuffer.frameLength)
@@ -95,7 +95,7 @@ public final class AudioBufferNormalizer {
 
         while true {
             guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: chunkCapacity) else {
-                throw PisaError.message("Не удалось выделить буфер преобразования аудио")
+                throw PisaError.message(PisaL10n.tr("Не удалось выделить буфер преобразования аудио"))
             }
             var conversionError: NSError?
             let status = activeConverter.convert(to: output, error: &conversionError) { requestedPackets, inputStatus in
@@ -123,7 +123,7 @@ public final class AudioBufferNormalizer {
                 throw conversionError
             }
             if status == .error {
-                throw PisaError.message("Не удалось преобразовать формат аудио")
+                throw PisaError.message(PisaL10n.tr("Не удалось преобразовать формат аудио"))
             }
             if output.frameLength > 0 {
                 chunks.append(output)
@@ -141,7 +141,7 @@ public final class AudioBufferNormalizer {
             let totalFrames = chunks.reduce(AVAudioFrameCount(0)) { $0 + $1.frameLength }
             guard let combined = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: totalFrames),
                   let dst = combined.floatChannelData?[0] else {
-                throw PisaError.message("Не удалось объединить преобразованные кадры аудио")
+                throw PisaError.message(PisaL10n.tr("Не удалось объединить преобразованные кадры аудио"))
             }
             var offset = 0
             for chunk in chunks {
@@ -166,7 +166,7 @@ public final class AudioBufferNormalizer {
         var chunks: [AVAudioPCMBuffer] = []
         while true {
             guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: chunkCapacity) else {
-                throw PisaError.message("Не удалось выделить буфер преобразования аудио")
+                throw PisaError.message(PisaL10n.tr("Не удалось выделить буфер преобразования аудио"))
             }
             var conversionError: NSError?
             let status = activeConverter.convert(to: output, error: &conversionError) { _, inputStatus in
@@ -177,7 +177,7 @@ public final class AudioBufferNormalizer {
                 throw conversionError
             }
             if status == .error {
-                throw PisaError.message("Не удалось завершить преобразование аудио")
+                throw PisaError.message(PisaL10n.tr("Не удалось завершить преобразование аудио"))
             }
             if output.frameLength > 0 {
                 chunks.append(output)

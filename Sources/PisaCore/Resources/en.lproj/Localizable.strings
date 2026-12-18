@@ -1,0 +1,83 @@
+/* Core localization — English */
+
+/* Interface & meeting languages */
+"Системный" = "System";
+"Русский" = "Russian";
+"Английский" = "English";
+
+/* Sidebar date grouping */
+"СЕГОДНЯ" = "TODAY";
+"ВЧЕРА" = "YESTERDAY";
+"НА ЭТОЙ НЕДЕЛЕ" = "THIS WEEK";
+"В ЭТОМ МЕСЯЦЕ" = "THIS MONTH";
+"Сегодня в %@" = "Today at %@";
+"Вчера в %@" = "Yesterday at %@";
+
+/* Meeting defaults & speakers */
+"Встреча" = "Meeting";
+"Созвон" = "Call";
+"Запись" = "Recording";
+"Без названия" = "Untitled";
+"Расшифровка встречи" = "Meeting transcript";
+"Источник: %@ · Длительность: %@" = "Source: %@ · Duration: %@";
+"## Заметки" = "## Notes";
+"## Расшифровка" = "## Transcript";
+"Без образцов голоса" = "No voice samples";
+"без образцов голоса" = "no voice samples";
+"Спикер" = "Speaker";
+"Аудиофайл" = "Audio file";
+
+/* Transcription statuses */
+"Обработка остановлена. Аудио сохранено" = "Transcription stopped. Audio saved";
+"Обработка остановлена. Аудио сохранено." = "Transcription stopped. Audio saved.";
+"Обработка прервалась. Аудио сохранено — можно повторить" = "Transcription was interrupted. Audio saved — you can retry";
+"Начинаю расшифровку" = "Starting transcription";
+"Расшифровываю аудио" = "Transcribing audio";
+"Завершаю расшифровку" = "Finishing transcription";
+
+/* App updates */
+"Проверить обновления…" = "Check for Updates…";
+"Проверка обновлений…" = "Checking for Updates…";
+"Скачивание обновления %@…" = "Downloading Update %@…";
+"Скачивание %@…" = "Downloading %@…";
+"Скачивание обновления…" = "Downloading Update…";
+"Подготовка обновления…" = "Preparing Update…";
+"Установить обновление %@…" = "Install Update %@…";
+"Установить обновление…" = "Install Update…";
+
+/* Model installer errors */
+"Не удалось прочитать список моделей. Установите свежую версию Pisa." = "Could not read the model list. Install the latest version of Pisa.";
+"Файл %@ загрузился с ошибкой. Повторите загрузку." = "Failed to download %@. Please try again.";
+"Сервер моделей ответил с ошибкой %lld. Попробуйте позже." = "The model server returned error %lld. Please try again later.";
+"Для моделей нужно около 5,5 ГБ свободного места. Освободите место на Mac и повторите загрузку." = "Models require about 5.5 GB of free disk space. Free up space on your Mac and try again.";
+
+/* Vocabulary validation errors */
+"Введите слово или название" = "Enter a word or name";
+"Запись должна содержать буквы и не должна содержать запятые, точки с запятой или переносы строк" = "Entry must contain letters and cannot include commas, semicolons, or line breaks";
+"Такая запись уже есть в словаре" = "This entry is already in the dictionary";
+"Словарь изменился. Выберите запись заново." = "The dictionary changed. Select the entry again.";
+
+/* Audio pipeline & capture errors */
+"Источник звука передал неподдерживаемый формат" = "The audio source provided an unsupported format";
+"Не удалось подготовить конвертер аудио" = "Could not initialize the audio converter";
+"Не удалось выделить буфер преобразования аудио" = "Could not allocate an audio conversion buffer";
+"Не удалось преобразовать формат аудио" = "Could not convert the audio format";
+"Не удалось объединить преобразованные кадры аудио" = "Could not combine the converted audio frames";
+"Не удалось завершить преобразование аудио" = "Could not finish audio conversion";
+"Некорректный диапазон аудио" = "Invalid audio range";
+"Некорректная граница аудио" = "Invalid audio boundary";
+"Аудио ещё не готово для чтения" = "Audio is not ready for reading yet";
+"Не удалось подготовить аудио" = "Could not prepare audio";
+"Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено" = "The audio source reported an invalid timestamp. Recording stopped; captured audio was saved";
+"Источник звука передал неверную временную метку. Полученное аудио сохранено" = "The audio source reported an invalid timestamp. Captured audio was saved";
+"Микрофон прервался на слишком долгое время. Запись остановлена, полученное аудио сохранено" = "The microphone was interrupted for too long. Recording stopped; captured audio was saved";
+"Источник звука передал некорректный сдвиг времени. Запись остановлена, полученное аудио сохранено" = "The audio source reported an invalid time offset. Recording stopped; captured audio was saved";
+"Не удалось кратко пересказать часть встречи" = "Could not summarize part of the meeting";
+
+/* MCP errors */
+"MCP отключён в настройках Pisa" = "MCP is disabled in Pisa Settings";
+"Доступ к библиотеке Pisa запрещён. Разрешите MCP-клиенту доступ к Pisa в настройках macOS: Конфиденциальность и безопасность → Файлы и папки." = "Access to the Pisa library was denied. Allow the MCP client to access Pisa in System Settings: Privacy & Security → Files and Folders.";
+"Не удалось прочитать локальную библиотеку" = "Could not read the local library";
+"Снимок библиотеки MCP недоступен. Откройте Pisa и включите доступ через MCP в «Настройки → Экспорт и MCP»." = "The MCP library snapshot is unavailable. Open Pisa and enable MCP access in Settings → Export & MCP.";
+"Снимок библиотеки MCP временно недоступен. Откройте Pisa, чтобы обновить доступ." = "The MCP library snapshot is temporarily unavailable. Open Pisa to refresh access.";
+"Фоновая служба MCP в Pisa недоступна или отключена. Откройте Pisa, включите доступ через MCP в «Настройки → Экспорт и MCP» и проверьте разрешение для Pisa в настройках macOS: Основные → Объекты входа." = "The Pisa MCP background service is unavailable or disabled. Open Pisa, enable MCP access in Settings → Export & MCP, and check Pisa permissions in System Settings: General → Login Items.";

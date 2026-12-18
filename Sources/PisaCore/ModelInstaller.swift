@@ -42,10 +42,10 @@ public enum ModelInstallError: LocalizedError {
     case invalidManifest, checksum(String), http(Int), insufficientSpace
     public var errorDescription: String? {
         switch self {
-        case .invalidManifest: return "Не удалось прочитать список моделей. Установите свежую версию Pisa."
-        case .checksum(let name): return "Файл \(name) загрузился с ошибкой. Повторите загрузку."
-        case .http(let code): return "Сервер моделей ответил с ошибкой \(code). Попробуйте позже."
-        case .insufficientSpace: return "Для моделей нужно около 5,5 ГБ свободного места. Освободите место на Mac и повторите загрузку."
+        case .invalidManifest: return PisaL10n.tr("Не удалось прочитать список моделей. Установите свежую версию Pisa.")
+        case .checksum(let name): return PisaL10n.fmt("Файл %@ загрузился с ошибкой. Повторите загрузку.", name)
+        case .http(let code): return PisaL10n.fmt("Сервер моделей ответил с ошибкой %lld. Попробуйте позже.", Int64(code))
+        case .insufficientSpace: return PisaL10n.tr("Для моделей нужно около 5,5 ГБ свободного места. Освободите место на Mac и повторите загрузку.")
         }
     }
 }

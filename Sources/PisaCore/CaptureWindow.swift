@@ -45,16 +45,16 @@ public enum CaptureWindow {
     /// an incomplete or unreadable snapshot fails without advancing the cursor.
     public static func copy(_ tracks: [CaptureTrackBoundary], start: Double, end: Double, directory: URL,
                             startRounding: FloatingPointRoundingRule = .down) throws -> [CaptureWindowFile] {
-        guard start.isFinite, end.isFinite, start >= 0, end > start else { throw PisaError.message("Некорректный диапазон аудио") }
+        guard start.isFinite, end.isFinite, start >= 0, end > start else { throw PisaError.message(PisaL10n.tr("Некорректный диапазон аудио")) }
         var outputs: [CaptureWindowFile] = []
         do {
             for track in tracks {
-                guard track.offset.isFinite, track.offset >= 0, track.sampleRate.isFinite, track.sampleRate > 0, track.frames >= 0 else { throw PisaError.message("Некорректная граница аудио") }
+                guard track.offset.isFinite, track.offset >= 0, track.sampleRate.isFinite, track.sampleRate > 0, track.frames >= 0 else { throw PisaError.message(PisaL10n.tr("Некорректная граница аудио")) }
                 let lower = min(track.frames, max(0, Int64(((start - track.offset) * track.sampleRate).rounded(startRounding))))
                 let upper = min(track.frames, max(0, Int64(ceil((end - track.offset) * track.sampleRate))))
                 guard upper > lower else { continue }
                 let reader = try AVAudioFile(forReading: track.url)
-                guard reader.processingFormat.sampleRate == track.sampleRate, reader.length >= upper else { throw PisaError.message("Аудио ещё не готово для чтения") }
+                guard reader.processingFormat.sampleRate == track.sampleRate, reader.length >= upper else { throw PisaError.message(PisaL10n.tr("Аудио ещё не готово для чтения")) }
                 reader.framePosition = lower
                 let originalName = track.url.lastPathComponent
                 let suffix = originalName.contains("-mic.") ? "-mic.caf" : "-remote.caf"
@@ -66,9 +66,9 @@ public enum CaptureWindow {
                 var remaining = upper - lower
                 while remaining > 0 {
                     let count = AVAudioFrameCount(min(remaining, 4096))
-                    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else { throw PisaError.message("Не удалось подготовить аудио") }
+                    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count) else { throw PisaError.message(PisaL10n.tr("Не удалось подготовить аудио")) }
                     try reader.read(into: buffer, frameCount: count)
-                    guard buffer.frameLength > 0 else { throw PisaError.message("Аудио ещё не готово для чтения") }
+                    guard buffer.frameLength > 0 else { throw PisaError.message(PisaL10n.tr("Аудио ещё не готово для чтения")) }
                     try writer.write(from: buffer)
                     remaining -= Int64(buffer.frameLength)
                 }

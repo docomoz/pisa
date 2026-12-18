@@ -112,8 +112,8 @@ public enum MeetingLanguage: String, Codable, CaseIterable, Hashable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .russian: return "Русский"
-        case .english: return "Английский"
+        case .russian: return PisaL10n.tr("Русский")
+        case .english: return PisaL10n.tr("Английский")
         }
     }
 
@@ -289,12 +289,20 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         guard titleOrigin == nil else { return false }
         if let automaticTitle { return title == automaticTitle }
         func normalized(_ text: String) -> String { text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ") }
-        let stamps = [meetingDateLabel(date, showsRelativeDay: false), date.formatted(date: .abbreviated, time: .shortened), date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Locale(identifier: "ru_RU")))]
-        return ["Встреча", "Созвон", "Запись"].contains { prefix in
+        let stamps = [
+            meetingDateLabel(date, showsRelativeDay: false, language: .russian),
+            meetingDateLabel(date, showsRelativeDay: false, language: .english),
+            date.formatted(date: .abbreviated, time: .shortened),
+            date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Locale(identifier: "ru_RU"))),
+            date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Locale(identifier: "en_US"))),
+        ]
+        return ["Встреча", "Созвон", "Запись", "Meeting", "Call", "Recording"].contains { prefix in
             stamps.contains { normalized(prefix + " · " + $0) == normalized(title) }
         }
     }
-    private var defaultTitlePrefix: String { source == "Аудиофайл" ? "Запись" : "Созвон" }
+    private var defaultTitlePrefix: String {
+        PisaL10n.isAudioFileSource(source) ? PisaL10n.tr("Запись") : PisaL10n.tr("Созвон")
+    }
     public var defaultTitle: String { defaultTitlePrefix + " · " + meetingDateLabel(date, showsRelativeDay: false) }
     public var headingTitle: String { hasAutomaticTitle ? defaultTitlePrefix : title }
     @discardableResult public mutating func refreshAutomaticTitle() -> Bool {
@@ -587,17 +595,19 @@ public enum PisaError: LocalizedError {
     public var errorDescription: String? { if case .message(let s) = self { return s }; return nil }
 }
 /// Use relative days for display and include the year from the first calendar anniversary.
-public func meetingDateLabel(_ date: Date, now: Date = Date(), calendar: Calendar = .current, showsRelativeDay: Bool = true, compact: Bool = false) -> String {
-    var timeStyle = Date.FormatStyle().hour().minute().locale(Locale(identifier: "ru_RU"))
+public func meetingDateLabel(_ date: Date, now: Date = Date(), calendar: Calendar = .current, showsRelativeDay: Bool = true, compact: Bool = false, language: ResolvedInterfaceLanguage? = nil) -> String {
+    let targetLanguage = language ?? PisaL10n.currentLanguage
+    let locale = targetLanguage.locale
+    var timeStyle = Date.FormatStyle().hour().minute().locale(locale)
     timeStyle.calendar = calendar
     timeStyle.timeZone = calendar.timeZone
     if showsRelativeDay {
         if calendar.isDate(date, inSameDayAs: now) {
-            return typographicText("Сегодня в \(date.formatted(timeStyle))")
+            return typographicText(PisaL10n.fmt("Сегодня в %@", language: targetLanguage, date.formatted(timeStyle)))
         }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)),
            calendar.isDate(date, inSameDayAs: yesterday) {
-            return typographicText("Вчера в \(date.formatted(timeStyle))")
+            return typographicText(PisaL10n.fmt("Вчера в %@", language: targetLanguage, date.formatted(timeStyle)))
         }
     }
     let anniversary = calendar.date(byAdding: .year, value: 1, to: date) ?? .distantFuture
@@ -616,19 +626,26 @@ public func timecode(_ seconds: Double) -> String {
 }
 
 /// Finished sidebar entries use whole minutes, rounded up; live timers remain exact.
-public func sidebarDuration(_ seconds: Double) -> String {
+public func sidebarDuration(_ seconds: Double, language: ResolvedInterfaceLanguage? = nil) -> String {
+    let target = language ?? PisaL10n.currentLanguage
+    let minUnit = target == .english ? "min" : "мин"
+    let hourUnit = target == .english ? "hr" : "ч"
     guard seconds.isFinite else { return "—" }
-    guard seconds > 0 else { return "0\u{00A0}мин" }
+    guard seconds > 0 else { return "0\u{00A0}\(minUnit)" }
     let rounded = max(1, ceil(seconds / 60))
     guard rounded < Double(Int.max) else { return "—" }
     let minutes = Int(rounded)
     let hours = minutes / 60, remainder = minutes % 60
-    if hours == 0 { return "\(minutes)\u{00A0}мин" }
-    if remainder == 0 { return "\(hours)\u{00A0}ч" }
-    return "\(hours)\u{00A0}ч\u{00A0}\(remainder)\u{00A0}мин"
+    if hours == 0 { return "\(minutes)\u{00A0}\(minUnit)" }
+    if remainder == 0 { return "\(hours)\u{00A0}\(hourUnit)" }
+    return "\(hours)\u{00A0}\(hourUnit)\u{00A0}\(remainder)\u{00A0}\(minUnit)"
 }
 
-public func voiceMeetingCount(_ count: Int) -> String {
+public func voiceMeetingCount(_ count: Int, language: ResolvedInterfaceLanguage? = nil) -> String {
+    let target = language ?? PisaL10n.currentLanguage
+    if target == .english {
+        return "\(count)\u{00a0}\(abs(count) == 1 ? "meeting" : "meetings")"
+    }
     let ending: String
     switch (abs(count) % 100, abs(count) % 10) {
     case (11...14, _): ending = "встреч"
@@ -639,9 +656,13 @@ public func voiceMeetingCount(_ count: Int) -> String {
     return "\(count)\u{00a0}\(ending)"
 }
 
-public func voiceSampleCount(_ count: Int, capitalizedWhenEmpty: Bool = false) -> String {
+public func voiceSampleCount(_ count: Int, capitalizedWhenEmpty: Bool = false, language: ResolvedInterfaceLanguage? = nil) -> String {
+    let target = language ?? PisaL10n.currentLanguage
     guard count > 0 else {
-        return capitalizedWhenEmpty ? "Без образцов голоса" : "без образцов голоса"
+        return PisaL10n.tr(capitalizedWhenEmpty ? "Без образцов голоса" : "без образцов голоса", language: target)
+    }
+    if target == .english {
+        return "\(count)\u{00a0}\(count == 1 ? "voice sample" : "voice samples")"
     }
     let ending: String
     switch (count % 100, count % 10) {
@@ -653,11 +674,11 @@ public func voiceSampleCount(_ count: Int, capitalizedWhenEmpty: Bool = false) -
     return "\(count)\u{00a0}\(ending)"
 }
 
-public func voiceProfileStatsSubtitle(meetings: Int, sampleCount: Int) -> String {
+public func voiceProfileStatsSubtitle(meetings: Int, sampleCount: Int, language: ResolvedInterfaceLanguage? = nil) -> String {
     if meetings > 0 {
-        return "\(voiceMeetingCount(meetings))\u{00a0}· \(voiceSampleCount(sampleCount))"
+        return "\(voiceMeetingCount(meetings, language: language))\u{00a0}· \(voiceSampleCount(sampleCount, language: language))"
     }
-    return voiceSampleCount(sampleCount, capitalizedWhenEmpty: true)
+    return voiceSampleCount(sampleCount, capitalizedWhenEmpty: true, language: language)
 }
 
 /// Signal debouncing is independent of the UI, so muted/reconnect cases can be tested.

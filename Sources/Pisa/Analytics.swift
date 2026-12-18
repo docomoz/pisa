@@ -130,6 +130,7 @@ enum Analytics {
         send(.textSizeChanged(size))
     }
     static func meetingLanguageChanged(_ language: MeetingLanguage) { send(.meetingLanguageChanged(language)) }
+    static func interfaceLanguageChanged(_ language: AppInterfaceLanguage) { send(.interfaceLanguageChanged(language)) }
 
     private static func send(_ event: UsageEvent) {
         guard allowed else { return }

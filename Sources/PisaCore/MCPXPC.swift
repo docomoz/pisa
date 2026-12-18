@@ -605,7 +605,9 @@ public final class MCPXPCClient: @unchecked Sendable {
 }
 
 public final class MCPStdioRunner: @unchecked Sendable {
-    public static let serviceUnavailableMessage = "Фоновая служба MCP в Pisa недоступна или отключена. Откройте Pisa, включите доступ через MCP в «Настройки → Экспорт и MCP» и проверьте разрешение для Pisa в настройках macOS: Основные → Объекты входа."
+    public static var serviceUnavailableMessage: String {
+        PisaL10n.tr("Фоновая служба MCP в Pisa недоступна или отключена. Откройте Pisa, включите доступ через MCP в «Настройки → Экспорт и MCP» и проверьте разрешение для Pisa в настройках macOS: Основные → Объекты входа.")
+    }
 
     private let client: MCPXPCClient
     private let inputFD: Int32

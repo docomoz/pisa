@@ -33,30 +33,32 @@ public enum SidebarDateGrouping {
             return false
         }
 
-        func title(calendar: Calendar, currentYear: Int) -> String {
+        func title(calendar: Calendar, currentYear: Int, language: ResolvedInterfaceLanguage) -> String {
             switch self {
-            case .today: return "СЕГОДНЯ"
-            case .yesterday: return "ВЧЕРА"
-            case .week: return "НА ЭТОЙ НЕДЕЛЕ"
-            case .month: return "В ЭТОМ МЕСЯЦЕ"
+            case .today: return PisaL10n.tr("СЕГОДНЯ", language: language)
+            case .yesterday: return PisaL10n.tr("ВЧЕРА", language: language)
+            case .week: return PisaL10n.tr("НА ЭТОЙ НЕДЕЛЕ", language: language)
+            case .month: return PisaL10n.tr("В ЭТОМ МЕСЯЦЕ", language: language)
             case let .olderMonth(year, month):
                 var components = DateComponents()
                 components.year = year
                 components.month = month
                 components.day = 1
                 let date = calendar.date(from: components) ?? .distantPast
+                let locale = language.locale
                 let formatter = DateFormatter()
-                formatter.locale = Locale(identifier: "ru_RU")
+                formatter.locale = locale
                 formatter.calendar = calendar
                 formatter.timeZone = calendar.timeZone
                 formatter.dateFormat = "LLLL"
-                let monthTitle = formatter.string(from: date).uppercased(with: Locale(identifier: "ru_RU"))
+                let monthTitle = formatter.string(from: date).uppercased(with: locale)
                 return year == currentYear ? monthTitle : "\(monthTitle) \(year)"
             }
         }
     }
 
-    public static func sections(for meetings: [Meeting], now: Date, calendar: Calendar) -> [SidebarDateSection] {
+    public static func sections(for meetings: [Meeting], now: Date, calendar: Calendar, language: ResolvedInterfaceLanguage? = nil) -> [SidebarDateSection] {
+        let targetLanguage = language ?? PisaL10n.currentLanguage
         var order: [Bucket] = []
         var grouped: [Bucket: [Meeting]] = [:]
 
@@ -69,21 +71,23 @@ public enum SidebarDateGrouping {
         return order.compactMap { bucket in
             guard let meetings = grouped[bucket] else { return nil }
             return SidebarDateSection(id: bucket.id, title: bucket.title(calendar: calendar,
-                                                                         currentYear: calendar.component(.year, from: now)),
+                                                                         currentYear: calendar.component(.year, from: now),
+                                                                         language: targetLanguage),
                                       meetings: meetings, isCollapsible: bucket.isCollapsible)
         }
     }
 
     public static func rowDateLabel(for meeting: Meeting, in section: SidebarDateSection, now: Date,
-                                    calendar: Calendar, compact: Bool = false) -> String {
+                                    calendar: Calendar, compact: Bool = false, language: ResolvedInterfaceLanguage? = nil) -> String {
+        let targetLanguage = language ?? PisaL10n.currentLanguage
         let date = meeting.date
         if section.id == "today" || section.id == "yesterday" {
-            var style = Date.FormatStyle().hour().minute().locale(Locale(identifier: "ru_RU"))
+            var style = Date.FormatStyle().hour().minute().locale(targetLanguage.locale)
             style.calendar = calendar
             style.timeZone = calendar.timeZone
             return date.formatted(style)
         }
-        return meetingDateLabel(date, now: now, calendar: calendar, compact: compact)
+        return meetingDateLabel(date, now: now, calendar: calendar, compact: compact, language: targetLanguage)
     }
 
     private static func bucket(for date: Date, now: Date, calendar: Calendar) -> Bucket {

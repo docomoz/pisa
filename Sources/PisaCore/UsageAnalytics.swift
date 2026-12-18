@@ -133,6 +133,9 @@ struct UsageEvent: Codable, Equatable {
     static func meetingLanguageChanged(_ language: MeetingLanguage) -> UsageEvent {
         UsageEvent(type: "Setting.changed", parameters: ["setting": "meeting_language", "value": language.rawValue], minutes: nil)
     }
+    static func interfaceLanguageChanged(_ language: AppInterfaceLanguage) -> UsageEvent {
+        UsageEvent(type: "Setting.changed", parameters: ["setting": "interface_language", "value": language.rawValue], minutes: nil)
+    }
 
     static func mcpToolCall(_ call: MCPToolCall) -> Self {
         .init(type: "MCP.toolCalled", parameters: ["tool": call.tool.rawValue, "outcome": call.succeeded ? "success" : "failure"], minutes: nil)

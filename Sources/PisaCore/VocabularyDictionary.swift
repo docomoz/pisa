@@ -85,10 +85,10 @@ public enum VocabularyDictionary {
 
         public var errorDescription: String? {
             switch self {
-            case .empty: return "Введите слово или название"
-            case .invalid: return "Запись должна содержать буквы и не должна содержать запятые, точки с запятой или переносы строк"
-            case .duplicate: return "Такая запись уже есть в словаре"
-            case .stale: return "Словарь изменился. Выберите запись заново."
+            case .empty: return PisaL10n.tr("Введите слово или название")
+            case .invalid: return PisaL10n.tr("Запись должна содержать буквы и не должна содержать запятые, точки с запятой или переносы строк")
+            case .duplicate: return PisaL10n.tr("Такая запись уже есть в словаре")
+            case .stale: return PisaL10n.tr("Словарь изменился. Выберите запись заново.")
             }
         }
     }

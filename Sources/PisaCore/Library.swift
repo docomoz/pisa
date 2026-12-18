@@ -618,19 +618,21 @@ extension MeetingLibrary {
 public enum MarkdownExporter {
     private static let exportLock = NSLock()
 
-    public static func render(_ meeting: Meeting) -> String {
+    public static func render(_ meeting: Meeting, language: ResolvedInterfaceLanguage? = nil) -> String {
+        let targetLanguage = language ?? PisaL10n.currentLanguage
         let formatter = ISO8601DateFormatter()
         let title = singleLine(meeting.title)
+        let source = PisaL10n.displaySource(meeting.source, language: targetLanguage)
         var text = """
         ---
         id: \(meeting.id.uuidString)
         date: \(formatter.string(from: meeting.date))
         title: \(yamlString(title))
-        source: \(yamlString(meeting.source))
+        source: \(yamlString(source))
         duration_seconds: \(meeting.duration)
 
         """
-        let speakers = meeting.speakers
+        let speakers = meeting.speakers.map { PisaL10n.displaySpeakerName($0, language: targetLanguage) }
         if speakers.isEmpty {
             text += "speakers: []\n"
         } else {
@@ -638,10 +640,13 @@ public enum MarkdownExporter {
             for speaker in speakers { text += "  - \(yamlString(speaker))\n" }
         }
         text += "---\n\n# \(title)\n\n"
-        text += "Источник: \(meeting.source) · Длительность: \(timecode(meeting.duration))\n\n"
-        if !meeting.notes.isEmpty { text += "## Заметки\n\n\(meeting.notes)\n\n" }
-        text += "## Расшифровка\n\n"
-        for s in meeting.segments { text += "**\(timecode(s.start)) · \(s.speaker)**\n\n\(typographicText(s.text))\n\n" }
+        text += PisaL10n.fmt("Источник: %@ · Длительность: %@", language: targetLanguage, source, timecode(meeting.duration)) + "\n\n"
+        if !meeting.notes.isEmpty { text += "\(PisaL10n.tr("## Заметки", language: targetLanguage))\n\n\(meeting.notes)\n\n" }
+        text += "\(PisaL10n.tr("## Расшифровка", language: targetLanguage))\n\n"
+        for s in meeting.segments {
+            let speaker = PisaL10n.displaySpeakerName(s.speaker, language: targetLanguage)
+            text += "**\(timecode(s.start)) · \(speaker)**\n\n\(typographicText(s.text))\n\n"
+        }
         return text
     }
     /// Refresh the existing note by meeting ID so renaming a meeting preserves its links.
@@ -802,15 +807,17 @@ public enum MarkdownExporter {
             result.append(character)
         }
         result = result.trimmingCharacters(in: trim)
-        return result.isEmpty ? "Встреча" : result
+        return result.isEmpty ? PisaL10n.tr("Встреча") : result
     }
 }
 
-func meetingAudioSizeLabel(_ bytes: Int64) -> String {
+func meetingAudioSizeLabel(_ bytes: Int64, language: ResolvedInterfaceLanguage? = nil) -> String {
+    let target = language ?? PisaL10n.currentLanguage
     let gigabytes = bytes >= 1_000_000_000
     let amount = Double(bytes) / (gigabytes ? 1_000_000_000 : 1_000_000)
     let digits = gigabytes || amount < 1 ? 1 : 0
     let value = max(bytes > 0 ? 0.1 : 0, amount)
-        .formatted(.number.precision(.fractionLength(0...digits)).locale(Locale(identifier: "ru_RU")))
-    return "\(value)\u{00a0}\(gigabytes ? "ГБ" : "МБ")"
+        .formatted(.number.precision(.fractionLength(0...digits)).locale(target.locale))
+    let unit = gigabytes ? (target == .english ? "GB" : "ГБ") : (target == .english ? "MB" : "МБ")
+    return "\(value)\u{00a0}\(unit)"
 }

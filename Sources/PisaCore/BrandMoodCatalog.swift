@@ -17,7 +17,7 @@ struct BrandMood: Equatable {
 }
 
 enum BrandMoodCatalog {
-    private static let ordinaryPhrases = [
+    private static let ordinaryPhrasesRU = [
         "приподнятая", "в хорошем настроении", "в полный рост", "радует глаз",
         "держится бодро", "на высоте", "в своей стихии", "в прекрасной форме",
         "довольна собой", "ловит момент", "готова к разговору", "вся во внимании",
@@ -27,17 +27,33 @@ enum BrandMoodCatalog {
         "рада тебя видеть", "настроена серьёзно", "дышит полной грудью", "просто прелесть",
         "полна сил", "всегда на связи", "излучает оптимизм", "готова к важному"
     ]
+    private static let ordinaryPhrasesEN = [
+        "feeling upbeat", "in a great mood", "standing tall", "looking sharp",
+        "bright and ready", "at its peak", "in its element", "in great shape",
+        "feeling proud", "seizing the moment", "ready to talk", "all ears",
+        "knows its craft", "on a roll today", "staying positive", "full of spark",
+        "keeping spirits high", "raising the bar", "looking great", "full of energy",
+        "charged for the day", "front and center", "full of character", "shining bright",
+        "glad to see you", "locked in", "breathing easy", "pure delight",
+        "going strong", "always tuned in", "radiating optimism", "ready for big things"
+    ]
     private static let ordinaryEmojis = ["🙂", "😊", "😄", "😁", "😎", "🥳", "🤩", "😌", "😉", "🙃", "✨", "🌟", "☀️", "💚", "💛", "🎉", "🚀"]
-    private static let workPhrases = ["слушает внимательно", "разбирает слова", "раскладывает по полкам", "в рабочем потоке"]
+    private static let workPhrasesRU = ["слушает внимательно", "разбирает слова", "раскладывает по полкам", "в рабочем потоке"]
+    private static let workPhrasesEN = ["listening closely", "sorting every word", "putting things in order", "in the flow"]
     private static let workEmojis = ["🎧", "✍️", "✨", "⚡️"]
-    private static let nightPhrases = ["не спит", "держится на кофе", "ловит ночные мысли"]
+    private static let nightPhrasesRU = ["не спит", "держится на кофе", "ловит ночные мысли"]
+    private static let nightPhrasesEN = ["still awake", "running on coffee", "catching midnight thoughts"]
     private static let nightEmojis = ["🌙", "☕️", "✨"]
 
-    static func phrases(for context: BrandMoodContext) -> [String] {
+    static func phrases(for context: BrandMoodContext, language: ResolvedInterfaceLanguage? = nil) -> [String] {
+        let target = language ?? PisaL10n.currentLanguage
+        let ordinary = target == .english ? ordinaryPhrasesEN : ordinaryPhrasesRU
+        let work = target == .english ? workPhrasesEN : workPhrasesRU
+        let night = target == .english ? nightPhrasesEN : nightPhrasesRU
         switch context {
-        case .ordinary: ordinaryPhrases
-        case .night: nightPhrases + ordinaryPhrases
-        case .transcribing: workPhrases + ordinaryPhrases
+        case .ordinary: return ordinary
+        case .night: return night + ordinary
+        case .transcribing: return work + ordinary
         }
     }
 

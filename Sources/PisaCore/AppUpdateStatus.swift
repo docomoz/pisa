@@ -49,26 +49,26 @@ public struct AppUpdatePresentation: Equatable, Sendable {
     private func title(includeUpdateNounWhenDownloading: Bool) -> String {
         switch effectivePhase {
         case .idle:
-            return "Проверить обновления…"
+            return PisaL10n.tr("Проверить обновления…")
         case .checking:
-            return "Проверка обновлений…"
+            return PisaL10n.tr("Проверка обновлений…")
         case .downloading(let version):
             if let version = Self.normalizedVersion(version) {
                 return includeUpdateNounWhenDownloading
-                    ? "Скачивание обновления \(version)…"
-                    : "Скачивание \(version)…"
+                    ? PisaL10n.fmt("Скачивание обновления %@…", version)
+                    : PisaL10n.fmt("Скачивание %@…", version)
             }
-            return "Скачивание обновления…"
+            return PisaL10n.tr("Скачивание обновления…")
         case .extracting:
-            return "Подготовка обновления…"
+            return PisaL10n.tr("Подготовка обновления…")
         case .readyToInstall(let version):
             guard canInstallUpdate else {
-                return canCheck ? "Проверить обновления…" : "Подготовка обновления…"
+                return canCheck ? PisaL10n.tr("Проверить обновления…") : PisaL10n.tr("Подготовка обновления…")
             }
             if let version = Self.normalizedVersion(version) {
-                return "Установить обновление \(version)…"
+                return PisaL10n.fmt("Установить обновление %@…", version)
             }
-            return "Установить обновление…"
+            return PisaL10n.tr("Установить обновление…")
         }
     }
 

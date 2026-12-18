@@ -1,0 +1,4 @@
+/* System permission prompts and document types — Russian */
+"NSMicrophoneUsageDescription" = "Pisa записывает ваш голос во время встречи. Запись остаётся на этом Mac.";
+"NSAudioCaptureUsageDescription" = "Pisa записывает системный звук этого Mac во время встречи для локальной расшифровки";
+"Аудио и видео" = "Аудио и видео";

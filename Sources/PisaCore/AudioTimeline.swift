@@ -38,24 +38,24 @@ public enum AudioTimeline {
     ) -> AudioTimelineAction {
         guard timestamp.isFinite, firstTimestamp.isFinite, hostNow.isFinite,
               sampleRate.isFinite, sampleRate > 0, framesWritten >= 0 else {
-            return .reject("Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено")
+            return .reject(PisaL10n.tr("Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено"))
         }
         guard timestamp <= hostNow + maxFutureTimestampSkewSeconds else {
-            return .reject("Источник звука передал неверную временную метку. Полученное аудио сохранено")
+            return .reject(PisaL10n.tr("Источник звука передал неверную временную метку. Полученное аудио сохранено"))
         }
         guard bufferFrameCount > 0 else {
             return .ignore
         }
         let rawDelta = (timestamp - firstTimestamp) * sampleRate - Double(framesWritten)
         guard rawDelta.isFinite, abs(rawDelta) < Double(Int64.max) else {
-            return .reject("Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено")
+            return .reject(PisaL10n.tr("Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено"))
         }
         let gap = adjustment(timestamp: timestamp, firstTimestamp: firstTimestamp, framesWritten: framesWritten, sampleRate: sampleRate)
         if gap > 0 {
             if track == .microphone {
                 let maxGap = Int64((sampleRate * maxMicrophonePositiveGapSeconds).rounded())
                 if gap > maxGap {
-                    return .reject("Микрофон прервался на слишком долгое время. Запись остановлена, полученное аудио сохранено")
+                    return .reject(PisaL10n.tr("Микрофон прервался на слишком долгое время. Запись остановлена, полученное аудио сохранено"))
                 }
             }
             return .write(leadingSilenceFrames: gap, skipPrefixFrames: 0)
@@ -64,7 +64,7 @@ public enum AudioTimeline {
             if track == .microphone {
                 let maxOverlap = Int64((sampleRate * maxMicrophoneNegativeOverlapSeconds).rounded())
                 if gap < -maxOverlap {
-                    return .reject("Источник звука передал некорректный сдвиг времени. Запись остановлена, полученное аудио сохранено")
+                    return .reject(PisaL10n.tr("Источник звука передал некорректный сдвиг времени. Запись остановлена, полученное аудио сохранено"))
                 }
             }
             if gap <= -Int64(bufferFrameCount) {

@@ -32,7 +32,7 @@ public struct MeetingTitleComposer: Sendable {
                     let summary = try await generate(.init(kind: .summary, text: chunk))
                     try Task.checkCancellation()
                     let clean = Self.withoutReasoning(summary).trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard MeetingSpeechText.accepts(clean) else { throw PisaError.message("Не удалось кратко пересказать часть встречи") }
+                    guard MeetingSpeechText.accepts(clean) else { throw PisaError.message(PisaL10n.tr("Не удалось кратко пересказать часть встречи")) }
                     summaries.append(String(clean.prefix(min(1000, characterLimit / 3))))
                 }
                 text = summaries.joined(separator: "\n")
