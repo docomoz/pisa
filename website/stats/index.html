@@ -1308,12 +1308,14 @@ function kpiGrid(row, realtime, trendHtml, bd) {
   const macUsers = bd?.os?.find((x) => x.name === 'Macintosh')?.activeUsers ?? 0;
   const osTotal = (bd?.os || []).reduce((sum, x) => sum + x.activeUsers, 0);
   const mobileUsers = bd?.devices?.find((x) => x.name === 'mobile')?.activeUsers ?? 0;
+  const dlUsers = bd?.events?.find((x) => x.name === 'download_click')?.activeUsers ?? downloads;
+  const copyUsers = bd?.events?.find((x) => x.name === 'copy_site_link')?.activeUsers ?? copies;
 
-  const downloadSub = macUsers > 0
-    ? `${pct(downloads, row.activeUsers)} от всех · ${pct(downloads, macUsers)} Mac`
+  const downloadSub = macUsers > 0 && dlUsers <= macUsers
+    ? `${pct(downloads, row.activeUsers)} от всех · ${pct(dlUsers, macUsers)} Mac`
     : `${pct(downloads, row.activeUsers)} от посетителей`;
-  const mobileSub = mobileUsers > 0
-    ? `${pct(copies, mobileUsers)} от мобильных`
+  const mobileSub = mobileUsers > 0 && copyUsers <= mobileUsers
+    ? `${pct(copyUsers, mobileUsers)} от мобильных`
     : 'с телефона на Mac';
 
   const badgeHtml = realtime != null
@@ -1400,8 +1402,8 @@ function drawBars(chart, items, opts) {
   }
 
   items.forEach((item, i) => {
-    const x = left + i * bw + gap;
-    const w = Math.max(2, bw - 2 * gap);
+    const w = Math.min(56, Math.max(2, bw - 2 * gap));
+    const x = left + i * bw + (bw - w) / 2;
     const shown = series.filter((s) => (item[s.key] || 0) > 0);
     let below = 0;
     shown.forEach((s, j) => {
