@@ -3,6 +3,8 @@ import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import worker from '../dist/server/index.js';
+import { createGa } from './ga.mjs';
+import { createStatsHandler } from './stats-server.mjs';
 
 // Caddy is the public entry point; this process only accepts local connections.
 const DEFAULT_HOST = '127.0.0.1';
@@ -110,7 +112,17 @@ export function createRequestHandler({
   workerFetch = request => worker.fetch(request),
   host = DEFAULT_HOST,
   port = DEFAULT_PORT,
+  statsHandler = null,
+  env = process.env,
 } = {}) {
+  const stats = statsHandler ?? createStatsHandler({
+    ga: createGa({
+      property: env.GA_PROPERTY,
+      keyFile: env.GA_KEY_FILE || (env.GA_PROPERTY ? '/etc/pisa-ga.json' : ''),
+    }),
+    user: env.STATS_USER || 'pisa',
+    password: env.STATS_PASSWORD || '',
+  });
   return async (req, res) => {
     try {
       if (!req.url?.startsWith('/') || req.url.startsWith('//')) {
@@ -118,6 +130,10 @@ export function createRequestHandler({
         return;
       }
       const { pathname } = new URL(req.url, `http://${host}:${port}`);
+      if (pathname === '/stats' || pathname.startsWith('/stats/')) {
+        await stats(req, res);
+        return;
+      }
       if (pathname === '/assets/demo.mp4') {
         await serveVideoFile(req, res, demoPath);
         return;

@@ -9,6 +9,7 @@ Type=simple
 User=pisa-site
 Group=pisa-site
 WorkingDirectory=/opt/pisa-site/current
+EnvironmentFile=-/etc/pisa-site.env
 ExecStart=/usr/bin/node /opt/pisa-site/current/scripts/serve.mjs
 Restart=on-failure
 RestartSec=3

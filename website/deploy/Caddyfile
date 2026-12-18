@@ -3,7 +3,9 @@ getpisa.app {
         key_type rsa2048
     }
     encode zstd gzip
-    reverse_proxy 127.0.0.1:4174
+    reverse_proxy 127.0.0.1:4174 {
+        header_up X-Pisa-Client-IP {remote_host}
+    }
 }
 
 www.getpisa.app, pisya.app, www.pisya.app {

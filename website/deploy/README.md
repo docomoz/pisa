@@ -68,3 +68,27 @@ echo | openssl s_client -connect getpisa.app:443 -servername getpisa.app -showce
 Ожидается `HTTP/1.1 200` с точным `Content-Length` и без `Transfer-Encoding: chunked`, рабочий TLS 1.2 RSA handshake (`200`), сертификат `rsaEncryption` 2048 bit, `Verify return code: 0 (ok)` и корень `ISRG Root X1`.
 
 Если в `Caddyfile` менялся `key_type` и Caddy оставил кэшированный ECDSA-сертификат в `/var/lib/caddy/.local/share/caddy/certificates/`, перенесите старые папки доменов в резервный каталог (не удаляя до успешного выпуска) и выполните `systemctl restart caddy`. После правок Open Graph или TLS обновите кэш превью через `@WebpageBot` в Telegram.
+
+## Закрытая статистика (`/stats`)
+
+Страница `https://getpisa.app/stats` показывает трафик, конверсии, события, страницы, платформы и географию из Google Analytics Data API v1beta. Маршрут `/stats*` отдаётся напрямую сервером `scripts/serve.mjs`, не попадает в публичную сборку Worker, закрыт HTTP Basic Auth с ограничением перебора (10 неверных попыток за 15 минут с одного IP) и отдаёт заголовки `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `X-Frame-Options: DENY` и `Referrer-Policy: no-referrer`.
+
+Без заданного `STATS_PASSWORD` страница отвечает `503`. Для включения на VPS:
+
+1. В Google Cloud (можно использовать существующий проект и сервисный аккаунт, если GA4 Pisa находится в том же аккаунте Google) включить **Google Analytics Data API** и создать/использовать JSON-ключ сервисного аккаунта.
+2. В [analytics.google.com](https://analytics.google.com/) → Администратор → Управление доступом к ресурсу добавить email сервисного аккаунта с ролью «Читатель» и скопировать числовой **Идентификатор ресурса** (`GA_PROPERTY`, не `G-…`).
+3. Положить ключ на VPS в `/etc/pisa-ga.json` и создать `/etc/pisa-site.env`:
+
+```sh
+cat <<'EOF' | sudo tee /etc/pisa-site.env >/dev/null
+STATS_USER=pisa
+STATS_PASSWORD=<надёжный-пароль>
+GA_PROPERTY=<числовой-id-ресурса>
+GA_KEY_FILE=/etc/pisa-ga.json
+EOF
+sudo chown root:pisa-site /etc/pisa-site.env /etc/pisa-ga.json
+sudo chmod 640 /etc/pisa-site.env /etc/pisa-ga.json
+sudo systemctl restart pisa-site.service
+```
+
+Ответы GA4 кэшируются в памяти на 10 минут; при временной ошибке Google страница сохраняет последние удачные данные и повторяет запрос через минуту.
