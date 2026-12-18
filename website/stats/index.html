@@ -1027,7 +1027,7 @@
 <main class="wrap">
   <div id="view"></div>
   <footer>
-    Данные Google Analytics 4 по getpisa.app, обновляются раз в&nbsp;10&nbsp;минут. Посетители за&nbsp;неделю и&nbsp;месяц&nbsp;— уникальные, без&nbsp;повторов. Клики «Скачать» отражают нажатие на&nbsp;кнопку загрузки дистрибутива, а&nbsp;«Ссылка для&nbsp;Mac»&nbsp;— копирование ссылки на&nbsp;телефоне. Срезы по&nbsp;страницам, источникам, платформам и&nbsp;географии относятся к&nbsp;выбранному периоду. Время московское.
+    Данные Google Analytics 4 по getpisa.app, обновляются раз в&nbsp;10&nbsp;минут. Посетители за&nbsp;неделю и&nbsp;месяц&nbsp;— уникальные, без&nbsp;повторов. Доля скачиваний по&nbsp;Mac считается строго внутри аудитории macOS: уникальные посетители с&nbsp;Mac, нажавшие кнопку загрузки, делённые на&nbsp;всех уникальных посетителей с&nbsp;Mac за&nbsp;тот&nbsp;же период (это доля кликавших, а&nbsp;не&nbsp;подтверждённые установки). Аналогично «Ссылка для&nbsp;Mac» считается только среди мобильных посетителей. Срезы по&nbsp;страницам, источникам, платформам и&nbsp;географии относятся к&nbsp;выбранному периоду. Время московское.
   </footer>
 </main>
 
@@ -1138,6 +1138,7 @@ const OS_NAMES = { Macintosh: 'macOS', iOS: 'iOS', Windows: 'Windows', Android: 
 const BROWSER_NAMES = { YaBrowser: 'Яндекс Браузер', Safari: 'Safari', 'Safari (in-app)': 'Safari (в приложении)', Chrome: 'Chrome', Firefox: 'Firefox', Edge: 'Edge', Opera: 'Opera', 'Android Webview': 'Android WebView', '(not set)': 'Не определено' };
 
 const ev = (r, name) => r?.events?.[name] ?? 0;
+const evUsers = (r, name) => r?.eventUsers?.[name] ?? null;
 const mcpSum = (r) => ev(r, 'mcp_guide_click') + ev(r, 'copy_mcp_command') + ev(r, 'copy_prompt');
 const plural = (num, [one, few, many]) => {
   const m10 = Math.abs(num) % 10;
@@ -1146,7 +1147,7 @@ const plural = (num, [one, few, many]) => {
   if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return few;
   return many;
 };
-const blankRow = (key) => ({ key, activeUsers: 0, newUsers: 0, sessions: 0, screenPageViews: 0, engagedSessions: 0, averageSessionDuration: 0, events: {} });
+const blankRow = (key) => ({ key, activeUsers: 0, newUsers: 0, sessions: 0, screenPageViews: 0, engagedSessions: 0, averageSessionDuration: 0, events: {}, eventUsers: {} });
 const cell = (x, cls = '') => `<td class="${x ? cls : 'zero'}">${n(x)}</td>`;
 
 function formatSource(name) {
@@ -1264,6 +1265,8 @@ function resolveBreakdown(kind, key) {
         campaigns: ga.campaigns?.[current] ?? [],
         pages: ga.pages?.[current] ?? [],
         events: ga.events?.[current] ?? [],
+        macDownloads: ga.macDownloads?.[current] ?? null,
+        mobileCopies: ga.mobileCopies?.[current] ?? null,
         os: ga.os?.[current] ?? [],
         browsers: ga.browsers?.[current] ?? [],
         devices: ga.devices?.[current] ?? [],
@@ -1308,14 +1311,17 @@ function kpiGrid(row, realtime, trendHtml, bd) {
   const macUsers = bd?.os?.find((x) => x.name === 'Macintosh')?.activeUsers ?? 0;
   const osTotal = (bd?.os || []).reduce((sum, x) => sum + x.activeUsers, 0);
   const mobileUsers = bd?.devices?.find((x) => x.name === 'mobile')?.activeUsers ?? 0;
-  const dlUsers = bd?.events?.find((x) => x.name === 'download_click')?.activeUsers ?? downloads;
-  const copyUsers = bd?.events?.find((x) => x.name === 'copy_site_link')?.activeUsers ?? copies;
+  const allDlUsers = bd?.events?.find((x) => x.name === 'download_click')?.activeUsers ?? evUsers(row, 'download_click');
+  const macDlUsers = bd?.macDownloads ? bd.macDownloads.activeUsers : null;
+  const mobCopyUsers = bd?.mobileCopies ? bd.mobileCopies.activeUsers : null;
 
-  const downloadSub = macUsers > 0 && dlUsers <= macUsers
-    ? `${pct(downloads, row.activeUsers)} от всех · ${pct(dlUsers, macUsers)} Mac`
-    : `${pct(downloads, row.activeUsers)} от посетителей`;
-  const mobileSub = mobileUsers > 0 && copyUsers <= mobileUsers
-    ? `${pct(copyUsers, mobileUsers)} от мобильных`
+  const downloadSub = macUsers > 0 && macDlUsers != null
+    ? `${pct(macDlUsers, macUsers)} Mac (${n(macDlUsers)}/${n(macUsers)}) · ${allDlUsers != null ? `${pct(allDlUsers, row.activeUsers)} всех` : `${n(downloads)} кл.`}`
+    : allDlUsers != null
+      ? `кликали: ${pct(allDlUsers, row.activeUsers)} (${n(allDlUsers)} чел.)`
+      : 'клики кнопки скачивания';
+  const mobileSub = mobileUsers > 0 && mobCopyUsers != null
+    ? `${pct(mobCopyUsers, mobileUsers)} моб. (${n(mobCopyUsers)}/${n(mobileUsers)})`
     : 'с телефона на Mac';
 
   const badgeHtml = realtime != null
@@ -1742,10 +1748,12 @@ function historyTable(kind, sel) {
   if (!list.length) return `<section class="card"><p class="empty">Данных пока нет</p></section>`;
   const rows = list.map((r) => {
     const dl = ev(r, 'download_click');
+    const dlU = evUsers(r, 'download_click');
     const copy = ev(r, 'copy_site_link');
     const mcp = mcpSum(r);
     const demo = ev(r, 'demo_video_interaction');
     const gh = ev(r, 'github_click');
+    const conv = dlU != null ? pct(dlU, r.activeUsers) : '—';
     return `<tr data-key="${r.key}"${r.key === sel ? ' class="picked"' : ''}>
       <td>${esc(label[kind](r.key))}</td>
       ${cell(r.activeUsers)}
@@ -1753,7 +1761,7 @@ function historyTable(kind, sel) {
       ${cell(r.sessions)}
       ${cell(r.screenPageViews)}
       ${cell(dl, 'accent')}
-      <td class="${dl ? '' : 'zero'}">${pct(dl, r.activeUsers)}</td>
+      <td class="${dlU ? '' : 'zero'}">${conv}</td>
       ${cell(copy)}
       ${cell(mcp)}
       ${cell(demo)}
@@ -1775,7 +1783,7 @@ function historyTable(kind, sel) {
             <th>Визиты</th>
             <th>Просмотры</th>
             <th>Скачать</th>
-            <th>Конверсия</th>
+            <th title="Доля уникальных посетителей, нажавших «Скачать»">Кликавших</th>
             <th>Ссылка Mac</th>
             <th>MCP</th>
             <th>Демо</th>
@@ -1962,7 +1970,11 @@ function render() {
     label: at,
     height: 188,
     ...chosen,
-    tip: (p) => `${tipHead(p)}Скачать Mac: ${n(p.downloads)} (${pct(p.downloads, p.visitors)})<br>Ссылка Mac: ${n(p.mobileCopy)}<br>MCP и Homebrew: ${n(p.mcpOther)}${HINT}`,
+    tip: (p) => {
+      const dlU = evUsers(p.row, 'download_click');
+      const dlMeta = dlU != null ? ` (${n(dlU)} чел., ${pct(dlU, p.visitors)})` : '';
+      return `${tipHead(p)}Скачать Mac: ${n(p.downloads)}${dlMeta}<br>Ссылка Mac: ${n(p.mobileCopy)}<br>MCP и Homebrew: ${n(p.mcpOther)}${HINT}`;
+    },
   });
 
   wireGeoTooltip();

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { runInNewContext } from 'node:vm';
 import worker from '../dist/server/index.js';
 import { createGa, EVENTS, keyOf, normalizePropertyId, rowsOf, shape } from '../scripts/ga.mjs';
 import { createStatsHandler } from '../scripts/stats-server.mjs';
@@ -39,13 +40,13 @@ test('shape joins traffic, events, normalized pages, filtered campaigns, and hou
   const shaped = shape({
     days: [{ date: '20261218', activeUsers: 42, newUsers: 30, sessions: 55, screenPageViews: 110, engagedSessions: 38, averageSessionDuration: 94.6 }],
     dayEvents: [
-      { date: '20261218', eventName: 'download_click', eventCount: 9 },
-      { date: '20261218', eventName: 'copy_site_link', eventCount: 4 },
+      { date: '20261218', eventName: 'download_click', eventCount: 9, activeUsers: 6 },
+      { date: '20261218', eventName: 'copy_site_link', eventCount: 4, activeUsers: 4 },
     ],
     weeks: [{ isoYearIsoWeek: '202651', activeUsers: 180, newUsers: 140, sessions: 220, screenPageViews: 490, engagedSessions: 155, averageSessionDuration: 102.2 }],
-    weekEvents: [{ isoYearIsoWeek: '202651', eventName: 'download_click', eventCount: 31 }],
+    weekEvents: [{ isoYearIsoWeek: '202651', eventName: 'download_click', eventCount: 31, activeUsers: 22 }],
     months: [{ yearMonth: '202612', activeUsers: 420, newUsers: 350, sessions: 510, screenPageViews: 1120, engagedSessions: 340, averageSessionDuration: 98.1 }],
-    monthEvents: [{ yearMonth: '202612', eventName: 'mcp_guide_click', eventCount: 25 }],
+    monthEvents: [{ yearMonth: '202612', eventName: 'mcp_guide_click', eventCount: 25, activeUsers: 19 }],
     hours: [{ hour: '14', activeUsers: 11, screenPageViews: 24 }],
     hourEvents: [{ hour: '14', eventName: 'download_click', eventCount: 3 }],
     sources: [{ dateRange: 'today', sessionSourceMedium: 't.me / referral', sessions: 22, activeUsers: 18 }],
@@ -58,7 +59,9 @@ test('shape joins traffic, events, normalized pages, filtered campaigns, and hou
       { dateRange: 'today', pagePath: '/cases/zoom/?utm_source=tg', screenPageViews: 7, activeUsers: 6 },
       { dateRange: 'today', pagePath: '/index.html', screenPageViews: 30, activeUsers: 20 },
     ],
-    events: [{ dateRange: 'today', eventName: 'download_click', eventCount: 9, activeUsers: 8 }],
+    events: [{ dateRange: 'today', eventName: 'download_click', eventCount: 9, activeUsers: 6 }],
+    macDownloads: [{ dateRange: 'today', activeUsers: 5, eventCount: 5 }],
+    mobileCopies: [{ dateRange: 'today', activeUsers: 3, eventCount: 3 }],
     os: [{ dateRange: 'today', operatingSystem: 'Macintosh', activeUsers: 28, sessions: 34 }],
     browsers: [{ dateRange: 'today', browser: 'Safari', activeUsers: 22 }],
     devices: [{ dateRange: 'today', deviceCategory: 'desktop', activeUsers: 30 }],
@@ -70,7 +73,11 @@ test('shape joins traffic, events, normalized pages, filtered campaigns, and hou
   assert.equal(shaped.days[0].key, '2026-12-18');
   assert.equal(shaped.days[0].averageSessionDuration, 95);
   assert.equal(shaped.days[0].events.download_click, 9);
+  assert.equal(shaped.days[0].eventUsers.download_click, 6);
   assert.equal(shaped.days[0].events.copy_site_link, 4);
+  assert.deepEqual(shaped.macDownloads.today, { activeUsers: 5, eventCount: 5 });
+  assert.deepEqual(shaped.macDownloads.week, { activeUsers: 0, eventCount: 0 });
+  assert.deepEqual(shaped.mobileCopies.today, { activeUsers: 3, eventCount: 3 });
   assert.equal(shaped.hours.length, 24);
   assert.equal(shaped.hours[14].activeUsers, 11);
   assert.equal(shaped.hours[14].events.download_click, 3);
@@ -131,6 +138,21 @@ test('createGa signs RS256 JWT, caches snapshot, degrades on geo failure, and ca
     if (dimNames.includes('countryId') && !dimNames.includes('city')) {
       return new Response(JSON.stringify(mockReport(['countryId', 'country'], ['activeUsers'], [[['RU', 'Russia'], [12]]], { metadata: { subjectToThresholding: true } })), { status: 200 });
     }
+    const andExprs = body.dimensionFilter?.andGroup?.expressions || [];
+    const isMacDl = andExprs.some(e => e.filter?.fieldName === 'operatingSystem' && e.filter?.stringFilter?.value === 'Macintosh');
+    const isMobCopy = andExprs.some(e => e.filter?.fieldName === 'deviceCategory' && e.filter?.stringFilter?.value === 'mobile');
+    if (isMacDl) {
+      const multi = (body.dateRanges || []).length > 1;
+      const rows = multi ? [[['month'], [1, 2]]] : [[[], [1, 2]]];
+      const dims = multi ? ['dateRange'] : [];
+      return new Response(JSON.stringify(mockReport(dims, ['eventCount', 'activeUsers'], rows.map(([d, [u, c]]) => [d, [c, u]]))), { status: 200 });
+    }
+    if (isMobCopy) {
+      const multi = (body.dateRanges || []).length > 1;
+      const rows = multi ? [[['month'], [2, 3]]] : [[[], [2, 3]]];
+      const dims = multi ? ['dateRange'] : [];
+      return new Response(JSON.stringify(mockReport(dims, ['eventCount', 'activeUsers'], rows.map(([d, [u, c]]) => [d, [c, u]]))), { status: 200 });
+    }
     return new Response(JSON.stringify(mockReport(dimNames, (body.metrics || []).map(m => m.name), [])), { status: 200 });
   };
 
@@ -141,6 +163,9 @@ test('createGa signs RS256 JWT, caches snapshot, degrades on geo failure, and ca
     assert.equal(first.realtime, 4);
     assert.equal(first.days[0].activeUsers, 12);
     assert.equal(first.geoError, 'География временно недоступна');
+    assert.deepEqual(first.macDownloads.month, { activeUsers: 1, eventCount: 2 });
+    assert.deepEqual(first.macDownloads.today, { activeUsers: 0, eventCount: 0 });
+    assert.deepEqual(first.mobileCopies.month, { activeUsers: 2, eventCount: 3 });
 
     // Cached for 10 minutes
     const callsAfterFirst = reportCalls;
@@ -163,6 +188,8 @@ test('createGa signs RS256 JWT, caches snapshot, degrades on geo failure, and ca
     assert.equal(bd1.geoError, null);
     assert.equal(bd1.geoThresholded, true);
     assert.deepEqual(bd1.countries, [{ code: 'RU', name: 'Russia', activeUsers: 12 }]);
+    assert.deepEqual(bd1.macDownloads, { activeUsers: 1, eventCount: 2 });
+    assert.deepEqual(bd1.mobileCopies, { activeUsers: 2, eventCount: 3 });
     const callsAfterBd = reportCalls;
     await ga.breakdown('2026-12-01', '2026-12-07');
     assert.equal(reportCalls, callsAfterBd);
@@ -309,4 +336,52 @@ test('public Worker bundle does not include /stats routes and VPS deployment kee
   assert.ok(EVENTS.includes('copy_site_link'));
   assert.ok(EVENTS.includes('mcp_guide_click'));
   assert.equal(rowsOf({}).length, 0);
+});
+
+test('stats UI computes Mac download and mobile link share strictly within matching cohorts', async () => {
+  const html = await readFile(new URL('../stats/index.html', import.meta.url), 'utf8');
+  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)][1][1];
+  // Extract pure helper block up to State comment (avoids DOM side effects) and kpiGrid
+  const beforeState = script.slice(0, script.indexOf('// State'));
+  const kpiStart = script.indexOf('function kpiGrid(');
+  const kpiEnd = script.indexOf('// SVG stacked bar chart');
+  const snippet = `${beforeState}\n${script.slice(kpiStart, kpiEnd)}\nthis.kpiGrid = kpiGrid;`;
+  const ctx = { Intl, Date, Math, Number, String, Object, Array, Map, Set, Boolean };
+  runInNewContext(snippet, ctx);
+
+  // 100 visitors total: 10 Mac, 90 non-Mac (40 mobile).
+  // 3 unique download clickers overall (1 Mac + 2 Linux) -> Mac share MUST be 10% (1/10), NOT 30%!
+  // 5 unique copy_site_link overall (2 mobile + 3 desktop) -> Mobile share MUST be 5% (2/40), NOT 12.5%!
+  const row = {
+    key: '2026-12',
+    activeUsers: 100,
+    newUsers: 80,
+    sessions: 120,
+    screenPageViews: 200,
+    engagedSessions: 60,
+    averageSessionDuration: 90,
+    events: { download_click: 5, copy_site_link: 6 },
+    eventUsers: { download_click: 3, copy_site_link: 5 },
+  };
+  const bd = {
+    os: [{ name: 'Macintosh', activeUsers: 10 }, { name: 'Linux', activeUsers: 50 }, { name: 'iOS', activeUsers: 40 }],
+    devices: [{ name: 'desktop', activeUsers: 60 }, { name: 'mobile', activeUsers: 40 }],
+    events: [
+      { name: 'download_click', count: 5, activeUsers: 3 },
+      { name: 'copy_site_link', count: 6, activeUsers: 5 },
+    ],
+    macDownloads: { activeUsers: 1, eventCount: 1 },
+    mobileCopies: { activeUsers: 2, eventCount: 2 },
+  };
+
+  const rendered = ctx.kpiGrid(row, null, '', bd);
+  assert.match(rendered, /10% Mac \(1\/10\) · 3% всех/);
+  assert.doesNotMatch(rendered, /30% Mac/);
+  assert.match(rendered, /5% моб\. \(2\/40\)/);
+  assert.doesNotMatch(rendered, /12,5%/);
+
+  // Without cohort breakdown (e.g. old cache or missing optional report), never divide all-OS clickers by Mac visitors
+  const withoutCohort = ctx.kpiGrid(row, null, '', { ...bd, macDownloads: null, mobileCopies: null });
+  assert.doesNotMatch(withoutCohort, /30% Mac/);
+  assert.match(withoutCohort, /кликали: 3% \(3 чел\.\)/);
 });

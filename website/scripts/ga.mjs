@@ -38,18 +38,37 @@ const TRAFFIC = [
   { name: 'averageSessionDuration' },
 ];
 
+export const DOWNLOAD_EVENTS = ['download_click'];
 const onlyOurEvents = { filter: { fieldName: 'eventName', inListFilter: { values: EVENTS } } };
+const macDownloadFilter = {
+  andGroup: {
+    expressions: [
+      { filter: { fieldName: 'eventName', inListFilter: { values: DOWNLOAD_EVENTS } } },
+      { filter: { fieldName: 'operatingSystem', stringFilter: { value: 'Macintosh' } } },
+    ],
+  },
+};
+const mobileCopyFilter = {
+  andGroup: {
+    expressions: [
+      { filter: { fieldName: 'eventName', inListFilter: { values: ['copy_site_link'] } } },
+      { filter: { fieldName: 'deviceCategory', stringFilter: { value: 'mobile' } } },
+    ],
+  },
+};
 const range = (startDate, endDate = 'today') => [{ startDate, endDate }];
 // getpisa.app launched in November 2026
 const LAUNCH = '2026-11-01';
 
+const EVENT_METRICS = [{ name: 'eventCount' }, { name: 'activeUsers' }];
+
 const REPORTS = {
   days: { dateRanges: range('89daysAgo'), dimensions: [{ name: 'date' }], metrics: TRAFFIC },
-  dayEvents: { dateRanges: range('89daysAgo'), dimensions: [{ name: 'date' }, { name: 'eventName' }], metrics: [{ name: 'eventCount' }], dimensionFilter: onlyOurEvents },
+  dayEvents: { dateRanges: range('89daysAgo'), dimensions: [{ name: 'date' }, { name: 'eventName' }], metrics: EVENT_METRICS, dimensionFilter: onlyOurEvents },
   weeks: { dateRanges: range('182daysAgo'), dimensions: [{ name: 'isoYearIsoWeek' }], metrics: TRAFFIC },
-  weekEvents: { dateRanges: range('182daysAgo'), dimensions: [{ name: 'isoYearIsoWeek' }, { name: 'eventName' }], metrics: [{ name: 'eventCount' }], dimensionFilter: onlyOurEvents },
+  weekEvents: { dateRanges: range('182daysAgo'), dimensions: [{ name: 'isoYearIsoWeek' }, { name: 'eventName' }], metrics: EVENT_METRICS, dimensionFilter: onlyOurEvents },
   months: { dateRanges: range(LAUNCH), dimensions: [{ name: 'yearMonth' }], metrics: TRAFFIC },
-  monthEvents: { dateRanges: range(LAUNCH), dimensions: [{ name: 'yearMonth' }, { name: 'eventName' }], metrics: [{ name: 'eventCount' }], dimensionFilter: onlyOurEvents },
+  monthEvents: { dateRanges: range(LAUNCH), dimensions: [{ name: 'yearMonth' }, { name: 'eventName' }], metrics: EVENT_METRICS, dimensionFilter: onlyOurEvents },
   hours: { dateRanges: range('today'), dimensions: [{ name: 'hour' }], metrics: [{ name: 'activeUsers' }, { name: 'screenPageViews' }] },
   hourEvents: { dateRanges: range('today'), dimensions: [{ name: 'hour' }, { name: 'eventName' }], metrics: [{ name: 'eventCount' }], dimensionFilter: onlyOurEvents },
 };
@@ -110,6 +129,8 @@ function breakdownReports(dateRanges) {
     campaigns: { dateRanges, dimensions: [{ name: 'sessionCampaignName' }], metrics: [{ name: 'sessions' }, { name: 'activeUsers' }], limit: 100, orderBys: by('sessions') },
     pages: { dateRanges, dimensions: [{ name: 'pagePath' }], metrics: [{ name: 'screenPageViews' }, { name: 'activeUsers' }], limit: 200, orderBys: by('screenPageViews') },
     events: { dateRanges, dimensions: [{ name: 'eventName' }], metrics: [{ name: 'eventCount' }, { name: 'activeUsers' }], dimensionFilter: onlyOurEvents, limit: 50, orderBys: by('eventCount') },
+    macDownloads: { dateRanges, metrics: EVENT_METRICS, dimensionFilter: macDownloadFilter },
+    mobileCopies: { dateRanges, metrics: EVENT_METRICS, dimensionFilter: mobileCopyFilter },
     os: { dateRanges, dimensions: [{ name: 'operatingSystem' }], metrics: [{ name: 'activeUsers' }, { name: 'sessions' }], limit: 50, orderBys: by('activeUsers') },
     browsers: { dateRanges, dimensions: [{ name: 'browser' }], metrics: [{ name: 'activeUsers' }], limit: 100, orderBys: by('activeUsers') },
     devices: { dateRanges, dimensions: [{ name: 'deviceCategory' }], metrics: [{ name: 'activeUsers' }], orderBys: by('activeUsers') },
@@ -168,6 +189,13 @@ function perPeriod(rows, kind, periods = PERIODS) {
   }));
 }
 
+function cohortPerPeriod(rows, periods = PERIODS) {
+  return Object.fromEntries(periods.map((p) => {
+    const match = (rows ?? []).find((r) => (r.dateRange ?? p) === p);
+    return [p, { activeUsers: match?.activeUsers ?? 0, eventCount: match?.eventCount ?? 0 }];
+  }));
+}
+
 export const keyOf = {
   date: (v) => `${v.slice(0, 4)}-${v.slice(4, 6)}-${v.slice(6, 8)}`,
   yearMonth: (v) => `${v.slice(0, 4)}-${v.slice(4, 6)}`,
@@ -192,6 +220,7 @@ function joinEvents(traffic, events, dim) {
         engagedSessions: 0,
         averageSessionDuration: 0,
         events: {},
+        eventUsers: {},
       });
     }
     return rows.get(key);
@@ -207,7 +236,9 @@ function joinEvents(traffic, events, dim) {
     });
   }
   for (const e of events) {
-    row(e[dim]).events[e.eventName] = e.eventCount;
+    const target = row(e[dim]);
+    target.events[e.eventName] = e.eventCount;
+    if (e.activeUsers != null) target.eventUsers[e.eventName] = e.activeUsers;
   }
   return [...rows.values()].sort((a, b) => (a.key < b.key ? 1 : -1));
 }
@@ -234,6 +265,8 @@ export function shape(r) {
     campaigns: perPeriod(r.campaigns, 'campaigns'),
     pages: perPeriod(r.pages, 'pages'),
     events: perPeriod(r.events, 'events'),
+    macDownloads: cohortPerPeriod(r.macDownloads),
+    mobileCopies: cohortPerPeriod(r.mobileCopies),
     os: perPeriod(r.os, 'os'),
     browsers: perPeriod(r.browsers, 'browsers'),
     devices: perPeriod(r.devices, 'devices'),
@@ -299,8 +332,9 @@ export function createGa({ property, keyFile, fetchImpl = fetch, now = Date.now 
     return post(fetchImpl, `${API}/properties/${propertyId}:${method}`, JSON.stringify(body), auth);
   }
 
-  const OPTIONAL_REPORTS = new Set(['hourEvents', 'campaigns']);
+  const OPTIONAL_REPORTS = new Set(['hourEvents', 'campaigns', 'macDownloads', 'mobileCopies']);
   const GEO_REPORTS = new Set(['countries', 'cities']);
+  const COHORT_REPORTS = new Set(['macDownloads', 'mobileCopies']);
 
   async function load() {
     const all = { ...REPORTS, ...breakdowns(now()) };
@@ -337,7 +371,12 @@ export function createGa({ property, keyFile, fetchImpl = fetch, now = Date.now 
             if (OPTIONAL_REPORTS.has(n)) return { rows: [] };
             throw e;
           })));
-          const data = Object.fromEntries(names.map((n, i) => [n, perPeriod(rowsOf(answers[i]), n, ['span']).span]));
+          const data = Object.fromEntries(names.map((n, i) => [
+            n,
+            COHORT_REPORTS.has(n)
+              ? cohortPerPeriod(rowsOf(answers[i]), ['span']).span
+              : perPeriod(rowsOf(answers[i]), n, ['span']).span,
+          ]));
           data.geoError = answers.some((r) => r.geoError) ? 'География временно недоступна' : null;
           data.geoThresholded = answers.some((r, i) => GEO_REPORTS.has(names[i]) && Boolean(r.metadata?.subjectToThresholding));
           ranges.delete(id);
