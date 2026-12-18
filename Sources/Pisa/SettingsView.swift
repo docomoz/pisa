@@ -560,6 +560,21 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
+            FormSection(
+                "Язык встреч",
+                subtitle: "Основной язык новых записей и повторной расшифровки. Для английского используется отдельный профиль без русских правил орфографии.",
+                headingStyle: .settingsSection
+            ) {
+                SettingsSegmentedPicker(
+                    title: "Язык встреч",
+                    options: MeetingLanguage.allCases,
+                    selected: state.preferences.meetingLanguage,
+                    select: { state.setMeetingLanguage($0) },
+                    label: { $0.displayName },
+                    measurement: InterfaceLayoutElement.settingsMeetingLanguageOption
+                )
+            }
+
             FormSection("Расшифровка", headingStyle: .settingsSection) {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
                     if state.memoryPolicy.allowsBackgroundTranscription {

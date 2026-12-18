@@ -15,6 +15,7 @@ enum RecognitionQualityTests {
         var referenceSamples: [Float]?
         var contextGroup: String?
         var timelineStart: Double?
+        var language: MeetingLanguage?
     }
     private struct Request: Decodable {
         var fixtures: [Fixture]
@@ -159,7 +160,8 @@ enum RecognitionQualityTests {
                     let recognized = try await transcriber.transcribe(files: files, modelDirectory: directory,
                         context: fixture.context ?? "", speakerDirectory: userRoot.appendingPathComponent("Models/Speakers"),
                         verifierDirectory: verifierDirectory,
-                        profiles: [], quiet: false, live: live, russianVerification: request.russianVerification ?? true,
+                        profiles: [], language: fixture.language ?? .russian, quiet: false, live: live,
+                        russianVerification: request.russianVerification ?? true,
                         contextualVerification: request.contextualVerification ?? true,
                         preceding: preceding,
                         collectDiagnostics: request.diagnostics ?? false) { _, _ in }
@@ -169,6 +171,7 @@ enum RecognitionQualityTests {
                     }
                     let segments = fixture.referenceSamples == nil ? recognized : recognized.filter { $0.audioFile?.contains("-mic.") == true }
                     var extra: [String: Any] = ["live": live,
+                        "language": (fixture.language ?? .russian).rawValue,
                         "segments": segments.map { ["start": $0.start - timelineStart, "end": $0.end - timelineStart, "text": $0.text] }]
                     if fixture.contextGroup != nil { extra["contextStart"] = timelineStart; extra["precedingCount"] = preceding.count }
                     if live { extra["russianVerifierLoaded"] = await transcriber.liveRussianModelIdentity() != nil }

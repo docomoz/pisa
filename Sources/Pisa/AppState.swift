@@ -1003,6 +1003,12 @@ final class AppState: ObservableObject {
         do { try library.savePreferences(preferences); if changed { Analytics.setting(.quietProcessing, enabled: enabled) } }
         catch { message = error.localizedDescription }
     }
+    func setMeetingLanguage(_ language: MeetingLanguage) {
+        let changed = preferences.meetingLanguage != language
+        preferences.meetingLanguage = language
+        do { try library.savePreferences(preferences); if changed { Analytics.meetingLanguageChanged(language) } }
+        catch { message = error.localizedDescription }
+    }
     func saveMCPSetting() {
         preferences.mcpAccessVersion = Preferences.currentMCPAccessVersion
         let enabled = preferences.mcpEnabled
@@ -1219,6 +1225,7 @@ final class AppState: ObservableObject {
         let selectedSource = source
         var m = Meeting(title: "", source: selectedSource)
         m.title = m.defaultTitle; m.automaticTitle = m.title
+        m.language = preferences.meetingLanguage
         // Journal expected paths before capture, so interrupted sessions remain discoverable.
         m.audioArchive = .waitingForTranscription
         m.audioFiles = ["\(m.id.uuidString)-mic.caf", "\(m.id.uuidString)-remote.caf"]
@@ -1577,7 +1584,9 @@ final class AppState: ObservableObject {
                 guard let window = schedule.next(available: schedulable, stopped: stopped) else {
                     if stopped {
                         liveStatus = "Собираю расшифровку"
-                        let preSnapshot = try await withLiveMeetingAccess { try library.read(id).segments }
+                        let preMeeting = try await withLiveMeetingAccess { try library.read(id) }
+                        let preSnapshot = preMeeting.segments
+                        let liveLanguage = preMeeting.language ?? preferences.meetingLanguage
                         if preSnapshot.contains(where: { $0.audioFile?.contains("-mic.") == true && $0.embedding == nil }) {
                             let currentContext = preferences.vocabulary
                             let speakerDirectory = library.root.appendingPathComponent("Models/Speakers")
@@ -1590,6 +1599,7 @@ final class AppState: ObservableObject {
                                 learnedHints: preferences.learnedTermHints,
                                 speakerDirectory: speakerDirectory,
                                 verifierDirectory: verifierDirectory,
+                                language: liveLanguage,
                                 performance: transcriptionPerformance
                             )
                             try Task.checkCancellation()
@@ -1609,7 +1619,9 @@ final class AppState: ObservableObject {
                         let latest: Meeting
                         var attempt = 0
                         while true {
-                            let snapshotSegments = try await withLiveMeetingAccess { try library.read(id).segments }
+                            let snapshotMeeting = try await withLiveMeetingAccess { try library.read(id) }
+                            let snapshotSegments = snapshotMeeting.segments
+                            let finalLanguage = snapshotMeeting.language ?? preferences.meetingLanguage
                             guard snapshotSegments.allSatisfy({ $0.audioFile.map(availableNames.contains) ?? true }) else {
                                 throw PisaError.message("Аудио черновика недоступно")
                             }
@@ -1618,7 +1630,9 @@ final class AppState: ObservableObject {
                             let finalVocabulary = preferences.vocabulary
                             let clusteredSnapshot = await Task.detached(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) {
                                 let clustered = SpeakerClustering.assign(sortedSnapshot, profiles: currentProfiles)
-                                return TranscriptOrthography.unifyAlphanumericCodes(in: clustered, vocabulary: finalVocabulary)
+                                return finalLanguage == .russian
+                                    ? TranscriptOrthography.unifyAlphanumericCodes(in: clustered, vocabulary: finalVocabulary)
+                                    : clustered
                             }.value
                             try Task.checkCancellation()
                             do {
@@ -1632,7 +1646,10 @@ final class AppState: ObservableObject {
                                         throw StaleSnapshotError()
                                     } else {
                                         let clustered = SpeakerClustering.assign(meeting.segments.sorted { $0.start < $1.start }, profiles: voiceProfiles)
-                                        meeting.segments = TranscriptOrthography.unifyAlphanumericCodes(in: clustered, vocabulary: finalVocabulary)
+                                        let meetingLanguage = meeting.language ?? finalLanguage
+                                        meeting.segments = meetingLanguage == .russian
+                                            ? TranscriptOrthography.unifyAlphanumericCodes(in: clustered, vocabulary: finalVocabulary)
+                                            : clustered
                                     }
                                     meeting.duration = max(meeting.duration, available)
                                     meeting.finishTranscription()
@@ -1679,13 +1696,16 @@ final class AppState: ObservableObject {
                     }
                     let lookaheadEnd = min(available, window.end + 2)
                     let check: Transcriber.WindowBoundaryCheck? = stopped && lookaheadEnd == window.end + 2 ? .lookahead(window) : nil
+                    let windowLanguage = (meetings.first(where: { $0.id == id })?.language) ?? preferences.meetingLanguage
                     var pass = try await transcribeWindow(tracks, window: window, end: lookaheadEnd, model: model,
+                                                          language: windowLanguage,
                                                           preceding: preceding, boundaryCheck: check,
                                                           progress: liveWindowProgress)
                     var usedNominalCut = false
                     if case .withoutLookahead(let isMic) = pass.retry {
                         do {
                             pass = try await transcribeWindow(tracks, window: window, end: window.end, model: model,
+                                                             language: windowLanguage,
                                                              preceding: preceding, boundaryCheck: .nominal(window, isMic: isMic),
                                                              progress: liveWindowProgress)
                         } catch {
@@ -1695,6 +1715,7 @@ final class AppState: ObservableObject {
                         }
                         if case .withLookahead = pass.retry {
                             pass = try await transcribeWindow(tracks, window: window, end: lookaheadEnd, model: model,
+                                                              language: windowLanguage,
                                                               preceding: preceding, progress: liveWindowProgress)
                         } else { usedNominalCut = true }
                     }
@@ -1711,6 +1732,7 @@ final class AppState: ObservableObject {
                         // The safe cut leaves too little progress. Recognize
                         // this uncommitted batch without lookahead after stop.
                         segments = try await transcribeWindow(tracks, window: window, end: window.end, model: model,
+                                                              language: windowLanguage,
                                                               preceding: preceding, progress: liveWindowProgress).segments
                         committedEnd = window.end
                     } else if !usedNominalCut { segments.removeAll { $0.end > committedEnd } }
@@ -1794,6 +1816,7 @@ final class AppState: ObservableObject {
     }
 
     private func transcribeWindow(_ tracks: [CaptureTrackBoundary], window: LiveTranscriptionSchedule.Window, end: Double, model: URL,
+                                  language: MeetingLanguage,
                                   preceding: [TranscriptSegment], boundaryCheck: Transcriber.WindowBoundaryCheck? = nil,
                                   progress: @escaping @Sendable (TranscriptionProgressUpdate) async -> Void) async throws -> Transcriber.WindowPass {
         try Task.checkCancellation()
@@ -1813,6 +1836,7 @@ final class AppState: ObservableObject {
             context: preferences.vocabulary, learnedHints: preferences.learnedTermHints,
             speakerDirectory: library.root.appendingPathComponent("Models/Speakers"),
             verifierDirectory: verifierModelURL(),
+            language: language,
             performance: transcriptionPerformance, preceding: preceding, boundaryCheck: boundaryCheck,
             progressUpdate: progress)
         pass.segments = try pass.segments.map { segment in
@@ -1926,6 +1950,9 @@ final class AppState: ObservableObject {
         }
         do {
             if reprocess || m.status != .failed { try library.discardBatchTranscription(id) }
+            if reprocess || m.language == nil {
+                m.language = preferences.meetingLanguage
+            }
             m.status = .processing
             m.error = nil
             try library.save(m)
@@ -1941,6 +1968,7 @@ final class AppState: ObservableObject {
         Analytics.transcriptionStarted(mode: "batch", reprocess: reprocess)
         let vocabulary = preferences.vocabulary
         let learnedHints = preferences.learnedTermHints
+        let batchLanguage = m.language ?? preferences.meetingLanguage
         processingTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor [self] in
             defer {
                 stopBatchProgressPacer()
@@ -1965,7 +1993,8 @@ final class AppState: ObservableObject {
                 } else {
                     result = try await transcriber.transcribe(files: files, modelDirectory: model, context: vocabulary,
                         learnedHints: learnedHints,
-                        speakerDirectory: library.root.appendingPathComponent("Models/Speakers"), verifierDirectory: verifierModelURL(), performance: transcriptionPerformance,
+                        speakerDirectory: library.root.appendingPathComponent("Models/Speakers"), verifierDirectory: verifierModelURL(),
+                        language: batchLanguage, performance: transcriptionPerformance,
                         retainProcessedMicrophone: m.audioArchive == nil, checkpointURL: checkpointURL,
                         progressUpdate: { [self] update in
                             await self.updateProcessingProgress(update)
@@ -1974,7 +2003,8 @@ final class AppState: ObservableObject {
 #else
                 result = try await transcriber.transcribe(files: files, modelDirectory: model, context: vocabulary,
                     learnedHints: learnedHints,
-                    speakerDirectory: library.root.appendingPathComponent("Models/Speakers"), verifierDirectory: verifierModelURL(), performance: transcriptionPerformance,
+                    speakerDirectory: library.root.appendingPathComponent("Models/Speakers"), verifierDirectory: verifierModelURL(),
+                    language: batchLanguage, performance: transcriptionPerformance,
                     retainProcessedMicrophone: m.audioArchive == nil, checkpointURL: checkpointURL,
                     progressUpdate: { [self] update in
                         await self.updateProcessingProgress(update)
@@ -2361,10 +2391,10 @@ final class AppState: ObservableObject {
             if let titleGeneratorOverride {
                 title = try await titleGeneratorOverride(id, snapshot.segments)
             } else {
-                title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models"), memoryPolicy: memoryPolicy) { _ in }
+                title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models"), language: snapshot.language, memoryPolicy: memoryPolicy) { _ in }
             }
 #else
-            title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models"), memoryPolicy: memoryPolicy) { _ in }
+            title = try await titleModel.title(for: snapshot.segments, root: library.root.appendingPathComponent("Models"), language: snapshot.language, memoryPolicy: memoryPolicy) { _ in }
 #endif
             try Task.checkCancellation()
             guard !demo else { return }

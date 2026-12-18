@@ -11,6 +11,7 @@ actor MeetingTitleModel {
     static let directoryName = "Qwen3-Title-4B"
 
     func title(for segments: [TranscriptSegment], root: URL,
+               language: MeetingLanguage? = nil,
                memoryPolicy: SystemMemoryPolicy = .current,
                progress: @escaping @Sendable (String) async -> Void) async throws -> String? {
         guard segments.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
@@ -33,7 +34,7 @@ actor MeetingTitleModel {
             Memory.cacheLimit = previousLimit
         }
         return try await infer(segments, directory: root.appendingPathComponent(Self.directoryName),
-                               memoryPolicy: memoryPolicy, progress: progress)
+                               language: language, memoryPolicy: memoryPolicy, progress: progress)
     }
 
     private static func assets() throws -> [ModelAsset] {
@@ -60,12 +61,18 @@ actor MeetingTitleModel {
     }
 
     private func infer(_ segments: [TranscriptSegment], directory: URL,
+                       language: MeetingLanguage? = nil,
                        memoryPolicy: SystemMemoryPolicy = .current,
                        progress: @escaping @Sendable (String) async -> Void) async throws -> String? {
         // A local-only loader: the verified installer above owns every network request.
         let model = try await loadModelContainer(from: directory, using: TitleTokenizerLoader())
         let speech = segments.lazy.map(\.text).filter(MeetingSpeechText.accepts).joined(separator: "\n")
-        let english = NLLanguageRecognizer.dominantLanguage(for: speech) == .english
+        let english: Bool
+        switch language {
+        case .english: english = true
+        case .russian: english = false
+        case nil: english = NLLanguageRecognizer.dominantLanguage(for: speech) == .english
+        }
         let performance = TranscriptionPerformance(mode: .quiet, memoryPolicy: memoryPolicy)
         let composer = MeetingTitleComposer { request in
             try Task.checkCancellation()

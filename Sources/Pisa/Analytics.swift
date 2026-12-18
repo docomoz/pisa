@@ -129,6 +129,7 @@ enum Analytics {
         guard let size = TrackedTextSize(percent: percent) else { return }
         send(.textSizeChanged(size))
     }
+    static func meetingLanguageChanged(_ language: MeetingLanguage) { send(.meetingLanguageChanged(language)) }
 
     private static func send(_ event: UsageEvent) {
         guard allowed else { return }

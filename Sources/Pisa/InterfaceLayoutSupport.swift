@@ -38,6 +38,7 @@ enum InterfaceLayoutElement: Hashable {
     case settingsSidebar, settingsTab(String), settingsTabLabel(String), settingsTabCount(String), settingsContent(String)
     case settingsVersionButton
     case settingsAppearanceOption(AppAppearance)
+    case settingsMeetingLanguageOption(MeetingLanguage)
     case settingsPanelHeading, settingsTextScalePicker, settingsTextScaleOption(Int), settingsMicrophonePermission, settingsSystemAudioPermission
     case settingsModelHeading, settingsModelAction, settingsModelDownloadSize
     case settingsModelFolder, settingsModelPath, settingsModelChooseFolder

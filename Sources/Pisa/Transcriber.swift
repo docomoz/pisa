@@ -658,8 +658,11 @@ actor Transcriber {
         learnedHints: [String: [String]] = [:],
         speakerDirectory: URL,
         verifierDirectory: URL? = nil,
+        language: MeetingLanguage = .russian,
         performance: TranscriptionPerformance
     ) async -> [TranscriptSegment] {
+        let useRussianPipeline = language == .russian
+        let englishVocabulary = useRussianPipeline ? EnglishVocabulary("") : EnglishVocabulary(context, learnedHints: learnedHints)
         let micTargetIndices = segments.indices
             .filter { segments[$0].audioFile?.contains("-mic.") == true && segments[$0].embedding == nil }
             .sorted { segments[$0].start < segments[$1].start }
@@ -1041,8 +1044,10 @@ actor Transcriber {
                             speechStart: speechStart,
                             expandedSamples: expandedSamples,
                             model: activeModel,
-                            russian: liveRussian,
+                            russian: useRussianPipeline ? liveRussian : nil,
                             vocabulary: context,
+                            language: language,
+                            englishVocabulary: englishVocabulary,
                             duration: subDuration,
                             isMic: true,
                             performance: performance
@@ -1051,8 +1056,12 @@ actor Transcriber {
                             splitSucceeded = false
                             break
                         }
-                        let rawText = recognized.russianLexical ?? recognized.russianBackchannel ?? recognized.text
-                        let normalizedText = TranscriptOrthography.normalize(rawText, vocabulary: context)
+                        let rawText = useRussianPipeline
+                            ? (recognized.russianLexical ?? recognized.russianBackchannel ?? recognized.text)
+                            : recognized.text
+                        let normalizedText = (useRussianPipeline
+                            ? TranscriptOrthography.normalize(rawText, vocabulary: context)
+                            : EnglishRecognition.normalize(rawText, vocabulary: englishVocabulary))
                             .trimmingCharacters(in: .whitespacesAndNewlines)
                         if normalizedText.isEmpty {
                             if sub.recoveredSpeech { continue }
@@ -1117,7 +1126,8 @@ actor Transcriber {
 
     func transcribe(files: [(URL, Double)], modelDirectory: URL, context: String,
                     learnedHints: [String: [String]] = [:],
-                    speakerDirectory: URL, verifierDirectory: URL? = nil, profiles: [VoiceProfile]? = nil, quiet: Bool = true,
+                    speakerDirectory: URL, verifierDirectory: URL? = nil, profiles: [VoiceProfile]? = nil,
+                    language: MeetingLanguage = .russian, quiet: Bool = true,
                     performance: TranscriptionPerformance? = nil, live: Bool = false, russianVerification: Bool = true,
                     contextualVerification: Bool = true, preceding: [TranscriptSegment] = [], collectDiagnostics: Bool = false,
                     retainProcessedMicrophone: Bool = true, checkpointURL: URL? = nil,
@@ -1125,7 +1135,7 @@ actor Transcriber {
                     progress: @escaping @Sendable (Double, String) async -> Void) async throws -> [TranscriptSegment] {
         try await transcribeAudio(files: files, modelDirectory: modelDirectory, context: context, learnedHints: learnedHints,
             speakerDirectory: speakerDirectory, verifierDirectory: verifierDirectory,
-            profiles: profiles, performance: performance ?? TranscriptionPerformance(mode: quiet ? .quiet : .normal, memoryPolicy: defaultMemoryPolicy), live: live,
+            profiles: profiles, language: language, performance: performance ?? TranscriptionPerformance(mode: quiet ? .quiet : .normal, memoryPolicy: defaultMemoryPolicy), live: live,
             russianVerification: russianVerification, contextualVerification: contextualVerification, preceding: preceding,
             collectDiagnostics: collectDiagnostics, retainProcessedMicrophone: retainProcessedMicrophone, checkpointURL: checkpointURL,
             progressUpdate: progressUpdate, progress: progress).segments
@@ -1134,25 +1144,28 @@ actor Transcriber {
     func transcribeWindow(files: [(URL, Double)], echoHistory: [CaptureWindowFile] = [],
                           modelDirectory: URL, context: String, learnedHints: [String: [String]] = [:],
                           speakerDirectory: URL, verifierDirectory: URL? = nil,
+                          language: MeetingLanguage = .russian,
                           performance: TranscriptionPerformance, preceding: [TranscriptSegment],
                           boundaryCheck: WindowBoundaryCheck?,
                           progressUpdate: (@Sendable (TranscriptionProgressUpdate) async -> Void)? = nil,
                           progress: @escaping @Sendable (Double, String) async -> Void = { _, _ in }) async throws -> WindowPass {
         try await transcribeAudio(files: files, modelDirectory: modelDirectory, context: context, learnedHints: learnedHints,
             speakerDirectory: speakerDirectory, verifierDirectory: verifierDirectory,
-            performance: performance, live: true, preceding: preceding, echoHistory: echoHistory, boundaryCheck: boundaryCheck,
+            language: language, performance: performance, live: true, preceding: preceding, echoHistory: echoHistory, boundaryCheck: boundaryCheck,
             progressUpdate: progressUpdate, progress: progress)
     }
 
     private func transcribeAudio(files: [(URL, Double)], modelDirectory: URL, context: String,
                                  learnedHints: [String: [String]] = [:],
                                  speakerDirectory: URL, verifierDirectory: URL? = nil,
-                                 profiles: [VoiceProfile]? = nil, performance: TranscriptionPerformance, live: Bool,
+                                 profiles: [VoiceProfile]? = nil, language: MeetingLanguage = .russian,
+                                 performance: TranscriptionPerformance, live: Bool,
                                  russianVerification: Bool = true, contextualVerification: Bool = true,
                                  preceding: [TranscriptSegment], collectDiagnostics: Bool = false, echoHistory: [CaptureWindowFile] = [],
                                  boundaryCheck: WindowBoundaryCheck? = nil, retainProcessedMicrophone: Bool = false, checkpointURL: URL? = nil,
                                  progressUpdate: (@Sendable (TranscriptionProgressUpdate) async -> Void)? = nil,
                                  progress: @escaping @Sendable (Double, String) async -> Void) async throws -> WindowPass {
+        let useRussianPipeline = language == .russian
         contextDiagnostics = []
         if !live { c1Diagnostics = C1Diagnostics() }
         defer {
@@ -1198,17 +1211,26 @@ actor Transcriber {
         }
         let recognitionVocabulary = SpokenVocabulary.mergingSpeakerNames(
             vocabulary: context, speakerNames: profiles?.map(\.name) ?? [])
+        let englishVocabulary = useRussianPipeline
+            ? EnglishVocabulary("")
+            : EnglishVocabulary(recognitionVocabulary, learnedHints: learnedHints)
         let checkpoint: BatchTranscriptionCheckpoint?
         if let checkpointURL {
             let russianDirectory = speakerDirectory.deletingLastPathComponent()
                 .appendingPathComponent(RussianSpeechRecognizer.directoryName)
-            let russianFiles = ["encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"]
-                .map { russianDirectory.appendingPathComponent($0) }
+            let russianFiles = useRussianPipeline
+                ? ["encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"]
+                    .map { russianDirectory.appendingPathComponent($0) }
+                : []
             let speakerFiles = ["titanet.onnx", "segmentation.onnx"].map { speakerDirectory.appendingPathComponent($0) }
             let bundledModels = [Bundle.main.url(forResource: "silero_vad", withExtension: "onnx")].compactMap { $0 }
             let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+            var checkpointVariants = ParakeetRecognitionPolicy.checkpointVariants
+            if !useRussianPipeline {
+                checkpointVariants["__meeting_language"] = [language.rawValue]
+            }
             let inputs = try BatchTranscriptionCheckpoint.Inputs(files: files, model: modelDirectory,
-                vocabulary: recognitionVocabulary, variants: ParakeetRecognitionPolicy.checkpointVariants, build: build,
+                vocabulary: recognitionVocabulary, variants: checkpointVariants, build: build,
                 supportingModels: speakerFiles + russianFiles + bundledModels + ParakeetRecognitionPolicy.verifierCheckpointFiles(directory: verifierDirectory, speakerDirectory: speakerDirectory))
             let saved = try await ProtectedFileRead.waitForAccess(read: {
                 try BatchTranscriptionCheckpoint.load(from: checkpointURL)
@@ -1359,7 +1381,7 @@ actor Transcriber {
             } else {
                 voices = nil
             }
-            if !russianVerification { russian = nil }
+            if !russianVerification || !useRussianPipeline { russian = nil }
             else if let existing = liveRussian { russian = existing }
             else {
                 russian = try? measureRecognition("gigaLoad") {
@@ -1614,7 +1636,9 @@ actor Transcriber {
                                     var scriptReading: IsolatedScriptReading?
                                     let recognized = try await recognize(item.regionSamples, speechStart: item.speechStart,
                                         expandedSamples: item.expandedSamples, model: model,
-                                        russian: russian, vocabulary: recognitionVocabulary, duration: item.duration, isMic: isMic,
+                                        russian: russian, vocabulary: recognitionVocabulary,
+                                        language: language, englishVocabulary: englishVocabulary,
+                                        duration: item.duration, isMic: isMic,
                                         performance: performance,
                                         diagnostic: collectDiagnostics ? (item.speech.lowerBound, url.lastPathComponent) : nil,
                                         saveScriptReading: { scriptReading = $0 })
@@ -1662,7 +1686,9 @@ actor Transcriber {
                                             let turnStarted = ContinuousClock.now
                                             let recognized = try await recognize(item.regionSamples, speechStart: item.speechStart,
                                                 expandedSamples: item.expandedSamples, model: model,
-                                                russian: russian, vocabulary: recognitionVocabulary, duration: item.duration, isMic: isMic,
+                                                russian: russian, vocabulary: recognitionVocabulary,
+                                                language: language, englishVocabulary: englishVocabulary,
+                                                duration: item.duration, isMic: isMic,
                                                 performance: performance,
                                                 diagnostic: collectDiagnostics ? (item.speech.lowerBound, url.lastPathComponent) : nil,
                                                 saveScriptReading: { scriptReading = $0 })
@@ -1696,7 +1722,9 @@ actor Transcriber {
                                             }
                                             let recognized = try await recognize(effectiveSamples, speechStart: effectiveSpeechStart,
                                                 expandedSamples: item.expandedSamples, model: model,
-                                                russian: russian, vocabulary: recognitionVocabulary, duration: item.duration, isMic: isMic,
+                                                russian: russian, vocabulary: recognitionVocabulary,
+                                                language: language, englishVocabulary: englishVocabulary,
+                                                duration: item.duration, isMic: isMic,
                                                 performance: performance,
                                                 diagnostic: collectDiagnostics ? (item.speech.lowerBound, url.lastPathComponent) : nil,
                                                 saveScriptReading: { scriptReading = $0 },
@@ -2713,7 +2741,7 @@ actor Transcriber {
             await reportUpdate(progressScale.interpolate(progressScale.modelLoadRange, unit: 0.7),
                                progressScale.modelLoadRange.upperBound,
                                "Загружаю модель в память", true)
-            if !russianVerification { russian = nil }
+            if !russianVerification || !useRussianPipeline { russian = nil }
             else {
                 // Keep GigaAM-v3 on fast greedy_search (3-3.5x faster than modified_beam_search
                 // and overlaps fully with GPU Parakeet); dictionary terms and near-misses are
@@ -3122,6 +3150,7 @@ actor Transcriber {
                         var scriptReading: IsolatedScriptReading?
                         let recognized = try await recognize(clip, speechStart: job.speechStart,
                             expandedSamples: nil, model: model, russian: russian, vocabulary: recognitionVocabulary,
+                            language: language, englishVocabulary: englishVocabulary,
                             duration: job.duration, isMic: job.isMic, performance: performance, diagnostic: diag,
                             saveScriptReading: { scriptReading = $0 },
                             precomputedPrimary: primaryOutput, precomputedAcoustic: acoustic,
@@ -3681,7 +3710,7 @@ actor Transcriber {
                     }
                 }
 
-                for job in deferredJobs {
+                for job in deferredJobs where useRussianPipeline {
                     try Task.checkCancellation()
                     let raw = job.primaryOutput.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     let reader = try trackReader(for: job.url)
@@ -4222,6 +4251,7 @@ actor Transcriber {
                     beginC1Job()
                     let recognized = try await recognize(clip, speechStart: job.speechStart,
                         expandedSamples: expanded, model: model, russian: russian, vocabulary: recognitionVocabulary,
+                        language: language, englishVocabulary: englishVocabulary,
                         duration: job.duration, isMic: job.isMic, performance: performance, diagnostic: job.diagnostic,
                         saveScriptReading: { scriptReading = $0 },
                         precomputedPrimary: job.primaryOutput, precomputedAcoustic: job.acoustic,
@@ -4295,7 +4325,7 @@ actor Transcriber {
         firstPassTimingFinished = true
         var sorted = firstPass.segments.sorted { $0.start < $1.start }
         var deferredPrimaryRevisions: [DeferredContextualPrimaryRevision] = []
-        if contextualVerification {
+        if contextualVerification && useRussianPipeline {
             let contextResult = try await contextualRevisionCore(sorted, preceding: preceding,
                 files: preparedFiles, bounds: firstPass.bounds, hypotheses: firstPass.hypotheses, model: model, russian: russian,
                 vocabulary: recognitionVocabulary, scriptReadings: firstPass.scriptReadings,
@@ -4314,6 +4344,22 @@ actor Transcriber {
         defer { endPerformanceInterval(finalizationTiming, kind: "finalizationTotal") }
         let finRange = progressScale.finalizationRange
         await reportUpdate(finRange.lowerBound, finRange.upperBound, "Завершаю проверку", true)
+        var localized: [TranscriptSegment]
+        if !useRussianPipeline {
+            localized = sorted.compactMap { segment in
+                var revised = segment
+                revised.text = EnglishRecognition.normalize(segment.text, vocabulary: englishVocabulary)
+                guard !revised.text.isEmpty else { return nil }
+                revised.independentRecognitionLanguage = true
+                return revised
+            }
+            await reportUpdate(finRange.upperBound, finRange.upperBound, "Завершаю проверку", false)
+            if !retainProcessedMicrophone, let generated {
+                for i in localized.indices where localized[i].audioFile == generated.lastPathComponent {
+                    localized[i].audioFile = sourceMicrophone?.lastPathComponent
+                }
+            }
+        } else {
         if let first = sorted.first, let previous = recentLanguageSegments.first, first.start <= previous.start {
             recentLanguageSegments = []
             pendingLiveLanguage.reset()
@@ -4338,7 +4384,7 @@ actor Transcriber {
         let languageResolved = BackchannelLanguage.resolve(sorted, evidence: firstPass,
             preceding: live ? recentLanguageSegments : [], vocabulary: recognitionVocabulary,
             allowMeetingFallback: !live)
-        var localized = zip(sorted, languageResolved).map { original, segment in
+        localized = zip(sorted, languageResolved).map { original, segment in
                 var revised = segment
                 if live {
                     revised.independentRecognitionLanguage = segment.independentRecognitionLanguage != false
@@ -4503,6 +4549,7 @@ actor Transcriber {
             }
             pendingLiveLanguage.prune(after: end + 2, olderThan: end - 120)
         }
+        }
         try Task.checkCancellation()
         if let generated, localized.contains(where: { $0.audioFile == generated.lastPathComponent }) {
             if scratch != nil, let sourceMicrophone {
@@ -4513,11 +4560,13 @@ actor Transcriber {
         }
         let clusteredSegments = (!live && profiles != nil) ? SpeakerClustering.assign(localized, profiles: profiles!) : localized
         let filteredSegments = RecognitionOverlapFilter.filter(clusteredSegments, preceding: live ? preceding : [])
-        let finalSegments = TranscriptOrthography.unifyAlphanumericCodes(
-            in: filteredSegments,
-            preceding: live ? preceding : [],
-            vocabulary: recognitionVocabulary
-        )
+        let finalSegments = useRussianPipeline
+            ? TranscriptOrthography.unifyAlphanumericCodes(
+                in: filteredSegments,
+                preceding: live ? preceding : [],
+                vocabulary: recognitionVocabulary
+            )
+            : filteredSegments
         await reportUpdate(1, 1, "Расшифровка готова", false)
         return WindowPass(segments: finalSegments)
     }
@@ -6121,7 +6170,10 @@ actor Transcriber {
 
     private struct DeferredVerifier: Error {}
 
-    private func recognize(_ samples: [Float], speechStart: Double, expandedSamples: [Float]?, model: ParakeetRecognitionSession, russian: RussianSpeechRecognizer?, vocabulary: String, duration: Double, isMic: Bool,
+    private func recognize(_ samples: [Float], speechStart: Double, expandedSamples: [Float]?, model: ParakeetRecognitionSession, russian: RussianSpeechRecognizer?, vocabulary: String,
+                           language: MeetingLanguage = .russian,
+                           englishVocabulary: EnglishVocabulary = EnglishVocabulary(""),
+                           duration: Double, isMic: Bool,
                            performance: TranscriptionPerformance? = nil,
                            diagnostic: (start: Double, track: String)? = nil,
                            saveScriptReading: (IsolatedScriptReading) -> Void = { _ in },
@@ -6193,6 +6245,55 @@ actor Transcriber {
         if let diagnostic, precomputedPrimary == nil || !allowVerifier {
             contextDiagnostics.append(["kind": "primary", "engine": "parakeet-tdt-v3",
                 "start": String(diagnostic.start), "track": diagnostic.track, "source": result.text])
+        }
+        if language == .english {
+            let primaryClean = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let plan = EnglishRecognition.verificationPlan(
+                primaryText: primaryClean,
+                duration: duration,
+                vocabulary: englishVocabulary
+            ) {
+                if !allowVerifier {
+                    onVerifierNeeded()
+                    let fallback = EnglishRecognition.isHallucinatedBoilerplate(primaryClean) ? "" : primaryClean
+                    return RecognizedSpeech(text: fallback, independentLanguage: true)
+                }
+                if model.canVerify {
+                    do {
+                        if case .dictionaryNearMiss(let terms) = plan.reason {
+                            recordPromptedTerms(terms)
+                        }
+                        let verified = try await generate(
+                            language: MeetingLanguage.english.qwenLanguageName,
+                            context: plan.promptContext,
+                            promptVocabulary: plan.promptContext,
+                            c1Reason: nil
+                        )
+                        let chosen = EnglishRecognition.chooseCandidate(
+                            primary: primaryClean,
+                            verified: verified.text,
+                            verifiedLanguage: verified.language,
+                            reason: plan.reason,
+                            vocabulary: englishVocabulary
+                        )
+                        let normalized = EnglishRecognition.normalize(chosen, vocabulary: englishVocabulary)
+                        guard !normalized.isEmpty else { return nil }
+                        return RecognizedSpeech(text: normalized, independentLanguage: true)
+                    } catch is DeferredVerifier {
+                        return RecognizedSpeech(text: primaryClean, independentLanguage: true)
+                    } catch is ParakeetRecognitionSession.VerifierUnavailable {
+                        // Fall back cleanly to Parakeet when Qwen3-ASR is unavailable.
+                    }
+                }
+                let fallback = EnglishRecognition.isHallucinatedBoilerplate(primaryClean) || EnglishRecognition.containsNonEnglishScript(primaryClean)
+                    ? ""
+                    : EnglishRecognition.normalize(primaryClean, vocabulary: englishVocabulary)
+                guard !fallback.isEmpty else { return nil }
+                return RecognizedSpeech(text: fallback, independentLanguage: true)
+            }
+            let normalized = EnglishRecognition.normalize(primaryClean, vocabulary: englishVocabulary)
+            guard !normalized.isEmpty else { return nil }
+            return RecognizedSpeech(text: normalized, independentLanguage: true)
         }
         // Retain the interval for the final unprompted language check even if both
         // optional verifiers are unavailable. Dropping it here would lose the turn.

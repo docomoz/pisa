@@ -5784,6 +5784,21 @@ private final class LayoutSuite {
                         }
                     }
                     _ = host.scrollToBottom()
+                    if let languages = frames([.settingsMeetingLanguageOption(.russian), .settingsMeetingLanguageOption(.english)], in: host) {
+                        check(!languages[0].intersects(languages[1]), "meeting language options do not overlap")
+                        check(languages.allSatisfy { content.minX <= $0.minX + 0.5 && $0.maxX <= content.maxX + 0.5 },
+                              "meeting language options fit inside the recording column")
+                        equal(languages[0].height, languages[1].height, "meeting language options share one height")
+                        if percent == 100 {
+                            let previous = state.preferences.meetingLanguage
+                            host.click(languages[1].center)
+                            check(host.wait { state.preferences.meetingLanguage == .english },
+                                  "clicking English switches meeting language preference")
+                            host.click(languages[0].center)
+                            check(host.wait { state.preferences.meetingLanguage == previous },
+                                  "clicking Russian restores meeting language preference")
+                        }
+                    }
                     checkCheckbox(.backgroundTranscription, in: host)
                     checkCheckbox(.quietProcessing, in: host)
                     try checkConstrainedRecordingSettings(scale: scale)
@@ -7116,9 +7131,16 @@ private final class LayoutSuite {
             try host.requireFocusFill(.settingsRecordingDisclosure, from: neutral)
             if percent == 100 { try host.saveSettingsFocusScreenshot("settings-disclosure-focus-100") }
 
-            try host.assertTabSequence([.settingsCheckbox(.backgroundTranscription), .settingsCheckbox(.quietProcessing), first])
+            try host.assertTabSequence([
+                .settingsMeetingLanguageOption(.russian),
+                .settingsMeetingLanguageOption(.english),
+                .settingsCheckbox(.backgroundTranscription),
+                .settingsCheckbox(.quietProcessing),
+                first,
+            ])
             try host.assertTabSequence(
                 [.settingsCheckbox(.quietProcessing), .settingsCheckbox(.backgroundTranscription),
+                 .settingsMeetingLanguageOption(.english), .settingsMeetingLanguageOption(.russian),
                  .settingsRecordingDisclosure, .settingsCheckbox(.automaticRecording)],
                 backwards: true
             )
@@ -7152,13 +7174,20 @@ private final class LayoutSuite {
                 break
             }
 
-            try host.assertTabSequence([.settingsCheckbox(.automaticRecording), .settingsRecordingDisclosure])
+            try host.assertTabSequence([
+                .settingsCheckbox(.automaticRecording),
+                .settingsRecordingDisclosure,
+                .settingsMeetingLanguageOption(.russian),
+                .settingsMeetingLanguageOption(.english),
+            ])
             try host.assertTabSequence([.settingsCheckbox(.quietProcessing)])
             try host.requireBleedFocusPadding(.settingsCheckbox(.quietProcessing))
             try host.requireScrolledFocusFill(.settingsCheckbox(.quietProcessing))
             try host.assertTabSequence([first])
             try host.assertTabSequence(
-                [.settingsCheckbox(.quietProcessing), .settingsRecordingDisclosure, .settingsCheckbox(.automaticRecording)],
+                [.settingsCheckbox(.quietProcessing),
+                 .settingsMeetingLanguageOption(.english), .settingsMeetingLanguageOption(.russian),
+                 .settingsRecordingDisclosure, .settingsCheckbox(.automaticRecording)],
                 backwards: true
             )
         }

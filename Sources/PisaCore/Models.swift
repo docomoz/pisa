@@ -106,6 +106,25 @@ struct LossyDecodableArray<Element: Decodable>: Decodable {
     }
 }
 
+public enum MeetingLanguage: String, Codable, CaseIterable, Hashable, Sendable {
+    case russian = "ru"
+    case english = "en"
+
+    public var displayName: String {
+        switch self {
+        case .russian: return "Русский"
+        case .english: return "Английский"
+        }
+    }
+
+    public var qwenLanguageName: String {
+        switch self {
+        case .russian: return "Russian"
+        case .english: return "English"
+        }
+    }
+}
+
 public struct TranscriptSegment: Codable, Identifiable, Equatable, Sendable {
     public static let skipEmbeddingsUserInfoKey = CodingUserInfoKey(rawValue: "PisaCore.TranscriptSegment.skipEmbeddings")!
     static let unidentifiedSpeaker = "Собеседники"
@@ -265,6 +284,7 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
     public var deletedAt: Date?
     public var automaticTitle: String?
     public var titleOrigin: MeetingTitleOrigin?
+    public var language: MeetingLanguage?
     public var hasAutomaticTitle: Bool {
         guard titleOrigin == nil else { return false }
         if let automaticTitle { return title == automaticTitle }
@@ -309,7 +329,7 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         case schemaVersion, id, title, date, source, duration, status, segments
         case liveCommittedUntil, interruptedBatchProgress, audioArchive
         case audioFiles, audioOffsets, error, notes, exportedAt, folderID, deletedAt
-        case automaticTitle, titleOrigin
+        case automaticTitle, titleOrigin, language
     }
 
     public init(from decoder: Decoder) throws {
@@ -399,6 +419,7 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         } else {
             self.titleOrigin = nil
         }
+        self.language = (try? container.decodeIfPresent(MeetingLanguage.self, forKey: .language)) ?? nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -442,6 +463,7 @@ public struct Meeting: Codable, Identifiable, Equatable, Sendable {
         try container.encodeIfPresent(deletedAt, forKey: .deletedAt)
         try container.encodeIfPresent(automaticTitle, forKey: .automaticTitle)
         try container.encodeIfPresent(titleOrigin, forKey: .titleOrigin)
+        try container.encodeIfPresent(language, forKey: .language)
     }
 
     public var speakers: [String] { Array(Set(segments.map(\.speaker))).sorted() }
@@ -500,13 +522,14 @@ public struct Preferences: Codable, Sendable {
         return backgroundTranscription ?? memoryPolicy.defaultBackgroundTranscription
     }
     public var usesBackgroundTranscription: Bool { usesBackgroundTranscription() }
+    public var meetingLanguage: MeetingLanguage = .russian
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, automaticRecording, mcpEnabled, mcpAccessVersion
         case exportBookmark, exportDisplayPath, modelBookmark, modelDisplayPath
         case parakeetModelBookmark, parakeetModelDisplayPath, vocabulary
-        case storedVocabularyVariants, learnedTermHints, keepAudio, quietProcessing, backgroundTranscription
+        case storedVocabularyVariants, learnedTermHints, keepAudio, quietProcessing, backgroundTranscription, meetingLanguage
     }
 
     public init(from decoder: Decoder) throws {
@@ -535,6 +558,7 @@ public struct Preferences: Codable, Sendable {
         self.keepAudio = try container.decodeIfPresent(Bool.self, forKey: .keepAudio) ?? true
         self.quietProcessing = (try? container.decodeIfPresent(Bool.self, forKey: .quietProcessing)) ?? nil
         self.backgroundTranscription = (try? container.decodeIfPresent(Bool.self, forKey: .backgroundTranscription)) ?? nil
+        self.meetingLanguage = (try? container.decodeIfPresent(MeetingLanguage.self, forKey: .meetingLanguage)) ?? .russian
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -555,6 +579,7 @@ public struct Preferences: Codable, Sendable {
         try container.encode(keepAudio, forKey: .keepAudio)
         try container.encodeIfPresent(quietProcessing, forKey: .quietProcessing)
         try container.encodeIfPresent(backgroundTranscription, forKey: .backgroundTranscription)
+        try container.encode(meetingLanguage, forKey: .meetingLanguage)
     }
 }
 public enum PisaError: LocalizedError {
