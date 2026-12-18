@@ -698,7 +698,7 @@ struct FormSuggestionOverlay: View {
             list.background(ListKeyboardFocus(isFocused: keyboardFocus, resumesEditing: true,
                                                tabOrder: tabOrder, onCommand: onListCommand))
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel(typographicText("Подсказки"))
+                .accessibilityLabel(typographicText(L("Подсказки")))
         } else {
             list
         }

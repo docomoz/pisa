@@ -315,9 +315,9 @@ struct VoiceManager: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
-                SectionHeading("Голоса встречи", subtitle: "Послушайте реплики и назначьте имена участникам", style: .settingsPanel)
+                SectionHeading(L("Голоса встречи"), subtitle: L("Послушайте реплики и назначьте имена участникам"), style: .settingsPanel)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                screenButton("Готово", action: requestClose)
+                screenButton(L("Готово"), action: requestClose)
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .disabled(assignment != nil)
@@ -328,11 +328,11 @@ struct VoiceManager: View {
             if showsDraftWarning {
                 HStack(alignment: .center, spacing: PisaDesign.Spacing.related) {
                     SupportingText(canApplyName
-                        ? "Имя ещё не применено. Нажмите «Применить имя», чтобы сохранить изменение."
-                        : "Поле имени пустое. Введите имя, чтобы сохранить изменение.")
+                        ? L("Имя ещё не применено. Нажмите «Применить имя», чтобы сохранить изменение.")
+                        : L("Поле имени пустое. Введите имя, чтобы сохранить изменение."))
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .measuredForInterfaceTest(.voiceDraftWarning)
-                    screenButton("Закрыть без сохранения", action: close)
+                    screenButton(L("Закрыть без сохранения"), action: close)
                         .actionButton(size: .small)
                         .measuredForInterfaceTest(.voiceDiscardDraft)
                         .background(TabOrderRegion(order: tabOrder, role: .region(3)))
@@ -434,11 +434,12 @@ struct VoiceManager: View {
                     let automaticSample = automaticSample
                     let timestamp = timecode(sample.start)
                     let count = meeting.map { cache.leftColumnData(for: $0, state: state).replyCounts[sample.speaker] ?? 0 } ?? 0
+                    let speakerLabel = displaySpeakerName(sample.speaker)
 
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                         SectionHeading(
-                            "Кто говорит?",
-                            subtitle: "Фрагмент \(timestamp), сейчас «\(sample.speaker)»",
+                            L("Кто говорит?"),
+                            subtitle: Lfmt("Фрагмент %@, сейчас «%@»", timestamp, speakerLabel),
                             style: .settingsSection
                         )
                         nameEditor
@@ -449,18 +450,18 @@ struct VoiceManager: View {
                         .frame(height: 1)
 
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                        screenToggle("Все реплики «\(sample.speaker)» (\(count))",
+                        screenToggle(Lfmt("Все реплики «%@» (%lld)", speakerLabel, Int64(count)),
                                      isOn: $allMatching, alignment: .top)
                             .textStyle(PisaDesign.Typography.detail)
                             .measuredForInterfaceTest(.voiceAllMatching)
                         SupportingText(
-                            allMatching ? "Имя изменится во всех репликах с этой меткой" : "Имя изменится только в реплике на \(timestamp)",
+                            allMatching ? L("Имя изменится во всех репликах с этой меткой") : Lfmt("Имя изменится только в реплике на %@", timestamp),
                             style: PisaDesign.Typography.caption
                         )
                         .measuredForInterfaceTest(.voiceScopeNote)
 
                         screenToggle(
-                            "Запомнить голос",
+                            L("Запомнить голос"),
                             isOn: Binding(get: { remember && !automaticName && automaticSample != nil }, set: { remember = $0 }),
                             alignment: .top
                         )
@@ -469,16 +470,16 @@ struct VoiceManager: View {
                         .measuredForInterfaceTest(.voiceRememberSample)
 
                         if automaticName, automaticSample != nil {
-                            SupportingText("Введите имя участника, чтобы сохранить образец голоса", style: PisaDesign.Typography.caption)
+                            SupportingText(L("Введите имя участника, чтобы сохранить образец голоса"), style: PisaDesign.Typography.caption)
                         } else if remember, automaticSample != nil {
                             SupportingText(
-                                "Образец из реплики на \(timestamp) сохранится в настройках и поможет узнавать участника на новых встречах",
+                                Lfmt("Образец из реплики на %@ сохранится в настройках и поможет узнавать участника на новых встречах", timestamp),
                                 style: PisaDesign.Typography.caption
                             )
                             .measuredForInterfaceTest(.voiceRememberSampleNote)
                         } else if automaticSample == nil {
                             SupportingText(
-                                "В выбранной реплике нет 2 секунд доступного аудио без отмеченных наложений. Имя применится в этой встрече без сохранения образца.",
+                                L("В выбранной реплике нет 2 секунд доступного аудио без отмеченных наложений. Имя применится в этой встрече без сохранения образца."),
                                 style: PisaDesign.Typography.caption
                             )
                             .measuredForInterfaceTest(.voiceUnavailableSampleNote)
@@ -486,7 +487,7 @@ struct VoiceManager: View {
                     }
 
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                        screenButton(assignment == nil ? "Применить имя" : "Сохраняем…") {
+                        screenButton(assignment == nil ? L("Применить имя") : L("Сохраняем…")) {
                             applyName(rememberVoice: remember && automaticSample != nil)
                         }
                         .actionButton(.primary)
@@ -500,7 +501,7 @@ struct VoiceManager: View {
                                     .foregroundStyle(SettingsStatusTone.error.foreground)
                                     .fixedSize(horizontal: false, vertical: true)
                                 if remember, automaticSample != nil {
-                                    screenButton("Применить только к этой встрече") {
+                                    screenButton(L("Применить только к этой встрече")) {
                                         applyName(rememberVoice: false)
                                     }
                                     .actionButton(size: .small)
@@ -531,10 +532,10 @@ struct VoiceManager: View {
                     .background(Color.paper, in: Circle())
                     .accessibilityHidden(true)
                 SectionHeading(
-                    "Выберите фрагмент слева",
+                    L("Выберите фрагмент слева"),
                     subtitle: requestedSegmentID != nil
-                        ? "Реплика, которую вы открыли, больше недоступна"
-                        : "Нажмите на реплику, чтобы послушать голос и назначить имя",
+                        ? L("Реплика, которую вы открыли, больше недоступна")
+                        : L("Нажмите на реплику, чтобы послушать голос и назначить имя"),
                     style: .settingsSection
                 )
                 .measuredForInterfaceTest(.voiceEntryHint)
@@ -547,7 +548,7 @@ struct VoiceManager: View {
 
     private var nameEditor: some View {
         // Keep the suggestions in sync with AppKit's input before the next key event.
-        FormTextField(title: "Имя участника", text: Binding(get: { name }, set: editName), isFocused: $nameFocused,
+        FormTextField(title: L("Имя участника"), text: Binding(get: { name }, set: editName), isFocused: $nameFocused,
                       onSubmit: submitName, onCommand: handleNameCommand, caretEndRequest: caretEndRequest)
             .anchorPreference(key: FormSuggestionFieldBounds.self, value: .bounds) { $0 }
             .measuredForInterfaceTest(.voiceName)
@@ -596,7 +597,7 @@ struct VoiceManager: View {
         let isSaved = savedNames.contains { $0.caseInsensitiveCompare(speaker) == .orderedSame }
         return LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
             HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
-                screenButton(speaker) {
+                screenButton(displaySpeakerName(speaker)) {
                     guard let fragment = group.previews.first ?? replies.first else { return }
                     if let playing = state.playingSegmentID, playing != fragment.id { state.stopPlayback() }
                     select(fragment)
@@ -610,11 +611,11 @@ struct VoiceManager: View {
                         .font(PisaDesign.Typography.Icon.small)
                         .foregroundStyle(Color.moss)
                         .accessibilityHidden(true)
-                        .screenHelp("Голос сохранён в настройках")
+                        .screenHelp(L("Голос сохранён в настройках"))
                 }
                 Spacer(minLength: PisaDesign.Spacing.none)
                 if replies.count > previews.count {
-                    screenButton(expanded ? "Свернуть реплики" : "Показать все реплики (\(replies.count))") {
+                    screenButton(expanded ? L("Свернуть реплики") : Lfmt("Показать все реплики (%lld)", Int64(replies.count))) {
                         if expanded { expandedGroups.remove(speaker) }
                         else { expandedGroups.insert(speaker) }
                     }
@@ -691,7 +692,7 @@ private struct VoiceFragmentCard: View {
         .shapeAwarePlainButton()
         .measuredForInterfaceTest(.voiceSample(segment.id))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .screenHelp(canPlay ? (isPlaying ? "Остановить фрагмент" : "Прослушать до 8 секунд") : "Выбрать фрагмент")
+        .screenHelp(canPlay ? (isPlaying ? L("Остановить фрагмент") : L("Прослушать до 8 секунд")) : L("Выбрать фрагмент"))
 #if PISA_TESTS
         return card.background {
             if isSelected { Color.clear.measuredForInterfaceTest(.voiceSelectedSample(segment.id)) }
@@ -703,6 +704,9 @@ private struct VoiceFragmentCard: View {
 }
 
 private func russianRepliesCount(_ count: Int) -> String {
+    if PisaL10n.currentLanguage == .english {
+        return "\(count)\u{00a0}\(abs(count) == 1 ? "line" : "lines")"
+    }
     let noun: String
     switch (count % 100, count % 10) {
     case (11...14, _): noun = "реплик"

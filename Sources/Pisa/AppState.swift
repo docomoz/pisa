@@ -20,6 +20,9 @@ final class AppState: ObservableObject {
     @Published var voiceMeeting: VoiceMeetingRequest?
     let voiceMeetingEvents = PassthroughSubject<VoiceMeetingEvent, Never>()
     @Published var reprocessTarget: Meeting?
+    @Published var reprocessLanguageOverride: MeetingLanguage?
+    @Published var interfaceLanguage: AppInterfaceLanguage =
+        AppInterfaceLanguage(rawValue: UserDefaults.standard.string(forKey: AppInterfaceLanguage.preferenceKey) ?? "") ?? .system
     @Published var permanentDeleteTarget: Meeting?
     @Published private var emptySceneAssignments: EmptyStateSceneAssignments
     private let emptySceneDefaults: UserDefaults?
@@ -341,14 +344,14 @@ final class AppState: ObservableObject {
         func notice(_ text: String) {
             message = text
         }
-        guard let link = TranscriptLink(url: url) else { stopPlayback(); notice("Некорректная ссылка на фрагмент"); return }
+        guard let link = TranscriptLink(url: url) else { stopPlayback(); notice(L("Некорректная ссылка на фрагмент")); return }
         guard let meeting = try? library.read(link.meetingID), meeting.id == link.meetingID, meeting.deletedAt == nil else {
-            stopPlayback(); notice("Встреча недоступна или находится в корзине"); return
+            stopPlayback(); notice(L("Встреча недоступна или находится в корзине")); return
         }
-        guard let result = link.resolve(in: meeting) else { stopPlayback(); notice("Фрагмент больше недоступен"); return }
+        guard let result = link.resolve(in: meeting) else { stopPlayback(); notice(L("Фрагмент больше недоступен")); return }
         if demo {
             guard let actualMeetings = try? library.all(includeDeleted: true) else {
-                notice("Не удалось открыть библиотеку встреч"); return
+                notice(L("Не удалось открыть библиотеку встреч")); return
             }
             demo = false; meetings = actualMeetings
             invalidateAllAudioStatuses()
@@ -362,13 +365,13 @@ final class AppState: ObservableObject {
         var notices: [String] = []
         if result.isApproximate {
             stopPlayback()
-            notices.append("Исходная реплика изменилась или удалена. Показан ближайший фрагмент по времени.")
+            notices.append(L("Исходная реплика изменилась или удалена. Показан ближайший фрагмент по времени."))
         }
         if recording || savingMeetingID == meeting.id {
             stopPlayback()
-            notices.append("Аудио сейчас недоступно во время записи или сохранения")
+            notices.append(L("Аудио сейчас недоступно во время записи или сохранения"))
         } else if !result.isApproximate && !startPlayback(result.segment, in: meeting, toggle: false) {
-            notices.append("Аудио этого фрагмента недоступно, но текст сохранён")
+            notices.append(L("Аудио этого фрагмента недоступно, но текст сохранён"))
         }
         if !notices.isEmpty { notice(notices.joined(separator: "\n\n")) }
     }
@@ -497,7 +500,7 @@ final class AppState: ObservableObject {
                     _ = try MarkdownExporter.trashExport(for: latest, in: folder)
                 }
             } catch {
-                message = "Запись в корзине Pisa. Не удалось переместить Markdown в корзину: \(error.localizedDescription)"
+                message = Lfmt("Запись в корзине Pisa. Не удалось переместить Markdown в корзину: %@", error.localizedDescription)
             }
         }
     }
@@ -758,7 +761,7 @@ final class AppState: ObservableObject {
         self.transcriptionPerformance = TranscriptionPerformance(mode: .quiet, memoryPolicy: memoryPolicy)
         self.launchAtLogin = launchAtLogin ?? LaunchAtLogin()
         let root = rootURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Pisa", isDirectory: true)
-        do { library = try MeetingLibrary(root: root) } catch { fatalError("Не удалось открыть библиотеку: \(error.localizedDescription)") }
+        do { library = try MeetingLibrary(root: root) } catch { fatalError(Lfmt("Не удалось открыть библиотеку: %@", error.localizedDescription)) }
 #if PISA_APP_STORE
         let mcpRoot = root.appendingPathComponent("MCPSnapshot", isDirectory: true)
         try? FileManager.default.createDirectory(at: mcpRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -779,8 +782,8 @@ final class AppState: ObservableObject {
 #endif
         var loadPermissionError: String?
         var loadFallbackError: String?
-        func recordInitError(_ error: Error, prefix: String? = nil) {
-            let text = prefix.map { $0 + error.localizedDescription } ?? error.localizedDescription
+        func recordInitError(_ error: Error, text overrideText: String? = nil) {
+            let text = overrideText ?? error.localizedDescription
             if MeetingLibrary.isPermissionDenied(error) {
                 if loadPermissionError == nil { loadPermissionError = text }
             } else if loadFallbackError == nil {
@@ -789,7 +792,13 @@ final class AppState: ObservableObject {
         }
 
         do {
+            let hadPreferencesFile = FileManager.default.fileExists(atPath: root.appendingPathComponent("preferences.json").path)
             preferences = try library.preferences()
+            #if !PISA_TESTS
+            if !hadPreferencesFile {
+                preferences.meetingLanguage = AppInterfaceLanguage.system.resolved().defaultMeetingLanguage
+            }
+            #endif
             preferencesLoaded = true
             lastSavedMCPEnabled = preferences.mcpEnabled
             refreshExportFolderAccess()
@@ -809,7 +818,7 @@ final class AppState: ObservableObject {
             for index in meetings.indices {
                 if meetings[index].refreshAutomaticTitle() {
                     do { try library.save(meetings[index]) }
-                    catch { recordInitError(error, prefix: "Не удалось сохранить новое название: ") }
+                    catch { recordInitError(error, text: Lfmt("Не удалось сохранить новое название: %@", error.localizedDescription)) }
                 }
             }
         } catch {
@@ -1009,6 +1018,31 @@ final class AppState: ObservableObject {
         do { try library.savePreferences(preferences); if changed { Analytics.meetingLanguageChanged(language) } }
         catch { message = error.localizedDescription }
     }
+    func setInterfaceLanguage(_ language: AppInterfaceLanguage) {
+        guard interfaceLanguage != language else { return }
+        UserDefaults.standard.set(language.rawValue, forKey: AppInterfaceLanguage.preferenceKey)
+        interfaceLanguage = language
+        Analytics.interfaceLanguageChanged(language)
+    }
+    func setMeetingLanguage(_ language: MeetingLanguage, for id: UUID) {
+        if activeMeeting?.id == id {
+            activeMeeting?.language = language
+        }
+        guard let index = meetings.firstIndex(where: { $0.id == id }) else { return }
+        guard meetings[index].language != language else { return }
+        meetings[index].language = language
+        do {
+            try library.save(meetings[index])
+            replaceSearchIndex()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+    func reprocessMeeting(_ id: UUID, language: MeetingLanguage? = nil) {
+        let targetLanguage = language ?? preferences.meetingLanguage
+        setMeetingLanguage(targetLanguage, for: id)
+        enqueue(id, reprocess: true)
+    }
     func saveMCPSetting() {
         preferences.mcpAccessVersion = Preferences.currentMCPAccessVersion
         let enabled = preferences.mcpEnabled
@@ -1129,7 +1163,7 @@ final class AppState: ObservableObject {
         if livePaused {
             if liveTask != nil && processingID == id {
                 livePaused = false
-                liveStatus = "Готовлю черновик"
+                liveStatus = L("Готовлю черновик")
                 return
             }
             livePaused = false
@@ -1140,7 +1174,7 @@ final class AppState: ObservableObject {
         } else {
             livePaused = true
             if processingID == id {
-                liveStatus = "Расшифровка на паузе"
+                liveStatus = L("Расшифровка на паузе")
                 wakeLiveLoop()
             }
         }
@@ -1324,14 +1358,14 @@ final class AppState: ObservableObject {
             let result = try await capture.stop()
             m = (try? library.read(id)) ?? meetings.first(where: { $0.id == id }) ?? m
             m.audioFiles = result.files; m.audioOffsets = result.offsets; m.duration = result.duration
-            guard !result.files.isEmpty else { throw PisaError.message("Звук не получен. Проверьте разрешения и выбранное приложение") }
+            guard !result.files.isEmpty else { throw PisaError.message(L("Звук не получен. Проверьте разрешения и выбранное приложение")) }
             try library.save(m); upsert(m)
             Analytics.recordingSaved(duration: m.duration, automatic: recordingStartedAutomatically)
             if let warning = result.warning { Analytics.recordingIssue(.partial); message = warning }
             if liveTask != nil && processingID == m.id {
                 liveStopped = true
                 livePaused = false
-                liveStatus = "Завершаю расшифровку"
+                liveStatus = L("Завершаю расшифровку")
                 wakeLiveLoop()
             } else {
                 livePaused = false
@@ -1350,7 +1384,7 @@ final class AppState: ObservableObject {
                         upsert(m)
                     }
                     if !modelReady {
-                        message = "Запись сохранена. Загрузите модели в настройках, чтобы расшифровать её"
+                        message = L("Запись сохранена. Загрузите модели в настройках, чтобы расшифровать её")
                     }
                 }
             }
@@ -1378,7 +1412,7 @@ final class AppState: ObservableObject {
         guard !demo else { return }
         let panel = NSOpenPanel(); panel.allowsMultipleSelection = true
         panel.allowedContentTypes = AudioImportFilter.panelContentTypes
-        panel.message = "Записи iPhone, M4A, WAV, MP3 и другие аудиофайлы"
+        panel.message = L("Записи iPhone, M4A, WAV, MP3 и другие аудиофайлы")
         guard panel.runModal() == .OK else { return }
         importAudioURLs(panel.urls)
     }
@@ -1411,11 +1445,11 @@ final class AppState: ObservableObject {
             } catch {
                 guard !demo else { return }
                 hadError = true
-                message = "Не удалось импортировать «\(url.lastPathComponent)». \(error.localizedDescription)"
+                message = Lfmt("Не удалось импортировать «%@». %@", url.lastPathComponent, error.localizedDescription)
             }
         }
         if !demo && !foundMedia && !hadError {
-            message = "Не найдено поддерживаемых записей. Выберите аудиофайл или видео со звуком."
+            message = L("Не найдено поддерживаемых записей. Выберите аудиофайл или видео со звуком.")
         }
     }
 
@@ -1440,14 +1474,14 @@ final class AppState: ObservableObject {
                 let tracks = try await asset.loadTracks(withMediaType: .audio)
                 guard !tracks.isEmpty,
                       let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
-                    throw PisaError.message("Не удалось прочитать аудиодорожку")
+                    throw PisaError.message(L("Не удалось прочитать аудиодорожку"))
                 }
                 try await exporter.export(to: destination, as: .m4a)
                 audio = try AVAudioFile(forReading: destination)
             }
             let duration = Double(audio.length) / audio.processingFormat.sampleRate
             guard duration.isFinite, duration > 0 else {
-                throw PisaError.message("Аудиодорожка пуста")
+                throw PisaError.message(L("Аудиодорожка пуста"))
             }
             meeting.duration = duration
             meeting.audioFiles = [name]
@@ -1530,15 +1564,15 @@ final class AppState: ObservableObject {
                 let thermal = thermalStateProvider()
                 if !stopped && transcriptionPerformance.mode.pausesForHeat(thermal, isConstrainedMemory: memoryPolicy.isConstrained) {
                     pauseLiveProgressPacer()
-                    if liveStatus != "Обработка отложена до охлаждения" {
-                        liveStatus = "Обработка отложена до охлаждения"
+                    if liveStatus != L("Обработка отложена до охлаждения") {
+                        liveStatus = L("Обработка отложена до охлаждения")
                     }
                     try await waitForLiveLoop(seconds: 5)
                     continue
                 }
                 if !stopped && livePaused {
                     pauseLiveProgressPacer()
-                    liveStatus = "Расшифровка на паузе"
+                    liveStatus = L("Расшифровка на паузе")
                     await transcriber.finishLive()
                     if !liveStopped && livePaused {
                         break
@@ -1547,7 +1581,7 @@ final class AppState: ObservableObject {
                 }
                 if !stopped && (failedDuringCapture || boundaryExhausted) {
                     pauseLiveProgressPacer()
-                    liveStatus = "Черновик продолжится после записи"
+                    liveStatus = L("Черновик продолжится после записи")
                     try await waitForLiveLoop(seconds: 1)
                     continue
                 }
@@ -1557,14 +1591,14 @@ final class AppState: ObservableObject {
                     tracks = try meeting.audioFiles.filter { !$0.contains(".clean.") }.compactMap { name in
                         let url = try library.audioURL(name)
                         guard FileManager.default.fileExists(atPath: url.path) else {
-                            if meeting.audioOffsets[name] != nil { throw PisaError.message("Аудиодорожка встречи недоступна") }
+                            if meeting.audioOffsets[name] != nil { throw PisaError.message(L("Аудиодорожка встречи недоступна")) }
                             return nil // The expected second stream never started.
                         }
                         let file = try AVAudioFile(forReading: url)
-                        guard file.processingFormat.sampleRate.isFinite, file.processingFormat.sampleRate > 0 else { throw PisaError.message("Некорректный формат аудиодорожки") }
+                        guard file.processingFormat.sampleRate.isFinite, file.processingFormat.sampleRate > 0 else { throw PisaError.message(L("Некорректный формат аудиодорожки")) }
                         return CaptureTrackBoundary(url: url, offset: meeting.audioOffsets[name] ?? 0, frames: file.length, sampleRate: file.processingFormat.sampleRate)
                     }
-                    guard !tracks.isEmpty else { throw PisaError.message("Аудио этой встречи недоступно") }
+                    guard !tracks.isEmpty else { throw PisaError.message(L("Аудио этой встречи недоступно")) }
                 } else {
                     guard let boundary = await capture.transcriptionBoundary() else {
                         try await waitForLiveLoop(seconds: 1)
@@ -1574,8 +1608,8 @@ final class AppState: ObservableObject {
                 }
                 let ends = tracks.map { $0.offset + Double($0.frames) / $0.sampleRate }
                 let available = stopped ? (ends.max() ?? 0) : (ends.min() ?? 0)
-                guard available.isFinite else { throw PisaError.message("Некорректная длительность аудиодорожки") }
-                if stopped && available + 0.05 < schedule.committed { throw PisaError.message("Сохранённый черновик выходит за доступную длину аудио") }
+                guard available.isFinite else { throw PisaError.message(L("Некорректная длительность аудиодорожки")) }
+                if stopped && available + 0.05 < schedule.committed { throw PisaError.message(L("Сохранённый черновик выходит за доступную длину аудио")) }
                 if stopped && liveAudioDuration != available { liveAudioDuration = available }
                 // The two seconds after the proposed cut are uncommitted
                 // lookahead, so a turn crossing the cut can move wholly to the
@@ -1583,7 +1617,7 @@ final class AppState: ObservableObject {
                 let schedulable = stopped ? available : max(0, available - 2)
                 guard let window = schedule.next(available: schedulable, stopped: stopped) else {
                     if stopped {
-                        liveStatus = "Собираю расшифровку"
+                        liveStatus = L("Собираю расшифровку")
                         let preMeeting = try await withLiveMeetingAccess { try library.read(id) }
                         let preSnapshot = preMeeting.segments
                         let liveLanguage = preMeeting.language ?? preferences.meetingLanguage
@@ -1623,7 +1657,7 @@ final class AppState: ObservableObject {
                             let snapshotSegments = snapshotMeeting.segments
                             let finalLanguage = snapshotMeeting.language ?? preferences.meetingLanguage
                             guard snapshotSegments.allSatisfy({ $0.audioFile.map(availableNames.contains) ?? true }) else {
-                                throw PisaError.message("Аудио черновика недоступно")
+                                throw PisaError.message(L("Аудио черновика недоступно"))
                             }
                             let sortedSnapshot = snapshotSegments.sorted { $0.start < $1.start }
                             let currentProfiles = voiceProfiles
@@ -1638,7 +1672,7 @@ final class AppState: ObservableObject {
                             do {
                                 latest = try await saveLiveMeeting(id) { meeting in
                                     guard meeting.segments.allSatisfy({ $0.audioFile.map(availableNames.contains) ?? true }) else {
-                                        throw PisaError.message("Аудио черновика недоступно")
+                                        throw PisaError.message(L("Аудио черновика недоступно"))
                                     }
                                     if meeting.segments == snapshotSegments && voiceProfiles == currentProfiles {
                                         meeting.segments = clusteredSnapshot
@@ -1666,15 +1700,15 @@ final class AppState: ObservableObject {
                         enqueueTitleGeneration(id)
                         break
                     }
-                    liveStatus = "Готовлю черновик"
+                    liveStatus = L("Готовлю черновик")
                     try await waitForLiveLoop(seconds: 1)
                     continue
                 }
                 if stopped && transcriptionPerformance.mode.pausesForHeat(thermal, isConstrainedMemory: false) {
                     schedule.fail(window)
                     pauseLiveProgressPacer()
-                    if liveStatus != "Обработка отложена до охлаждения" {
-                        liveStatus = "Обработка отложена до охлаждения"
+                    if liveStatus != L("Обработка отложена до охлаждения") {
+                        liveStatus = L("Обработка отложена до охлаждения")
                     }
                     let delay: Duration = !preferences.usesQuietProcessing ? .milliseconds(200) : .seconds(5)
                     try await Task.sleep(for: delay)
@@ -1682,7 +1716,7 @@ final class AppState: ObservableObject {
                 }
                 let startedAt = Date()
                 do {
-                    liveStatus = stopped ? "Завершаю расшифровку" : "Готовлю черновик"
+                    liveStatus = stopped ? L("Завершаю расшифровку") : L("Готовлю черновик")
                     let liveWindowProgress: @Sendable (TranscriptionProgressUpdate) async -> Void = { [weak self] update in
                         guard stopped && available > 0 else { return }
                         await self?.updateLiveWindowProgress(windowStart: window.start, windowEnd: window.end,
@@ -1766,7 +1800,7 @@ final class AppState: ObservableObject {
                         if coolingPause > .zero {
                             if transcriptionPerformance.mode.pausesForHeat(thermal, isConstrainedMemory: memoryPolicy.isConstrained) {
                                 pauseLiveProgressPacer()
-                                liveStatus = "Обработка отложена до охлаждения"
+                                liveStatus = L("Обработка отложена до охлаждения")
                             }
                             try await Task.sleep(for: coolingPause)
                         }
@@ -1796,7 +1830,7 @@ final class AppState: ObservableObject {
 
     private func withLiveMeetingAccess<Value>(_ access: () throws -> Value) async throws -> Value {
         let previousStatus = liveStatus
-        let waitingStatus = "Жду доступа к записи"
+        let waitingStatus = L("Жду доступа к записи")
         defer { if liveStatus == waitingStatus { liveStatus = previousStatus } }
         return try await ProtectedFileRead.waitForAccess(read: access, onDenied: {
             pauseLiveProgressPacer()
@@ -1843,7 +1877,7 @@ final class AppState: ObservableObject {
             var mapped = segment
             guard let temporaryName = segment.audioFile,
                   let file = files.first(where: { temporaryName.contains("-mic.") ? $0.original.lastPathComponent.contains("-mic.") : $0.original.lastPathComponent.contains("-remote.") }) else {
-                throw PisaError.message("Не удалось связать расшифровку с исходной записью")
+                throw PisaError.message(L("Не удалось связать расшифровку с исходной записью"))
             }
             mapped.audioFile = file.original.lastPathComponent
             return mapped
@@ -1860,7 +1894,7 @@ final class AppState: ObservableObject {
         meeting.liveCommittedUntil = committed
         do { try library.save(meeting) } catch { message = error.localizedDescription; return }
         upsert(meeting); cancelAudioArchive(); processingID = saved.id
-        livePaused = false; liveStopped = false; liveStatus = "Готовлю черновик"
+        livePaused = false; liveStopped = false; liveStatus = L("Готовлю черновик")
         liveTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor in
             await self.runLiveTranscription(id: saved.id, model: model, committed: committed, mode: "live", reprocess: false)
         }
@@ -1899,7 +1933,7 @@ final class AppState: ObservableObject {
         guard let model = modelURL() else {
             let dropped = pending
             pending.removeAll()
-            let errorMessage = "Модель распознавания недоступна. Загрузите модели в настройках, чтобы расшифровать запись."
+            let errorMessage = L("Модель распознавания недоступна. Загрузите модели в настройках, чтобы расшифровать запись.")
             for request in dropped {
                 guard var m = meetings.first(where: { $0.id == request.id }),
                       m.deletedAt == nil, m.status != .ready else { continue }
@@ -1937,12 +1971,12 @@ final class AppState: ObservableObject {
         m.interruptedBatchProgress = nil
         if !hasInterruptedBatch,
            case .resume(let committed) = LiveTranscriptionSchedule.processingMode(committed: m.liveCommittedUntil, reprocess: reprocess || needsCleanDraft) {
-            guard committed.isFinite, committed >= 0 else { m.status = .failed; m.error = "Некорректный курсор черновика"; try? library.save(m); upsert(m); runNext(); return }
+            guard committed.isFinite, committed >= 0 else { m.status = .failed; m.error = L("Некорректный курсор черновика"); try? library.save(m); upsert(m); runNext(); return }
             m.status = .processing; m.error = nil
             do { try library.save(m) } catch { message = error.localizedDescription; runNext(); return }
             upsert(m); cancelAudioArchive(); processingID = id; progress = 0
             if request.turbo { setTurboTranscription(true, for: id, userInitiated: false) }
-            liveStopped = true; liveStatus = "Подготавливаю аудио"
+            liveStopped = true; liveStatus = L("Подготавливаю аудио")
             liveTask = Task(executorPreference: transcriptionPerformance, priority: transcriptionPerformance.mode.taskPriority(isConstrainedMemory: memoryPolicy.isConstrained)) { @MainActor in
                 await self.runLiveTranscription(id: id, model: model, committed: committed, mode: "resume", reprocess: reprocess)
             }
@@ -1950,7 +1984,7 @@ final class AppState: ObservableObject {
         }
         do {
             if reprocess || m.status != .failed { try library.discardBatchTranscription(id) }
-            if reprocess || m.language == nil {
+            if m.language == nil {
                 m.language = preferences.meetingLanguage
             }
             m.status = .processing
@@ -1984,7 +2018,7 @@ final class AppState: ObservableObject {
                 try Task.checkCancellation()
                 let files = try m.audioFiles.filter { !$0.contains(".clean.") }.map { (try library.audioURL($0), m.audioOffsets[$0] ?? 0) }
                     .filter { FileManager.default.fileExists(atPath: $0.0.path) }
-                guard !files.isEmpty else { throw PisaError.message("Аудио этой встречи недоступно") }
+                guard !files.isEmpty else { throw PisaError.message(L("Аудио этой встречи недоступно")) }
                 startBatchProgressPacer()
                 let result: [TranscriptSegment]
 #if PISA_TESTS
@@ -2024,7 +2058,7 @@ final class AppState: ObservableObject {
                 var latest = try await ProtectedFileRead.waitForAccess(read: {
                     try library.read(id)
                 }, onDenied: {
-                    updateProcessingProgress(1, "Жду доступа к записи")
+                    updateProcessingProgress(1, L("Жду доступа к записи"))
                 })
                 let finalClustered: [TranscriptSegment]
                 if voiceProfiles == currentProfiles {
@@ -2172,7 +2206,11 @@ final class AppState: ObservableObject {
 
     var isProgressActivelyAdvancing: Bool {
         guard let processingID, !(processingID == recordingMeetingID && livePaused) else { return false }
-        let pausedStatus = liveStatus == "Расшифровка на паузе"
+        let pausedStatus = liveStatus == L("Расшифровка на паузе")
+            || liveStatus == L("Обработка отложена до охлаждения")
+            || liveStatus == L("Жду доступа к записи")
+            || phase == L("Жду доступа к записи")
+            || liveStatus == "Расшифровка на паузе"
             || liveStatus == "Обработка отложена до охлаждения"
             || liveStatus == "Жду доступа к записи"
             || phase == "Жду доступа к записи"
@@ -2416,7 +2454,7 @@ final class AppState: ObservableObject {
             }
         } catch {
             if !(error is CancellationError), !Task.isCancelled {
-                message = "Расшифровка сохранена. Не удалось придумать название: " + error.localizedDescription
+                message = Lfmt("Расшифровка сохранена. Не удалось придумать название: %@", error.localizedDescription)
             }
         }
     }
@@ -2428,7 +2466,7 @@ final class AppState: ObservableObject {
         player?.stop(); playingSegmentID = nil; playbackTimer?.invalidate(); playbackTimer = nil
     }
     func play(_ segment: TranscriptSegment, in meeting: Meeting) {
-        if !startPlayback(segment, in: meeting, toggle: true) { message = "Аудио этого фрагмента недоступно" }
+        if !startPlayback(segment, in: meeting, toggle: true) { message = L("Аудио этого фрагмента недоступно") }
         else if playingSegmentID == segment.id { Analytics.feature(.segmentPlayed) }
     }
     @discardableResult
@@ -2477,7 +2515,7 @@ final class AppState: ObservableObject {
         var clip = segment
         clip.end = min(clip.end, clip.start + 8)
         if !startPlayback(clip, in: meeting, toggle: true, normalizePreview: true) {
-            message = "Аудио этого фрагмента недоступно"
+            message = L("Аудио этого фрагмента недоступно")
         }
     }
     func playExample(_ example: VoiceExample) {
@@ -2489,7 +2527,7 @@ final class AppState: ObservableObject {
             stopPlayback()
             player = candidate
             playbackEnd = candidate.duration; candidate.play(); playingSegmentID = example.id; schedulePlaybackStop()
-        } catch { message = "Образец голоса недоступен" }
+        } catch { message = L("Образец голоса недоступен") }
     }
     func voiceSample(for segmentID: UUID, in meeting: Meeting) -> TranscriptSegment? {
         guard let sample = meeting.segments.first(where: { $0.id == segmentID }),
@@ -2511,10 +2549,10 @@ final class AppState: ObservableObject {
                      extractEmbedding: (@Sendable ([Float]) throws -> [Float]?)? = nil) async throws {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
         try Task.checkCancellation()
-        guard !clean.isEmpty else { throw PisaError.message("Введите имя участника") }
+        guard !clean.isEmpty else { throw PisaError.message(L("Введите имя участника")) }
         guard let m = meetings.first(where: { $0.id == meetingID }), canModify(m),
               let sample = m.segments.first(where: { $0.id == segmentID }) else {
-            throw PisaError.message("Фрагмент недоступен. Выберите другую реплику.")
+            throw PisaError.message(L("Фрагмент недоступен. Выберите другую реплику."))
         }
         if remember { try validateSavedVoiceName(clean) }
         func applyingName(to original: Meeting) -> Meeting {
@@ -2541,7 +2579,7 @@ final class AppState: ObservableObject {
         }
 
         guard let automatic = voiceSample(for: sample.id, in: m), let filename = automatic.audioFile else {
-            throw PisaError.message("В выбранной реплике нет 2 секунд доступного аудио без отмеченных наложений")
+            throw PisaError.message(L("В выбранной реплике нет 2 секунд доступного аудио без отмеченных наложений"))
         }
         let profileID = voiceProfiles.first(where: { $0.name == clean })?.id
         let source = try library.audioURL(filename)
@@ -2569,7 +2607,7 @@ final class AppState: ObservableObject {
               latest.audioFiles == m.audioFiles, latest.audioOffsets == m.audioOffsets,
               voiceProfiles == knownProfiles,
               profileID == nil || voiceProfiles.contains(where: { $0.id == profileID && $0.name == clean }) else {
-            throw PisaError.message("Запись или голос изменились. Выберите фрагмент заново")
+            throw PisaError.message(L("Запись или голос изменились. Выберите фрагмент заново"))
         }
         let example = VoiceExample(file: clipName, meetingID: meetingID, segmentID: sample.id, embedding: embedding)
             .withCurrentEmbedding(embedding)
@@ -2758,7 +2796,7 @@ final class AppState: ObservableObject {
     func replaceTerms(_ occurrences: [TermOccurrence], with replacement: String, meetingID: UUID) throws {
         guard var meeting = meetings.first(where: { $0.id == meetingID }), canReviewTerms(meeting),
               let updated = TranscriptTerms.replacing(occurrences, with: replacement, in: meeting.segments) else {
-            throw PisaError.message("Не удалось применить замену. Проверьте написание и найдите термин заново")
+            throw PisaError.message(L("Не удалось применить замену. Проверьте написание и найдите термин заново"))
         }
         var before: [UUID: String] = [:]
         var after: [UUID: String] = [:]
@@ -2817,7 +2855,7 @@ final class AppState: ObservableObject {
     func undoTermReplacement(meetingID: UUID) throws {
         guard canUndoTermReplacement(meetingID: meetingID), let undo = termReplacementUndo[meetingID],
               var meeting = meetings.first(where: { $0.id == meetingID }) else {
-            throw PisaError.message("Расшифровка изменилась. Последнюю замену уже нельзя отменить")
+            throw PisaError.message(L("Расшифровка изменилась. Последнюю замену уже нельзя отменить"))
         }
         for index in meeting.segments.indices {
             if let original = undo.before[meeting.segments[index].id] { meeting.segments[index].text = original }
@@ -2839,7 +2877,7 @@ final class AppState: ObservableObject {
         var updated = preferences
         updated.vocabulary = TranscriptTerms.adding(term, to: preferences.vocabulary)
         guard updated.vocabulary != preferences.vocabulary else {
-            throw PisaError.message("Введите один новый термин без запятых и точек с запятой")
+            throw PisaError.message(L("Введите один новый термин без запятых и точек с запятой"))
         }
         try library.savePreferences(updated)
         preferences = updated
@@ -2892,11 +2930,11 @@ final class AppState: ObservableObject {
     }
     func renameVoice(_ id: UUID, to name: String) throws {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { throw PisaError.message("Введите имя") }
+        guard !clean.isEmpty else { throw PisaError.message(L("Введите имя")) }
         try validateSavedVoiceName(clean)
-        guard let index = voiceProfiles.firstIndex(where: { $0.id == id }) else { throw PisaError.message("Голос уже удалён") }
+        guard let index = voiceProfiles.firstIndex(where: { $0.id == id }) else { throw PisaError.message(L("Голос уже удалён")) }
         guard !voiceProfiles.contains(where: { $0.id != id && $0.name.localizedCaseInsensitiveCompare(clean) == .orderedSame }) else {
-            throw PisaError.message("Голос с таким именем уже сохранён. Укажите другое имя")
+            throw PisaError.message(L("Голос с таким именем уже сохранён. Укажите другое имя"))
         }
         let profile = voiceProfiles[index]
         guard profile.name != clean else { return }
@@ -2912,13 +2950,13 @@ final class AppState: ObservableObject {
     func mergeVoices(_ sourceIDs: [UUID], into targetID: UUID) throws {
         var seen: Set<UUID> = [targetID]
         let uniqueSourceIDs = sourceIDs.filter { seen.insert($0).inserted }
-        guard !uniqueSourceIDs.isEmpty else { throw PisaError.message("Выберите другой голос") }
+        guard !uniqueSourceIDs.isEmpty else { throw PisaError.message(L("Выберите другой голос")) }
         guard let targetIndex = voiceProfiles.firstIndex(where: { $0.id == targetID }) else {
-            throw PisaError.message("Один из выбранных голосов уже удалён")
+            throw PisaError.message(L("Один из выбранных голосов уже удалён"))
         }
         let sources = try uniqueSourceIDs.map { id -> VoiceProfile in
             guard let source = voiceProfiles.first(where: { $0.id == id }) else {
-                throw PisaError.message("Один из выбранных голосов уже удалён")
+                throw PisaError.message(L("Один из выбранных голосов уже удалён"))
             }
             return source
         }
@@ -2945,12 +2983,12 @@ final class AppState: ObservableObject {
         return remaining.isEmpty && unpairedVoiceSamples(in: profile).isEmpty
     }
     func moveVoiceExample(_ exampleID: UUID, from sourceID: UUID, to targetID: UUID) throws {
-        guard sourceID != targetID else { throw PisaError.message("Выберите другого человека") }
+        guard sourceID != targetID else { throw PisaError.message(L("Выберите другого человека")) }
         guard let sourceIndex = voiceProfiles.firstIndex(where: { $0.id == sourceID }),
               let targetIndex = voiceProfiles.firstIndex(where: { $0.id == targetID }),
               let sourceExamples = voiceProfiles[sourceIndex].examples,
               var moved = sourceExamples.first(where: { $0.id == exampleID }) else {
-            throw PisaError.message("Образец уже перемещён или удалён")
+            throw PisaError.message(L("Образец уже перемещён или удалён"))
         }
         let source = voiceProfiles[sourceIndex]
         let target = voiceProfiles[targetIndex]
@@ -2978,7 +3016,7 @@ final class AppState: ObservableObject {
     @discardableResult
     func moveVoiceExample(_ exampleID: UUID, from sourceID: UUID, toNewProfileNamed name: String) throws -> UUID {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { throw PisaError.message("Введите имя") }
+        guard !clean.isEmpty else { throw PisaError.message(L("Введите имя")) }
         try validateSavedVoiceName(clean)
         if let existing = voiceProfiles.first(where: { $0.name.localizedCaseInsensitiveCompare(clean) == .orderedSame }) {
             try moveVoiceExample(exampleID, from: sourceID, to: existing.id)
@@ -2987,7 +3025,7 @@ final class AppState: ObservableObject {
         guard let sourceIndex = voiceProfiles.firstIndex(where: { $0.id == sourceID }),
               let sourceExamples = voiceProfiles[sourceIndex].examples,
               var moved = sourceExamples.first(where: { $0.id == exampleID }) else {
-            throw PisaError.message("Образец уже перемещён или удалён")
+            throw PisaError.message(L("Образец уже перемещён или удалён"))
         }
         let source = voiceProfiles[sourceIndex]
         if moved.exclusionReason == .identityConflict {
@@ -3033,7 +3071,7 @@ final class AppState: ObservableObject {
     }
     private func validateSavedVoiceName(_ name: String) throws {
         guard !isAutomaticSpeakerName(name) else {
-            throw PisaError.message("Укажите имя участника для сохранённого голоса")
+            throw PisaError.message(L("Укажите имя участника для сохранённого голоса"))
         }
     }
     private func saveVoiceNameChange(from profile: VoiceProfile, to newName: String, profiles: [VoiceProfile]) throws {
@@ -3103,7 +3141,7 @@ final class AppState: ObservableObject {
                 }
             }
             if rollbackFailed {
-                throw PisaError.message("Не удалось сохранить изменение и восстановить все прежние подписи. Проверьте доступ к библиотеке и повторите действие.")
+                throw PisaError.message(L("Не удалось сохранить изменение и восстановить все прежние подписи. Проверьте доступ к библиотеке и повторите действие."))
             }
             throw error
         }
@@ -3159,11 +3197,11 @@ final class AppState: ObservableObject {
         guard let index = voiceProfiles.firstIndex(where: { $0.id == profileID }),
               let examples = voiceProfiles[index].examples,
               examples.contains(where: { $0.id == exampleID }) else {
-            throw PisaError.message("Образец уже удалён")
+            throw PisaError.message(L("Образец уже удалён"))
         }
         let retained = examples.filter { $0.id != exampleID }
         guard !retained.isEmpty else {
-            throw PisaError.message("Последний образец можно удалить вместе с голосом")
+            throw PisaError.message(L("Последний образец можно удалить вместе с голосом"))
         }
         var updated = voiceProfiles
         replaceVoiceExamples(in: &updated[index], with: retained)
@@ -3226,12 +3264,12 @@ final class AppState: ObservableObject {
     }
     func chooseModel() {
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false
-        panel.message = "Папка Parakeet v3 в формате MLX. Все вычисления останутся на Mac"
+        panel.message = L("Папка Parakeet v3 в формате MLX. Все вычисления останутся на Mac")
         if panel.runModal() == .OK, let url = panel.url {
             let granted = url.startAccessingSecurityScopedResource()
             defer { if granted { url.stopAccessingSecurityScopedResource() } }
             guard SpeechModelFiles.isUsable(at: url, kind: .parakeet) else {
-                message = "В этой папке не найдена модель Parakeet v3 с поддержкой русской речи"
+                message = L("В этой папке не найдена модель Parakeet v3 с поддержкой русской речи")
                 return
             }
             do { preferences.parakeetModelBookmark = try url.bookmarkData(options: .withSecurityScope); preferences.parakeetModelDisplayPath = url.path; savePreferences(); modelSetup.check(presentWhenNeeded: false); objectWillChange.send() } catch { message = error.localizedDescription }
@@ -3254,12 +3292,12 @@ final class AppState: ObservableObject {
             url = pickExportFolder()
         } else {
             let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
-            panel.message = "Папка для Markdown. Если это Dropbox или iCloud, тексты будут синхронизироваться их приложением"
+            panel.message = L("Папка для Markdown. Если это Dropbox или iCloud, тексты будут синхронизироваться их приложением")
             url = panel.runModal() == .OK ? panel.url : nil
         }
 #else
         let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.canCreateDirectories = true
-        panel.message = "Папка для Markdown. Если это Dropbox или iCloud, тексты будут синхронизироваться их приложением"
+        panel.message = L("Папка для Markdown. Если это Dropbox или iCloud, тексты будут синхронизироваться их приложением")
         url = panel.runModal() == .OK ? panel.url : nil
 #endif
         guard let url else { return }
@@ -3295,7 +3333,7 @@ final class AppState: ObservableObject {
         } catch {
             let detail = error.localizedDescription
             let punctuation = detail.hasSuffix(".") ? "" : "."
-            message = "Экспорт не выполнен. \(detail)\(punctuation) Расшифровка сохранена на Mac."
+            message = Lfmt("Экспорт не выполнен. %@ Расшифровка сохранена на Mac.", detail + punctuation)
         }
     }
     private func withConfiguredExportFolder(_ action: (URL) throws -> Void) rethrows {
@@ -3487,10 +3525,10 @@ final class AppState: ObservableObject {
             audioCleanupRevision &+= 1
             if result.meeting.audioFiles != current.audioFiles { Analytics.feature(.audioDeleted) }
             if result.failedFiles > 0 {
-                message = "Не всё аудио удалось удалить"
+                message = L("Не всё аудио удалось удалить")
             }
         } catch {
-            message = "Не всё аудио удалось удалить: \(error.localizedDescription)"
+            message = Lfmt("Не всё аудио удалось удалить: %@", error.localizedDescription)
         }
     }
 
@@ -3578,7 +3616,7 @@ final class AppState: ObservableObject {
             try await MeetingAudioExport.write(meeting, from: library, to: url)
             Analytics.feature(.audioExported)
         } catch {
-            message = "Не удалось экспортировать аудио: \(error.localizedDescription)"
+            message = Lfmt("Не удалось экспортировать аудио: %@", error.localizedDescription)
         }
     }
     func showDemo() {
@@ -3596,12 +3634,12 @@ final class AppState: ObservableObject {
         requeueAndCancelActiveTitleGeneration()
         cancelAudioArchive()
         dismissQuitBlocker()
-        var m = Meeting(title: "Планы на неделю", source: "Толк"); m.duration = 1842; m.status = .ready
+        var m = Meeting(title: L("Планы на неделю"), source: L("Толк")); m.duration = 1842; m.status = .ready
         m.segments = [
-            .init(start: 12, end: 28, speaker: "Я", text: "Давайте сверим планы на неделю. Хочется сначала проверить основной сценарий и только потом добавлять новые возможности."),
-            .init(start: 29, end: 48, speaker: "Даша", text: "Да, я подготовлю несколько примеров к среде. Посмотрим, где людям приходится делать лишние шаги."),
-            .init(start: 49, end: 70, speaker: "Я", text: "Отлично. Тогда в четверг вместе посмотрим результаты. Если что-то не успеваем, сразу обсудим, что можно упростить."),
-            .init(start: 72, end: 94, speaker: "Даша", text: "Договорились. Ещё соберу обратную связь от команды и принесу короткий список вопросов.")]
+            .init(start: 12, end: 28, speaker: "Я", text: L("Давайте сверим планы на неделю. Хочется сначала проверить основной сценарий и только потом добавлять новые возможности.")),
+            .init(start: 29, end: 48, speaker: L("Даша"), text: L("Да, я подготовлю несколько примеров к среде. Посмотрим, где людям приходится делать лишние шаги.")),
+            .init(start: 49, end: 70, speaker: "Я", text: L("Отлично. Тогда в четверг вместе посмотрим результаты. Если что-то не успеваем, сразу обсудим, что можно упростить.")),
+            .init(start: 72, end: 94, speaker: L("Даша"), text: L("Договорились. Ещё соберу обратную связь от команды и принесу короткий список вопросов."))]
         meetings = [m]; replaceSearchIndex(); selectAfterSearch = false; selection = m.id
     }
 }

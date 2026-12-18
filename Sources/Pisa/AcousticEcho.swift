@@ -10,7 +10,7 @@ final class AcousticEcho {
     static let frameSize = 320 // Two 10 ms WebRTC frames at 16 kHz.
     static let latency = 128 // AEC3 framing, measured by near-only correlation.
     init() throws {
-        guard let processor = PisyaEchoCreate() else { throw PisaError.message("Не удалось подготовить подавление эха") }
+        guard let processor = PisyaEchoCreate() else { throw PisaError.message(L("Не удалось подготовить подавление эха")) }
         self.processor = processor
     }
     deinit { PisyaEchoDestroy(processor) }
@@ -25,7 +25,7 @@ final class AcousticEcho {
         try microphone.withUnsafeBufferPointer { mic in try reference.withUnsafeBufferPointer { ref in try output.withUnsafeMutableBufferPointer { out in
             for start in stride(from: 0, to: Self.frameSize, by: 160) {
                 if PisyaEchoProcess(processor, mic.baseAddress! + start, ref.baseAddress! + start, out.baseAddress! + start) != 0 {
-                    throw PisaError.message("Не удалось обработать микрофон: эхоподавление недоступно")
+                    throw PisaError.message(L("Не удалось обработать микрофон: эхоподавление недоступно"))
                 }
             }
         } } }
@@ -118,7 +118,7 @@ final class AcousticEcho {
         )
         let writeCapacity = Int(PreparedTrackReader.chunkFrames)
         guard let writeBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(writeCapacity)) else {
-            throw PisaError.message("Не удалось выделить буфер записи эхоподавления")
+            throw PisaError.message(L("Не удалось выделить буфер записи эхоподавления"))
         }
         let writeChannel = writeBuffer.floatChannelData![0]
         var bufferedFrames = 0
@@ -180,7 +180,7 @@ final class AcousticEcho {
                 bufferedFrames += count
             }
             position += Int64(frameSize)
-            if position % 16000 == 0 { await progress(0.25 + min(1, Double(position) / Double(max(1, micLength))) * 0.75, "Подавляю эхо · \(timecode(Double(position) / 16000))") }
+            if position % 16000 == 0 { await progress(0.25 + min(1, Double(position) / Double(max(1, micLength))) * 0.75, Lfmt("Подавляю эхо · %@", timecode(Double(position) / 16000))) }
         }
         try flushWriteBuffer()
         writer.close()

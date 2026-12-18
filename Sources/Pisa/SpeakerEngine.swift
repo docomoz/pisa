@@ -59,7 +59,7 @@ final class SpeakerEngine {
         let embedding = directory.appendingPathComponent("titanet.onnx")
         guard FileManager.default.fileExists(atPath: segmentation),
               FileManager.default.fileExists(atPath: embedding.path) else {
-            throw PisaError.message("Не найдены модели разметки голосов")
+            throw PisaError.message(L("Не найдены модели разметки голосов"))
         }
         self.segmentationPath = segmentation
         self.embeddingModelURL = embedding
@@ -77,7 +77,7 @@ final class SpeakerEngine {
             // segmentation is not requested (e.g. saved-voice conflict checks) or unavailable.
             diarizer = Self.createDiarizer(segmentation: segmentation, embedding: embedding.path, provider: provider, threads: diarizerThreads)
                 ?? (provider == "cpu" ? nil : Self.createDiarizer(segmentation: segmentation, embedding: embedding.path, provider: "cpu", threads: diarizerThreads))
-            guard diarizer != nil else { throw PisaError.message("Не удалось загрузить модели голосов") }
+            guard diarizer != nil else { throw PisaError.message(L("Не удалось загрузить модели голосов")) }
         }
     }
 
@@ -261,7 +261,7 @@ final class SpeakerEmbeddingExtractor {
     private let extractor: OpaquePointer
 
     init(model: URL, numThreads: Int32 = 2) throws {
-        guard FileManager.default.fileExists(atPath: model.path) else { throw PisaError.message("Не найдены модели разметки голосов") }
+        guard FileManager.default.fileExists(atPath: model.path) else { throw PisaError.message(L("Не найдены модели разметки голосов")) }
         let threads = max(1, numThreads)
         let extractor = model.path.withCString { path in
             "cpu".withCString { cpu in
@@ -272,7 +272,7 @@ final class SpeakerEmbeddingExtractor {
                 return SherpaOnnxCreateSpeakerEmbeddingExtractor(&config)
             }
         }
-        guard let extractor else { throw PisaError.message("Не удалось загрузить модели голосов") }
+        guard let extractor else { throw PisaError.message(L("Не удалось загрузить модели голосов")) }
         self.extractor = extractor
     }
 

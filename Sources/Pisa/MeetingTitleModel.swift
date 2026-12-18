@@ -16,16 +16,16 @@ actor MeetingTitleModel {
                progress: @escaping @Sendable (String) async -> Void) async throws -> String? {
         guard segments.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
         let installer = ModelInstaller(root: root, assets: try Self.assets())
-        await progress("Подготавливаю модель названий")
+        await progress(L("Подготавливаю модель названий"))
         let worker = Task.detached(priority: .utility) {
             try await installer.install { value in
                 let percent = Int(value.fraction * 100)
-                Task { await progress("Загружаю модель названий · \(percent) %") }
+                Task { await progress(Lfmt("Загружаю модель названий · %lld %%", Int64(percent))) }
             }
         }
         try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
         try Task.checkCancellation()
-        await progress("Придумываю название встречи")
+        await progress(L("Придумываю название встречи"))
         let previousLimit = Memory.cacheLimit
         Memory.cacheLimit = memoryPolicy.mlxTitleCacheLimitBytes
         defer {
@@ -77,7 +77,7 @@ actor MeetingTitleModel {
         let composer = MeetingTitleComposer { request in
             try Task.checkCancellation()
             let summary = request.kind == .summary
-            await progress(summary ? "Кратко пересказываю встречу" : "Придумываю название встречи")
+            await progress(summary ? L("Кратко пересказываю встречу") : L("Придумываю название встречи"))
             let instruction: String
             if english {
                 instruction = summary

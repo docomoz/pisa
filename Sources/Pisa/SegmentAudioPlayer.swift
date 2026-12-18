@@ -42,12 +42,12 @@ struct SegmentAudioPlayer: View {
                     .pointingHandCursor()
                     .accessibilityRepresentation {
                         Slider(value: Binding(get: { shownPosition }, set: seek(to:)), in: 0...duration) {
-                            screenText("Позиция воспроизведения")
+                            screenText(L("Позиция воспроизведения"))
                         }
-                        .accessibilityValue("\(recordingTimecode(shownPosition)) из \(recordingTimecode(duration))")
+                        .accessibilityValue(Lfmt("%@ из %@", recordingTimecode(shownPosition), recordingTimecode(duration)))
                     }
                     HStack(spacing: PisaDesign.Spacing.inline) {
-                        let label = playing ? "Пауза" : "Воспроизвести"
+                        let label = playing ? L("Пауза") : L("Воспроизвести")
                         Button(action: togglePlayback) {
                             Image(systemName: playing ? "pause.fill" : "play.fill")
                                 .textStyle(PisaDesign.Typography.detailMedium)
@@ -69,7 +69,7 @@ struct SegmentAudioPlayer: View {
                 }
                 .disabled(state.recording || state.starting)
             } else {
-                screenText(loading ? "Загружаем аудио…" : "Аудио этого фрагмента недоступно")
+                screenText(loading ? L("Загружаем аудио…") : L("Аудио этого фрагмента недоступно"))
                     .textStyle(PisaDesign.Typography.secondary)
                     .foregroundStyle(Color.mutedInk)
             }

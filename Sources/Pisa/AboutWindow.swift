@@ -95,7 +95,7 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
             defer: false
         )
         window.identifier = Self.windowIdentifier
-        window.title = typographicText("О программе Pisa")
+        window.title = typographicText(L("О программе Pisa"))
         window.appearance = AppAppearance.current.windowAppearance
         window.backgroundColor = PisaDesign.Colors.nativePaper
         window.isOpaque = true
@@ -217,6 +217,7 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
 
 struct AboutWindowRoot: View {
     @AppStorage("appTextSize") private var textSize = AppTextSize.normal
+    @AppStorage(AppInterfaceLanguage.preferenceKey) private var interfaceLanguage = AppInterfaceLanguage.system
     var version: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     var build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
     var openAuthorURL: (() -> Void)? = nil
@@ -225,6 +226,7 @@ struct AboutWindowRoot: View {
     var onAppearanceChange: ((NSAppearance?) -> Void)? = nil
 
     var body: some View {
+        let _ = interfaceLanguage
         AboutView(
             version: version,
             build: build,
@@ -232,7 +234,7 @@ struct AboutWindowRoot: View {
             previewAuthorHovered: previewAuthorHovered
         )
             .environment(\.appTextScale, AppTextSize.factor(for: textSize))
-            .environment(\.locale, Locale(identifier: "ru_RU"))
+            .environment(\.locale, PisaL10n.currentLocale)
             .pisaAppearance(updateWindow: onAppearanceChange)
             .focusEffectDisabled()
             .onChange(of: textSize) { _, _ in
@@ -267,7 +269,7 @@ struct AboutView: View {
     }
 
     private var versionTitle: String {
-        build.isEmpty ? "Версия \(version)" : "Версия \(version) (\(build))"
+        build.isEmpty ? Lfmt("Версия %@", version) : Lfmt("Версия %@ (%@)", version, build)
     }
 
     private var effectiveAuthorHovered: Bool {
@@ -304,7 +306,7 @@ struct AboutView: View {
                     SectionHeading("Pisa", style: .page)
                         .accessibilityAddTraits(.isHeader)
                         .measuredForInterfaceTest(.aboutHeading)
-                    SupportingText("Запись и расшифровка встреч на Mac", style: PisaDesign.Typography.detail)
+                    SupportingText(L("Запись и расшифровка встреч на Mac"), style: PisaDesign.Typography.detail)
                         .measuredForInterfaceTest(.aboutTagline)
                 }
             }
@@ -340,7 +342,7 @@ struct AboutView: View {
             }
         } label: {
             HStack(spacing: PisaDesign.Spacing.compact) {
-                screenText("Максим Берёзкин")
+                screenText(L("Максим Берёзкин"))
                     .textStyle(PisaDesign.Typography.footnote)
                     .foregroundStyle(effectiveAuthorHovered ? Color.ink : Color.mutedInk)
                 screenText(verbatim: "·")

@@ -73,7 +73,7 @@ struct VocabularyDictionaryView: View {
                     DisplayEntry(
                         entry: entry,
                         displayText: typographicText(entry.text),
-                        deleteLabel: typographicText("Удалить «\(entry.text)»")
+                        deleteLabel: typographicText(Lfmt("Удалить «%@»", entry.text))
                     )
                 }
         }
@@ -203,9 +203,9 @@ struct VocabularyDictionaryView: View {
         .background(DictionaryUndoShortcut(isEnabled: removal != nil && !listMode, onUndo: undo).allowsHitTesting(false))
         .sheet(isPresented: $confirmingSpelling) {
             ConfirmationSheet(
-                title: "Добавить «\(pendingSingleTerm)»?",
-                message: "В словаре сохранится основная форма",
-                actionTitle: "Добавить"
+                title: Lfmt("Добавить «%@»?", pendingSingleTerm),
+                message: L("В словаре сохранится основная форма"),
+                actionTitle: L("Добавить")
             ) { addQuery(confirmSpelling: true) }
         }
         .task(id: highlighted) {
@@ -258,22 +258,22 @@ struct VocabularyDictionaryView: View {
     private var headerRow: some View {
         HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
             SectionHeading(
-                "Словарь",
-                subtitle: "Нужное написание имён, названий и терминов в расшифровках",
+                L("Словарь"),
+                subtitle: L("Нужное написание имён, названий и терминов в расшифровках"),
                 style: .settingsPanel
             )
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if listMode {
-                screenButton("Списком") { requestExitListMode() }
+                screenButton(L("Списком")) { requestExitListMode() }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .measuredForInterfaceTest(.dictionaryListToggle)
             } else {
-                screenButton("Текстом") { enterListMode() }
+                screenButton(L("Текстом")) { enterListMode() }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
-                    .screenHelp("Редактировать словарь как текстовый список")
+                    .screenHelp(L("Редактировать словарь как текстовый список"))
                     .measuredForInterfaceTest(.dictionaryListToggle)
             }
         }
@@ -285,14 +285,14 @@ struct VocabularyDictionaryView: View {
     private func tableModeView(catalog: VocabularyCatalogCache, derived: VocabularyQueryCache) -> some View {
         let canAdd = !derived.queryParts.isEmpty && !derived.preview.additions.isEmpty
         let addCount = derived.preview.additions.count
-        let addButtonTitle = addCount > 1 ? "Добавить (\(addCount))" : "Добавить"
+        let addButtonTitle = addCount > 1 ? Lfmt("Добавить (%lld)", Int64(addCount)) : L("Добавить")
         let results = derived.filtered
         let highlightQuery = derived.hasBatchSeparator ? "" : derived.trimmedQuery
 
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
             HStack(spacing: PisaDesign.Spacing.related) {
                 SearchField(
-                    title: "Найти или добавить слово",
+                    title: L("Найти или добавить слово"),
                     text: $query,
                     isFocused: $queryFocused,
                     onCommand: handleQueryCommand
@@ -403,12 +403,12 @@ struct VocabularyDictionaryView: View {
                 let summary: String = {
                     if preview.additions.isEmpty {
                         return preview.duplicates.isEmpty
-                            ? "В начальной форме, можно несколько через запятую — падежи учтутся автоматически"
-                            : "Все указанные термины уже есть в словаре"
+                            ? L("В начальной форме, можно несколько через запятую — падежи учтутся автоматически")
+                            : L("Все указанные термины уже есть в словаре")
                     }
-                    var parts = ["Будет добавлено: \(preview.additions.count)"]
-                    if !preview.duplicates.isEmpty { parts.append("уже есть: \(preview.duplicates.count)") }
-                    if !preview.invalid.isEmpty { parts.append("некорректных: \(preview.invalid.count)") }
+                    var parts = [Lfmt("Будет добавлено: %lld", Int64(preview.additions.count))]
+                    if !preview.duplicates.isEmpty { parts.append(Lfmt("уже есть: %lld", Int64(preview.duplicates.count))) }
+                    if !preview.invalid.isEmpty { parts.append(Lfmt("некорректных: %lld", Int64(preview.invalid.count))) }
                     return parts.joined(separator: "\u{00a0}· ")
                 }()
                 SupportingText(summary, style: PisaDesign.Typography.caption)
@@ -420,12 +420,12 @@ struct VocabularyDictionaryView: View {
                 .foregroundStyle(Color.recordingRed)
                 .measuredForInterfaceTest(.dictionaryHint(message))
         } else if !derived.queryParts.isEmpty && derived.preview.additions.isEmpty && !derived.preview.duplicates.isEmpty {
-            let message = derived.duplicateMatch.map { "Уже есть в словаре: «\($0.entry.text)»" }
+            let message = derived.duplicateMatch.map { Lfmt("Уже есть в словаре: «%@»", $0.entry.text) }
                 ?? VocabularyDictionary.Failure.duplicate.localizedDescription
             SupportingText(message, style: PisaDesign.Typography.caption)
                 .measuredForInterfaceTest(.dictionaryHint(message))
         } else {
-            let message = "В начальной форме, можно несколько через запятую — падежи учтутся автоматически"
+            let message = L("В начальной форме, можно несколько через запятую — падежи учтутся автоматически")
             SupportingText(message, style: PisaDesign.Typography.caption)
                 .measuredForInterfaceTest(.dictionaryHint(message))
         }
@@ -435,12 +435,12 @@ struct VocabularyDictionaryView: View {
     private var floatingStatusOverlay: some View {
         if let removal {
             HStack(spacing: PisaDesign.Spacing.related) {
-                screenText("Удалено «\(removal.text)»")
+                screenText(Lfmt("Удалено «%@»", removal.text))
                     .textStyle(PisaDesign.Typography.caption)
                     .foregroundStyle(Color.ink)
                     .lineLimit(1)
                 Spacer(minLength: PisaDesign.Spacing.inline)
-                screenButton("Отменить", action: undo)
+                screenButton(L("Отменить"), action: undo)
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .measuredForInterfaceTest(.dictionaryUndo)
@@ -463,7 +463,7 @@ struct VocabularyDictionaryView: View {
                     .lineLimit(1)
                 if let revealText {
                     Spacer(minLength: PisaDesign.Spacing.inline)
-                    screenButton("Показать") { reveal(revealText) }
+                    screenButton(L("Показать")) { reveal(revealText) }
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -484,8 +484,8 @@ struct VocabularyDictionaryView: View {
 
     private var emptyDictionaryCard: some View {
         SectionHeading(
-            "Словарь пока пуст",
-            subtitle: "Добавьте имена, названия проектов и термины, например ClickHouse, ЛПР или идея-фикс",
+            L("Словарь пока пуст"),
+            subtitle: L("Добавьте имена, названия проектов и термины, например ClickHouse, ЛПР или идея-фикс"),
             style: .settingsSection
         )
         .padding(PisaDesign.Spacing.content)
@@ -498,14 +498,14 @@ struct VocabularyDictionaryView: View {
         let candidate = derived.queryParts.first ?? derived.trimmedQuery
         return HStack(spacing: PisaDesign.Spacing.related) {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
-                screenText(canAdd ? "«\(candidate)» нет в словаре" : "Совпадений не найдено")
+                screenText(canAdd ? Lfmt("«%@» нет в словаре", candidate) : L("Совпадений не найдено"))
                     .textStyle(PisaDesign.Typography.detailStrong)
                 if canAdd {
-                    SupportingText("Нажмите «Добавить», чтобы сохранить термин", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Нажмите «Добавить», чтобы сохранить термин"), style: PisaDesign.Typography.caption)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            screenButton("Очистить") { query = "" }
+            screenButton(L("Очистить")) { query = "" }
                 .actionButton(size: .small)
                 .fixedSize(horizontal: true, vertical: false)
         }
@@ -521,7 +521,7 @@ struct VocabularyDictionaryView: View {
         let diff = listDraftAnalysis
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
             SupportingText(
-                "По одному термину на строку или через запятую. Удобно вставить список целиком или быстро почистить лишнее.",
+                L("По одному термину на строку или через запятую. Удобно вставить список целиком или быстро почистить лишнее."),
                 style: PisaDesign.Typography.caption
             )
 
@@ -546,15 +546,15 @@ struct VocabularyDictionaryView: View {
 
             if confirmingDiscardList {
                 HStack(spacing: PisaDesign.Spacing.related) {
-                    screenText("Есть несохранённые изменения. Сбросить черновик?")
+                    screenText(L("Есть несохранённые изменения. Сбросить черновик?"))
                         .textStyle(PisaDesign.Typography.caption)
                         .foregroundStyle(Color.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    screenButton("Сбросить") { exitListMode() }
+                    screenButton(L("Сбросить")) { exitListMode() }
                         .actionButton(.recording, size: .small)
                         .fixedSize(horizontal: true, vertical: false)
                         .measuredForInterfaceTest(.dictionaryDiscard)
-                    screenButton("Остаться") { confirmingDiscardList = false }
+                    screenButton(L("Остаться")) { confirmingDiscardList = false }
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
                         .measuredForInterfaceTest(.dictionaryKeepEditing)
@@ -569,12 +569,12 @@ struct VocabularyDictionaryView: View {
                     .monospacedDigit()
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                screenButton("Отмена") { requestExitListMode() }
+                screenButton(L("Отмена")) { requestExitListMode() }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .measuredForInterfaceTest(.dictionaryListCancel)
 
-                screenButton("Сохранить список") { saveListDraft() }
+                screenButton(L("Сохранить список")) { saveListDraft() }
                     .actionButton(.primary, size: .small)
                     .disabled(!diff.hasChanges)
                     .fixedSize(horizontal: true, vertical: false)
@@ -657,9 +657,12 @@ struct VocabularyDictionaryView: View {
         listDraftAnalysis = diff
         listDraftSnapshot = (state.preferences.vocabulary, listDraft)
         if !diff.invalidTerms.isEmpty {
-            let examples = diff.invalidTerms.prefix(3).map { "«\($0)»" }.joined(separator: ", ")
-            let suffix = diff.invalidTerms.count > 3 ? " и ещё \(diff.invalidTerms.count - 3)" : ""
-            error = "Исправьте или удалите некорректные строки: \(examples)\(suffix). Запись должна содержать буквы."
+            let examples = diff.invalidTerms.prefix(3).map {
+                PisaL10n.currentLanguage == .english ? "“\($0)”" : "«\($0)»"
+            }.joined(separator: ", ")
+            error = diff.invalidTerms.count > 3
+                ? Lfmt("Исправьте или удалите некорректные строки: %@ и ещё %lld. Запись должна содержать буквы.", examples, Int64(diff.invalidTerms.count - 3))
+                : Lfmt("Исправьте или удалите некорректные строки: %@. Запись должна содержать буквы.", examples)
             return
         }
         perform {
@@ -679,14 +682,14 @@ struct VocabularyDictionaryView: View {
             removal = nil
             query = ""
             let delta = diff.resolvedTerms.count - previousCount
-            var parts = ["Список сохранён"]
+            var parts = [L("Список сохранён")]
             if delta > 0 {
                 parts.append(addedTermsCaption(delta))
             } else {
                 parts.append(dictionaryCountCaption(diff.resolvedTerms.count))
             }
             if diff.duplicates > 0 {
-                parts.append("пропущено дублей: \(diff.duplicates)")
+                parts.append(Lfmt("пропущено дублей: %lld", Int64(diff.duplicates)))
             }
             showNotice(parts.joined(separator: "\u{00a0}· "))
         }
@@ -811,7 +814,7 @@ struct VocabularyDictionaryView: View {
 
     private func perform(_ operation: () throws -> Void) {
         do { try operation(); error = nil }
-        catch { self.error = "Не удалось сохранить словарь: " + error.localizedDescription }
+        catch { self.error = Lfmt("Не удалось сохранить словарь: %@", error.localizedDescription) }
     }
 
     private func clearNotice() {
@@ -839,9 +842,9 @@ struct VocabularyDictionaryView: View {
                 let literal = try VocabularyDictionary.validatedText(parts[0])
                 guard let canonical = preview.additions.first else {
                     if let existing = existingEntry(matching: literal) {
-                        showNotice("Уже есть в словаре: «\(existing)»", reveal: existing)
+                        showNotice(Lfmt("Уже есть в словаре: «%@»", existing), reveal: existing)
                     } else {
-                        showNotice("Уже есть в словаре")
+                        showNotice(L("Уже есть в словаре"))
                     }
                     return
                 }
@@ -855,7 +858,7 @@ struct VocabularyDictionaryView: View {
                 query = ""
                 queryFocused = true
                 removal = nil
-                showNotice("Добавлено: \(canonical)")
+                showNotice(Lfmt("Добавлено: %@", canonical))
                 reveal(canonical, clearSearch: false)
                 return
             }
@@ -864,8 +867,8 @@ struct VocabularyDictionaryView: View {
                 if let firstDuplicate = preview.duplicates.first {
                     let existing = existingEntry(matching: firstDuplicate)
                     let message = preview.duplicates.count == 1 && existing != nil
-                        ? "Уже есть в словаре: «\(existing!)»"
-                        : "Все указанные термины уже есть в словаре"
+                        ? Lfmt("Уже есть в словаре: «%@»", existing!)
+                        : L("Все указанные термины уже есть в словаре")
                     showNotice(message, reveal: existing)
                     return
                 }
@@ -879,7 +882,7 @@ struct VocabularyDictionaryView: View {
             removal = nil
             var partsSummary = [addedTermsCaption(preview.additions.count)]
             if !preview.duplicates.isEmpty {
-                partsSummary.append("пропущено дублей: \(preview.duplicates.count)")
+                partsSummary.append(Lfmt("пропущено дублей: %lld", Int64(preview.duplicates.count)))
             }
             showNotice(partsSummary.joined(separator: "\u{00a0}· "))
             if let lastAdded = preview.additions.last {
@@ -957,11 +960,11 @@ private struct InlineDictionaryEditRow: View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
             HStack(spacing: PisaDesign.Spacing.inline) {
                 SingleLineTextField(
-                    title: "Слово или название",
+                    title: L("Слово или название"),
                     text: $draft,
                     fontStyle: PisaDesign.Typography.detail,
                     isFocused: $fieldFocused,
-                    accessibilityTitle: "Изменить запись словаря",
+                    accessibilityTitle: L("Изменить запись словаря"),
                     onSubmit: submit,
                     onCommand: { command in
                         if command == #selector(NSResponder.cancelOperation(_:)) {
@@ -984,8 +987,8 @@ private struct InlineDictionaryEditRow: View {
                 }
                 .shapeAwarePlainButton()
                 .disabled(!canSave)
-                .screenHelp("Сохранить изменение")
-                .accessibilityLabel("Сохранить изменение")
+                .screenHelp(L("Сохранить изменение"))
+                .accessibilityLabel(L("Сохранить изменение"))
                 .measuredForInterfaceTest(.dictionaryEditSave)
 
                 Button(action: onCancel) {
@@ -996,8 +999,8 @@ private struct InlineDictionaryEditRow: View {
                         .contentShape(Rectangle())
                 }
                 .shapeAwarePlainButton()
-                .screenHelp("Отменить")
-                .accessibilityLabel("Отменить редактирование")
+                .screenHelp(L("Отменить"))
+                .accessibilityLabel(L("Отменить редактирование"))
                 .measuredForInterfaceTest(.dictionaryEditCancel)
             }
             .padding(.horizontal, PisaDesign.Spacing.related)
@@ -1025,7 +1028,7 @@ private struct InlineDictionaryEditRow: View {
 }
 
 private struct VocabularyTableRow: View {
-    private static let deleteHelp = typographicText("Удалить")
+    private static var deleteHelp: String { typographicText(L("Удалить")) }
 
     let item: VocabularyDictionaryView.DisplayEntry
     let highlightQuery: String
@@ -1108,14 +1111,14 @@ private struct VocabularyDeleteIcon: View {
 private extension VocabularyDictionary.ListDraftAnalysis {
     var summaryText: String {
         if !hasChanges && duplicates == 0 {
-            return "Без изменений\u{00a0}· \(dictionaryCountCaption(resolvedTerms.count))"
+            return "\(L("Без изменений"))\u{00a0}· \(dictionaryCountCaption(resolvedTerms.count))"
         }
         var parts: [String] = []
-        if added > 0 { parts.append("добавлено: \(added)") }
-        if removed > 0 { parts.append("удалено: \(removed)") }
+        if added > 0 { parts.append(Lfmt("добавлено: %lld", Int64(added))) }
+        if removed > 0 { parts.append(Lfmt("удалено: %lld", Int64(removed))) }
         if parts.isEmpty { parts.append(dictionaryCountCaption(resolvedTerms.count)) }
-        if duplicates > 0 { parts.append("дублей: \(duplicates)") }
-        if !invalidTerms.isEmpty { parts.append("некорректных: \(invalidTerms.count)") }
+        if duplicates > 0 { parts.append(Lfmt("дублей: %lld", Int64(duplicates))) }
+        if !invalidTerms.isEmpty { parts.append(Lfmt("некорректных: %lld", Int64(invalidTerms.count))) }
         return parts.joined(separator: "\u{00a0}· ")
     }
 }
@@ -1192,6 +1195,9 @@ private struct DictionaryUndoShortcut: NSViewRepresentable {
 }
 
 private func dictionaryCountCaption(_ count: Int) -> String {
+    if PisaL10n.currentLanguage == .english {
+        return "\(count)\u{00a0}\(abs(count) == 1 ? "term" : "terms")"
+    }
     let noun: String
     switch (count % 100, count % 10) {
     case (11...14, _): noun = "терминов"
@@ -1203,6 +1209,9 @@ private func dictionaryCountCaption(_ count: Int) -> String {
 }
 
 private func addedTermsCaption(_ count: Int) -> String {
+    if PisaL10n.currentLanguage == .english {
+        return "Added \(count)\u{00a0}\(abs(count) == 1 ? "term" : "terms")"
+    }
     switch (count % 100, count % 10) {
     case (11...14, _):
         return "Добавлено \(count)\u{00a0}терминов"

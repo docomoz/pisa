@@ -140,8 +140,8 @@ struct SavedVoicesSettings: View {
     private var headerRow: some View {
         HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
             SectionHeading(
-                "Голоса",
-                subtitle: "Pisa узнаёт участников по образцам голоса на новых встречах",
+                L("Голоса"),
+                subtitle: L("Pisa узнаёт участников по образцам голоса на новых встречах"),
                 style: .settingsPanel
             )
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -149,15 +149,15 @@ struct SavedVoicesSettings: View {
 
             if state.voiceProfiles.count >= 2 {
                 if selectingForMerge {
-                    screenButton("Отменить выбор") { exitBatchMerge() }
+                    screenButton(L("Отменить выбор")) { exitBatchMerge() }
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
                         .measuredForInterfaceTest(.savedVoiceBatchMergeToggle)
                 } else {
-                    screenButton("Выбрать несколько") { enterBatchMerge() }
+                    screenButton(L("Выбрать несколько")) { enterBatchMerge() }
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
-                        .screenHelp("Выбрать несколько голосов для объединения")
+                        .screenHelp(L("Выбрать несколько голосов для объединения"))
                         .measuredForInterfaceTest(.savedVoiceBatchMergeToggle)
                 }
             }
@@ -189,7 +189,7 @@ struct SavedVoicesSettings: View {
         let profiles = visibleProfiles
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
             SearchField(
-                title: "Поиск по имени",
+                title: L("Поиск по имени"),
                 text: $query,
                 compact: true,
                 surface: PisaDesign.Colors.secondary,
@@ -206,7 +206,7 @@ struct SavedVoicesSettings: View {
             .measuredForInterfaceTest(.savedVoiceSearch)
 
             if profiles.isEmpty {
-                SupportingText("Голоса с таким именем не найдены", style: PisaDesign.Typography.caption)
+                SupportingText(L("Голоса с таким именем не найдены"), style: PisaDesign.Typography.caption)
                     .padding(PisaDesign.Spacing.related)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .plainSurface()
@@ -231,13 +231,13 @@ struct SavedVoicesSettings: View {
 
             if selectingForMerge {
                 HStack(spacing: PisaDesign.Spacing.inline) {
-                    screenText(selectedForMerge.isEmpty ? "Отметьте от 2 голосов" : "Выбрано: \(selectedForMerge.count)")
+                    screenText(selectedForMerge.isEmpty ? L("Отметьте от 2 голосов") : Lfmt("Выбрано: %lld", Int64(selectedForMerge.count)))
                         .textStyle(PisaDesign.Typography.footnote)
                         .monospacedDigit()
                         .foregroundStyle(Color.mutedInk)
                     Spacer(minLength: PisaDesign.Spacing.none)
                     if !selectedForMerge.isEmpty {
-                        Button("Сбросить") {
+                        Button(L("Сбросить")) {
                             selectedForMerge.removeAll()
                             batchMergeTargetID = nil
                         }
@@ -320,7 +320,7 @@ struct SavedVoicesSettings: View {
                     if let targetID = statusNotice.targetProfileID,
                        state.voiceProfiles.contains(where: { $0.id == targetID }),
                        targetID != activeProfile?.id {
-                        screenButton("Открыть") {
+                        screenButton(L("Открыть")) {
                             selectedProfileID = targetID
                             self.statusNotice = nil
                         }
@@ -338,7 +338,7 @@ struct SavedVoicesSettings: View {
             } else if let profile = activeProfile {
                 profileDetailPanel(profile)
             } else {
-                SupportingText("Выберите голос слева, чтобы послушать образцы, переименовать или объединить", style: PisaDesign.Typography.caption)
+                SupportingText(L("Выберите голос слева, чтобы послушать образцы, переименовать или объединить"), style: PisaDesign.Typography.caption)
                     .padding(PisaDesign.Spacing.content)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .plainSurface()
@@ -373,7 +373,7 @@ struct SavedVoicesSettings: View {
                                 .monospacedDigit()
                                 .foregroundStyle(Color.mutedInk)
                             if excludedCount > 0 {
-                                SettingsStatusPill(title: "Не используется: \(excludedCount)", tone: .warning)
+                                SettingsStatusPill(title: Lfmt("Не используется: %lld", Int64(excludedCount)), tone: .warning)
                             }
                         }
                     }
@@ -397,11 +397,11 @@ struct SavedVoicesSettings: View {
                 Divider()
 
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                    SectionHeading("Образцы голоса", style: .settingsSection)
+                    SectionHeading(L("Образцы голоса"), style: .settingsSection)
 
                     if examples.isEmpty {
                         SupportingText(
-                            "Нет сохранённых образцов голоса. Во встрече откройте «Разметить голоса», назначьте имя и включите «Сохранить образец голоса».",
+                            L("Нет сохранённых образцов голоса. Во встрече откройте «Разметить голоса», назначьте имя и включите «Сохранить образец голоса»."),
                             style: PisaDesign.Typography.caption
                         )
                         .padding(PisaDesign.Spacing.content)
@@ -439,7 +439,7 @@ struct SavedVoicesSettings: View {
 
     @ViewBuilder
     private func profileActionButtons(for profile: VoiceProfile, meetings: Int) -> some View {
-        screenButton("Встречи") {
+        screenButton(L("Встречи")) {
             state.openFolder()
             state.search = profile.name
             state.focusMainWindow()
@@ -447,10 +447,10 @@ struct SavedVoicesSettings: View {
         .actionButton(size: .small)
         .disabled(meetings == 0)
         .fixedSize(horizontal: true, vertical: false)
-        .screenHelp("Показать встречи с этим участником")
+        .screenHelp(L("Показать встречи с этим участником"))
         .measuredForInterfaceTest(.savedVoiceMeetings)
 
-        screenButton("Объединить") {
+        screenButton(L("Объединить")) {
             confirmingForgetID = nil
             if quickMergeProfileID == profile.id {
                 quickMergeProfileID = nil
@@ -466,7 +466,7 @@ struct SavedVoicesSettings: View {
         .fixedSize(horizontal: true, vertical: false)
         .measuredForInterfaceTest(.savedVoiceQuickMergeButton)
 
-        screenButton("Забыть") {
+        screenButton(L("Забыть")) {
             quickMergeProfileID = nil
             confirmingForgetID = confirmingForgetID == profile.id ? nil : profile.id
             actionError = nil
@@ -487,11 +487,11 @@ struct SavedVoicesSettings: View {
 
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
             FormTextField(
-                title: "Имя участника",
+                title: L("Имя участника"),
                 text: $renameDraft,
                 compact: true,
                 isFocused: $renameFocused,
-                accessibilityTitle: "Имя участника",
+                accessibilityTitle: L("Имя участника"),
                 onSubmit: { if matches.isEmpty { commitInlineRename(profile) } },
                 onCommand: { command in
                     tabOrder?.update(for: command)
@@ -505,7 +505,7 @@ struct SavedVoicesSettings: View {
             .measuredForInterfaceTest(.savedVoiceName)
 
             HStack(spacing: PisaDesign.Spacing.inline) {
-                screenButton(singleMatch == nil ? "Сохранить" : "Объединить") {
+                screenButton(singleMatch == nil ? L("Сохранить") : L("Объединить")) {
                     commitInlineRename(profile)
                 }
                 .actionButton(.primary, size: .small)
@@ -513,7 +513,7 @@ struct SavedVoicesSettings: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .measuredForInterfaceTest(.savedVoiceRenameSave)
 
-                screenButton("Отмена", action: cancelInlineRename)
+                screenButton(L("Отмена"), action: cancelInlineRename)
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .measuredForInterfaceTest(.savedVoiceRenameCancel)
@@ -522,9 +522,9 @@ struct SavedVoicesSettings: View {
             if let singleMatch {
                 SupportingText(voiceMergeDetail(from: profile, into: singleMatch), style: PisaDesign.Typography.caption)
             } else if ambiguous {
-                SupportingText("Найдено несколько похожих имён. Выберите нужное через «Объединить».", style: PisaDesign.Typography.caption)
+                SupportingText(L("Найдено несколько похожих имён. Выберите нужное через «Объединить»."), style: PisaDesign.Typography.caption)
             } else {
-                SupportingText("Имя обновится в прежних расшифровках и на новых встречах", style: PisaDesign.Typography.caption)
+                SupportingText(L("Имя обновится в прежних расшифровках и на новых встречах"), style: PisaDesign.Typography.caption)
             }
 
             if let renameError {
@@ -544,14 +544,14 @@ struct SavedVoicesSettings: View {
 
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
             SectionHeading(
-                "Объединить «\(profile.name)» с другим голосом",
-                subtitle: "Выберите голос, чьё имя останется после объединения",
+                Lfmt("Объединить «%@» с другим голосом", profile.name),
+                subtitle: L("Выберите голос, чьё имя останется после объединения"),
                 style: .settingsSection
             )
 
             if state.voiceProfiles.count > 5 {
                 SearchField(
-                    title: "Поиск по имени",
+                    title: L("Поиск по имени"),
                     text: $quickMergeQuery,
                     compact: true,
                     surface: Color.paper,
@@ -568,7 +568,7 @@ struct SavedVoicesSettings: View {
             }
 
             if candidates.isEmpty {
-                SupportingText("Голоса с таким именем не найдены", style: PisaDesign.Typography.caption)
+                SupportingText(L("Голоса с таким именем не найдены"), style: PisaDesign.Typography.caption)
             } else {
                 ScrollView {
                     LazyVStack(spacing: PisaDesign.Spacing.compact) {
@@ -613,8 +613,8 @@ struct SavedVoicesSettings: View {
                                     voicePlayButton(
                                         isPlaying: candidatePlaying,
                                         size: 24,
-                                        help: candidatePlaying ? "Остановить голос" : "Послушать голос «\(candidate.name)»",
-                                        accessibility: "\(candidatePlaying ? "Остановить" : "Послушать") голос «\(candidate.name)»"
+                                        help: candidatePlaying ? L("Остановить голос") : Lfmt("Послушать голос «%@»", candidate.name),
+                                        accessibility: candidatePlaying ? Lfmt("Остановить голос «%@»", candidate.name) : Lfmt("Послушать голос «%@»", candidate.name)
                                     ) {
                                         togglePlayback(candidatePlayable, isPlaying: candidatePlaying)
                                     }
@@ -635,13 +635,13 @@ struct SavedVoicesSettings: View {
             }
 
             HStack(spacing: PisaDesign.Spacing.inline) {
-                screenButton("Объединить") {
+                screenButton(L("Объединить")) {
                     guard let selectedTarget else { return }
                     do {
                         try state.mergeVoice(profile.id, into: selectedTarget.id)
                         quickMergeProfileID = nil
                         selectedProfileID = selectedTarget.id
-                        showNotice("Голоса объединены в «\(selectedTarget.name)»")
+                        showNotice(Lfmt("Голоса объединены в «%@»", selectedTarget.name))
                     } catch {
                         actionError = error.localizedDescription
                     }
@@ -649,7 +649,7 @@ struct SavedVoicesSettings: View {
                 .actionButton(.primary, size: .small)
                 .disabled(selectedTarget == nil)
 
-                screenButton("Отмена") { quickMergeProfileID = nil }
+                screenButton(L("Отмена")) { quickMergeProfileID = nil }
                     .actionButton(size: .small)
             }
         }
@@ -668,19 +668,19 @@ struct SavedVoicesSettings: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
                 SectionHeading(
-                    "Объединить несколько голосов",
-                    subtitle: "Отметьте дубликаты слева и выберите имя, которое останется в расшифровках",
+                    L("Объединить несколько голосов"),
+                    subtitle: L("Отметьте дубликаты слева и выберите имя, которое останется в расшифровках"),
                     style: .settingsSection
                 )
 
                 if pickedProfiles.count < 2 {
-                    SupportingText("Выберите слева минимум два голоса, чтобы объединить их в один", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Выберите слева минимум два голоса, чтобы объединить их в один"), style: PisaDesign.Typography.caption)
                         .padding(PisaDesign.Spacing.content)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .plainSurface()
                 } else {
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                        screenText("Какое имя оставить?")
+                        screenText(L("Какое имя оставить?"))
                             .textStyle(PisaDesign.Typography.detailStrong)
 
                         LazyVStack(spacing: PisaDesign.Spacing.compact) {
@@ -723,8 +723,8 @@ struct SavedVoicesSettings: View {
                                         voicePlayButton(
                                             isPlaying: candidatePlaying,
                                             size: 24,
-                                            help: candidatePlaying ? "Остановить голос" : "Послушать голос «\(candidate.name)»",
-                                            accessibility: "\(candidatePlaying ? "Остановить" : "Послушать") голос «\(candidate.name)»"
+                                            help: candidatePlaying ? L("Остановить голос") : Lfmt("Послушать голос «%@»", candidate.name),
+                                            accessibility: candidatePlaying ? Lfmt("Остановить голос «%@»", candidate.name) : Lfmt("Послушать голос «%@»", candidate.name)
                                         ) {
                                             togglePlayback(candidatePlayable, isPlaying: candidatePlaying)
                                         }
@@ -742,21 +742,22 @@ struct SavedVoicesSettings: View {
 
                     if let resolvedTarget {
                         let othersCount = pickedProfiles.count - 1
+                        let totalSamples = pickedProfiles.reduce(0) { $0 + ($1.examples?.count ?? 0) }
                         SupportingText(
-                            "Все образцы (\(pickedProfiles.reduce(0) { $0 + ($1.examples?.count ?? 0) })) сохранятся в «\(resolvedTarget.name)». Остальные профили (\(othersCount)) будут объединены, а подписи во встречах обновятся.",
+                            Lfmt("Все образцы (%lld) сохранятся в «%@». Остальные профили (%lld) будут объединены, а подписи во встречах обновятся.", Int64(totalSamples), resolvedTarget.name, Int64(othersCount)),
                             style: PisaDesign.Typography.caption
                         )
                     }
 
                     HStack(spacing: PisaDesign.Spacing.inline) {
-                        screenButton("Объединить (\(pickedProfiles.count))") {
+                        screenButton(Lfmt("Объединить (%lld)", Int64(pickedProfiles.count))) {
                             guard let target = resolvedTarget else { return }
                             let sources = pickedProfiles.map(\.id).filter { $0 != target.id }
                             do {
                                 try state.mergeVoices(sources, into: target.id)
                                 exitBatchMerge()
                                 selectedProfileID = target.id
-                                showNotice("Объединено в «\(target.name)»")
+                                showNotice(Lfmt("Объединено в «%@»", target.name))
                             } catch {
                                 actionError = error.localizedDescription
                             }
@@ -764,7 +765,7 @@ struct SavedVoicesSettings: View {
                         .actionButton(.primary, size: .small)
                         .measuredForInterfaceTest(.savedVoiceBatchConfirm)
 
-                        screenButton("Отмена") { exitBatchMerge() }
+                        screenButton(L("Отмена")) { exitBatchMerge() }
                             .actionButton(size: .small)
                             .measuredForInterfaceTest(.savedVoiceBatchCancel)
                     }
@@ -781,12 +782,12 @@ struct SavedVoicesSettings: View {
     private func inlineForgetConfirmation(for profile: VoiceProfile) -> some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
             SectionHeading(
-                "Забыть голос «\(profile.name)»?",
-                subtitle: "Профиль и его образцы будут удалены. Имена в прежних расшифровках сохранятся.",
+                Lfmt("Забыть голос «%@»?", profile.name),
+                subtitle: L("Профиль и его образцы будут удалены. Имена в прежних расшифровках сохранятся."),
                 style: .settingsSection
             )
             HStack(spacing: PisaDesign.Spacing.inline) {
-                screenButton("Забыть голос") {
+                screenButton(L("Забыть голос")) {
                     do {
                         try state.forgetVoice(profile.id)
                         confirmingForgetID = nil
@@ -797,7 +798,7 @@ struct SavedVoicesSettings: View {
                 }
                 .actionButton(.recording, size: .small)
 
-                screenButton("Отмена") { confirmingForgetID = nil }
+                screenButton(L("Отмена")) { confirmingForgetID = nil }
                     .actionButton(size: .small)
             }
         }
@@ -823,7 +824,7 @@ struct SavedVoicesSettings: View {
             if let text = segment?.displayText.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
                 return text
             }
-            return "Образец \(number)"
+            return Lfmt("Образец %lld", Int64(number))
         }()
         let durationLabel = segment.map { timecode(max(0, $0.end - $0.start)) }
         let meetingTitle: String? = meeting.map { item in
@@ -895,11 +896,11 @@ struct SavedVoicesSettings: View {
                         try state.forgetVoice(profile.id)
                         confirmingDeleteExampleID = nil
                         syncSelection()
-                        showNotice("Профиль «\(profile.name)» удалён")
+                        showNotice(Lfmt("Профиль «%@» удалён", profile.name))
                     } else {
                         try state.removeVoiceExample(example.id, from: profile.id)
                         confirmingDeleteExampleID = nil
-                        showNotice("Образец удалён")
+                        showNotice(L("Образец удалён"))
                     }
                 } catch {
                     actionError = error.localizedDescription
@@ -960,8 +961,8 @@ struct SavedVoicesSettings: View {
                 .background(Color.paper, in: Circle())
                 .accessibilityHidden(true)
             SectionHeading(
-                "Пока нет сохранённых голосов",
-                subtitle: "Во встрече откройте «Разметить голоса», назначьте имя и включите «Сохранить образец голоса»",
+                L("Пока нет сохранённых голосов"),
+                subtitle: L("Во встрече откройте «Разметить голоса», назначьте имя и включите «Сохранить образец голоса»"),
                 style: .settingsSection
             )
         }
@@ -981,21 +982,21 @@ struct SavedVoicesSettings: View {
         switch example.exclusionReason {
         case .overlappingSpeech:
             return (
-                "Наложение речи",
+                L("Наложение речи"),
                 .warning,
-                "В этом фрагменте говорят несколько человек одновременно — образец не используется в распознавании и его можно удалить"
+                L("В этом фрагменте говорят несколько человек одновременно — образец не используется в распознавании и его можно удалить")
             )
         case .identityConflict:
             return (
-                "Конфликт голосов",
+                L("Конфликт голосов"),
                 .warning,
-                "Образец слишком похож на другого участника — он не используется; проверьте запись, удалите или перенесите к нужному голосу"
+                L("Образец слишком похож на другого участника — он не используется; проверьте запись, удалите или перенесите к нужному голосу")
             )
         case nil:
             return (
-                "Не используется",
+                L("Не используется"),
                 .neutral,
-                "Этот образец исключён из автоматического узнавания"
+                L("Этот образец исключён из автоматического узнавания")
             )
         }
     }
@@ -1072,12 +1073,12 @@ struct SavedVoicesSettings: View {
                 try state.mergeVoice(profile.id, into: singleMatch.id)
                 cancelInlineRename()
                 selectedProfileID = singleMatch.id
-                showNotice("Голоса объединены в «\(singleMatch.name)»")
+                showNotice(Lfmt("Голоса объединены в «%@»", singleMatch.name))
             } else {
                 guard matches.isEmpty else { return }
                 try state.renameVoice(profile.id, to: clean)
                 cancelInlineRename()
-                showNotice("Переименовано в «\(clean)»")
+                showNotice(Lfmt("Переименовано в «%@»", clean))
             }
         } catch {
             renameError = error.localizedDescription
@@ -1139,9 +1140,9 @@ struct SavedVoicesSettings: View {
             confirmingDeleteExampleID = nil
             if !state.voiceProfiles.contains(where: { $0.id == source.id }) {
                 selectedProfileID = target.id
-                showNotice("Образец перенесён к «\(target.name)», пустой профиль «\(source.name)» удалён")
+                showNotice(Lfmt("Образец перенесён к «%@», пустой профиль «%@» удалён", target.name, source.name))
             } else {
-                showNotice("Образец перенесён к «\(target.name)»", targetProfileID: target.id)
+                showNotice(Lfmt("Образец перенесён к «%@»", target.name), targetProfileID: target.id)
             }
         } catch {
             actionError = error.localizedDescription
@@ -1159,9 +1160,9 @@ struct SavedVoicesSettings: View {
             confirmingDeleteExampleID = nil
             if !state.voiceProfiles.contains(where: { $0.id == source.id }) {
                 selectedProfileID = newID
-                showNotice("Образец перенесён к «\(clean)», пустой профиль «\(source.name)» удалён")
+                showNotice(Lfmt("Образец перенесён к «%@», пустой профиль «%@» удалён", clean, source.name))
             } else {
-                showNotice("Образец перенесён к «\(clean)»", targetProfileID: newID)
+                showNotice(Lfmt("Образец перенесён к «%@»", clean), targetProfileID: newID)
             }
         } catch {
             actionError = error.localizedDescription
@@ -1213,8 +1214,10 @@ private struct SavedVoiceSampleCard: View {
                 AudioPlayButton(
                     isPlaying: isPlaying,
                     size: 30,
-                    help: isPlaying ? "Остановить образец" : "Послушать образец",
-                    accessibility: "\(isPlaying ? "Остановить" : "Послушать") образец \(number), \(profileName)",
+                    help: isPlaying ? L("Остановить образец") : L("Послушать образец"),
+                    accessibility: isPlaying
+                        ? Lfmt("Остановить образец %lld, %@", Int64(number), profileName)
+                        : Lfmt("Послушать образец %lld, %@", Int64(number), profileName),
                     action: onTogglePlayback
                 )
                 .disabled(isRecording)
@@ -1258,8 +1261,8 @@ private struct SavedVoiceSampleCard: View {
                             .shapeAwarePlainButton()
                             .focused(focusedControl, equals: .meeting(example.id))
                             .background(TabOrderRegion(order: tabOrder, role: .groupItem(1)))
-                            .screenHelp("Открыть реплику во встрече")
-                            .accessibilityLabel(typographicText("Открыть встречу «\(meetingTitle)»"))
+                            .screenHelp(L("Открыть реплику во встрече"))
+                            .accessibilityLabel(typographicText(Lfmt("Открыть встречу «%@»", meetingTitle)))
                             .measuredForInterfaceTest(.savedVoiceSampleMeeting(example.id))
                         } else {
                             screenText(meetingTitle)
@@ -1301,8 +1304,8 @@ private struct SavedVoiceSampleCard: View {
                 HStack(spacing: PisaDesign.Spacing.hairline) {
                     VoiceSampleTransferTrigger(
                         isPresented: $isTransferPresented,
-                        help: "Перенести образец к другому голосу",
-                        accessibility: "Перенести образец \(number) к другому голосу"
+                        help: L("Перенести образец к другому голосу"),
+                        accessibility: Lfmt("Перенести образец %lld к другому голосу", Int64(number))
                     )
                     .focused(focusedControl, equals: .transfer(example.id))
                     .background(TabOrderRegion(order: tabOrder, role: .groupItem(2)))
@@ -1329,8 +1332,8 @@ private struct SavedVoiceSampleCard: View {
                     .shapeAwarePlainButton()
                     .focused(focusedControl, equals: .remove(example.id))
                     .background(TabOrderRegion(order: tabOrder, role: .groupItem(3)))
-                    .screenHelp("Удалить образец")
-                    .accessibilityLabel(typographicText("Удалить образец \(number), \(profileName)"))
+                    .screenHelp(L("Удалить образец"))
+                    .accessibilityLabel(typographicText(Lfmt("Удалить образец %lld, %@", Int64(number), profileName)))
                     .measuredForInterfaceTest(.savedVoiceDeleteSample(example.id))
                 }
             }
@@ -1346,7 +1349,7 @@ private struct SavedVoiceSampleCard: View {
                 .focusable(false)
                 .accessibilityHidden(true)
                 .disabled(isRecording)
-                .screenHelp(isPlaying ? "Остановить образец" : "Послушать образец")
+                .screenHelp(isPlaying ? L("Остановить образец") : L("Послушать образец"))
             }
             .onHover { hovered = $0 }
             .background(TabOrderRegion(order: tabOrder, role: .group))
@@ -1356,8 +1359,8 @@ private struct SavedVoiceSampleCard: View {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                     screenText(
                         isOnlySample
-                            ? "Это единственный образец — удаление забудет профиль «\(profileName)». Имена в расшифровках останутся."
-                            : "Удалить этот образец?"
+                            ? Lfmt("Это единственный образец — удаление забудет профиль «%@». Имена в расшифровках останутся.", profileName)
+                            : L("Удалить этот образец?")
                     )
                     .textStyle(PisaDesign.Typography.caption)
                     .foregroundStyle(Color.ink)
@@ -1367,10 +1370,10 @@ private struct SavedVoiceSampleCard: View {
                         horizontalSpacing: PisaDesign.Spacing.inline,
                         verticalSpacing: PisaDesign.Spacing.inline
                     ) {
-                        screenButton(isOnlySample ? "Удалить с профилем" : "Удалить", action: onConfirmDelete)
+                        screenButton(isOnlySample ? L("Удалить с профилем") : L("Удалить"), action: onConfirmDelete)
                             .actionButton(.recording, size: .small)
 
-                        screenButton("Отмена", action: onCancelDelete)
+                        screenButton(L("Отмена"), action: onCancelDelete)
                             .actionButton(size: .small)
                     }
                 }
@@ -1404,7 +1407,7 @@ private struct VoiceSampleTransferTrigger: View {
             isPresented.toggle()
         } label: {
             HStack(spacing: PisaDesign.Spacing.compact) {
-                screenText("Перенести")
+                screenText(L("Перенести"))
                     .textStyle(PisaDesign.Typography.footnoteMedium)
                 Image(systemName: "chevron.down")
                     .font(PisaDesign.Typography.Icon.disclosure)
@@ -1423,7 +1426,7 @@ private struct VoiceSampleTransferTrigger: View {
         .onHover { hovered = $0 }
         .screenHelp(help)
         .accessibilityLabel(typographicText(accessibility))
-        .accessibilityValue(isPresented ? "Открыто" : "Закрыто")
+        .accessibilityValue(isPresented ? L("Открыто") : L("Закрыто"))
     }
 }
 
@@ -1464,7 +1467,7 @@ struct VoiceSampleTransferPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
             SearchField(
-                title: "Имя участника",
+                title: L("Имя участника"),
                 text: $query,
                 compact: true,
                 surface: PisaDesign.Colors.secondary,
@@ -1477,8 +1480,8 @@ struct VoiceSampleTransferPopover: View {
             if totalItemCount == 0 {
                 SupportingText(
                     cleanQuery.isEmpty
-                        ? "Введите имя, чтобы создать новый голос"
-                        : "Это текущий голос — выберите или введите другое имя",
+                        ? L("Введите имя, чтобы создать новый голос")
+                        : L("Это текущий голос — выберите или введите другое имя"),
                     style: PisaDesign.Typography.footnote
                 )
                 .padding(.horizontal, PisaDesign.Spacing.inline)
@@ -1520,7 +1523,7 @@ struct VoiceSampleTransferPopover: View {
                         Image(systemName: "plus")
                             .font(PisaDesign.Typography.Icon.small)
                             .accessibilityHidden(true)
-                        screenText("Новый голос")
+                        screenText(L("Новый голос"))
                             .textStyle(PisaDesign.Typography.captionMedium)
                     }
                     .foregroundStyle(Color.moss)
@@ -1534,7 +1537,7 @@ struct VoiceSampleTransferPopover: View {
 
             if willRemoveSourceProfile {
                 SupportingText(
-                    "Единственный образец — пустой профиль «\(sourceName)» удалится",
+                    Lfmt("Единственный образец — пустой профиль «%@» удалится", sourceName),
                     style: PisaDesign.Typography.footnote
                 )
                 .padding(.horizontal, PisaDesign.Spacing.inline)
@@ -1543,7 +1546,7 @@ struct VoiceSampleTransferPopover: View {
         .padding(PisaDesign.Spacing.related)
         .frame(width: 256 * max(1, textScale), alignment: .topLeading)
         .popupCanvas()
-        .environment(\.locale, Locale(identifier: "ru_RU"))
+        .environment(\.locale, PisaL10n.currentLocale)
         .environment(\.appTextScale, textScale)
         .modifier(PopupKeyboardNavigation(showsFocus: $showsKeyboardFocus, closeOnEscape: {
             if !query.isEmpty {
@@ -1700,7 +1703,7 @@ private struct TransferCreateRow: View {
                     .font(PisaDesign.Typography.Icon.regular)
                     .foregroundStyle(Color.moss)
                     .accessibilityHidden(true)
-                screenText("Новый голос «\(name)»")
+                screenText(Lfmt("Новый голос «%@»", name))
                     .textStyle(PisaDesign.Typography.detail)
                     .foregroundStyle(Color.ink)
                     .lineLimit(1)
@@ -1739,8 +1742,8 @@ private struct InlineProfileTitle: View {
         }
         .shapeAwarePlainButton()
         .onHover { hovered = $0 }
-        .screenHelp("Нажмите, чтобы переименовать")
-        .accessibilityLabel(typographicText("Переименовать «\(name)»"))
+        .screenHelp(L("Нажмите, чтобы переименовать"))
+        .accessibilityLabel(typographicText(Lfmt("Переименовать «%@»", name)))
     }
 }
 
@@ -1755,5 +1758,5 @@ private func matchesVoiceSearch(_ profile: VoiceProfile, query: String) -> Bool 
 }
 
 private func voiceMergeDetail(from source: VoiceProfile, into target: VoiceProfile) -> String {
-    "Образцы обоих профилей сохранятся. В прежних расшифровках вместо «\(source.name)» будет «\(target.name)»."
+    Lfmt("Образцы обоих профилей сохранятся. В прежних расшифровках вместо «%@» будет «%@».", source.name, target.name)
 }

@@ -331,7 +331,7 @@ final class DockIconController {
             if !state.liveStatus.isEmpty {
                 let meeting = state.meetings.first { $0.id == id }
                 let audioProgress = meeting.flatMap { state.liveAudioProgress(for: $0) }
-                if state.liveStatus == "Собираю расшифровку" {
+                if state.liveStatus == L("Собираю расшифровку") || state.liveStatus == "Собираю расшифровку" {
                     progress = audioProgress ?? 1.0
                 } else {
                     progress = audioProgress

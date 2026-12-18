@@ -6,19 +6,21 @@ struct PisaApp: App {
     @StateObject private var state = AppState()
     @ObservedObject private var updates = AppUpdates.shared
     @AppStorage("appTextSize") private var textSize = AppTextSize.normal
+    @AppStorage(AppInterfaceLanguage.preferenceKey) private var interfaceLanguage = AppInterfaceLanguage.system
     var body: some Scene {
+        let _ = interfaceLanguage
         Window("Pisa", id: "main") {
             MainView(installUpdate: updates.check, canInstallUpdate: updates.canInstallUpdate)
                 .environmentObject(state).frame(minWidth: 980, minHeight: 660)
                 .background(MainWindowConnection(state: state, delegate: delegate).allowsHitTesting(false))
                 .pisaAppearance()
-                .environment(\.locale, Locale(identifier: "ru_RU"))
-                .alert(state.permissionIssue == nil ? "Pisa" : "Нужно разрешение macOS", isPresented: Binding(get: { state.message != nil || state.permissionIssue != nil }, set: { if !$0 { state.message = nil; state.permissionIssue = nil } })) {
+                .environment(\.locale, PisaL10n.currentLocale)
+                .alert(state.permissionIssue == nil ? "Pisa" : L("Нужно разрешение macOS"), isPresented: Binding(get: { state.message != nil || state.permissionIssue != nil }, set: { if !$0 { state.message = nil; state.permissionIssue = nil } })) {
                     if let permission = state.permissionIssue {
-                        screenButton("Открыть настройки") { NSWorkspace.shared.open(permission.settingsURL) }
-                        screenButton("Позже", role: .cancel) { }
+                        screenButton(L("Открыть настройки")) { NSWorkspace.shared.open(permission.settingsURL) }
+                        screenButton(L("Позже"), role: .cancel) { }
                     } else {
-                        screenButton("Понятно", role: .cancel) { }
+                        screenButton(L("Понятно"), role: .cancel) { }
                     }
                 } message: { screenText(state.permissionIssue?.localizedDescription ?? state.message ?? "") }
                 .background(
@@ -28,20 +30,20 @@ struct PisaApp: App {
                             switch blocker {
                             case .recording(let meetingID, _):
                                 if let id = meetingID, !state.isMeetingVisibleInCurrentScope(id) {
-                                    screenButton("Показать запись") { state.revealMeeting(id) }
+                                    screenButton(L("Показать запись")) { state.revealMeeting(id) }
                                 }
-                                screenButton("Понятно", role: .cancel) { state.dismissQuitBlocker() }
+                                screenButton(L("Понятно"), role: .cancel) { state.dismissQuitBlocker() }
                             case .saving:
-                                screenButton("Понятно", role: .cancel) { state.dismissQuitBlocker() }
+                                screenButton(L("Понятно"), role: .cancel) { state.dismissQuitBlocker() }
                             case .processing(let id, _, false):
-                                screenButton("Остановить и выйти", role: .destructive) { state.stopProcessingAndTerminate(for: id) }
+                                screenButton(L("Остановить и выйти"), role: .destructive) { state.stopProcessingAndTerminate(for: id) }
                                 if !state.isMeetingVisibleInCurrentScope(id) {
-                                    screenButton("Показать встречу") { state.revealMeeting(id) }
+                                    screenButton(L("Показать встречу")) { state.revealMeeting(id) }
                                 }
-                                screenButton("Отмена", role: .cancel) { state.dismissQuitBlocker() }
+                                screenButton(L("Отмена"), role: .cancel) { state.dismissQuitBlocker() }
                             case .processing(_, _, true):
-                                screenButton("Закрыть сейчас", role: .destructive) { state.forceTerminateNow() }
-                                screenButton("Подождать", role: .cancel) { state.dismissQuitBlocker() }
+                                screenButton(L("Закрыть сейчас"), role: .destructive) { state.forceTerminateNow() }
+                                screenButton(L("Подождать"), role: .cancel) { state.dismissQuitBlocker() }
                             }
                         } message: { blocker in
                             screenText(blocker.message)
@@ -64,7 +66,7 @@ struct PisaApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                screenButton("О программе Pisa") {
+                screenButton(L("О программе Pisa")) {
                     delegate.showAboutWindow()
                 }
 #if !PISA_APP_STORE
@@ -72,30 +74,30 @@ struct PisaApp: App {
                     .disabled(!updates.canCheck)
 #endif
             }
-            CommandGroup(replacing: .newItem) { screenButton("Импортировать аудио…") { state.importAudio() }.keyboardShortcut("o") }
+            CommandGroup(replacing: .newItem) { screenButton(L("Импортировать аудио…")) { state.importAudio() }.keyboardShortcut("o") }
             CommandGroup(after: .textEditing) {
-                screenButton("Найти в записи") { state.focusTranscriptSearchTrigger &+= 1 }
+                screenButton(L("Найти в записи")) { state.focusTranscriptSearchTrigger &+= 1 }
                     .keyboardShortcut("f", modifiers: .command)
                     .disabled(!isMainWindowKey || state.selected.map {
                         $0.status == .ready && !$0.segments.isEmpty && state.canModify($0)
                     } != true)
-                screenButton("Найти в библиотеке") { state.focusLibrarySearchTrigger &+= 1 }
+                screenButton(L("Найти в библиотеке")) { state.focusLibrarySearchTrigger &+= 1 }
                     .keyboardShortcut("f", modifiers: [.command, .shift])
                     .disabled(!isMainWindowKey)
-                screenButton("Скопировать расшифровку") {
+                screenButton(L("Скопировать расшифровку")) {
                     if let meeting = state.selected { _ = state.copyTranscript(meeting) }
                 }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(state.selected.map { state.canExport($0) } != true)
-                screenButton("Воспроизвести или приостановить (Пробел)") { togglePlaybackShortcut() }
+                screenButton(L("Воспроизвести или приостановить (Пробел)")) { togglePlaybackShortcut() }
                     .disabled(!canHandlePlaybackShortcut)
             }
             CommandGroup(after: .toolbar) {
-                screenButton("Увеличить текст") { changeTextSize(by: AppTextSize.step) }.keyboardShortcut("+")
+                screenButton(L("Увеличить текст")) { changeTextSize(by: AppTextSize.step) }.keyboardShortcut("+")
                     .disabled(textSize >= AppTextSize.limits.upperBound)
-                screenButton("Уменьшить текст") { changeTextSize(by: -AppTextSize.step) }.keyboardShortcut("-")
+                screenButton(L("Уменьшить текст")) { changeTextSize(by: -AppTextSize.step) }.keyboardShortcut("-")
                     .disabled(textSize <= AppTextSize.limits.lowerBound)
-                screenButton("Обычный размер текста") {
+                screenButton(L("Обычный размер текста")) {
                     if textSize != AppTextSize.normal {
                         textSize = AppTextSize.normal
                         Analytics.textSizeChanged(percent: AppTextSize.normal)
@@ -104,7 +106,7 @@ struct PisaApp: App {
                     .disabled(textSize == AppTextSize.normal)
             }
             CommandGroup(after: .windowList) {
-                screenButton("На всю ширину") {
+                screenButton(L("На всю ширину")) {
                     guard let window = NSApp.mainWindow, let screen = window.screen,
                           !window.styleMask.contains(.fullScreen) else { return }
                     var frame = window.frame
@@ -112,9 +114,9 @@ struct PisaApp: App {
                     frame.size.width = screen.visibleFrame.width
                     window.setFrame(frame, display: true, animate: true)
                 }
-                screenButton("Показать меню записи") { delegate.showStatusMenu() }.keyboardShortcut("r", modifiers: [.command, .shift])
+                screenButton(L("Показать меню записи")) { delegate.showStatusMenu() }.keyboardShortcut("r", modifiers: [.command, .shift])
             }
-            CommandGroup(replacing: .appSettings) { screenButton("Настройки") { state.openSettings() }.keyboardShortcut(",") }
+            CommandGroup(replacing: .appSettings) { screenButton(L("Настройки")) { state.openSettings() }.keyboardShortcut(",") }
         }
     }
 

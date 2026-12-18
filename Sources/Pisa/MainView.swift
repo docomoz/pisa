@@ -110,14 +110,14 @@ struct MainView: View {
             Rectangle().fill(PisaDesign.Colors.separator).frame(width: 1)
             VStack(spacing: PisaDesign.Spacing.none) {
                 topbar
-                if state.demo { screenText("ДЕМОНСТРАЦИЯ · вымышленные реплики, не настоящая запись").textStyle(PisaDesign.Typography.microMedium).foregroundStyle(Color.moss).padding(PisaDesign.Spacing.related).frame(maxWidth: .infinity).background(Color.moss.opacity(0.08)) }
+                if state.demo { screenText(L("ДЕМОНСТРАЦИЯ · вымышленные реплики, не настоящая запись")).textStyle(PisaDesign.Typography.microMedium).foregroundStyle(Color.moss).padding(PisaDesign.Spacing.related).frame(maxWidth: .infinity).background(Color.moss.opacity(0.08)) }
                 if let meeting = state.selected {
                     MeetingView(meeting: meeting, dateReference: effectiveDateReference,
                                 emptyScene: scene, changeEmptyScene: changeScene,
                                 showsInstallUpdate: showsInstallUpdate, installUpdate: installUpdate).id(meeting.id)
                 } else if context?.screen == .emptyFolder {
                     IllustratedEmptyState(scene: scene, changeScene: changeScene) {
-                        SectionHeading("В папке пока нет записей")
+                        SectionHeading(L("В папке пока нет записей"))
                             .measuredForInterfaceTest(.emptySceneHeading)
                     }
                     .padding(.horizontal, PisaDesign.Spacing.page)
@@ -130,7 +130,7 @@ struct MainView: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if copyFeedbackVisible {
-                screenText("Расшифровка скопирована")
+                screenText(L("Расшифровка скопирована"))
                     .textStyle(PisaDesign.Typography.caption)
                     .measuredForInterfaceTest(.transcriptCopyFeedback)
                     .foregroundStyle(Color.moss)
@@ -169,19 +169,38 @@ struct MainView: View {
             try? await Task.sleep(for: .seconds(2.8))
             if !Task.isCancelled { copyFeedbackVisible = false }
         }
-        .sheet(item: $state.reprocessTarget) { meeting in
+        .sheet(item: $state.reprocessTarget, onDismiss: { state.reprocessLanguageOverride = nil }) { meeting in
+            let overrideLanguage = state.reprocessLanguageOverride
+            let title: String = {
+                switch overrideLanguage {
+                case .english: return L("Расшифровать встречу на английском?")
+                case .russian: return L("Расшифровать встречу на русском?")
+                case nil: return L("Расшифровать встречу заново?")
+                }
+            }()
+            let actionTitle: String = {
+                switch overrideLanguage {
+                case .english: return L("Расшифровать на английском")
+                case .russian: return L("Расшифровать на русском")
+                case nil: return L("Расшифровать заново")
+                }
+            }()
             ConfirmationSheet(
-                title: "Расшифровать встречу заново?",
-                message: "Текущий текст, исправления и разметка участников будут заменены. Аудио сохранится.",
-                actionTitle: "Расшифровать заново"
-            ) { state.enqueue(meeting.id, reprocess: true) }
+                title: title,
+                message: L("Текущий текст, исправления и разметка участников будут заменены. Аудио сохранится."),
+                actionTitle: actionTitle
+            ) {
+                let targetLanguage = state.reprocessLanguageOverride
+                state.reprocessLanguageOverride = nil
+                state.reprocessMeeting(meeting.id, language: targetLanguage)
+            }
         }
-        .sheet(item: $state.renameTarget) { meeting in NameEditor(title: "Переименовать запись", initial: meeting.headingTitle) { state.rename(meeting, to: $0) } }
+        .sheet(item: $state.renameTarget) { meeting in NameEditor(title: L("Переименовать запись"), initial: meeting.headingTitle) { state.rename(meeting, to: $0) } }
         .sheet(item: $state.permanentDeleteTarget) { meeting in
             ConfirmationSheet(
-                title: "Удалить запись?",
-                message: "Запись и её аудио будут удалены навсегда",
-                actionTitle: "Удалить",
+                title: L("Удалить запись?"),
+                message: L("Запись и её аудио будут удалены навсегда"),
+                actionTitle: L("Удалить"),
                 role: .destructive
             ) { state.startDeletingPermanently(meeting) }
         }
@@ -223,10 +242,10 @@ struct MainView: View {
                 .foregroundStyle(Color.moss)
                 .measuredForInterfaceTest(.audioImportOverlayIcon)
             VStack(spacing: PisaDesign.Spacing.inline) {
-                screenText("Отпустите, чтобы импортировать аудио")
+                screenText(L("Отпустите, чтобы импортировать аудио"))
                     .textStyle(PisaDesign.Typography.dialogTitle)
                     .foregroundStyle(Color.ink)
-                screenText("M4A, WAV, MP3 и другие записи")
+                screenText(L("M4A, WAV, MP3 и другие записи"))
                     .textStyle(PisaDesign.Typography.body)
                     .foregroundStyle(Color.mutedInk)
             }
@@ -320,13 +339,13 @@ struct MainView: View {
             HStack(spacing: spacing) {
                 Button { state.openSettings() } label: {
                     Image(systemName: "gearshape").textStyle(PisaDesign.Typography.detailMedium)
-                }.actionButton().screenHelp("Настройки · ⌘,").accessibilityLabel("Настройки")
+                }.actionButton().screenHelp(L("Настройки · ⌘,")).accessibilityLabel(L("Настройки"))
                 Button { state.importAudio() } label: {
-                    screenLabel("Импорт", systemImage: "tray.and.arrow.down")
+                    screenLabel(L("Импорт"), systemImage: "tray.and.arrow.down")
                 }.actionButton().disabled(state.demo)
-                    .screenHelp("Импортировать аудио").accessibilityLabel("Импортировать аудио")
+                    .screenHelp(L("Импортировать аудио")).accessibilityLabel(L("Импортировать аудио"))
                 Button { state.toggleManualRecording() } label: {
-                    screenLabel(state.starting ? (state.recordingStarted == nil ? "Подготовка…" : "Сохраняю…") : state.recording ? "Остановить запись" : "Начать запись", systemImage: state.recording ? "stop.fill" : "record.circle")
+                    screenLabel(state.starting ? (state.recordingStarted == nil ? L("Подготовка…") : L("Сохраняю…")) : state.recording ? L("Остановить запись") : L("Начать запись"), systemImage: state.recording ? "stop.fill" : "record.circle")
                         .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 }.actionButton(.recording)
                     .disabled(!state.canToggleManualRecording)
@@ -344,15 +363,15 @@ struct MainView: View {
                 AnimatedBrandMark(size: 76)
                     .accessibilityHidden(true)
                     .padding(.bottom, PisaDesign.Spacing.section)
-                screenText("Вы разговариваете.\nPisa записывает.")
+                screenText(L("Вы разговариваете.\nPisa записывает."))
                     .textStyle(PisaDesign.Typography.hero)
                     .measuredForInterfaceTest(.welcomeTitle)
-                screenText("Записывайте встречи и находите нужное в расшифровке.\nАудио и распознавание — на вашем Mac.")
+                screenText(L("Записывайте встречи и находите нужное в расшифровке.\nАудио и распознавание — на вашем Mac."))
                     .textStyle(PisaDesign.Typography.secondary)
                     .foregroundStyle(Color.mutedInk)
                     .measuredForInterfaceTest(.welcomeDescription)
                     .padding(.top, PisaDesign.Spacing.content)
-                screenButton("Настроить") { state.openSettings() }
+                screenButton(L("Настроить")) { state.openSettings() }
                     .actionButton(.primary)
                     .measuredForInterfaceTest(.welcomeAction)
                     .padding(.top, PisaDesign.Spacing.section)
@@ -362,9 +381,9 @@ struct MainView: View {
             .measuredForInterfaceTest(.welcomeContent)
             Spacer()
             HStack(alignment: .top, spacing: PisaDesign.Spacing.section) {
-                feature("lock", "Локальное распознавание", "Расшифровывайте аудио на своём Mac")
-                feature("doc.text", "Экспорт расшифровок", "Сохраняйте Markdown в папку на Mac, в Dropbox или в Obsidian")
-                feature("link", "Работа через MCP", "Получайте от ИИ‑ассистента итоги встреч и список задач")
+                feature("lock", L("Локальное распознавание"), L("Расшифровывайте аудио на своём Mac"))
+                feature("doc.text", L("Экспорт расшифровок"), L("Сохраняйте Markdown в папку на Mac, в Dropbox или в Obsidian"))
+                feature("link", L("Работа через MCP"), L("Получайте от ИИ‑ассистента итоги встреч и список задач"))
             }.padding(.bottom, PisaDesign.Spacing.page)
         }.padding(.horizontal, PisaDesign.Spacing.page).frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -382,8 +401,8 @@ private struct UpdateInstallLink: View {
     var body: some View {
         Button(action: action) {
             ViewThatFits(in: .horizontal) {
-                linkLabel("Установить обновление")
-                linkLabel("Обновить")
+                linkLabel(L("Установить обновление"))
+                linkLabel(L("Обновить"))
             }
             .foregroundStyle(Color.moss)
             .padding(.vertical, PisaDesign.Spacing.compact)
@@ -391,7 +410,7 @@ private struct UpdateInstallLink: View {
         }
         .textStyle(PisaDesign.Typography.detail)
         .shapeAwarePlainButton()
-        .screenHelp("Установить обновление")
+        .screenHelp(L("Установить обновление"))
     }
 
     private func linkLabel(_ title: String) -> some View {
@@ -679,9 +698,9 @@ struct MeetingView: View {
         }
         .sheet(isPresented: $confirmDeleteAudio) {
             ConfirmationSheet(
-                title: "Удалить аудио этой встречи?",
-                message: "Аудио удалится навсегда. Текст и сохранённые голосовые признаки останутся. Прослушать запись или расшифровать её заново будет нельзя.",
-                actionTitle: "Удалить аудио",
+                title: L("Удалить аудио этой встречи?"),
+                message: L("Аудио удалится навсегда. Текст и сохранённые голосовые признаки останутся. Прослушать запись или расшифровать её заново будет нельзя."),
+                actionTitle: L("Удалить аудио"),
                 role: .destructive
             ) { state.startDeletingAudio(meeting) }
         }
@@ -728,7 +747,16 @@ struct MeetingView: View {
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.vertical, PisaDesign.Spacing.compact)
                     screenText("·")
-                    screenText(meeting.source)
+                    screenText(displayMeetingSource(meeting.source))
+                    if isRecording {
+                        screenText("·")
+                        recordingLanguagePicker
+                    } else if let meetingLanguage = meeting.language, meetingLanguage != state.preferences.meetingLanguage {
+                        screenText("·")
+                        screenText(meetingLanguage.rawValue.uppercased())
+                            .fixedSize(horizontal: true, vertical: false)
+                            .screenHelp(Lfmt("Язык расшифровки: %@", meetingLanguage.displayName))
+                    }
                     if presentation.allowsSavedAudio {
                         screenText("·")
                         screenText(timecode(meeting.duration)).monospacedDigit()
@@ -739,7 +767,7 @@ struct MeetingView: View {
                 }
                 .layoutPriority(1)
                 Spacer(minLength: PisaDesign.Spacing.none)
-                if state.demo { screenButton("Закрыть пример") { state.showDemo() }.actionButton(size: .small) }
+                if state.demo { screenButton(L("Закрыть пример")) { state.showDemo() }.actionButton(size: .small) }
                 else if showsInstallUpdate { UpdateInstallLink(action: installUpdate) }
             }
             .lineLimit(1)
@@ -748,7 +776,7 @@ struct MeetingView: View {
             .measuredForInterfaceTest(.meetingMetadata)
             .padding(.bottom, PisaDesign.Spacing.related)
             SingleLineTextField(
-                title: "Название встречи",
+                title: L("Название встречи"),
                 text: titleInput,
                 fontStyle: PisaDesign.Typography.pageTitle,
                 isFocused: $titleFocused,
@@ -806,12 +834,43 @@ struct MeetingView: View {
         .background(SlimScrollbars().allowsHitTesting(false))
     }
 
+    private var recordingLanguagePicker: some View {
+        let selectedLanguage = meeting.language ?? state.preferences.meetingLanguage
+        return HStack(spacing: PisaDesign.Spacing.none) {
+            ForEach(MeetingLanguage.allCases, id: \.self) { lang in
+                let isSelected = selectedLanguage == lang
+                Button {
+                    state.setMeetingLanguage(lang, for: meeting.id)
+                } label: {
+                    screenText(lang.rawValue.uppercased())
+                        .textStyle(isSelected ? PisaDesign.Typography.captionStrong : PisaDesign.Typography.caption)
+                        .foregroundStyle(isSelected ? Color.ink : Color.mutedInk)
+                        .padding(.horizontal, PisaDesign.Spacing.inline)
+                        .padding(.vertical, PisaDesign.Spacing.compact)
+                        .background(
+                            isSelected ? PisaDesign.Colors.segmentedSelection : .clear,
+                            in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
+                }
+                .shapeAwarePlainButton()
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityLabel(Lfmt("Язык записи: %@", lang.displayName))
+                .measuredForInterfaceTest(.recordingLanguageOption(lang))
+            }
+        }
+        .padding(PisaDesign.Spacing.compact)
+        .background(PisaDesign.Colors.secondary, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.surfaceRadius))
+        .fixedSize(horizontal: true, vertical: false)
+        .screenHelp(L("Язык распознавания для этой записи"))
+    }
+
     @ViewBuilder
     private func audioStatus(hasAudio: Bool, canToggleAudio: Bool) -> some View {
         if canToggleAudio {
             Button(action: toggleSavedAudio) {
                 HStack(spacing: PisaDesign.Spacing.compact) {
-                    screenLabel("Аудио сохранено", systemImage: "waveform")
+                    screenLabel(L("Аудио сохранено"), systemImage: "waveform")
                         .measuredForInterfaceTest(.audioToggleLabel)
                     Image(systemName: showsSavedAudio ? "chevron.up" : "chevron.down")
                         .textStyle(PisaDesign.Typography.footnoteMedium)
@@ -828,11 +887,11 @@ struct MeetingView: View {
             }
             .controlKeyboardFocus()
             .fixedSize()
-            .accessibilityValue(showsSavedAudio ? "Плеер открыт" : "Плеер закрыт")
+            .accessibilityValue(showsSavedAudio ? L("Плеер открыт") : L("Плеер закрыт"))
             .measuredForInterfaceTest(.audioToggle)
-            .screenHelp(showsSavedAudio ? "Свернуть плеер" : "Показать плеер")
+            .screenHelp(showsSavedAudio ? L("Свернуть плеер") : L("Показать плеер"))
         } else {
-            screenLabel(hasAudio ? "Аудио сохранено" : "Без аудио", systemImage: "waveform")
+            screenLabel(hasAudio ? L("Аудио сохранено") : L("Без аудио"), systemImage: "waveform")
                 .fixedSize()
         }
     }
@@ -844,11 +903,11 @@ struct MeetingView: View {
 
     private var savedAudioTranscriptionTitle: String {
         switch state.modelSetup.phase {
-        case .checking: return "Проверяем модели…"
-        case .downloading: return "Загружаем модели…"
-        case .available, .failed: return "Добавить модель"
+        case .checking: return L("Проверяем модели…")
+        case .downloading: return L("Загружаем модели…")
+        case .available, .failed: return L("Добавить модель")
         case .ready:
-            return meeting.status == .failed || meeting.liveCommittedUntil != nil ? "Продолжить расшифровку" : "Расшифровать"
+            return meeting.status == .failed || meeting.liveCommittedUntil != nil ? L("Продолжить расшифровку") : L("Расшифровать")
         }
     }
 
@@ -916,7 +975,7 @@ struct MeetingView: View {
                 if meeting.segments.isEmpty {
                     if isRecording || isSaving || isTranscribing || isQueued {
                         IllustratedEmptyState(scene: emptyScene, changeScene: changeEmptyScene) {
-                            SectionHeading(isRecording && (isTranscribing || isLivePaused) ? "Здесь появится черновик" : "Здесь появится расшифровка")
+                            SectionHeading(isRecording && (isTranscribing || isLivePaused) ? L("Здесь появится черновик") : L("Здесь появится расшифровка"))
                                 .measuredForInterfaceTest(.emptySceneHeading)
                             if canStartLiveTranscription && !showsTranscriptStatus {
                                 liveTranscriptionButton.controlSize(.large)
@@ -930,7 +989,7 @@ struct MeetingView: View {
                                 Image(systemName: meeting.status == .failed ? "exclamationmark.waveform" : "waveform")
                                     .font(PisaDesign.Typography.Icon.emptyState).foregroundStyle(Color.moss)
                             }
-                            SectionHeading(meeting.status == .failed ? (hasAudio ? "Обработка не завершена" : "Запись не началась") : "Аудио сохранено", style: .dialog)
+                            SectionHeading(meeting.status == .failed ? (hasAudio ? L("Обработка не завершена") : L("Запись не началась")) : L("Аудио сохранено"), style: .dialog)
                             if let error = meeting.error {
                                 SupportingText(
                                     error == "The user declined TCCs for application, window, display capture" ? CapturePermission.systemAudio.localizedDescription : error,
@@ -984,7 +1043,7 @@ struct MeetingView: View {
                         .overlay {
                             if segments.isEmpty {
                                 VStack(spacing: PisaDesign.Spacing.inline) {
-                                    SectionHeading("Реплики не найдены")
+                                    SectionHeading(L("Реплики не найдены"))
                                         .measuredForInterfaceTest(.transcriptNoMatches)
                                     if isFilteringSpeakers {
                                         resetSpeakerFilter(measurement: .emptyTranscriptSpeakerReset)
@@ -1104,7 +1163,7 @@ struct MeetingView: View {
                     VStack(alignment: .trailing, spacing: PisaDesign.Spacing.compact) {
                         HStack(spacing: PisaDesign.Spacing.inline) {
                             if !meeting.segments.isEmpty {
-                                SearchField(title: "Поиск внутри записи", text: transcriptSearchInput,
+                                SearchField(title: L("Поиск внутри записи"), text: transcriptSearchInput,
                                             isFocused: $transcriptSearchFocused, onCommand: handleTranscriptSearchCommand)
                                     .measuredForInterfaceTest(.transcriptSearch)
                             }
@@ -1118,7 +1177,7 @@ struct MeetingView: View {
                 }
                 if isFilteringSpeakers, let selectedSpeaker {
                     HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
-                        screenText("Собеседник: \(selectedSpeaker)")
+                        screenText(Lfmt("Собеседник: %@", displaySpeakerName(selectedSpeaker)))
                             .textStyle(PisaDesign.Typography.footnote)
                             .foregroundStyle(Color.mutedInk)
                             .lineLimit(1)
@@ -1134,7 +1193,7 @@ struct MeetingView: View {
     }
 
     private var transcriptSearchNavigation: some View {
-        let count = transcriptMatchIndex.map { "\($0 + 1) из \(transcriptMatches.count)" } ?? "Нет совпадений"
+        let count = transcriptMatchIndex.map { Lfmt("%lld из %lld", Int64($0 + 1), Int64(transcriptMatches.count)) } ?? L("Нет совпадений")
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: PisaDesign.Spacing.inline) {
                 transcriptSearchCounterAndArrows(count: count)
@@ -1164,16 +1223,17 @@ struct MeetingView: View {
 
     private var transcriptSearchModePicker: some View {
         HStack(spacing: PisaDesign.Spacing.none) {
-            transcriptSearchModeButton("В контексте", matchesOnly: false)
+            transcriptSearchModeButton(L("В контексте"), matchesOnly: false)
                 .measuredForInterfaceTest(.transcriptSearchContext)
-            transcriptSearchModeButton("Только совпадения", matchesOnly: true)
+            transcriptSearchModeButton(L("Только совпадения"), matchesOnly: true)
                 .measuredForInterfaceTest(.transcriptSearchMatches)
         }
         .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
     }
 
     private func transcriptMatchButton(forward: Bool) -> some View {
-        let label = forward ? "Следующее совпадение" : "Предыдущее совпадение"
+        let label = forward ? L("Следующее совпадение") : L("Предыдущее совпадение")
+        let help = forward ? L("Следующее совпадение (Enter)") : L("Предыдущее совпадение (⇧Enter)")
         return Button {
             moveTranscriptMatch(forward: forward)
         } label: {
@@ -1186,7 +1246,7 @@ struct MeetingView: View {
         .controlKeyboardFocus()
         .disabled(transcriptMatches.count == 0)
         .accessibilityLabel(screenText(label))
-        .screenHelp(forward ? "\(label) (Enter)" : "\(label) (⇧Enter)")
+        .screenHelp(help)
         .measuredForInterfaceTest(forward ? .transcriptSearchNext : .transcriptSearchPrevious)
     }
 
@@ -1223,10 +1283,10 @@ struct MeetingView: View {
             showsDetailsKeyboardFocus = PopupKeyboardNavigation.openedWithKeyboard
             showsMeetingDetails.toggle()
         } label: {
-            screenLabel("Детали", systemImage: "sidebar.right").fixedSize()
+            screenLabel(L("Детали"), systemImage: "sidebar.right").fixedSize()
         }
         .actionButton()
-        .accessibilityValue(showsMeetingDetails ? "Открыто" : "Закрыто")
+        .accessibilityValue(showsMeetingDetails ? L("Открыто") : L("Закрыто"))
         .measuredForInterfaceTest(.detailsButton)
         .popover(isPresented: $showsMeetingDetails, attachmentAnchor: .point(.bottomLeading), arrowEdge: .top) {
             detailsPopoverContent
@@ -1261,7 +1321,7 @@ struct MeetingView: View {
                     let isLive = !isSaving && !state.liveStatus.isEmpty
                     let fraction = isSaving ? nil : isLive ? liveAudioProgress : processingProgress
                     TranscriptionProgress(fraction: fraction,
-                                          label: isSaving ? "Сохранение записи" : isLive ? "Доля обработанного аудио" : "Ход расшифровки",
+                                          label: isSaving ? L("Сохранение записи") : isLive ? L("Доля обработанного аудио") : L("Ход расшифровки"),
                                           caption: transcriptionDetail,
                                           roundsDown: isLive,
                                           active: isSaving || state.isProgressActivelyAdvancing)
@@ -1287,12 +1347,12 @@ struct MeetingView: View {
             .measuredForInterfaceTest(.transcriptionStatusHeading)
             Spacer(minLength: PisaDesign.Spacing.none)
             if meeting.status == .failed && meeting.deletedAt == nil && hasAudio && !isQueued {
-                screenButton("Продолжить расшифровку") { state.enqueue(meeting.id) }.actionButton(.primary)
+                screenButton(L("Продолжить расшифровку")) { state.enqueue(meeting.id) }.actionButton(.primary)
                     .disabled(!state.canModify(meeting) || state.modelSetup.busy)
                     .measuredForInterfaceTest(.transcriptionStatusAction)
             }
             if isRecording && (isTranscribing || isLivePaused) {
-                screenButton(state.livePaused ? "Продолжить расшифровку" : "Приостановить расшифровку") {
+                screenButton(state.livePaused ? L("Продолжить расшифровку") : L("Приостановить расшифровку")) {
                     state.toggleLivePause()
                 }.actionButton()
             } else if canStartLiveTranscription {
@@ -1300,20 +1360,20 @@ struct MeetingView: View {
             } else if isQueued || (isTranscribing && !isSaving) {
                 HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.related) {
                     if state.canUseTurboTranscription(meeting.id) {
-                        screenToggle(compact ? "Турбо" : "Турбо-режим", isOn: Binding(
+                        screenToggle(compact ? L("Турбо") : L("Турбо-режим"), isOn: Binding(
                             get: { state.isTurboTranscriptionEnabled(for: meeting.id) },
                             set: { state.setTurboTranscription($0, for: meeting.id) }
                         ))
                         .textStyle(PisaDesign.Typography.detail)
                         .disabled(isStoppingProcessing)
-                        .accessibilityLabel("Турбо-режим")
-                        .screenHelp("Повышает приоритет распознавания. Mac может нагреваться сильнее.")
+                        .accessibilityLabel(L("Турбо-режим"))
+                        .screenHelp(L("Повышает приоритет распознавания. Mac может нагреваться сильнее."))
                     }
                     if isQueued {
-                        screenButton("Убрать из очереди") { state.cancelQueued(meeting.id) }.actionButton()
+                        screenButton(L("Убрать из очереди")) { state.cancelQueued(meeting.id) }.actionButton()
                     } else {
-                        let label = isStoppingProcessing ? "Останавливаю…" : "Остановить обработку"
-                        let title = compact && !isStoppingProcessing ? "Остановить" : label
+                        let label = isStoppingProcessing ? L("Останавливаю…") : L("Остановить обработку")
+                        let title = compact && !isStoppingProcessing ? L("Остановить") : label
                         screenButton(title) { state.cancelProcessing(for: meeting.id) }
                             .actionButton()
                             .disabled(isStoppingProcessing)
@@ -1329,34 +1389,34 @@ struct MeetingView: View {
         let label: String
         let fraction: Double
         switch progress {
-        case .savedAudio(let value): (label, fraction) = ("Обработано аудио", value)
-        case .batch(let value): (label, fraction) = ("Ход обработки", value)
+        case .savedAudio(let value): (label, fraction) = (L("Обработано аудио"), value)
+        case .batch(let value): (label, fraction) = (L("Ход обработки"), value)
         }
         return TranscriptionProgress(fraction: fraction, label: label, caption: label, roundsDown: true)
     }
     private var liveTranscriptionButton: some View {
-        screenButton((meeting.liveCommittedUntil ?? 0) > 0 ? "Продолжить расшифровку" : "Начать расшифровку") {
+        screenButton((meeting.liveCommittedUntil ?? 0) > 0 ? L("Продолжить расшифровку") : L("Начать расшифровку")) {
             state.enqueue(meeting.id)
         }.actionButton(.primary)
     }
     private var transcriptStatusTitle: String {
-        if isSaving { return "Сохраняю запись" }
-        if isQueued { return "В очереди на расшифровку" }
-        if isLivePaused { return "Расшифровка на паузе. Запись\u{00a0}продолжается." }
+        if isSaving { return L("Сохраняю запись") }
+        if isQueued { return L("В очереди на расшифровку") }
+        if isLivePaused { return L("Расшифровка на паузе. Запись\u{00a0}продолжается.") }
         if isTranscribing {
             if isRecording && !state.liveStatus.isEmpty { return state.liveStatus }
-            if state.liveStatus == "Собираю расшифровку" { return state.liveStatus }
+            if state.liveStatus == L("Собираю расшифровку") || state.liveStatus == "Собираю расшифровку" { return L("Собираю расшифровку") }
             let isLive = !state.liveStatus.isEmpty
             return TranscriptionStatus.title(fraction: isLive ? liveAudioProgress : processingProgress,
                                              roundsDown: isLive, phase: isLive ? "" : state.phase)
         }
-        return "Расшифровка не завершена"
+        return L("Расшифровка не завершена")
     }
     private var transcriptionDetail: String? {
         guard isTranscribing, !isRecording, !isSaving else { return nil }
-        if !state.liveStatus.isEmpty { return "Доля обработанного аудио" }
+        if !state.liveStatus.isEmpty { return L("Доля обработанного аудио") }
         if !state.phase.isEmpty { return state.phase }
-        return finishesRecording ? "Запись сохранена" : nil
+        return finishesRecording ? L("Запись сохранена") : nil
     }
     private var liveAudioProgress: Double? {
         // Use the saved duration until the worker measures the audio tracks.
@@ -1375,7 +1435,7 @@ struct MeetingView: View {
         return VStack(alignment: .leading, spacing: buttonSize == .small ? PisaDesign.Spacing.content : PisaDesign.Spacing.section) {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                 if buttonSize == .small {
-                    Eyebrow("ДЕЙСТВИЯ")
+                    Eyebrow(L("ДЕЙСТВИЯ"))
                 }
                 VStack(spacing: PisaDesign.Spacing.inline) {
                     Button {
@@ -1383,7 +1443,7 @@ struct MeetingView: View {
                         let target = selectedSpeaker.map(VoiceMeetingRequest.Target.speaker) ?? .automatic
                         state.voiceMeeting = VoiceMeetingRequest(meetingID: meeting.id, target: target)
                     } label: {
-                        detailsActionLabel("Разметить голоса", iconName: "person.wave.2")
+                        detailsActionLabel(L("Разметить голоса"), iconName: "person.wave.2")
                     }
                     .actionButton(size: buttonSize)
                     .disabled(participants.isEmpty || !state.canModify(meeting))
@@ -1394,7 +1454,7 @@ struct MeetingView: View {
                         showsMeetingDetails = false
                         reviewingTerms = true
                     } label: {
-                        detailsActionLabel("Разметить термины", iconName: "text.magnifyingglass")
+                        detailsActionLabel(L("Разметить термины"), iconName: "text.magnifyingglass")
                     }
                     .actionButton(size: buttonSize)
                     .disabled(!state.canReviewTerms(meeting))
@@ -1402,16 +1462,16 @@ struct MeetingView: View {
                     NativeActionMenu {
                         actions.folderMenuItems { showsMeetingDetails = false }
                     } label: {
-                        detailsActionLabel(folder?.name ?? "Папка", iconName: folder?.iconName ?? "folder", hasMenu: true)
+                        detailsActionLabel(folder?.name ?? L("Папка"), iconName: folder?.iconName ?? "folder", hasMenu: true)
                     }
                     .actionButton(size: buttonSize)
                     .disabled(!state.canModify(meeting))
-                    .screenHelp(folder?.name ?? "Переместить в папку")
+                    .screenHelp(folder?.name ?? L("Переместить в папку"))
 
                     NativeActionMenu {
                         actions.shareMenuItems { showsMeetingDetails = false }
                     } label: {
-                        detailsActionLabel("Поделиться", iconName: "square.and.arrow.up", hasMenu: true)
+                        detailsActionLabel(L("Поделиться"), iconName: "square.and.arrow.up", hasMenu: true)
                     }
                     .actionButton(size: buttonSize)
                     .disabled(!actions.canShare)
@@ -1419,7 +1479,7 @@ struct MeetingView: View {
                     NativeActionMenu {
                         meetingMenuItems
                     } label: {
-                        detailsActionLabel("Ещё", iconName: "ellipsis", hasMenu: true)
+                        detailsActionLabel(L("Ещё"), iconName: "ellipsis", hasMenu: true)
                     }
                     .actionButton(size: buttonSize)
                     .disabled(!state.canModify(meeting))
@@ -1433,7 +1493,7 @@ struct MeetingView: View {
                             .hidden()
                             .accessibilityHidden(true)
                         HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
-                            Eyebrow("СОБЕСЕДНИКИ")
+                            Eyebrow(L("СОБЕСЕДНИКИ"))
                                 .measuredForInterfaceTest(.participantsHeading)
                             Spacer(minLength: PisaDesign.Spacing.none)
                             if isFilteringSpeakers {
@@ -1462,7 +1522,7 @@ struct MeetingView: View {
         let actions = MeetingActionSet(state: state, meeting: meeting)
         var items = meeting.deletedAt == nil
             ? [
-                NativeActionMenuItem("Переименовать", enabled: state.canRename(meeting)) {
+                NativeActionMenuItem(L("Переименовать"), enabled: state.canRename(meeting)) {
                     showsMeetingDetails = false
                     DispatchQueue.main.async { titleFocused = true }
                 },
@@ -1473,8 +1533,10 @@ struct MeetingView: View {
             ]
             : [actions.restore.nativeItem, actions.deletePermanently.nativeItem]
         if meeting.deletedAt == nil && !meeting.audioFiles.isEmpty {
-            let size = state.library.audioSize(for: meeting).map { " (\(meetingAudioSizeLabel($0)))" } ?? ""
-            items.append(NativeActionMenuItem("Удалить аудио\(size)") {
+            let title = state.library.audioSize(for: meeting).map {
+                Lfmt("Удалить аудио (%@)", meetingAudioSizeLabel($0))
+            } ?? L("Удалить аудио")
+            items.append(NativeActionMenuItem(title) {
                 showsMeetingDetails = false
                 confirmDeleteAudio = true
             })
@@ -1575,7 +1637,7 @@ private struct SpeakerResetLabel: View {
     var hovered = false
 
     var body: some View {
-        screenText("Сбросить")
+        screenText(L("Сбросить"))
             .textStyle(PisaDesign.Typography.footnoteMedium)
             .foregroundStyle(hovered ? Color.ink : Color.mutedInk)
             .padding(.horizontal, PisaDesign.Spacing.inline)
@@ -1597,7 +1659,7 @@ private struct SpeakerResetButton: View {
         }
         .shapeAwarePlainButton(shape)
         .onHover { hovered = $0 }
-        .screenHelp("Сбросить фильтр по собеседнику")
+        .screenHelp(L("Сбросить фильтр по собеседнику"))
         .fixedSize()
     }
 }
@@ -1609,16 +1671,17 @@ private struct SpeakerTalkTimeRow: View {
     @State private var hovered = false
 
     var body: some View {
+        let displayedSpeaker = displaySpeakerName(participant.speaker)
         let statistics = "\(participant.durationLabel) · \(participant.percentageLabel)"
         let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
         Button(action: action) {
             HStack(spacing: PisaDesign.Spacing.inline) {
                 ZStack(alignment: .leading) {
-                    screenText(participant.speaker)
+                    screenText(displayedSpeaker)
                         .textStyle(PisaDesign.Typography.detail)
                         .opacity(selected ? 0 : 1)
                         .accessibilityHidden(selected)
-                    screenText(participant.speaker)
+                    screenText(displayedSpeaker)
                         .textStyle(PisaDesign.Typography.detailStrong)
                         .opacity(selected ? 1 : 0)
                         .accessibilityHidden(!selected)
@@ -1642,10 +1705,10 @@ private struct SpeakerTalkTimeRow: View {
         }
         .shapeAwarePlainButton(shape)
         .onHover { hovered = $0 }
-        .accessibilityLabel(screenText(participant.speaker))
+        .accessibilityLabel(screenText(displayedSpeaker))
         .accessibilityValue(screenText(statistics))
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .screenHelp("\(participant.speaker) · \(statistics)")
+        .screenHelp("\(displayedSpeaker) · \(statistics)")
         .measuredForInterfaceTest(.participantRow(participant.speaker))
     }
 }
@@ -1688,7 +1751,7 @@ private struct TranscriptSegmentRow: View {
                     .frame(width: timecodeWidth, alignment: .leading)
             } else {
                 let isPlaying = isActive && isPlayingSavedAudio
-                let label = isPlaying ? "Пауза" : "Воспроизвести с этой реплики"
+                let label = isPlaying ? L("Пауза") : L("Воспроизвести с этой реплики")
                 Button(action: onPlay) {
                     VStack(spacing: PisaDesign.Spacing.related) {
                         screenText(timecode(segment.start)).textStyle(PisaDesign.Typography.caption)
@@ -1726,8 +1789,8 @@ private struct TranscriptSegmentRow: View {
                     .buttonStyle(AccentIconStyle())
                     .controlKeyboardFocus()
                     .disabled(!canEdit)
-                    .screenHelp("Исправить реплику…")
-                    .accessibilityLabel(typographicText("Исправить реплику…"))
+                    .screenHelp(L("Исправить реплику…"))
+                    .accessibilityLabel(typographicText(L("Исправить реплику…")))
                     .measuredForInterfaceTest(.transcriptEditButton(segment.id))
                 }
             }
@@ -1771,7 +1834,8 @@ private struct TranscriptSegmentRow: View {
 
     @ViewBuilder
     private var speakerName: some View {
-        let label = screenText(segment.speaker, highlighting: query)
+        let displayedSpeaker = displaySpeakerName(segment.speaker)
+        let label = screenText(displayedSpeaker, highlighting: query)
             .textStyle(PisaDesign.Typography.detailStrong)
             .foregroundStyle(segment.speaker == "Я" ? Color.moss : Color.ink)
         if let renameTitle {
@@ -1790,7 +1854,7 @@ private struct TranscriptSegmentRow: View {
                 .contentShape(Rectangle())
             }
             .shapeAwarePlainButton()
-            .accessibilityLabel(typographicText(segment.speaker))
+            .accessibilityLabel(typographicText(displayedSpeaker))
             .screenHelp(renameTitle)
         } else {
             label
@@ -1903,7 +1967,7 @@ private struct TranscriptionProgress: View {
 
 private func segmentRenameTitle(_ speaker: String) -> String? {
     guard speaker != TranscriptSegment.unidentifiedSpeaker else { return nil }
-    return "Переименовать…"
+    return L("Переименовать…")
 }
 
 private struct SegmentEditor: View {
@@ -1928,10 +1992,10 @@ private struct SegmentEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-            SectionHeading("Исправить реплику", style: .dialog)
+            SectionHeading(L("Исправить реплику"), style: .dialog)
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                 HStack(spacing: PisaDesign.Spacing.related) {
-                    screenText(segment.speaker).textStyle(PisaDesign.Typography.detailStrong)
+                    screenText(displaySpeakerName(segment.speaker)).textStyle(PisaDesign.Typography.detailStrong)
                     if let renameTitle = segmentRenameTitle(segment.speaker) {
                         screenButton(renameTitle) {
                             if text == segment.displayText { onRename() }
@@ -1946,11 +2010,11 @@ private struct SegmentEditor: View {
                 FormTextEditor(text: $text)
                     .focused($editorFocused)
                     .background(TabOrderRegion(order: tabOrder, role: .tabExitsTextEditor))
-                    .accessibilityLabel("Текст реплики")
+                    .accessibilityLabel(L("Текст реплики"))
             }
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                 if hasSaveError {
-                    screenText("Не удалось сохранить текст. Черновик остался в редакторе.")
+                    screenText(L("Не удалось сохранить текст. Черновик остался в редакторе."))
                         .textStyle(PisaDesign.Typography.caption)
                         .foregroundStyle(SettingsStatusTone.error.foreground)
                         .measuredForInterfaceTest(.segmentSaveError)
@@ -1959,9 +2023,9 @@ private struct SegmentEditor: View {
                     renameConfirmation
                 } else {
                     HStack(spacing: PisaDesign.Spacing.related) {
-                        screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction)
+                        screenButton(L("Отмена")) { dismiss() }.actionButton().keyboardShortcut(.cancelAction)
                         Spacer()
-                        screenButton("Сохранить") { saveDraft(then: { dismiss() }) }
+                        screenButton(L("Сохранить")) { saveDraft(then: { dismiss() }) }
                             .actionButton(.primary)
                             .keyboardShortcut(.return, modifiers: .command)
                             .measuredForInterfaceTest(.segmentSave)
@@ -1985,8 +2049,8 @@ private struct SegmentEditor: View {
     private var renameConfirmation: some View {
         let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-            SupportingText(empty ? "Текст реплики стёрт. Вернитесь к правке или продолжите с прежним текстом."
-                           : "Текст реплики изменён. Сохраните его, чтобы перейти к имени участника.",
+            SupportingText(empty ? L("Текст реплики стёрт. Вернитесь к правке или продолжите с прежним текстом.")
+                           : L("Текст реплики изменён. Сохраните его, чтобы перейти к имени участника."),
                            style: PisaDesign.Typography.caption)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: PisaDesign.Spacing.related) {
@@ -2004,7 +2068,7 @@ private struct SegmentEditor: View {
     }
 
     private var keepEditingButton: some View {
-        screenButton("Вернуться к правке") {
+        screenButton(L("Вернуться к правке")) {
             confirmsRename = false
             editorFocused = true
         }
@@ -2017,12 +2081,12 @@ private struct SegmentEditor: View {
     @ViewBuilder
     private func continueRenameButton(empty: Bool) -> some View {
         if empty {
-            screenButton("Отбросить правку и перейти", action: onRename)
+            screenButton(L("Отбросить правку и перейти"), action: onRename)
                 .actionButton()
                 .fixedSize(horizontal: true, vertical: false)
                 .measuredForInterfaceTest(.segmentDiscardAndContinue)
         } else {
-            screenButton("Сохранить текст и перейти") { saveDraft(then: onRename) }
+            screenButton(L("Сохранить текст и перейти")) { saveDraft(then: onRename) }
                 .actionButton(.primary)
                 .fixedSize(horizontal: true, vertical: false)
                 .measuredForInterfaceTest(.segmentSaveAndContinue)
@@ -2052,14 +2116,17 @@ private struct RecordingIndicator: View {
     }
 
     private func indicator(compact: Bool) -> some View {
-        HStack(spacing: PisaDesign.Spacing.related) {
+        let micDetails = monitor.microphoneName.map {
+            Lfmt("%@. %@", $0, signalDescription(monitor.microphone))
+        } ?? signalDescription(monitor.microphone)
+        return HStack(spacing: PisaDesign.Spacing.related) {
             HStack(spacing: PisaDesign.Spacing.inline) {
                 Circle().fill(Color.recordingRed).frame(width: 7, height: 7)
-                    .accessibilityLabel("Идёт запись")
+                    .accessibilityLabel(L("Идёт запись"))
                     .accessibilityHidden(!compact)
                 HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.inline) {
                     if !compact {
-                        screenText("Идёт запись")
+                        screenText(L("Идёт запись"))
                             .textStyle(PisaDesign.Typography.detailStrong)
                             .foregroundStyle(Color.recordingRed)
                     }
@@ -2080,9 +2147,9 @@ private struct RecordingIndicator: View {
                 }.accessibilityHidden(true)
             }
             .actionButton(size: .small)
-            .accessibilityLabel("Уровни записи")
-            .accessibilityValue("Микрофон: \(monitor.microphoneName.map { $0 + ". " } ?? "")\(signalDescription(monitor.microphone)). Системный звук: \(signalDescription(monitor.system))")
-            .screenHelp("Показать дорожки микрофона и системного звука")
+            .accessibilityLabel(L("Уровни записи"))
+            .accessibilityValue(Lfmt("Микрофон: %@. Системный звук: %@", micDetails, signalDescription(monitor.system)))
+            .screenHelp(L("Показать дорожки микрофона и системного звука"))
             .popover(isPresented: $showsWaveforms, arrowEdge: .bottom) {
                 RecordingWaveformView(monitor: monitor)
             }
@@ -2093,8 +2160,8 @@ private struct RecordingIndicator: View {
         monitor.now - monitor.began >= 3 && !track.isFresh(now: monitor.now)
     }
     private func signalDescription(_ track: AudioMeterTrack) -> String {
-        if missingSignal(track) { return "Нет новых данных" }
-        return "Записано \(timecode(track.seconds))"
+        if missingSignal(track) { return L("Нет новых данных") }
+        return Lfmt("Записано %@", timecode(track.seconds))
     }
     private func meter(_ icon: String, track: AudioMeterTrack) -> some View {
         HStack(spacing: PisaDesign.Spacing.compact) {
@@ -2118,15 +2185,18 @@ struct RecordingWaveformView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-            SectionHeading("Уровни записи")
-            lane("Микрофон", icon: "mic", track: monitor.microphone, color: .moss)
-            lane("Системный звук", icon: "speaker.wave.2", track: monitor.system, color: PisaDesign.Colors.mutedInk.opacity(0.85))
+            SectionHeading(L("Уровни записи"))
+            lane(L("Микрофон"), icon: "mic", track: monitor.microphone, color: .moss)
+            lane(L("Системный звук"), icon: "speaker.wave.2", track: monitor.system, color: PisaDesign.Colors.mutedInk.opacity(0.85))
         }.padding(PisaDesign.Spacing.section).frame(width: 500).popupCanvas()
     }
     private func lane(_ title: String, icon: String, track: AudioMeterTrack, color: Color) -> some View {
         let fresh = track.isFresh(now: monitor.now)
         let waiting = monitor.now - monitor.began < 3
-        let status = !fresh && !waiting ? "Нет новых данных" : ""
+        let status = !fresh && !waiting ? L("Нет новых данных") : ""
+        let recorded = Lfmt("Записано %@", timecode(track.seconds))
+        let micName = icon == "mic" ? monitor.microphoneName.flatMap { $0.isEmpty ? nil : $0 } : nil
+        let accessibilityParts = [title, micName, status.isEmpty ? nil : status, recorded].compactMap { $0 }
         return HStack(spacing: PisaDesign.Spacing.related) {
             HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.inline) {
                 Image(systemName: icon)
@@ -2161,10 +2231,10 @@ struct RecordingWaveformView: View {
             }.frame(height: 40).clipped().accessibilityHidden(true)
             VStack(alignment: .trailing, spacing: PisaDesign.Spacing.compact) {
                 screenText(timecode(track.seconds)).textStyle(PisaDesign.Typography.footnote).monospacedDigit()
-                screenText("записано").textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.mutedInk)
+                screenText(L("записано")).textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.mutedInk)
             }.frame(width: 66 * max(1, textScale), alignment: .trailing)
         }.accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title). \(icon == "mic" ? (monitor.microphoneName.map { $0 + ". " } ?? "") : "")\(status.isEmpty ? "" : status + ". ")Записано \(timecode(track.seconds))")
-            .screenHelp("Уровень звука после записи в аудиофайл. Нет новых данных — проверьте источник; системный звук может отсутствовать, когда приложения молчат.")
+            .accessibilityLabel(accessibilityParts.joined(separator: ". "))
+            .screenHelp(L("Уровень звука после записи в аудиофайл. Нет новых данных — проверьте источник; системный звук может отсутствовать, когда приложения молчат."))
     }
 }

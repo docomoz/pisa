@@ -12,14 +12,14 @@ enum SavedVoiceAudio {
                            extractEmbedding: (@Sendable ([Float]) throws -> [Float]?)?,
                            profiles: [VoiceProfile] = [], name: String = "") throws -> [Float] {
         guard isRegularAudio(source, in: source.deletingLastPathComponent()) else {
-            throw PisaError.message("Аудио этого фрагмента недоступно")
+            throw PisaError.message(L("Аудио этого фрагмента недоступно"))
         }
         let file = try AVAudioFile(forReading: source)
         let rate = file.processingFormat.sampleRate
         let startFrame = AVAudioFramePosition((max(0, start) * rate).rounded())
         let endFrame = min(file.length, AVAudioFramePosition((max(0, end) * rate).rounded()))
         guard Double(endFrame - startFrame) / rate >= 2 else {
-            throw PisaError.message("В файле осталось меньше 2 секунд для образца")
+            throw PisaError.message(L("В файле осталось меньше 2 секунд для образца"))
         }
         file.framePosition = startFrame
         let buffer = try PCMRead.exact(file, frames: AVAudioFrameCount(endFrame - startFrame))
@@ -42,13 +42,13 @@ enum SavedVoiceAudio {
             let engine = try SpeakerEngine(directory: model.deletingLastPathComponent())
             embedding = try self.embedding(from: destination) { samples in
                 guard !engine.hasConflictingSpeakerActivity(samples) else {
-                    throw PisaError.message("В образце слышны несколько голосов или речь неразборчива. Выберите другой фрагмент.")
+                    throw PisaError.message(L("В образце слышны несколько голосов или речь неразборчива. Выберите другой фрагмент."))
                 }
                 return engine.vector(samples)
             }
         }
         if let match = VoiceMatcher.enrollmentConflict(embedding, name: name, profiles: profiles) {
-            throw PisaError.message("Образец похож на сохранённый голос «\(match)». Для запоминания выберите другой фрагмент.")
+            throw PisaError.message(Lfmt("Образец похож на сохранённый голос «%@». Для запоминания выберите другой фрагмент.", match))
         }
         try Task.checkCancellation()
         saved = true
@@ -59,7 +59,7 @@ enum SavedVoiceAudio {
         let file = try AVAudioFile(forReading: url)
         let rate = file.processingFormat.sampleRate
         guard rate.isFinite, rate > 0, Double(file.length) / rate >= 2 else {
-            throw PisaError.message("Для образца нужно не менее 2 секунд аудио")
+            throw PisaError.message(L("Для образца нужно не менее 2 секунд аудио"))
         }
         let input = try PCMRead.exact(file, frames: AVAudioFrameCount(min(file.length, AVAudioFramePosition(8 * rate))))
         let samples: [Float]
@@ -70,7 +70,7 @@ enum SavedVoiceAudio {
             guard let converter = AVAudioConverter(from: input.format, to: target),
                   let output = AVAudioPCMBuffer(pcmFormat: target,
                       frameCapacity: AVAudioFrameCount(ceil(Double(input.frameLength) / rate * target.sampleRate) + 64)) else {
-                throw PisaError.message("Не удалось прочитать образец голоса")
+                throw PisaError.message(L("Не удалось прочитать образец голоса"))
             }
             var delivered = false
             var error: NSError?
@@ -82,12 +82,12 @@ enum SavedVoiceAudio {
             }
             if let error { throw error }
             guard let channel = output.floatChannelData?[0] else {
-                throw PisaError.message("Не удалось прочитать образец голоса")
+                throw PisaError.message(L("Не удалось прочитать образец голоса"))
             }
             samples = Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
         }
         guard let embedding = try vector(samples), VoiceMatcher.similarity(embedding, embedding) > 0 else {
-            throw PisaError.message("Не удалось получить образец голоса из выбранного аудио")
+            throw PisaError.message(L("Не удалось получить образец голоса из выбранного аудио"))
         }
         return embedding
     }

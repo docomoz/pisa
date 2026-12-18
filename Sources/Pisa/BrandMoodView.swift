@@ -38,7 +38,7 @@ struct BrandMoodView: View {
         }
         .shapeAwarePlainButton()
         .accessibilityLabel(typographicText("Pisa \(mood.phrase) \(mood.emoji)"))
-        .accessibilityHint(typographicText("Нажмите, чтобы сменить настроение"))
+        .accessibilityHint(typographicText(L("Нажмите, чтобы сменить настроение")))
         .measuredForInterfaceTest(.brandMood)
         .onChange(of: isTranscribing) { _, active in
             if active { advanceMood() }

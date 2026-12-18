@@ -25,7 +25,7 @@ final class PreparedTrackReader: @unchecked Sendable {
             .appendingPathComponent("pisa-pcm-" + UUID().uuidString + ".f32")
         let writeFD = open(rawURL.path, O_RDWR | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR)
         guard writeFD >= 0 else {
-            throw PisaError.message("Не удалось подготовить временный буфер аудио")
+            throw PisaError.message(L("Не удалось подготовить временный буфер аудио"))
         }
         var succeeded = false
         defer {
@@ -42,7 +42,7 @@ final class PreparedTrackReader: @unchecked Sendable {
 
         if isAlreadyNormalized {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: Self.chunkFrames) else {
-                throw PisaError.message("Не удалось выделить буфер чтения аудио")
+                throw PisaError.message(L("Не удалось выделить буфер чтения аудио"))
             }
             while file.framePosition < file.length {
                 try Task.checkCancellation()
@@ -59,7 +59,7 @@ final class PreparedTrackReader: @unchecked Sendable {
             guard let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Self.sampleRate, channels: 1, interleaved: false),
                   let converter = AVAudioConverter(from: sourceFormat, to: target),
                   let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: Self.chunkFrames) else {
-                throw PisaError.message("Не удалось прочитать формат аудио")
+                throw PisaError.message(L("Не удалось прочитать формат аудио"))
             }
             var inputBuffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: Self.chunkFrames)
             while file.framePosition < file.length {
@@ -122,7 +122,7 @@ final class PreparedTrackReader: @unchecked Sendable {
         if bytes > 0 {
             let mapped = mmap(nil, bytes, PROT_READ, MAP_SHARED, writeFD, 0)
             guard mapped != MAP_FAILED, let base = mapped else {
-                throw PisaError.message("Не удалось отобразить буфер аудио в память")
+                throw PisaError.message(L("Не удалось отобразить буфер аудио в память"))
             }
             self.mappedBase = UnsafeRawPointer(base)
             self.mappedBytes = bytes
@@ -205,7 +205,7 @@ final class PreparedTrackReader: @unchecked Sendable {
             let n = Darwin.write(fd, pointer.advanced(by: written), byteCount - written)
             if n < 0 {
                 if errno == EINTR { continue }
-                throw PisaError.message("Не удалось записать временный буфер аудио")
+                throw PisaError.message(L("Не удалось записать временный буфер аудио"))
             }
             written += n
         }

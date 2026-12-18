@@ -78,7 +78,7 @@ final class KeychainMCPHTTPTokenStorage: MCPHTTPTokenStorage, @unchecked Sendabl
             throw NSError(
                 domain: NSOSStatusErrorDomain,
                 code: Int(addStatus),
-                userInfo: [NSLocalizedDescriptionKey: "Не удалось сохранить токен MCP в связке ключей (код \(addStatus))"]
+                userInfo: [NSLocalizedDescriptionKey: Lfmt("Не удалось сохранить токен MCP в связке ключей (код %lld)", Int64(addStatus))]
             )
         }
     }
@@ -119,7 +119,7 @@ enum MCPHTTPTokenGenerator {
             throw NSError(
                 domain: NSOSStatusErrorDomain,
                 code: Int(status),
-                userInfo: [NSLocalizedDescriptionKey: "Не удалось сгенерировать токен MCP"]
+                userInfo: [NSLocalizedDescriptionKey: L("Не удалось сгенерировать токен MCP")]
             )
         }
         return bytes.map { String(format: "%02x", $0) }.joined()
@@ -330,7 +330,7 @@ final class MCPHTTPServer: @unchecked Sendable {
         case .ready:
             guard let actualPort = listener.port?.rawValue, actualPort > 0 else {
                 handleListenerFailure(
-                    error: NSError(domain: "PisaMCPHTTP", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не удалось определить порт локального MCP-сервера"]),
+                    error: NSError(domain: "PisaMCPHTTP", code: 1, userInfo: [NSLocalizedDescriptionKey: L("Не удалось определить порт локального MCP-сервера")]),
                     desiredPort: desiredPort,
                     listenerGeneration: listenerGeneration
                 )
@@ -368,7 +368,7 @@ final class MCPHTTPServer: @unchecked Sendable {
         if desiredPort > 0, isAddressInUse(error) {
             nextStatus = .portInUse(port: desiredPort)
         } else {
-            nextStatus = .error("Не удалось запустить локальный MCP-сервер: \(error.localizedDescription)")
+            nextStatus = .error(Lfmt("Не удалось запустить локальный MCP-сервер: %@", error.localizedDescription))
         }
 
         stateLock.lock()

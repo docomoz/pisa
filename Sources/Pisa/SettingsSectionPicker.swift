@@ -13,9 +13,9 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
 
     var id: String { rawValue }
 
-    var sidebarTitle: String { rawValue }
+    var sidebarTitle: String { L(rawValue) }
 
-    var panelTitle: String { rawValue }
+    var panelTitle: String { L(rawValue) }
 
     var iconName: String {
         switch self {
@@ -75,7 +75,7 @@ struct SettingsSectionPicker: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Раздел настроек")
+        .accessibilityLabel(L("Раздел настроек"))
     }
 
     private func row(for item: SettingsSection) -> some View {

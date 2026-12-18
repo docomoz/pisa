@@ -31,7 +31,7 @@ final class SystemAudioTap: @unchecked Sendable {
             var size = UInt32(MemoryLayout<AudioObjectID>.size)
             try check(AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
                 UInt32(MemoryLayout<pid_t>.size), &pid, &size, &ownProcess))
-            guard ownProcess != kAudioObjectUnknown else { throw PisaError.message("Не удалось исключить звук Pisa из записи") }
+            guard ownProcess != kAudioObjectUnknown else { throw PisaError.message(L("Не удалось исключить звук Pisa из записи")) }
 
             let description = CATapDescription(monoGlobalTapButExcludeProcesses: [ownProcess])
             description.name = "Pisa · Системный звук"
@@ -47,7 +47,7 @@ final class SystemAudioTap: @unchecked Sendable {
                   format.sampleRate > 0,
                   format.channelCount > 0,
                   asbd.mBytesPerFrame > 0 else {
-                throw PisaError.message("Системный звук передал неподдерживаемый формат")
+                throw PisaError.message(L("Системный звук передал неподдерживаемый формат"))
             }
             let aggregate: [String: Any] = [
                 kAudioAggregateDeviceNameKey: "Pisa · Системный звук",
@@ -223,7 +223,7 @@ final class SystemAudioTap: @unchecked Sendable {
     private func check(_ status: OSStatus) throws {
         guard status == noErr else {
             if status == kAudioDevicePermissionsError { throw CapturePermission.systemAudio }
-            throw PisaError.message("Не удалось подключить системный звук (код \(status)). Проверьте доступ Pisa к системному аудио в настройках конфиденциальности macOS и повторите запись")
+            throw PisaError.message(Lfmt("Не удалось подключить системный звук (код %lld). Проверьте доступ Pisa к системному аудио в настройках конфиденциальности macOS и повторите запись", Int64(status)))
         }
     }
 }

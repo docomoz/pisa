@@ -278,7 +278,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
             let remaining = (systemAudioRetryDeadline ?? now) - ProcessInfo.processInfo.systemUptime
             guard remaining > 0 else {
                 systemAudioRetryDeadline = nil
-                reportFailure("Системный звук отключился и не восстановился. Запись остановлена, полученное аудио сохранено", error: error)
+                reportFailure(L("Системный звук отключился и не восстановился. Запись остановлена, полученное аудио сохранено"), error: error)
                 return
             }
             let workItem = DispatchWorkItem { [weak self] in
@@ -302,7 +302,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
                 do {
                     let coreUID = Self.coreAudioDefaultInputUID()
                     guard let device = self.targetMicrophoneDevice(coreUID: coreUID, allowDefaultFallback: true) else {
-                        throw PisaError.message("Не найден микрофон. Подключите его и повторите запись")
+                        throw PisaError.message(L("Не найден микрофон. Подключите его и повторите запись"))
                     }
                     try self.bindMicrophone(device: device)
                     self.installMicrophoneObservers()
@@ -344,7 +344,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         let relay = MicrophoneOutputRelay(owner: self, session: session)
         output.setSampleBufferDelegate(relay, queue: queue)
         guard session.canAddInput(input), session.canAddOutput(output) else {
-            throw PisaError.message("Не удалось подключить микрофон «\(device.localizedName)»")
+            throw PisaError.message(Lfmt("Не удалось подключить микрофон «%@»", device.localizedName))
         }
         session.beginConfiguration()
         session.addInput(input)
@@ -367,7 +367,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         guard session.isRunning else {
             NotificationCenter.default.removeObserver(observer)
             relay.owner = nil
-            throw PisaError.message("Не удалось запустить микрофон «\(device.localizedName)»")
+            throw PisaError.message(Lfmt("Не удалось запустить микрофон «%@»", device.localizedName))
         }
 
         microphoneErrorObserver = observer
@@ -503,7 +503,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         let remaining = (microphoneRetryDeadline ?? now) - ProcessInfo.processInfo.systemUptime
         guard remaining > 0 else {
             microphoneRetryDeadline = nil
-            reportFailure("Микрофон отключился и не восстановился. Запись остановлена, полученное аудио сохранено", error: triggerError)
+            reportFailure(L("Микрофон отключился и не восстановился. Запись остановлена, полученное аудио сохранено"), error: triggerError)
             return
         }
 
@@ -698,7 +698,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
         guard (type == .audio || type == .microphone), sampleBuffer.isValid, CMSampleBufferDataIsReady(sampleBuffer), let desc = sampleBuffer.formatDescription else { return }
         let format = AVAudioFormat(cmAudioFormatDescription: desc)
         do {
-            guard timestamp.isFinite else { throw PisaError.message("Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено") }
+            guard timestamp.isFinite else { throw PisaError.message(L("Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено")) }
             let listSize = MemoryLayout<AudioBufferList>.size + max(0, Int(format.channelCount) - 1) * MemoryLayout<AudioBuffer>.size
             let raw = UnsafeMutableRawPointer.allocate(byteCount: listSize, alignment: MemoryLayout<AudioBufferList>.alignment)
             let list = raw.bindMemory(to: AudioBufferList.self, capacity: 1)
@@ -713,7 +713,7 @@ final class AudioCapture: NSObject, @unchecked Sendable {
     private func write(_ pcm: AVAudioPCMBuffer, type: CaptureTrack, timestamp: Double) {
         guard writeError == nil, paths[type] != nil else { return }
         do {
-            guard timestamp.isFinite else { throw PisaError.message("Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено") }
+            guard timestamp.isFinite else { throw PisaError.message(L("Источник звука передал некорректное время. Запись остановлена, полученное аудио сохранено")) }
             let normalizer: AudioBufferNormalizer
             if let existing = normalizers[type] {
                 normalizer = existing
@@ -939,8 +939,8 @@ enum CapturePermission: Error, LocalizedError {
     case microphone, systemAudio
     var errorDescription: String? {
         switch self {
-        case .microphone: return "Нет доступа к микрофону. Включите Pisa в Системных настройках → Конфиденциальность и безопасность → Микрофон, затем повторите запись."
-        case .systemAudio: return "Нет доступа к звуку собеседников. Включите Pisa в Системных настройках → Конфиденциальность и безопасность → Запись экрана и системного аудио → Только запись системного аудио, затем повторите запись."
+        case .microphone: return L("Нет доступа к микрофону. Включите Pisa в Системных настройках → Конфиденциальность и безопасность → Микрофон, затем повторите запись.")
+        case .systemAudio: return L("Нет доступа к звуку собеседников. Включите Pisa в Системных настройках → Конфиденциальность и безопасность → Запись экрана и системного аудио → Только запись системного аудио, затем повторите запись.")
         }
     }
     var settingsURL: URL {

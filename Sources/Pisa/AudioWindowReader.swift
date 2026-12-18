@@ -13,7 +13,7 @@ enum AudioWindowReader {
         let input = try PCMRead.exact(file, frames: frames)
         let target = AVAudioFormat(standardFormatWithSampleRate: 2000, channels: 1)!
         guard let converter = AVAudioConverter(from: file.processingFormat, to: target),
-              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(expected + 128)) else { throw PisaError.message("Не удалось проверить эхо в записи") }
+              let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(expected + 128)) else { throw PisaError.message(L("Не удалось проверить эхо в записи")) }
         var delivered = false, error: NSError?
         converter.convert(to: output, error: &error) { _, status in
             if delivered { status.pointee = .endOfStream; return nil }

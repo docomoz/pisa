@@ -13,7 +13,7 @@ extension SMAppService: LoginItemRegistration {}
 @MainActor
 final class LaunchAtLogin: ObservableObject {
     // The native menu uses this title directly, so keep the preposition bound here.
-    static let title = "Запускать при\u{00A0}входе"
+    static var title: String { L("Запускать при\u{00A0}входе") }
 
     @Published private(set) var isEnabled = false
     @Published private(set) var status: SMAppService.Status = .notRegistered
@@ -113,8 +113,10 @@ final class LaunchAtLogin: ObservableObject {
                     result = (initialStatus, nil)
                 }
             } catch {
-                let action = enabled == true ? "включить" : "выключить"
-                result = (service.status, "Не удалось \(action) запуск при входе. \(error.localizedDescription)")
+                let message = enabled == true
+                    ? Lfmt("Не удалось включить запуск при входе. %@", error.localizedDescription)
+                    : Lfmt("Не удалось выключить запуск при входе. %@", error.localizedDescription)
+                result = (service.status, message)
             }
             // Deliver the result even while AppKit is tracking an open status menu.
             RunLoop.main.perform(inModes: [.common, .eventTracking]) {

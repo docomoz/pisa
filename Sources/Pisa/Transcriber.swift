@@ -630,7 +630,7 @@ actor Transcriber {
             for try await update in model.generateStream(audio: audio, generationParameters: ParakeetRecognitionSession.primaryParameters) {
                 if case .result(let result) = update { final = result }
             }
-            guard let final else { throw PisaError.message("Распознавание не вернуло результат") }
+            guard let final else { throw PisaError.message(L("Распознавание не вернуло результат")) }
             return final
         }
         let result = try await collector.value
@@ -1174,7 +1174,7 @@ actor Transcriber {
                 recordC1Aggregate(.batchEnd)
             }
         }
-        guard SpeechModelFiles.isUsable(at: modelDirectory, kind: .parakeet) else { throw PisaError.message("Выберите папку модели Parakeet с config.json и model.safetensors") }
+        guard SpeechModelFiles.isUsable(at: modelDirectory, kind: .parakeet) else { throw PisaError.message(L("Выберите папку модели Parakeet с config.json и model.safetensors")) }
         let verifierDirectory = ParakeetRecognitionPolicy.verifierDirectory(explicit: verifierDirectory, speakerDirectory: speakerDirectory)
         // Checkpoint stamps also need custom-folder access before the lazy model
         // session is created. Its own grant survives across live windows.
@@ -1236,7 +1236,7 @@ actor Transcriber {
                 try BatchTranscriptionCheckpoint.load(from: checkpointURL)
             }, onDenied: {})
             if let saved, !Set(saved.inputs.tracks.map(\.name)).isSubset(of: Set(inputs.tracks.map(\.name))) {
-                throw PisaError.message("Одна из аудиодорожек встречи недоступна")
+                throw PisaError.message(L("Одна из аудиодорожек встречи недоступна"))
             }
             if let saved, saved.inputs == inputs { checkpoint = saved }
             else {
@@ -1310,7 +1310,7 @@ actor Transcriber {
         if let mic = preparedFiles.first(where: { $0.0.lastPathComponent.contains("-mic.") }),
            let remote = preparedFiles.first(where: { $0.0.lastPathComponent.contains("-remote.") }) {
             await reportUpdate(progressScale.echoRange.lowerBound, progressScale.echoRange.upperBound,
-                               "Подготавливаю подавление эха", true)
+                               L("Подготавливаю подавление эха"), true)
             if !retainProcessedMicrophone || checkpointURL != nil {
                 let directory = checkpointURL?.appendingPathExtension("audio")
                     ?? FileManager.default.temporaryDirectory.appendingPathComponent("pisa-transcription-" + UUID().uuidString)
@@ -1354,7 +1354,7 @@ actor Transcriber {
 
         if live {
             await reportUpdate(progressScale.modelLoadRange.lowerBound, progressScale.modelLoadRange.upperBound,
-                               "Загружаю модель в память", true)
+                               L("Загружаю модель в память"), true)
             let activity: SpeechDetector
             if let existing = liveActivity { activity = existing } else { activity = try SpeechDetector(); liveActivity = activity }
             if let existing = liveModel,
@@ -1393,7 +1393,7 @@ actor Transcriber {
             await reportUpdate(recognitionStart,
                                progressScale.ceiling(from: recognitionStart, stepEnd: recognitionStart,
                                                      stageRange: progressScale.recognitionRange),
-                               "Определяю речь и голоса", true)
+                               L("Определяю речь и голоса"), true)
             var startedRecognition = false
             for (fileIndex, item) in sortedFiles.enumerated() {
                 try Task.checkCancellation()
@@ -1625,7 +1625,7 @@ actor Transcriber {
                                 let regionCeiling = progressScale.ceiling(from: regionProgress,
                                     stepEnd: progressScale.interpolate(progressScale.recognitionRange, unit: rangeEndFraction),
                                     stageRange: progressScale.recognitionRange)
-                                await reportUpdate(regionProgress, regionCeiling, "Распознаю · \(timecode(start + region.end))", true)
+                                await reportUpdate(regionProgress, regionCeiling, Lfmt("Распознаю · %@", timecode(start + region.end)), true)
                             }
 
                             for win in liveWindows {
@@ -1745,7 +1745,7 @@ actor Transcriber {
                     let fraction = (Double(fileIndex) + Double(position) / Double(max(1, total))) / Double(max(1, preparedFiles.count))
                     let recognitionProgress = progressScale.interpolate(progressScale.recognitionRange, unit: fraction)
                     let recognitionCeiling = progressScale.ceiling(from: recognitionProgress, stepEnd: recognitionProgress + 0.02, stageRange: progressScale.recognitionRange)
-                    await reportUpdate(recognitionProgress, recognitionCeiling, "Распознаю · \(timecode(start + duration))", true)
+                    await reportUpdate(recognitionProgress, recognitionCeiling, Lfmt("Распознаю · %@", timecode(start + duration)), true)
                 }
             }
         } else {
@@ -1809,7 +1809,7 @@ actor Transcriber {
                 let prepStart = progressScale.preparationRange.lowerBound
                 let prepCeiling = progressScale.ceiling(from: prepStart, stepEnd: progressScale.preparationRange.upperBound,
                                                         stageRange: progressScale.preparationRange)
-                await reportUpdate(prepStart, prepCeiling, "Определяю речь и голоса", true)
+                await reportUpdate(prepStart, prepCeiling, L("Определяю речь и голоса"), true)
                 let titanetURL = speakerDirectory.appendingPathComponent("titanet.onnx")
                 let hasSpeakerModels = FileManager.default.fileExists(atPath: titanetURL.path)
                 var activity: SpeechDetector?
@@ -1892,7 +1892,7 @@ actor Transcriber {
                                 let fraction = (Double(slot) + unit) / Double(readers.count)
                                 let value = start + (end - start) * fraction
                                 reportFromSync(value, progressScale.ceiling(from: value, stepEnd: end,
-                                               stageRange: progressScale.preparationRange), "Определяю речь и голоса")
+                                               stageRange: progressScale.preparationRange), L("Определяю речь и голоса"))
                             }
                             preDetected[input.index] = regions
                         }
@@ -1910,7 +1910,7 @@ actor Transcriber {
                                         }
                                         let value = start + (end - start) * fraction
                                         reportFromSync(value, progressScale.ceiling(from: value, stepEnd: end,
-                                                       stageRange: progressScale.preparationRange), "Определяю речь и голоса")
+                                                       stageRange: progressScale.preparationRange), L("Определяю речь и голоса"))
                                     }
                                     return (input.index, regions)
                                 }
@@ -1954,7 +1954,7 @@ actor Transcriber {
                             let f = progressScale.interpolate(trackRange, unit: unit * vadShare)
                             let end = runsDiarization ? vadEndFraction : trackRange.upperBound
                             reportFromSync(f, progressScale.ceiling(from: f, stepEnd: end, stageRange: trackRange),
-                                           "Определяю речь и голоса")
+                                           L("Определяю речь и голоса"))
                         }
                     }
 
@@ -2042,7 +2042,7 @@ actor Transcriber {
                         trackPlans.append(BatchTrackPlan(track: track, totalRangeCount: ranges.count, ranges: rangePlans))
                         await reportUpdate(trackRange.upperBound,
                                            progressScale.ceiling(from: trackRange.upperBound, stepEnd: progressScale.preparationRange.upperBound, stageRange: progressScale.preparationRange),
-                                           "Определяю речь и голоса", true)
+                                           L("Определяю речь и голоса"), true)
                     } else {
                         // Pre-segment remote track with Silero VAD so long user-only pauses
                         // skip diarization, then split active spans at quiet 45..60s boundaries.
@@ -2104,7 +2104,7 @@ actor Transcriber {
                                                    progressScale.ceiling(from: vadEndFraction,
                                                                          stepEnd: progressScale.interpolate(trackRange, unit: 0.20 + 0.80 / Double(directWindowCount)),
                                                                          stageRange: trackRange),
-                                                   "Определяю речь и голоса", true)
+                                                   L("Определяю речь и голоса"), true)
                                 struct DirectWorkerChunk: Sendable {
                                     let results: [RemoteWorkerRangeResult]
                                     let diarCalls: Int
@@ -2309,7 +2309,7 @@ actor Transcriber {
                                                 let f = progressScale.interpolate(trackRange, unit: u)
                                                 let nextF = progressScale.interpolate(trackRange, unit: nextU)
                                                 reportFromSync(f, progressScale.ceiling(from: f, stepEnd: nextF, stageRange: trackRange),
-                                                               "Определяю речь и голоса")
+                                                               L("Определяю речь и голоса"))
                                                 if memoryPolicy.isConstrained {
                                                     let pressure = activePressureMonitor?.currentLevel ?? .normal
                                                     try await performance.paceClip(after: windowStarted, memoryPressure: pressure)
@@ -2359,7 +2359,7 @@ actor Transcriber {
                                                        progressScale.ceiling(from: vadEndFraction,
                                                                              stepEnd: progressScale.interpolate(trackRange, unit: 0.20 + 0.40 / Double(fallbackWindowCount)),
                                                                              stageRange: trackRange),
-                                                       "Определяю речь и голоса", true)
+                                                       L("Определяю речь и голоса"), true)
                                     for (workOffset, work) in workItems.enumerated() {
                                         try Task.checkCancellation()
                                         let windowStarted = ContinuousClock.now
@@ -2383,7 +2383,7 @@ actor Transcriber {
                                         let f = progressScale.interpolate(trackRange, unit: u)
                                         let nextF = progressScale.interpolate(trackRange, unit: nextU)
                                         await reportUpdate(f, progressScale.ceiling(from: f, stepEnd: nextF, stageRange: trackRange),
-                                                           "Определяю речь и голоса", true)
+                                                           L("Определяю речь и голоса"), true)
                                         if memoryPolicy.isConstrained {
                                             try await paceClip(performance, after: windowStarted)
                                         }
@@ -2573,7 +2573,7 @@ actor Transcriber {
                                                 let f = progressScale.interpolate(trackRange, unit: u)
                                                 let nextF = progressScale.interpolate(trackRange, unit: nextU)
                                                 reportFromSync(f, progressScale.ceiling(from: f, stepEnd: nextF, stageRange: trackRange),
-                                                               "Определяю речь и голоса")
+                                                               L("Определяю речь и голоса"))
                                                 if memoryPolicy.isConstrained {
                                                     let pressure = activePressureMonitor?.currentLevel ?? .normal
                                                     try await performance.paceClip(after: windowStarted, memoryPressure: pressure)
@@ -2616,7 +2616,7 @@ actor Transcriber {
                         trackPlans.append(BatchTrackPlan(track: track, totalRangeCount: windows.count, ranges: rangePlans))
                         await reportUpdate(trackRange.upperBound,
                                            progressScale.ceiling(from: trackRange.upperBound, stepEnd: progressScale.preparationRange.upperBound, stageRange: progressScale.preparationRange),
-                                           "Определяю речь и голоса", true)
+                                           L("Определяю речь и голоса"), true)
                     }
                 }
                 activity = nil
@@ -2728,7 +2728,7 @@ actor Transcriber {
 
             // Phase B: Load Parakeet bf16 + GigaAM CPU (never Qwen yet).
             await reportUpdate(progressScale.modelLoadRange.lowerBound, progressScale.modelLoadRange.upperBound,
-                               "Загружаю модель в память", true)
+                               L("Загружаю модель в память"), true)
             let needsPrimary = checkpoint?.firstPassComplete != true
             let sequentialModels = memoryPolicy.prefersSequentialBatchModels
             model = try measureRecognition("parakeetLoad") {
@@ -2740,7 +2740,7 @@ actor Transcriber {
             batchRecognitionSession = ObjectIdentifier(model)
             await reportUpdate(progressScale.interpolate(progressScale.modelLoadRange, unit: 0.7),
                                progressScale.modelLoadRange.upperBound,
-                               "Загружаю модель в память", true)
+                               L("Загружаю модель в память"), true)
             if !russianVerification || !useRussianPipeline { russian = nil }
             else {
                 // Keep GigaAM-v3 on fast greedy_search (3-3.5x faster than modified_beam_search
@@ -2757,7 +2757,7 @@ actor Transcriber {
                                progressScale.ceiling(from: progressScale.modelLoadRange.upperBound,
                                                      stepEnd: progressScale.modelLoadRange.upperBound + 0.02,
                                                      stageRange: progressScale.recognitionRange),
-                               "Загружаю модель в память", true)
+                               L("Загружаю модель в память"), true)
 
             var deferredJobs: [DeferredFirstPassJob] = []
             if needsPrimary {
@@ -3069,7 +3069,7 @@ actor Transcriber {
                                 let nextF = progressScale.interpolate(b1Range, unit: Double(min(done + 1, b1TotalJobs)) / Double(b1TotalJobs))
                                 await reportUpdate(f, progressScale.ceiling(from: f, stepEnd: nextF,
                                                                             stageRange: progressScale.recognitionRange, cap: uncommittedCap),
-                                                   "Распознаю · \(timecode(groupWindows.first?.jobs.first?.speech.lowerBound ?? 0))", true)
+                                                   Lfmt("Распознаю · %@", timecode(groupWindows.first?.jobs.first?.speech.lowerBound ?? 0)), true)
                             }
                             if !clipsToRun.isEmpty {
                                 let batchClips = clipsToRun
@@ -3095,7 +3095,7 @@ actor Transcriber {
                                         let nextF = progressScale.interpolate(b1Range, unit: Double(min(done + 1, b1TotalJobs)) / Double(b1TotalJobs))
                                         reportFromSync(f, progressScale.ceiling(from: f, stepEnd: nextF,
                                                                                 stageRange: progressScale.recognitionRange, cap: uncommittedCap),
-                                                       "Распознаю · \(timecode(batchTimestamp))")
+                                                       Lfmt("Распознаю · %@", timecode(batchTimestamp)))
                                     }
                                     return (out, ProcessInfo.processInfo.systemUptime - t0, batchClips.count)
                                 }
@@ -3204,7 +3204,7 @@ actor Transcriber {
                         }
                         let nextCeiling = progressScale.ceiling(from: recognitionProgress, stepEnd: recognitionProgress + 0.02,
                                                                 stageRange: progressScale.recognitionRange)
-                        await reportUpdate(recognitionProgress, nextCeiling, "Распознаю · \(timecode(lastRange.endSeconds))", true)
+                        await reportUpdate(recognitionProgress, nextCeiling, Lfmt("Распознаю · %@", timecode(lastRange.endSeconds)), true)
                     }
                 }
 
@@ -3259,7 +3259,7 @@ actor Transcriber {
                                 let totalBatchUnits = groupJobs.count
                                 let batchUnitsDone = Mutex(0)
                                 let batchSpan = max(0, groupEndProgress - groupStartProgress)
-                                let batchStartCaption = "Распознаю · \(timecode(groupJobs.first?.speech.lowerBound ?? 0))"
+                                let batchStartCaption = Lfmt("Распознаю · %@", timecode(groupJobs.first?.speech.lowerBound ?? 0))
                                 let initialUnitFraction = min(uncommittedCap ?? 1, groupStartProgress)
                                 let initialStepEnd = min(uncommittedCap ?? 1, groupStartProgress + batchSpan / Double(max(1, totalBatchUnits)))
                                 await reportUpdate(initialUnitFraction,
@@ -3308,7 +3308,7 @@ actor Transcriber {
                                     await reportUpdate(clamped,
                                                        progressScale.ceiling(from: clamped, stepEnd: nextClamped,
                                                                              stageRange: progressScale.recognitionRange, cap: uncommittedCap),
-                                                       "Распознаю · \(timecode(endSpeech))", true)
+                                                       Lfmt("Распознаю · %@", timecode(endSpeech)), true)
                                 }
                                 try Task.checkCancellation()
                                 let windowAcousticOutputs = windowClips.map { precomputedAcoustic[AudioFingerprint($0)] ?? nil }
@@ -3499,7 +3499,7 @@ actor Transcriber {
                                 await reportUpdate(initialUnitFraction,
                                                    progressScale.ceiling(from: initialUnitFraction, stepEnd: initialStepEnd,
                                                                          stageRange: progressScale.recognitionRange, cap: uncommittedCap),
-                                                   "Распознаю · \(timecode(batchLatestTime.withLock { $0 }))", true)
+                                                   Lfmt("Распознаю · %@", timecode(batchLatestTime.withLock { $0 })), true)
 
                                 let gigaCancelled = Mutex(false)
                                 let gigaTask = Task.detached(priority: gigaPriority) { () -> ([RecognitionAcousticResult?], TimeInterval, Int) in
@@ -3521,7 +3521,7 @@ actor Transcriber {
                                         reportFromSync(clamped,
                                                        progressScale.ceiling(from: clamped, stepEnd: nextClamped,
                                                                              stageRange: progressScale.recognitionRange, cap: uncommittedCap),
-                                                       "Распознаю · \(timecode(ts))")
+                                                       Lfmt("Распознаю · %@", timecode(ts)))
                                     }
                                     let dt = ProcessInfo.processInfo.systemUptime - t0
                                     let calls = gigaClips.filter { !$0.isEmpty && $0.count <= 16_000 * 30 }.count
@@ -3549,7 +3549,7 @@ actor Transcriber {
                                         await reportUpdate(clamped,
                                                            progressScale.ceiling(from: clamped, stepEnd: nextClamped,
                                                                                  stageRange: progressScale.recognitionRange, cap: uncommittedCap),
-                                                           "Распознаю · \(timecode(maxSpeechEnd))", true)
+                                                           Lfmt("Распознаю · %@", timecode(maxSpeechEnd)), true)
                                     }
                                 }
 
@@ -3621,7 +3621,7 @@ actor Transcriber {
                         let f = progressScale.interpolate(progressScale.verificationPrepRange, unit: u)
                         let nextF = progressScale.interpolate(progressScale.verificationPrepRange, unit: nextU)
                         await reportUpdate(f, progressScale.ceiling(from: f, stepEnd: nextF, stageRange: progressScale.verificationPrepRange),
-                                           "Подготавливаю проверку", true)
+                                           L("Подготавливаю проверку"), true)
                         guard let (url, offset) = preparedFiles.first(where: { $0.0.lastPathComponent == segment.audioFile }),
                               let audioRange = firstPass.bounds[segment.id] else { continue }
                         let sampleLower = max(0, Int((audioRange.lowerBound * 16_000).rounded()))
@@ -4005,7 +4005,7 @@ actor Transcriber {
                     await reportUpdate(prepStart,
                                        progressScale.ceiling(from: prepStart, stepEnd: prepStepEnd,
                                                              stageRange: progressScale.verificationPrepRange),
-                                       "Подготавливаю проверку", true)
+                                       L("Подготавливаю проверку"), true)
                 }
                 func precomputeForeignEndingTails() async throws {
                     guard !foreignEndingCandidates.isEmpty else { return }
@@ -4059,7 +4059,7 @@ actor Transcriber {
                                                                   unit: Double(min(done + 1, preTotalUnits)) / Double(preTotalUnits))
                             await reportUpdate(f, progressScale.ceiling(from: f, stepEnd: nextF,
                                                                         stageRange: progressScale.verificationPrepRange),
-                                               "Подготавливаю проверку", true)
+                                               L("Подготавливаю проверку"), true)
                         }
                     }
                     model.releasePrimary()
@@ -4092,7 +4092,7 @@ actor Transcriber {
                                                                           unit: Double(min(done + 1, preTotalUnits)) / Double(preTotalUnits))
                                     reportFromSync(f, progressScale.ceiling(from: f, stepEnd: nextF,
                                                                             stageRange: progressScale.verificationPrepRange),
-                                                   "Подготавливаю проверку")
+                                                   L("Подготавливаю проверку"))
                                 }
                                 let dt = ProcessInfo.processInfo.systemUptime - t0
                                 return (out, dt, chunkClips.count)
@@ -4152,7 +4152,7 @@ actor Transcriber {
                                                                   unit: Double(min(done + 1, preTotalUnits)) / Double(preTotalUnits))
                             reportFromSync(f, progressScale.ceiling(from: f, stepEnd: nextF,
                                                                     stageRange: progressScale.verificationPrepRange),
-                                           "Подготавливаю проверку")
+                                           L("Подготавливаю проверку"))
                         }
                         let dt = ProcessInfo.processInfo.systemUptime - t0
                         return (out, dt, normalizedPreGigaClips.count)
@@ -4176,7 +4176,7 @@ actor Transcriber {
                                                                       unit: Double(min(done + 1, preTotalUnits)) / Double(preTotalUnits))
                                 await reportUpdate(f, progressScale.ceiling(from: f, stepEnd: nextF,
                                                                             stageRange: progressScale.verificationPrepRange),
-                                                   "Подготавливаю проверку", true)
+                                                   L("Подготавливаю проверку"), true)
                             }
                         }
                     } catch {
@@ -4215,7 +4215,7 @@ actor Transcriber {
                 let verifyRange = progressScale.deferredVerifyRange
                 let jobsStart = model.isVerifierLoaded ? verifyRange.lowerBound : progressScale.interpolate(verifyRange, unit: 0.10)
                 if !model.isVerifierLoaded {
-                    await reportUpdate(verifyRange.lowerBound, jobsStart, "Загружаю модель проверки", true)
+                    await reportUpdate(verifyRange.lowerBound, jobsStart, L("Загружаю модель проверки"), true)
                     do { _ = try await verificationModel(model, russian: russian) }
                     catch is ParakeetRecognitionSession.VerifierUnavailable {}
                 }
@@ -4237,7 +4237,7 @@ actor Transcriber {
                     let jobStartFraction = progressScale.interpolate(jobsRange, unit: Double(jobOffset) / Double(totalDeferred))
                     let jobEndFraction = progressScale.interpolate(jobsRange, unit: Double(jobOffset + 1) / Double(totalDeferred))
                     let jobTime = firstPass.segments[segIdx].start
-                    let caption = "Проверяю фрагмент \(jobOffset + 1) из \(totalDeferred) · \(timecode(jobTime))"
+                    let caption = Lfmt("Проверяю фрагмент %lld из %lld · %@", Int64(jobOffset + 1), Int64(totalDeferred), timecode(jobTime))
                     await reportUpdate(jobStartFraction,
                                        progressScale.ceiling(from: jobStartFraction, stepEnd: jobEndFraction, stageRange: verifyRange),
                                        caption, true)
@@ -4343,7 +4343,7 @@ actor Transcriber {
         let finalizationTiming = beginPerformanceInterval()
         defer { endPerformanceInterval(finalizationTiming, kind: "finalizationTotal") }
         let finRange = progressScale.finalizationRange
-        await reportUpdate(finRange.lowerBound, finRange.upperBound, "Завершаю проверку", true)
+        await reportUpdate(finRange.lowerBound, finRange.upperBound, L("Завершаю проверку"), true)
         var localized: [TranscriptSegment]
         if !useRussianPipeline {
             localized = sorted.compactMap { segment in
@@ -4353,7 +4353,7 @@ actor Transcriber {
                 revised.independentRecognitionLanguage = true
                 return revised
             }
-            await reportUpdate(finRange.upperBound, finRange.upperBound, "Завершаю проверку", false)
+            await reportUpdate(finRange.upperBound, finRange.upperBound, L("Завершаю проверку"), false)
             if !retainProcessedMicrophone, let generated {
                 for i in localized.indices where localized[i].audioFile == generated.lastPathComponent {
                     localized[i].audioFile = sourceMicrophone?.lastPathComponent
@@ -4399,7 +4399,7 @@ actor Transcriber {
         localized = try await verifySubtitleCredits(localized, files: preparedFiles, model: model,
             russian: russian, vocabulary: recognitionVocabulary, performance: performance, diagnostics: collectDiagnostics,
             skipping: deferredPrimaryIDs, deferredFallbacks: &deferredSubtitles)
-        await reportUpdate(progressScale.interpolate(finRange, unit: 0.33), finRange.upperBound, "Завершаю проверку", true)
+        await reportUpdate(progressScale.interpolate(finRange, unit: 0.33), finRange.upperBound, L("Завершаю проверку"), true)
         // Shared context can decode one physical word twice, or damage both
         // pieces of a cut word. Cached acoustic anchors gate any extra replay;
         // differing forms additionally require an unprompted full Qwen decode.
@@ -4472,7 +4472,7 @@ actor Transcriber {
                 }
             }
         }
-        await reportUpdate(progressScale.interpolate(finRange, unit: 0.55), finRange.upperBound, "Завершаю проверку", true)
+        await reportUpdate(progressScale.interpolate(finRange, unit: 0.55), finRange.upperBound, L("Завершаю проверку"), true)
         let deferredSubtitleIDs = Set(deferredSubtitles.map(\.segmentID))
         let meetingLangResult = try await verifyMeetingLanguageCore(localized, firstPass: firstPass.segments, files: preparedFiles, model: model, russian: russian,
             vocabulary: recognitionVocabulary, performance: performance, diagnostics: collectDiagnostics,
@@ -4481,7 +4481,7 @@ actor Transcriber {
         localized = meetingLangResult.segments
         let deferredLanguageFallbacks = meetingLangResult.deferredFallbacks
         let deferredLanguageMasks = meetingLangResult.maskedParts
-        await reportUpdate(progressScale.interpolate(finRange, unit: 0.85), finRange.upperBound, "Завершаю проверку", true)
+        await reportUpdate(progressScale.interpolate(finRange, unit: 0.85), finRange.upperBound, L("Завершаю проверку"), true)
         let hasDeferredPrimaryBatch = !deferredPrimaryRevisions.isEmpty || !deferredSubtitles.isEmpty || !deferredLanguageFallbacks.isEmpty
         if hasDeferredPrimaryBatch {
             if !model.keepPrimaryResident { model.releaseVerifier() }
@@ -4516,7 +4516,7 @@ actor Transcriber {
                 )
             }
         }
-        await reportUpdate(finRange.upperBound, finRange.upperBound, "Завершаю проверку", false)
+        await reportUpdate(finRange.upperBound, finRange.upperBound, L("Завершаю проверку"), false)
         if !retainProcessedMicrophone, let generated {
             for i in localized.indices where localized[i].audioFile == generated.lastPathComponent {
                 localized[i].audioFile = sourceMicrophone?.lastPathComponent
@@ -4567,7 +4567,7 @@ actor Transcriber {
                 vocabulary: recognitionVocabulary
             )
             : filteredSegments
-        await reportUpdate(1, 1, "Расшифровка готова", false)
+        await reportUpdate(1, 1, L("Расшифровка готова"), false)
         return WindowPass(segments: finalSegments)
     }
 
@@ -5129,7 +5129,7 @@ actor Transcriber {
             if collectDiagnostics {
                 for segment in segments { recordFirstPass(segment) }
             }
-            await progress(contextRange.upperBound, contextRange.upperBound, "Уточняю по контексту")
+            await progress(contextRange.upperBound, contextRange.upperBound, L("Уточняю по контексту"))
             return (segments, [])
         }
         let baseVocabulary = vocabulary
@@ -5171,7 +5171,7 @@ actor Transcriber {
                 let f = segmentFraction(index)
                 let nextF = segmentFraction(index + 1)
                 await progress(f, progressScale.ceiling(from: f, stepEnd: nextF, stageRange: mainContextRange),
-                               "Уточняю по контексту · \(timecode(segment.start))")
+                               Lfmt("Уточняю по контексту · %@", timecode(segment.start)))
             }
             func loadContextVerifier() async throws -> Qwen3ASRModel {
                 lastWorkAtIndex = index
@@ -5179,11 +5179,11 @@ actor Transcriber {
                 let nextF = segmentFraction(index + 1)
                 if !model.isVerifierLoaded {
                     await progress(f, progressScale.ceiling(from: f, stepEnd: f + 0.02, stageRange: mainContextRange),
-                                   "Загружаю модель проверки")
+                                   L("Загружаю модель проверки"))
                 } else if lastReportedIndex != index {
                     lastReportedIndex = index
                     await progress(f, progressScale.ceiling(from: f, stepEnd: nextF, stageRange: mainContextRange),
-                                   "Уточняю по контексту · \(timecode(segment.start))")
+                                   Lfmt("Уточняю по контексту · %@", timecode(segment.start)))
                 }
                 return try await verificationModel(model, russian: russian)
             }
@@ -6056,7 +6056,7 @@ actor Transcriber {
             lastReportedIndex = index
             lastWorkAtIndex = nil
             await progress(doneFraction, progressScale.ceiling(from: doneFraction, stepEnd: nextFraction, stageRange: mainContextRange),
-                           "Уточняю по контексту · \(timecode(segment.start))")
+                           Lfmt("Уточняю по контексту · %@", timecode(segment.start)))
             try await pace(performance, after: began)
         }
         var returnedDeferredPrimary: [DeferredContextualPrimaryRevision] = []
@@ -6081,7 +6081,7 @@ actor Transcriber {
                     let f = progressScale.interpolate(deferredContextRange, unit: Double(offset) / Double(totalDeferredPrimary))
                     let nextF = progressScale.interpolate(deferredContextRange, unit: Double(offset + 1) / Double(totalDeferredPrimary))
                     await progress(f, progressScale.ceiling(from: f, stepEnd: nextF, stageRange: deferredContextRange),
-                                   "Уточняю по контексту · \(timecode(segments[pending.index].start))")
+                                   Lfmt("Уточняю по контексту · %@", timecode(segments[pending.index].start)))
                     if let update = pending.apply() {
                         appliedIndices.insert(pending.index)
                         revised[pending.index].text = update.text
@@ -6105,7 +6105,7 @@ actor Transcriber {
             try await saveRevision(through: segments.count - 1, force: true)
         }
         try Task.checkCancellation()
-        await progress(contextRange.upperBound, contextRange.upperBound, "Уточняю по контексту")
+        await progress(contextRange.upperBound, contextRange.upperBound, L("Уточняю по контексту"))
         return (revised, returnedDeferredPrimary)
         } catch is ParakeetRecognitionSession.VerifierUnavailable {
             return (revised, [])

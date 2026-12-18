@@ -34,7 +34,7 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
         let files = ["encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt"]
             .map { directory.appendingPathComponent($0).path }
         guard files.allSatisfy({ FileManager.default.fileExists(atPath: $0) }) else {
-            throw PisaError.message("Не найдена модель русской речи")
+            throw PisaError.message(L("Не найдена модель русской речи"))
         }
         let encodedHotwords = hotwords.isEmpty ? "" : Self.encodeHotwords(hotwords, tokensPath: files[3])
         self.files = files
@@ -46,7 +46,7 @@ final class RussianSpeechRecognizer: @unchecked Sendable {
                                                   useHotwords: !encodedHotwords.isEmpty,
                                                   hotwordsScore: hotwordsScore) else {
             if let hotwordsCString { free(hotwordsCString) }
-            throw PisaError.message("Не удалось загрузить модель русской речи")
+            throw PisaError.message(L("Не удалось загрузить модель русской речи"))
         }
         self.recognizer = created
         if self.workerCount > 1 {

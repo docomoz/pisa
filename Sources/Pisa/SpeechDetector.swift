@@ -7,7 +7,7 @@ final class SpeechDetector {
     private let detector: OpaquePointer
     private let leadingContext = 4096
     init() throws {
-        guard let model = Bundle.main.url(forResource: "silero_vad", withExtension: "onnx") else { throw PisaError.message("В приложении отсутствует модель определения речи") }
+        guard let model = Bundle.main.url(forResource: "silero_vad", withExtension: "onnx") else { throw PisaError.message(L("В приложении отсутствует модель определения речи")) }
         var instance: OpaquePointer?
         model.path.withCString { path in "cpu".withCString { provider in
             var config = SherpaOnnxVadModelConfig()
@@ -22,7 +22,7 @@ final class SpeechDetector {
             config.sample_rate = 16000; config.num_threads = 1; config.provider = provider
             instance = SherpaOnnxCreateVoiceActivityDetector(&config, 90)
         } }
-        guard let instance else { throw PisaError.message("Не удалось загрузить модель определения речи") }
+        guard let instance else { throw PisaError.message(L("Не удалось загрузить модель определения речи")) }
         detector = instance
     }
     deinit { SherpaOnnxDestroyVoiceActivityDetector(detector) }

@@ -228,7 +228,7 @@ final class IconActionMenuRowView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.menuItem)
         setAccessibilityTitle(title)
-        setAccessibilityValue(selected ? "Выбрано" : nil)
+        setAccessibilityValue(selected ? L("Выбрано") : nil)
         setAccessibilityEnabled(enabled)
         applyHighlightColors()
         layout()
@@ -389,7 +389,7 @@ private struct NativeContextMenu: ViewModifier {
         content
             .background(SecondaryClickObserver(view: anchor, onOpen: onOpen, items: items)
                 .allowsHitTesting(false).accessibilityHidden(true))
-            .accessibilityAction(named: Text("Показать действия")) {
+            .accessibilityAction(named: Text(L("Показать действия"))) {
                 anchor.open(at: NSPoint(x: anchor.bounds.minX, y: anchor.bounds.minY))
             }
     }

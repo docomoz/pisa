@@ -74,7 +74,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             defer: false
         )
         window.identifier = Self.windowIdentifier
-        window.title = typographicText("Настройки")
+        window.title = typographicText(L("Настройки"))
         window.appearance = AppAppearance.current.windowAppearance
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -156,8 +156,10 @@ struct SettingsWindowRoot: View {
     var escapeCoordinator: SettingsEscapeCoordinator? = nil
     var onAppearanceChange: ((NSAppearance?) -> Void)? = nil
     @AppStorage("appTextSize") private var textSize = AppTextSize.normal
+    @AppStorage(AppInterfaceLanguage.preferenceKey) private var interfaceLanguage = AppInterfaceLanguage.system
 
     var body: some View {
+        let _ = interfaceLanguage
         Group {
             if bindsToState {
                 SettingsView(bindsToState: true, escapeCoordinator: escapeCoordinator)
@@ -167,10 +169,10 @@ struct SettingsWindowRoot: View {
         }
         .environmentObject(state)
         .pisaAppearance(updateWindow: onAppearanceChange)
-        .environment(\.locale, Locale(identifier: "ru_RU"))
+        .environment(\.locale, PisaL10n.currentLocale)
         .environment(\.appTextScale, AppTextSize.factor(for: textSize))
         .alert(
-            state.permissionIssue == nil ? "Pisa" : "Нужно разрешение macOS",
+            state.permissionIssue == nil ? "Pisa" : L("Нужно разрешение macOS"),
             isPresented: Binding(
                 get: {
                     let settingsIsKey = NSApp.keyWindow?.identifier == SettingsWindowController.windowIdentifier
@@ -180,10 +182,10 @@ struct SettingsWindowRoot: View {
             )
         ) {
             if let permission = state.permissionIssue {
-                screenButton("Открыть настройки") { NSWorkspace.shared.open(permission.settingsURL) }
-                screenButton("Позже", role: .cancel) { }
+                screenButton(L("Открыть настройки")) { NSWorkspace.shared.open(permission.settingsURL) }
+                screenButton(L("Позже"), role: .cancel) { }
             } else {
-                screenButton("Понятно", role: .cancel) { }
+                screenButton(L("Понятно"), role: .cancel) { }
             }
         } message: {
             screenText(state.permissionIssue?.localizedDescription ?? state.message ?? "")
@@ -340,27 +342,27 @@ struct SettingsView: View {
             dateReference = Date()
         }
         .alert(
-            "Есть несохранённые изменения",
+            L("Есть несохранённые изменения"),
             isPresented: Binding(
                 get: { pendingSectionSwitch != nil },
                 set: { if !$0 { pendingSectionSwitch = nil } }
             ),
             presenting: pendingSectionSwitch
         ) { target in
-            screenButton("Перейти без сохранения", role: .destructive) {
+            screenButton(L("Перейти без сохранения"), role: .destructive) {
                 applySectionSwitch(to: target)
             }
-            screenButton("Остаться", role: .cancel) {
+            screenButton(L("Остаться"), role: .cancel) {
                 pendingSectionSwitch = nil
             }
         } message: { _ in
-            screenText("Если перейти в другой раздел, несохранённые правки потеряются")
+            screenText(L("Если перейти в другой раздел, несохранённые правки потеряются"))
         }
     }
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
-            SectionHeading("Настройки", style: .settingsSection)
+            SectionHeading(L("Настройки"), style: .settingsSection)
                 .padding(.horizontal, PisaDesign.Spacing.content)
                 .padding(.top, PisaDesign.Spacing.content)
                 .padding(.bottom, PisaDesign.Spacing.related)
@@ -449,16 +451,31 @@ struct SettingsView: View {
             LaunchAtLoginSettings(launchAtLogin: state.launchAtLogin)
 
             FormSection(
-                "Оформление",
-                subtitle: "Системная тема следует настройке macOS",
+                L("Оформление"),
+                subtitle: L("Системная тема следует настройке macOS"),
                 headingStyle: .settingsSection
             ) {
                 AppearancePicker()
             }
 
             FormSection(
-                "Размер текста",
-                subtitle: "Меняет масштаб интерфейса и расшифровок. Также работают ⌘+, ⌘− и ⌘0.",
+                L("Язык интерфейса"),
+                subtitle: L("Системный следует языку macOS"),
+                headingStyle: .settingsSection
+            ) {
+                SettingsSegmentedPicker(
+                    title: L("Язык интерфейса"),
+                    options: AppInterfaceLanguage.allCases,
+                    selected: state.interfaceLanguage,
+                    select: { state.setInterfaceLanguage($0) },
+                    label: { $0.displayName },
+                    measurement: InterfaceLayoutElement.settingsInterfaceLanguageOption
+                )
+            }
+
+            FormSection(
+                L("Размер текста"),
+                subtitle: L("Меняет масштаб интерфейса и расшифровок. Также работают ⌘+, ⌘− и ⌘0."),
                 headingStyle: .settingsSection
             ) {
                 TextScalePicker()
@@ -467,15 +484,15 @@ struct SettingsView: View {
 
 #if !PISA_APP_STORE
             // Sparkle updates and any DMG beta-channel controls are excluded from Mac App Store builds.
-            FormSection("Обновления Pisa", subtitle: "Новые версии загружаются с GitHub", headingStyle: .settingsSection) {
+            FormSection(L("Обновления Pisa"), subtitle: L("Новые версии загружаются с GitHub"), headingStyle: .settingsSection) {
                 let updatePresentation = self.updatePresentation
                 settingsCheckboxGroup(.automaticUpdates) {
-                    screenToggle("Устанавливать обновления автоматически", isOn: Binding(
+                    screenToggle(L("Устанавливать обновления автоматически"), isOn: Binding(
                         get: { updates.installsAutomatically },
                         set: { updates.setAutomaticInstallation($0) }
                     )).disabled(!updatePresentation.isReady)
                 } details: {
-                    SupportingText("Если выключить, Pisa сообщит о новой версии и предложит установить её вручную", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Если выключить, Pisa сообщит о новой версии и предложит установить её вручную"), style: PisaDesign.Typography.caption)
                     HStack(spacing: PisaDesign.Spacing.related) {
                         screenButton(updatePresentation.settingsButtonTitle) { updates.check() }
                             .actionButton(size: .small)
@@ -492,9 +509,9 @@ struct SettingsView: View {
                 }
             }
 
-            FormSection("Статистика использования", headingStyle: .settingsSection) {
+            FormSection(L("Статистика использования"), headingStyle: .settingsSection) {
                 settingsCheckboxGroup(.usageAnalytics) {
-                    screenToggle("Отправлять обезличенную статистику", isOn: Binding(
+                    screenToggle(L("Отправлять обезличенную статистику"), isOn: Binding(
                         get: { usageAnalyticsEnabled },
                         set: { enabled in
                             usageAnalyticsEnabled = enabled
@@ -503,7 +520,7 @@ struct SettingsView: View {
                     ))
                 } details: {
                     SupportingText(
-                        "TelemetryDeck получает события запуска, записи, расшифровки и использования функций, длительность аудио, случайный идентификатор установки и версии Pisa и macOS. Аудио, расшифровки, названия, имена и пути не передаются.",
+                        L("TelemetryDeck получает события запуска, записи, расшифровки и использования функций, длительность аудио, случайный идентификатор установки и версии Pisa и macOS. Аудио, расшифровки, названия, имена и пути не передаются."),
                         style: PisaDesign.Typography.caption
                     )
                 }
@@ -516,7 +533,7 @@ struct SettingsView: View {
 
     private var recordingSettings: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-            FormSection("Разрешения macOS", subtitle: "Нужны для записи вашего голоса и собеседников", headingStyle: .settingsSection) {
+            FormSection(L("Разрешения macOS"), subtitle: L("Нужны для записи вашего голоса и собеседников"), headingStyle: .settingsSection) {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
                     microphonePermissionRow
                         .measuredForInterfaceTest(.settingsMicrophonePermission)
@@ -530,21 +547,21 @@ struct SettingsView: View {
 
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                 HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
-                    SectionHeading("Автозапись", style: .settingsSection)
-                    SettingsStatusPill(title: "Экспериментально", tone: .neutral)
+                    SectionHeading(L("Автозапись"), style: .settingsSection)
+                    SettingsStatusPill(title: L("Экспериментально"), tone: .neutral)
                 }
                 settingsCheckboxGroup(.automaticRecording) {
-                    screenToggle("Автоматический старт и стоп", isOn: Binding(
+                    screenToggle(L("Автоматический старт и стоп"), isOn: Binding(
                         get: { state.preferences.automaticRecording },
                         set: { state.setAutomatic($0) }
                     ))
                 } details: {
-                    SupportingText("Запускает запись через 3 секунды после начала звонка и останавливает через 45 секунд без микрофона. Ориентируется на использование микрофона другими приложениями, а не на громкость звука.", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Запускает запись через 3 секунды после начала звонка и останавливает через 45 секунд без микрофона. Ориентируется на использование микрофона другими приложениями, а не на громкость звука."), style: PisaDesign.Typography.caption)
                     // Keep the disclosure and its text together so the section's row spacing
                     // cannot add a second gap between the heading and its content.
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                         settingsDisclosureButton(
-                            "Как работает и ограничения",
+                            L("Как работает и ограничения"),
                             isExpanded: showRecordingDetails,
                             foreground: Color.moss
                         ) {
@@ -552,7 +569,7 @@ struct SettingsView: View {
                         }
                         .measuredForInterfaceTest(.settingsRecordingDisclosure)
                         if showRecordingDetails {
-                            SupportingText("Диктовка и тест микрофона тоже могут запустить запись. Звонки без доступа к микрофону не определяются. Отключение микрофона в приложении может вызвать автостоп. Если вы начали запись вручную до встречи, автостоп включится только после обнаружения звонка.", style: PisaDesign.Typography.caption)
+                            SupportingText(L("Диктовка и тест микрофона тоже могут запустить запись. Звонки без доступа к микрофону не определяются. Отключение микрофона в приложении может вызвать автостоп. Если вы начали запись вручную до встречи, автостоп включится только после обнаружения звонка."), style: PisaDesign.Typography.caption)
                                 .measuredForInterfaceTest(.settingsRecordingDetails)
                         }
                     }
@@ -561,12 +578,12 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             FormSection(
-                "Язык встреч",
-                subtitle: "Основной язык новых записей и повторной расшифровки. Для английского используется отдельный профиль без русских правил орфографии.",
+                L("Язык встреч"),
+                subtitle: L("Основной язык новых записей и повторной расшифровки. Для английского используется отдельный профиль без русских правил орфографии."),
                 headingStyle: .settingsSection
             ) {
                 SettingsSegmentedPicker(
-                    title: "Язык встреч",
+                    title: L("Язык встреч"),
                     options: MeetingLanguage.allCases,
                     selected: state.preferences.meetingLanguage,
                     select: { state.setMeetingLanguage($0) },
@@ -575,35 +592,35 @@ struct SettingsView: View {
                 )
             }
 
-            FormSection("Расшифровка", headingStyle: .settingsSection) {
+            FormSection(L("Расшифровка"), headingStyle: .settingsSection) {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
                     if state.memoryPolicy.allowsBackgroundTranscription {
                         settingsCheckboxGroup(.backgroundTranscription) {
-                            screenToggle("Расшифровывать во время записи", isOn: Binding(
+                            screenToggle(L("Расшифровывать во время записи"), isOn: Binding(
                                 get: { state.preferences.usesBackgroundTranscription(memoryPolicy: state.memoryPolicy) },
                                 set: { state.setBackgroundTranscription($0) }
                             ))
                         } details: {
-                            SupportingText("После остановки обрабатывается оставшийся хвост. Пауза распознавания не останавливает запись.", style: PisaDesign.Typography.caption)
+                            SupportingText(L("После остановки обрабатывается оставшийся хвост. Пауза распознавания не останавливает запись."), style: PisaDesign.Typography.caption)
                         }
                     } else {
                         SupportingText(
-                            "На этом Mac 8 ГБ памяти, поэтому расшифровка во время записи и турбо‑режим отключены",
+                            L("На этом Mac 8 ГБ памяти, поэтому расшифровка во время записи и турбо‑режим отключены"),
                             style: PisaDesign.Typography.caption
                         )
                         .measuredForInterfaceTest(.settingsConstrainedMemoryNote)
                     }
 
                     settingsCheckboxGroup(.quietProcessing) {
-                        screenToggle("Тихая обработка", isOn: Binding(
+                        screenToggle(L("Тихая обработка"), isOn: Binding(
                             get: { state.preferences.usesQuietProcessing },
                             set: { state.setQuietProcessing($0) }
                         ))
                     } details: {
                         SupportingText(
                             state.memoryPolicy.allowsBackgroundTranscription
-                                ? "Меньше параллельной нагрузки и паузы между фрагментами. Расшифровка займёт больше времени, а турбо‑режим будет недоступен."
-                                : "Меньше параллельной нагрузки и паузы между фрагментами. Расшифровка займёт больше времени.",
+                                ? L("Меньше параллельной нагрузки и паузы между фрагментами. Расшифровка займёт больше времени, а турбо‑режим будет недоступен.")
+                                : L("Меньше параллельной нагрузки и паузы между фрагментами. Расшифровка займёт больше времени."),
                             style: PisaDesign.Typography.caption
                         )
                     }
@@ -616,20 +633,20 @@ struct SettingsView: View {
         let badge: (String, SettingsStatusTone) = {
             switch microphoneStatus {
             case .authorized:
-                return ("Выдано", .positive)
+                return (L("Выдано"), .positive)
             case .denied, .restricted:
-                return ("Нужен доступ", .warning)
+                return (L("Нужен доступ"), .warning)
             case .notDetermined:
-                return ("Не запрашивалось", .neutral)
+                return (L("Не запрашивалось"), .neutral)
             @unknown default:
-                return ("Не запрашивалось", .neutral)
+                return (L("Не запрашивалось"), .neutral)
             }
         }()
 
-        return permissionCardRow(icon: "mic", title: "Микрофон", badgeTitle: badge.0, badgeTone: badge.1) {
+        return permissionCardRow(icon: "mic", title: L("Микрофон"), badgeTitle: badge.0, badgeTone: badge.1) {
             switch microphoneStatus {
             case .notDetermined:
-                screenButton("Разрешить доступ") {
+                screenButton(L("Разрешить доступ")) {
                     Task { @MainActor in
                         _ = await AVCaptureDevice.requestAccess(for: .audio)
                         refreshMicrophoneStatus()
@@ -638,7 +655,7 @@ struct SettingsView: View {
                 .actionButton(size: .small)
                 .fixedSize(horizontal: true, vertical: false)
             case .denied, .restricted:
-                screenButton("Открыть настройки") {
+                screenButton(L("Открыть настройки")) {
                     NSWorkspace.shared.open(CapturePermission.microphone.settingsURL)
                 }
                 .actionButton(size: .small)
@@ -655,18 +672,18 @@ struct SettingsView: View {
         let badge: (String, SettingsStatusTone) = {
             switch state.systemAudioPermission {
             case .granted:
-                return ("Выдано", .positive)
+                return (L("Выдано"), .positive)
             case .denied:
-                return ("Нужен доступ", .warning)
+                return (L("Нужен доступ"), .warning)
             case .unknown:
-                return ("Проверяется при записи", .neutral)
+                return (L("Проверяется при записи"), .neutral)
             }
         }()
 
-        return permissionCardRow(icon: "speaker.wave.2", title: "Системный звук", badgeTitle: badge.0, badgeTone: badge.1) {
+        return permissionCardRow(icon: "speaker.wave.2", title: L("Системный звук"), badgeTitle: badge.0, badgeTone: badge.1) {
             switch state.systemAudioPermission {
             case .unknown:
-                screenButton(state.checkingSystemAudioPermission ? "Проверяем…" : "Проверить доступ") {
+                screenButton(state.checkingSystemAudioPermission ? L("Проверяем…") : L("Проверить доступ")) {
                     state.checkSystemAudioPermission()
                 }
                 .actionButton(size: .small)
@@ -674,14 +691,14 @@ struct SettingsView: View {
                 .fixedSize(horizontal: true, vertical: false)
             case .denied:
                 HStack(spacing: PisaDesign.Spacing.inline) {
-                    screenButton(state.checkingSystemAudioPermission ? "Проверяем…" : "Проверить") {
+                    screenButton(state.checkingSystemAudioPermission ? L("Проверяем…") : L("Проверить")) {
                         state.checkSystemAudioPermission()
                     }
                     .actionButton(size: .small)
                     .disabled(state.recording || state.starting || state.checkingSystemAudioPermission)
                     .fixedSize(horizontal: true, vertical: false)
 
-                    screenButton("Открыть настройки") {
+                    screenButton(L("Открыть настройки")) {
                         NSWorkspace.shared.open(CapturePermission.systemAudio.settingsURL)
                     }
                     .actionButton(size: .small)
@@ -737,9 +754,9 @@ struct SettingsView: View {
 
     private var exportSettings: some View {
         let hasFolder = state.preferences.exportBookmark != nil
-        return FormSection("Автоэкспорт в Markdown", headingStyle: .settingsSection) {
+        return FormSection(L("Автоэкспорт в Markdown"), headingStyle: .settingsSection) {
             settingsCheckboxGroup(.autoExport) {
-                screenToggle("Автоэкспорт расшифровок", isOn: Binding(
+                screenToggle(L("Автоэкспорт расшифровок"), isOn: Binding(
                     get: { state.preferences.exportBookmark != nil },
                     set: { enabled in
                         if enabled {
@@ -759,23 +776,23 @@ struct SettingsView: View {
                             .measuredForInterfaceTest(.exportPath)
                     }
                     if state.exportFolderUnavailable {
-                        SupportingText("Папка недоступна. Выберите её заново, чтобы возобновить экспорт.", style: PisaDesign.Typography.caption)
+                        SupportingText(L("Папка недоступна. Выберите её заново, чтобы возобновить экспорт."), style: PisaDesign.Typography.caption)
                             .measuredForInterfaceTest(.exportUnavailableNotice)
                     }
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                        screenButton(state.exportFolderUnavailable ? "Выбрать папку…" : "Выбрать другую папку…") {
+                        screenButton(state.exportFolderUnavailable ? L("Выбрать папку…") : L("Выбрать другую папку…")) {
                             state.chooseExportFolder()
                         }
                         .actionButton(size: .small)
                         .measuredForInterfaceTest(.exportChooseFolder)
-                        SupportingText("Если папка синхронизируется с облаком, расшифровки могут попасть туда", style: PisaDesign.Typography.caption)
+                        SupportingText(L("Если папка синхронизируется с облаком, расшифровки могут попасть туда"), style: PisaDesign.Typography.caption)
                             .measuredForInterfaceTest(.exportCloudNotice)
                     }
                 }
                 SupportingText(
                     hasFolder
-                        ? "Когда расшифровка готова, Pisa сохраняет текст, имена участников и временные метки в Markdown. После правок файл обновляется автоматически. Аудио остаётся в библиотеке."
-                        : "При включении откроется выбор папки. Когда расшифровка готова, Pisa сохраняет текст, имена участников и временные метки в Markdown. Аудио остаётся в библиотеке.",
+                        ? L("Когда расшифровка готова, Pisa сохраняет текст, имена участников и временные метки в Markdown. После правок файл обновляется автоматически. Аудио остаётся в библиотеке.")
+                        : L("При включении откроется выбор папки. Когда расшифровка готова, Pisa сохраняет текст, имена участников и временные метки в Markdown. Аудио остаётся в библиотеке."),
                     style: PisaDesign.Typography.caption
                 )
             }
@@ -785,9 +802,9 @@ struct SettingsView: View {
 
     private var mcpSettings: some View {
         let configuration = MCPClientConfiguration.toml(commandPath: state.mcpPath)
-        return FormSection("Доступ к встречам через MCP", headingStyle: .settingsSection) {
+        return FormSection(L("Доступ к встречам через MCP"), headingStyle: .settingsSection) {
             settingsCheckboxGroup(.mcpAccess) {
-                screenToggle("Разрешить MCP читать библиотеку", isOn: $state.preferences.mcpEnabled)
+                screenToggle(L("Разрешить MCP читать библиотеку"), isOn: $state.preferences.mcpEnabled)
                     .onChange(of: state.preferences.mcpEnabled) { _, enabled in
                         state.saveMCPSetting()
                         if !enabled {
@@ -795,12 +812,12 @@ struct SettingsView: View {
                         }
                     }
             } details: {
-                SupportingText("Подключённый клиент может искать реплики и читать расшифровки. Облачная модель клиента может получить прочитанный текст.", style: PisaDesign.Typography.caption)
+                SupportingText(L("Подключённый клиент может искать реплики и читать расшифровки. Облачная модель клиента может получить прочитанный текст."), style: PisaDesign.Typography.caption)
                     .measuredForInterfaceTest(.mcpAccessNotice)
 
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                     settingsDisclosureButton(
-                        "Что доступно клиенту",
+                        L("Что доступно клиенту"),
                         isExpanded: showMCPDetails,
                         foreground: Color.moss
                     ) {
@@ -809,7 +826,7 @@ struct SettingsView: View {
                     .measuredForInterfaceTest(.settingsMCPDisclosure)
 
                     if showMCPDetails {
-                        SupportingText("Клиент также видит папки и сведения о полноте расшифровки. Ссылки открывают нужные фрагменты в Pisa. Аудиофайлы и изменение библиотеки через MCP недоступны. Сервер работает на этом Mac без сетевого порта, а выключатель отзывает доступ и у уже запущенного клиента.", style: PisaDesign.Typography.caption)
+                        SupportingText(L("Клиент также видит папки и сведения о полноте расшифровки. Ссылки открывают нужные фрагменты в Pisa. Аудиофайлы и изменение библиотеки через MCP недоступны. Сервер работает на этом Mac без сетевого порта, а выключатель отзывает доступ и у уже запущенного клиента."), style: PisaDesign.Typography.caption)
                     }
                 }
             }
@@ -818,12 +835,12 @@ struct SettingsView: View {
                 if state.mcpAgentStatus == .requiresApproval {
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                         SupportingText(
-                            "Разрешите фоновую службу Pisa в настройках macOS: Основные → Объекты входа",
+                            L("Разрешите фоновую службу Pisa в настройках macOS: Основные → Объекты входа"),
                             style: PisaDesign.Typography.caption
                         )
                         .measuredForInterfaceTest(.mcpApprovalNotice)
 
-                        screenButton("Открыть «Объекты входа»") {
+                        screenButton(L("Открыть «Объекты входа»")) {
                             state.openMCPLoginItemsSettings()
                         }
                         .actionButton(size: .small)
@@ -834,7 +851,7 @@ struct SettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                    SupportingText("Добавьте локальный сервер в настройки клиента (TOML)", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Добавьте локальный сервер в настройки клиента (TOML)"), style: PisaDesign.Typography.caption)
                     screenText(verbatim: configuration)
                         .textStyle(PisaDesign.Typography.footnoteCode)
                         .foregroundStyle(PisaDesign.Colors.codeInk)
@@ -849,9 +866,9 @@ struct SettingsView: View {
                                 .allowsHitTesting(false)
                         }
 
-                    screenButton("Скопировать конфигурацию") {
+                    screenButton(L("Скопировать конфигурацию")) {
                         copyMCPConfiguration(configuration)
-                        showMCPFeedback("Скопировано")
+                        showMCPFeedback(L("Скопировано"))
                     }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
@@ -887,9 +904,9 @@ struct SettingsView: View {
 
 #if PISA_APP_STORE
     private var httpMCPSettings: some View {
-        FormSection("Доступ к встречам через MCP", headingStyle: .settingsSection) {
+        FormSection(L("Доступ к встречам через MCP"), headingStyle: .settingsSection) {
             settingsCheckboxGroup(.mcpAccess) {
-                screenToggle("Разрешить MCP читать библиотеку", isOn: $state.preferences.mcpEnabled)
+                screenToggle(L("Разрешить MCP читать библиотеку"), isOn: $state.preferences.mcpEnabled)
                     .onChange(of: state.preferences.mcpEnabled) { _, enabled in
                         state.saveMCPSetting()
                         if !enabled {
@@ -897,12 +914,12 @@ struct SettingsView: View {
                         }
                     }
             } details: {
-                SupportingText("Подключённый клиент может искать реплики и читать расшифровки, пока запущена Pisa. Облачная модель клиента может получить прочитанный текст.", style: PisaDesign.Typography.caption)
+                SupportingText(L("Подключённый клиент может искать реплики и читать расшифровки, пока запущена Pisa. Облачная модель клиента может получить прочитанный текст."), style: PisaDesign.Typography.caption)
                     .measuredForInterfaceTest(.mcpAccessNotice)
 
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                     settingsDisclosureButton(
-                        "Что доступно клиенту",
+                        L("Что доступно клиенту"),
                         isExpanded: showMCPDetails,
                         foreground: Color.moss
                     ) {
@@ -911,7 +928,7 @@ struct SettingsView: View {
                     .measuredForInterfaceTest(.settingsMCPDisclosure)
 
                     if showMCPDetails {
-                        SupportingText("Клиент также видит папки и сведения о полноте расшифровки. Ссылки pisa-store:// открывают нужные фрагменты в Pisa Store. Аудиофайлы и изменение библиотеки недоступны. Локальный HTTP-сервер работает только на 127.0.0.1 с Bearer-токеном и останавливается при выключении переключателя или выходе из Pisa.", style: PisaDesign.Typography.caption)
+                        SupportingText(L("Клиент также видит папки и сведения о полноте расшифровки. Ссылки pisa-store:// открывают нужные фрагменты в Pisa Store. Аудиофайлы и изменение библиотеки недоступны. Локальный HTTP-сервер работает только на 127.0.0.1 с Bearer-токеном и останавливается при выключении переключателя или выходе из Pisa."), style: PisaDesign.Typography.caption)
                     }
                 }
             }
@@ -922,7 +939,7 @@ struct SettingsView: View {
                     let preview = MCPClientConfiguration.httpConfigurationPreview(for: mcpHTTPClientFormat, port: port)
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                         SettingsSegmentedPicker(
-                            title: "Клиент MCP",
+                            title: L("Клиент MCP"),
                             options: MCPHTTPClientFormat.allCases,
                             selected: mcpHTTPClientFormat,
                             select: { mcpHTTPClientFormat = $0 },
@@ -943,7 +960,7 @@ struct SettingsView: View {
                             }
 
                         HStack(spacing: PisaDesign.Spacing.content) {
-                            screenButton("Скопировать") {
+                            screenButton(L("Скопировать")) {
                                 if let token = state.mcpHTTPToken {
                                     let configuration = MCPClientConfiguration.httpConfiguration(
                                         for: mcpHTTPClientFormat,
@@ -951,7 +968,7 @@ struct SettingsView: View {
                                         token: token
                                     )
                                     copyMCPConfiguration(configuration)
-                                    showMCPFeedback("Скопировано")
+                                    showMCPFeedback(L("Скопировано"))
                                 }
                             }
                             .actionButton(size: .small)
@@ -960,10 +977,10 @@ struct SettingsView: View {
 
                             Button {
                                 if state.rotateMCPHTTPToken() {
-                                    showMCPFeedback("Токен обновлён — старые клиенты отключены")
+                                    showMCPFeedback(L("Токен обновлён — старые клиенты отключены"))
                                 }
                             } label: {
-                                screenText("Сбросить токен")
+                                screenText(L("Сбросить токен"))
                                     .textStyle(PisaDesign.Typography.captionMedium)
                                     .padding(.horizontal, PisaDesign.Spacing.inline)
                                     .padding(.vertical, PisaDesign.Spacing.compact)
@@ -976,7 +993,7 @@ struct SettingsView: View {
                             .padding(.vertical, -PisaDesign.Spacing.compact)
                         }
 
-                        SupportingText("При копировании в конфигурацию подставится секретный токен", style: PisaDesign.Typography.caption)
+                        SupportingText(L("При копировании в конфигурацию подставится секретный токен"), style: PisaDesign.Typography.caption)
 
                         if let mcpCopyFeedback {
                             screenText(mcpCopyFeedback)
@@ -994,8 +1011,8 @@ struct SettingsView: View {
 
                 case .portInUse(let port):
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                        SupportingText("Порт 127.0.0.1:\(port) уже занят другой программой", style: PisaDesign.Typography.caption)
-                        screenButton("Выбрать другой порт") {
+                        SupportingText(Lfmt("Порт 127.0.0.1:%lld уже занят другой программой", Int64(port)), style: PisaDesign.Typography.caption)
+                        screenButton(L("Выбрать другой порт")) {
                             state.restartMCPHTTPOnNewPort()
                         }
                         .actionButton(size: .small)
@@ -1003,12 +1020,12 @@ struct SettingsView: View {
                     }
 
                 case .starting:
-                    SupportingText("Запускаем локальный сервер MCP…", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Запускаем локальный сервер MCP…"), style: PisaDesign.Typography.caption)
 
                 case .error(let text):
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                         SupportingText(text, style: PisaDesign.Typography.caption)
-                        screenButton("Выбрать другой порт") {
+                        screenButton(L("Выбрать другой порт")) {
                             state.restartMCPHTTPOnNewPort()
                         }
                         .actionButton(size: .small)
@@ -1016,7 +1033,7 @@ struct SettingsView: View {
                     }
 
                 case .stopped:
-                    SupportingText("Локальный сервер MCP остановлен", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Локальный сервер MCP остановлен"), style: PisaDesign.Typography.caption)
                 }
             }
         }
@@ -1035,7 +1052,7 @@ struct SettingsView: View {
     private var modelCard: some View {
         let setup = state.modelSetup
         let checksModels = setup.ready || setup.phase == .checking
-        return FormSection("Модели распознавания", headingStyle: .settingsSection) {
+        return FormSection(L("Модели распознавания"), headingStyle: .settingsSection) {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
                     HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
@@ -1044,12 +1061,12 @@ struct SettingsView: View {
                         SettingsStatusPill(title: modelStatus, tone: modelStatusTone)
                         Spacer(minLength: PisaDesign.Spacing.none)
                     }
-                    SupportingText("Локальное распознавание с перепроверкой терминов", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Локальное распознавание с перепроверкой терминов"), style: PisaDesign.Typography.caption)
                 }
                 .measuredForInterfaceTest(.settingsModelHeading)
 
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                    screenButton(checksModels ? "Проверить модели" : "Скачать модели") {
+                    screenButton(checksModels ? L("Проверить модели") : L("Скачать модели")) {
                         if checksModels {
                             setup.check(presentWhenNeeded: false)
                         } else {
@@ -1067,7 +1084,7 @@ struct SettingsView: View {
                             .foregroundStyle(Color.recordingRed)
                     }
                     if !checksModels, !setup.busy, let bytes = setup.missingDownloadBytes, bytes > 0 {
-                        SupportingText("Размер загрузки — около \(modelDownloadSize(bytes))", style: PisaDesign.Typography.caption)
+                        SupportingText(Lfmt("Размер загрузки — около %@", modelDownloadSize(bytes)), style: PisaDesign.Typography.caption)
                             .measuredForInterfaceTest(.settingsModelDownloadSize)
                     }
                 }
@@ -1076,7 +1093,7 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                     settingsDisclosureButton(
-                        "Папка модели",
+                        L("Папка модели"),
                         isExpanded: showModelFolder,
                         foreground: Color.ink
                     ) {
@@ -1097,14 +1114,14 @@ struct SettingsView: View {
                             horizontalSpacing: PisaDesign.Spacing.inline,
                             verticalSpacing: PisaDesign.Spacing.inline
                         ) {
-                            screenButton("Выбрать папку модели…") { state.chooseModel() }
+                            screenButton(L("Выбрать папку модели…")) { state.chooseModel() }
                                 .actionButton(size: .small)
                                 .disabled(state.modelSetup.busy)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .measuredForInterfaceTest(.settingsModelChooseFolder)
 
                             if hasCustomModelFolder {
-                                screenButton("Использовать стандартную папку") { state.resetModelFolder() }
+                                screenButton(L("Использовать стандартную папку")) { state.resetModelFolder() }
                                     .actionButton(size: .small)
                                     .disabled(state.modelSetup.busy)
                                     .fixedSize(horizontal: true, vertical: false)
@@ -1145,7 +1162,7 @@ struct SettingsView: View {
         }
         .shapeAwarePlainButton()
         .foregroundStyle(foreground)
-        .accessibilityValue(isExpanded ? "Развёрнуто" : "Свёрнуто")
+        .accessibilityValue(isExpanded ? L("Развёрнуто") : L("Свёрнуто"))
         .padding(.horizontal, -PisaDesign.Spacing.inline)
         .padding(.vertical, -PisaDesign.Spacing.compact)
     }
@@ -1158,11 +1175,11 @@ struct SettingsView: View {
 
     private var modelStatus: String {
         switch state.modelSetup.phase {
-        case .checking: return "Проверяем…"
-        case .available: return "Нужны модели"
-        case .downloading: return "Скачиваем…"
-        case .ready: return "Готова"
-        case .failed: return "Ошибка"
+        case .checking: return L("Проверяем…")
+        case .available: return L("Нужны модели")
+        case .downloading: return L("Скачиваем…")
+        case .ready: return L("Готова")
+        case .failed: return L("Ошибка")
         }
     }
 
@@ -1219,7 +1236,7 @@ private struct AppearancePicker: View {
 
     var body: some View {
         SettingsSegmentedPicker(
-            title: "Оформление",
+            title: L("Оформление"),
             options: AppAppearance.allCases,
             selected: appearance,
             select: {
@@ -1234,9 +1251,9 @@ private struct AppearancePicker: View {
 
     private func label(for option: AppAppearance) -> String {
         switch option {
-        case .system: return "Системная"
-        case .light: return "Светлая"
-        case .dark: return "Тёмная"
+        case .system: return L("Системная")
+        case .light: return L("Светлая")
+        case .dark: return L("Тёмная")
         }
     }
 }
@@ -1252,7 +1269,7 @@ private struct TextScalePicker: View {
 
     var body: some View {
         SettingsSegmentedPicker(
-            title: "Размер текста",
+            title: L("Размер текста"),
             options: options,
             selected: selected,
             select: {
@@ -1366,8 +1383,8 @@ private struct SettingsVersionButton: View {
         }
         .shapeAwarePlainButton(RoundedRectangle(cornerRadius: PisaDesign.Metrics.navigationRadius))
         .onHover { hovered = $0 }
-        .screenHelp("О программе Pisa")
-        .accessibilityLabel(typographicText("О программе Pisa, версия \(version)"))
+        .screenHelp(L("О программе Pisa"))
+        .accessibilityLabel(typographicText(Lfmt("О программе Pisa, версия %@", version)))
     }
 }
 
@@ -1375,9 +1392,9 @@ private struct LaunchAtLoginSettings: View {
     @ObservedObject var launchAtLogin: LaunchAtLogin
 
     var body: some View {
-        FormSection("Запуск Pisa", headingStyle: .settingsSection) {
+        FormSection(L("Запуск Pisa"), headingStyle: .settingsSection) {
             settingsCheckboxGroup(.launchAtLogin) {
-                screenToggle("Запускать при входе в macOS", isOn: Binding(
+                screenToggle(L("Запускать при входе в macOS"), isOn: Binding(
                     get: { launchAtLogin.isEnabled },
                     set: { launchAtLogin.setEnabled($0) }
                 ))
@@ -1385,9 +1402,9 @@ private struct LaunchAtLoginSettings: View {
                 if let error = launchAtLogin.error {
                     SupportingText(error, style: PisaDesign.Typography.caption)
                 } else if launchAtLogin.status == .requiresApproval {
-                    SupportingText("Разрешите запуск Pisa в системных настройках macOS", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Разрешите запуск Pisa в системных настройках macOS"), style: PisaDesign.Typography.caption)
                 } else {
-                    SupportingText("Pisa откроется автоматически при входе в macOS", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Pisa откроется автоматически при входе в macOS"), style: PisaDesign.Typography.caption)
                 }
             }
         }
@@ -1425,25 +1442,25 @@ private struct StorageSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-            FormSection("Место на Mac", headingStyle: .settingsSection) {
+            FormSection(L("Место на Mac"), headingStyle: .settingsSection) {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
                     if let usage {
                         let recordings = state.meetings.count { meeting in
                             meeting.audioFiles.contains { usage.audioFiles[$0] != nil }
                         }
-                        storageRow("Аудиозаписи · \(meetingCount(recordings))", bytes: usage.audioBytes)
-                        storageRow("Расшифровки и данные встреч", bytes: usage.meetingBytes)
+                        storageRow(Lfmt("Аудиозаписи · %@", meetingCount(recordings)), bytes: usage.audioBytes)
+                        storageRow(L("Расшифровки и данные встреч"), bytes: usage.meetingBytes)
                         storageRow(
-                            state.preferences.parakeetModelBookmark != nil ? "Файлы Pisa (модель в другой папке)" : "Модели и другие файлы Pisa",
+                            state.preferences.parakeetModelBookmark != nil ? L("Файлы Pisa (модель в другой папке)") : L("Модели и другие файлы Pisa"),
                             bytes: usage.otherBytes
                         )
                         Divider()
-                        storageRow("Всего", bytes: usage.totalBytes, emphasized: true)
+                        storageRow(L("Всего"), bytes: usage.totalBytes, emphasized: true)
                     } else if scanFailed {
-                        SupportingText("Не удалось посчитать размер файлов", style: PisaDesign.Typography.caption)
-                        screenButton("Повторить") { refreshID += 1 }.actionButton(size: .small)
+                        SupportingText(L("Не удалось посчитать размер файлов"), style: PisaDesign.Typography.caption)
+                        screenButton(L("Повторить")) { refreshID += 1 }.actionButton(size: .small)
                     } else {
-                        SupportingText("Считаем размер файлов…", style: PisaDesign.Typography.caption)
+                        SupportingText(L("Считаем размер файлов…"), style: PisaDesign.Typography.caption)
                     }
                 }
                 .padding(PisaDesign.Spacing.content)
@@ -1451,7 +1468,7 @@ private struct StorageSettings: View {
                 .plainSurface()
             }
 
-            FormSection("Очистка аудиозаписей", subtitle: "Удаляется звук обработанных встреч. Расшифровки и заметки остаются.", headingStyle: .settingsSection) {
+            FormSection(L("Очистка аудиозаписей"), subtitle: L("Удаляется звук обработанных встреч. Расшифровки и заметки остаются."), headingStyle: .settingsSection) {
                 let plan = cleanupPlan
                 let progress = state.audioCleanupProgress
                 let isCleaning = progress != nil
@@ -1471,21 +1488,21 @@ private struct StorageSettings: View {
                     }
                 } else if let result = state.lastAudioCleanupResult {
                     if result.failedMeetings > 0 {
-                        SupportingText("Не удалось полностью очистить аудио. Встреч с ошибками: \(result.failedMeetings). Освобождено \(storageSize(result.bytes)).", style: PisaDesign.Typography.caption)
+                        SupportingText(Lfmt("Не удалось полностью очистить аудио. Встреч с ошибками: %lld. Освобождено %@.", Int64(result.failedMeetings), storageSize(result.bytes)), style: PisaDesign.Typography.caption)
                             .measuredForInterfaceTest(.settingsStorageStatus)
                     } else if result.meetings > 0 {
-                        SupportingText("Освобождено \(storageSize(result.bytes)). Встреч очищено: \(result.meetings).", style: PisaDesign.Typography.caption)
+                        SupportingText(Lfmt("Освобождено %@. Встреч очищено: %lld.", storageSize(result.bytes), Int64(result.meetings)), style: PisaDesign.Typography.caption)
                             .measuredForInterfaceTest(.settingsStorageStatus)
                     } else {
-                        SupportingText("Подходящих аудиозаписей больше нет", style: PisaDesign.Typography.caption)
+                        SupportingText(L("Подходящих аудиозаписей больше нет"), style: PisaDesign.Typography.caption)
                             .measuredForInterfaceTest(.settingsStorageStatus)
                     }
                 } else if let plan {
                     if plan.filesByMeeting.isEmpty {
-                        SupportingText("Подходящих аудиозаписей нет", style: PisaDesign.Typography.caption)
+                        SupportingText(L("Подходящих аудиозаписей нет"), style: PisaDesign.Typography.caption)
                             .measuredForInterfaceTest(.settingsStorageStatus)
                     } else {
-                        SupportingText("К удалению: \(meetingCount(plan.filesByMeeting.count)) · \(storageSize(plan.bytes))", style: PisaDesign.Typography.caption)
+                        SupportingText(Lfmt("К удалению: %@ · %@", meetingCount(plan.filesByMeeting.count), storageSize(plan.bytes)), style: PisaDesign.Typography.caption)
                             .measuredForInterfaceTest(.settingsStorageStatus)
                     }
                 }
@@ -1493,9 +1510,9 @@ private struct StorageSettings: View {
         }
         .sheet(item: $confirmation) { plan in
             ConfirmationSheet(
-                title: "Удалить старые аудиозаписи?",
-                message: "К удалению: \(meetingCount(plan.filesByMeeting.count)) · \(storageSize(plan.bytes)). Аудио удалится навсегда. Расшифровки и заметки останутся.",
-                actionTitle: "Удалить аудио",
+                title: L("Удалить старые аудиозаписи?"),
+                message: Lfmt("К удалению: %@ · %@. Аудио удалится навсегда. Расшифровки и заметки останутся.", meetingCount(plan.filesByMeeting.count), storageSize(plan.bytes)),
+                actionTitle: L("Удалить аудио"),
                 role: .destructive
             ) {
                 guard let usage else { return }
@@ -1525,11 +1542,11 @@ private struct StorageSettings: View {
         .actionButton(size: .small)
         .fixedSize(horizontal: true, vertical: false)
         .disabled(isCleaning)
-        .accessibilityLabel("Возраст аудиозаписей")
+        .accessibilityLabel(L("Возраст аудиозаписей"))
         .accessibilityValue(typographicText(ageLabel(weeks)))
         .measuredForInterfaceTest(.settingsStorageAge)
 
-        screenButton(isCleaning ? "Удаляем…" : "Освободить место") { confirmation = cleanupPlan }
+        screenButton(isCleaning ? L("Удаляем…") : L("Освободить место")) { confirmation = cleanupPlan }
             .actionButton(size: .small)
             .fixedSize(horizontal: true, vertical: false)
             .disabled(!canCleanUp)
@@ -1538,9 +1555,9 @@ private struct StorageSettings: View {
 
     private func cleanupProgressLabel(_ progress: AudioCleanupProgress) -> String {
         if progress.freedBytes > 0 {
-            return "Удаляем аудио… \(progress.completedMeetings)\u{00a0}из\u{00a0}\(progress.totalMeetings) · освобождено \(storageSize(progress.freedBytes))"
+            return Lfmt("Удаляем аудио… %lld\u{00a0}из\u{00a0}%lld · освобождено %@", Int64(progress.completedMeetings), Int64(progress.totalMeetings), storageSize(progress.freedBytes))
         }
-        return "Удаляем аудио… \(progress.completedMeetings)\u{00a0}из\u{00a0}\(progress.totalMeetings)"
+        return Lfmt("Удаляем аудио… %lld\u{00a0}из\u{00a0}%lld", Int64(progress.completedMeetings), Int64(progress.totalMeetings))
     }
 
     private func storageRow(_ label: String, bytes: Int64, emphasized: Bool = false) -> some View {
@@ -1568,10 +1585,16 @@ private struct StorageSettings: View {
     }
 
     private func ageLabel(_ weeks: Int) -> String {
-        "Старше \(weeks)\u{00a0}\(weeks == 1 ? "недели" : "недель")"
+        if PisaL10n.currentLanguage == .english {
+            return weeks == 1 ? "Older than 1\u{00a0}week" : "Older than \(weeks)\u{00a0}weeks"
+        }
+        return "Старше \(weeks)\u{00a0}\(weeks == 1 ? "недели" : "недель")"
     }
 
     private func meetingCount(_ count: Int) -> String {
+        if PisaL10n.currentLanguage == .english {
+            return "\(count)\u{00a0}\(abs(count) == 1 ? "meeting" : "meetings")"
+        }
         let noun: String
         switch (count % 10, count % 100) {
         case (_, 11...14): noun = "встреч"
@@ -1583,11 +1606,13 @@ private struct StorageSettings: View {
     }
 
     private func storageSize(_ bytes: Int64) -> String {
-        guard bytes > 0 else { return "0 Б" }
-        let unit = bytes >= 1_000_000_000 ? (1_000_000_000.0, "ГБ")
-            : bytes >= 1_000_000 ? (1_000_000.0, "МБ") : (1_000.0, "КБ")
+        let isEnglish = PisaL10n.currentLanguage == .english
+        guard bytes > 0 else { return isEnglish ? "0 B" : "0 Б" }
+        let unit = bytes >= 1_000_000_000 ? (1_000_000_000.0, isEnglish ? "GB" : "ГБ")
+            : bytes >= 1_000_000 ? (1_000_000.0, isEnglish ? "MB" : "МБ")
+            : (1_000.0, isEnglish ? "KB" : "КБ")
         let amount = max(0.1, Double(bytes) / unit.0)
-        let formatted = amount.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "ru_RU")))
+        let formatted = amount.formatted(.number.precision(.fractionLength(0...1)).locale(PisaL10n.currentLocale))
         return "\(formatted)\u{00a0}\(unit.1)"
     }
 }

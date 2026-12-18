@@ -6,11 +6,13 @@ import Combine
 final class StatusBarController: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
+    private let openItem = NSMenuItem(title: L("Открыть Pisa"), action: #selector(showMainWindow), keyEquivalent: "")
     private let loginAction = NSMenuItem(title: LaunchAtLogin.title, action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
     private let loginControl = PersistentMenuToggle(title: LaunchAtLogin.title)
-    private let recordAction = NSMenuItem(title: "Начать запись", action: #selector(toggleRecording), keyEquivalent: "")
-    private let automaticAction = NSMenuItem(title: "Автоматическая запись", action: #selector(toggleAutomatic), keyEquivalent: "")
-    private let automaticControl = PersistentMenuToggle(title: "Автоматическая запись")
+    private let recordAction = NSMenuItem(title: L("Начать запись"), action: #selector(toggleRecording), keyEquivalent: "")
+    private let automaticAction = NSMenuItem(title: L("Автоматическая запись"), action: #selector(toggleAutomatic), keyEquivalent: "")
+    private let automaticControl = PersistentMenuToggle(title: L("Автоматическая запись"))
+    private let quitItem = NSMenuItem(title: L("Завершить Pisa"), action: #selector(quit), keyEquivalent: "q")
     private let state: AppState
     private let openMain: () -> Void
     private var timer: Timer?
@@ -33,13 +35,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         // The checkbox is a control inside the row, rather than a native menu state.
         // Keeping menu states empty prevents the title column from shifting.
         menu.showsStateColumn = false
-        menu.addItem(withTitle: "Открыть Pisa", action: #selector(showMainWindow), keyEquivalent: "")
+        menu.addItem(openItem)
         menu.addItem(loginAction)
         menu.addItem(.separator())
         menu.addItem(recordAction)
         menu.addItem(automaticAction)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Завершить Pisa", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(quitItem)
         for entry in menu.items { entry.target = self }
         // A control inside a menu handles its click without ending menu tracking.
         for (entry, control) in checkboxes {
@@ -65,8 +67,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         else { text = "" }
         if button.title != text { button.title = text }
         // Native AppKit measures a plain string once per second; no hosted clock view.
-        button.setAccessibilityLabel(text.isEmpty ? "Pisa" : "Pisa · идёт запись · \(text)")
-        button.toolTip = text.isEmpty ? "Pisa" : "Идёт запись · \(text)"
+        button.setAccessibilityLabel(text.isEmpty ? "Pisa" : Lfmt("Pisa · идёт запись · %@", text))
+        button.toolTip = text.isEmpty ? "Pisa" : Lfmt("Идёт запись · %@", text)
     }
     func menuWillOpen(_ menu: NSMenu) {
         for (_, control) in checkboxes { control.menuHighlighted = false }
@@ -96,12 +98,18 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     private func updateMenu() {
+        openItem.title = L("Открыть Pisa")
+        loginAction.title = LaunchAtLogin.title
+        loginControl.setTitle(LaunchAtLogin.title)
         recordAction.title = state.starting
-            ? (state.recordingStarted == nil ? "Подготовка…" : "Сохраняю…")
-            : (state.recording ? "Остановить запись" : "Начать запись")
+            ? (state.recordingStarted == nil ? L("Подготовка…") : L("Сохраняю…"))
+            : (state.recording ? L("Остановить запись") : L("Начать запись"))
         recordAction.isEnabled = state.canToggleManualRecording
+        automaticAction.title = L("Автоматическая запись")
+        automaticControl.setTitle(L("Автоматическая запись"))
         automaticControl.state = state.preferences.automaticRecording ? .on : .off
         automaticControl.needsDisplay = true
+        quitItem.title = L("Завершить Pisa")
     }
     func showMenu() { item.button?.performClick(nil) }
 
@@ -202,6 +210,16 @@ private final class PersistentMenuToggle: NSButton {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setTitle(_ title: String) {
+        guard self.title != title else { return }
+        self.title = title
+        label.stringValue = title
+        let width = label.fittingSize.width + PisaDesign.Spacing.content
+            + PisaDesign.Spacing.content * 2 + PisaDesign.Spacing.related
+        frame.size.width = ceil(width)
+        needsDisplay = true
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         super.hitTest(point) == nil ? nil : self

@@ -256,13 +256,13 @@ struct TermReview: View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
             HStack(alignment: .top, spacing: PisaDesign.Spacing.related) {
                 SectionHeading(
-                    "Разметка терминов",
-                    subtitle: "Проверьте написание в расшифровке и сохраните нужные слова для будущих встреч",
+                    L("Разметка терминов"),
+                    subtitle: L("Проверьте написание в расшифровке и сохраните нужные слова для будущих встреч"),
                     style: .settingsPanel
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                screenButton("Готово") { dismiss() }
+                screenButton(L("Готово")) { dismiss() }
                     .actionButton(size: .small)
                     .fixedSize(horizontal: true, vertical: false)
                     .keyboardShortcut(.cancelAction)
@@ -286,7 +286,7 @@ struct TermReview: View {
                 }
                 .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
-                SupportingText("Готовая расшифровка недоступна", style: PisaDesign.Typography.caption)
+                SupportingText(L("Готовая расшифровка недоступна"), style: PisaDesign.Typography.caption)
                     .padding(PisaDesign.Spacing.content)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .plainSurface()
@@ -339,14 +339,14 @@ struct TermReview: View {
 
     @ViewBuilder private func candidatePane(_ snapshot: CandidateList.Snapshot?, input: ReviewInput) -> some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
-            SearchField(title: "Слово или фраза", text: $query, onSubmit: submitSearch, onCommand: { command in
+            SearchField(title: L("Слово или фраза"), text: $query, onSubmit: submitSearch, onCommand: { command in
                 tabOrder.update(for: command)
                 return false
             })
                 .measuredForInterfaceTest(.termSearch)
 
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                SectionHeading("Кандидаты", subtitle: "Названия и необычные слова из этой расшифровки", style: .settingsSection)
+                SectionHeading(L("Кандидаты"), subtitle: L("Названия и необычные слова из этой расшифровки"), style: .settingsSection)
                 if let snapshot, !snapshot.candidates.isEmpty {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: PisaDesign.Spacing.hairline) {
@@ -358,12 +358,12 @@ struct TermReview: View {
                     }
                     .scrollEdgeFade(.paper)
                 } else if snapshot == nil {
-                    SupportingText("Ищем кандидатов…", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Ищем кандидатов…"), style: PisaDesign.Typography.caption)
                         .padding(PisaDesign.Spacing.related)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
                 } else {
-                    SupportingText("Кандидаты не найдены. Нужное слово можно найти по тексту выше.", style: PisaDesign.Typography.caption)
+                    SupportingText(L("Кандидаты не найдены. Нужное слово можно найти по тексту выше."), style: PisaDesign.Typography.caption)
                         .padding(PisaDesign.Spacing.related)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
@@ -442,16 +442,16 @@ struct TermReview: View {
         let plan = replacementPlan(for: matches?.spellingCounts ?? [], with: term)
         let displayedSamples = displayedMatches?.spellingCounts.map(\.sample) ?? []
         let applyTitle = plan.canPartiallyApply
-            ? "Исправить \(plan.changedCount) из \(plan.totalCount)"
-            : "Исправить все"
+            ? Lfmt("Исправить %lld из %lld", Int64(plan.changedCount), Int64(plan.totalCount))
+            : L("Исправить все")
 
         return Group {
             if let source {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                         SectionHeading(
-                            "Правильное написание",
-                            subtitle: "В тексте: «\(sourceLabel ?? source)»",
+                            L("Правильное написание"),
+                            subtitle: Lfmt("В тексте: «%@»", sourceLabel ?? source),
                             style: .settingsSection
                         )
                         replacementEditor
@@ -461,7 +461,7 @@ struct TermReview: View {
                                 .fixedSize(horizontal: true, vertical: false)
                                 .disabled(!plan.canApply)
                                 .measuredForInterfaceTest(.termApply)
-                            screenButton("Добавить в словарь", action: addTerm)
+                            screenButton(L("Добавить в словарь"), action: addTerm)
                                 .actionButton()
                                 .fixedSize(horizontal: true, vertical: false)
                                 .disabled(dictionary?.termToAdd(term) == nil)
@@ -475,7 +475,7 @@ struct TermReview: View {
 
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
                         HStack(alignment: .firstTextBaseline, spacing: PisaDesign.Spacing.inline) {
-                            SectionHeading("Вхождения", style: .settingsSection)
+                            SectionHeading(L("Вхождения"), style: .settingsSection)
                             Spacer(minLength: PisaDesign.Spacing.none)
                             if let count = displayedMatches?.occurrences.count, count > 0 {
                                 screenText(verbatim: String(count))
@@ -502,12 +502,12 @@ struct TermReview: View {
                             .scrollEdgeFade(.paper)
                             .id(selectionID)
                         } else if matches == nil {
-                            SupportingText("Ищем вхождения…", style: PisaDesign.Typography.caption)
+                            SupportingText(L("Ищем вхождения…"), style: PisaDesign.Typography.caption)
                                 .padding(PisaDesign.Spacing.related)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
                         } else {
-                            SupportingText("В расшифровке нет точных совпадений", style: PisaDesign.Typography.caption)
+                            SupportingText(L("В расшифровке нет точных совпадений"), style: PisaDesign.Typography.caption)
                                 .padding(PisaDesign.Spacing.related)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .plainSurface(radius: PisaDesign.Metrics.cornerRadius)
@@ -525,8 +525,8 @@ struct TermReview: View {
                         .background(Color.paper, in: Circle())
                         .accessibilityHidden(true)
                     SectionHeading(
-                        "Выберите слово для проверки",
-                        subtitle: "Откройте кандидата слева или найдите слово в расшифровке",
+                        L("Выберите слово для проверки"),
+                        subtitle: L("Откройте кандидата слева или найдите слово в расшифровке"),
                         style: .settingsSection
                     )
                 }
@@ -565,14 +565,14 @@ struct TermReview: View {
                         .foregroundStyle(noticeIsError ? SettingsStatusTone.error.foreground : Color.moss)
                         .lineLimit(2)
                 } else {
-                    screenText("Последнюю замену можно отменить")
+                    screenText(L("Последнюю замену можно отменить"))
                         .textStyle(PisaDesign.Typography.caption)
                         .foregroundStyle(Color.mutedInk)
                         .lineLimit(1)
                 }
                 Spacer(minLength: PisaDesign.Spacing.none)
                 if canUndo {
-                    screenButton("Отменить исправление", action: undo)
+                    screenButton(L("Отменить исправление"), action: undo)
                         .actionButton(size: .small)
                         .fixedSize(horizontal: true, vertical: false)
                         .background(TabOrderRegion(order: tabOrder, role: .region(2)))
@@ -607,10 +607,10 @@ struct TermReview: View {
         })
         return HStack(spacing: PisaDesign.Spacing.inline) {
             SingleLineTextField(
-                title: "Слово",
+                title: L("Слово"),
                 text: text,
                 isFocused: $replacementFocused,
-                accessibilityTitle: "Правильное написание",
+                accessibilityTitle: L("Правильное написание"),
                 onSubmit: submitReplacement,
                 onCommand: handleReplacementCommand,
                 caretEndRequest: caretEndRequest
@@ -709,12 +709,15 @@ struct TermReview: View {
         let hasAudio = !meeting.audioFiles.isEmpty
         let canPlay = hasAudio && !state.recording && !state.demo
         let isPlaying = state.playingSegmentID == segment.id
+        let speakerLabel = displaySpeakerName(segment.speaker)
         return TermOccurrenceCard(
             hasAudio: hasAudio,
             canPlay: canPlay,
             isPlaying: isPlaying,
-            help: isPlaying ? "Остановить фрагмент" : "Послушать фрагмент",
-            accessibilityLabel: "\(isPlaying ? "Остановить" : "Послушать") фрагмент \(timecode(segment.start)), \(segment.speaker)",
+            help: isPlaying ? L("Остановить фрагмент") : L("Послушать фрагмент"),
+            accessibilityLabel: isPlaying
+                ? Lfmt("Остановить фрагмент %@, %@", timecode(segment.start), speakerLabel)
+                : Lfmt("Послушать фрагмент %@, %@", timecode(segment.start), speakerLabel),
             action: { state.play(segment, in: meeting) }
         ) {
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
@@ -733,8 +736,8 @@ struct TermReview: View {
                     } else {
                         SupportingText(
                             canPartiallyApply
-                                ? "Для «\(occurrence.text)» нельзя сохранить окончание — останется без изменений"
-                                : "Для «\(occurrence.text)» нельзя сохранить окончание с этой заменой",
+                                ? Lfmt("Для «%@» нельзя сохранить окончание — останется без изменений", occurrence.text)
+                                : Lfmt("Для «%@» нельзя сохранить окончание с этой заменой", occurrence.text),
                             style: PisaDesign.Typography.footnote
                         )
                     }
@@ -743,7 +746,7 @@ struct TermReview: View {
                     screenText(timecode(segment.start))
                         .monospacedDigit()
                     screenText("·")
-                    screenText(segment.speaker)
+                    screenText(speakerLabel)
                         .lineLimit(1)
                 }
                 .textStyle(PisaDesign.Typography.footnote)
@@ -871,8 +874,8 @@ struct TermReview: View {
             replacementFocused = false
             noticeIsError = false
             notice = skippedCount > 0
-                ? "Исправлено: \(chosen.count). Не затронуто: \(skippedCount)."
-                : "Исправлено: \(chosen.count)"
+                ? Lfmt("Исправлено: %lld. Не затронуто: %lld.", Int64(chosen.count), Int64(skippedCount))
+                : Lfmt("Исправлено: %lld", Int64(chosen.count))
         } catch {
             noticeIsError = true
             notice = error.localizedDescription
@@ -892,7 +895,7 @@ struct TermReview: View {
             }
             lastReplacement = nil
             noticeIsError = false
-            notice = "Исправление отменено"
+            notice = L("Исправление отменено")
         } catch {
             noticeIsError = true
             notice = error.localizedDescription
@@ -910,7 +913,7 @@ struct TermReview: View {
             }
             candidateList.apply(.dictionaryAddition(added), from: previous, to: input)
             noticeIsError = false
-            notice = "«\(added)» добавлен в словарь"
+            notice = Lfmt("«%@» добавлен в словарь", added)
         } catch {
             noticeIsError = true
             notice = error.localizedDescription
@@ -933,7 +936,7 @@ private struct TermSuggestionToggle: View {
         let shape = RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
         Button(action: action) {
             HStack(spacing: PisaDesign.Spacing.compact) {
-                screenText("В словаре · ещё \(count)")
+                screenText(Lfmt("В словаре · ещё %lld", Int64(count)))
                     .textStyle(PisaDesign.Typography.caption)
                     .lineLimit(1)
                 Image(systemName: isOpen ? "chevron.up" : "chevron.down")
@@ -948,11 +951,11 @@ private struct TermSuggestionToggle: View {
         .shapeAwarePlainButton(shape)
         .fixedSize(horizontal: true, vertical: false)
         .onHover { hovered = $0 }
-        .screenHelp("Слово уже есть в словаре. Нажмите или используйте стрелку вниз, чтобы открыть похожие записи.")
+        .screenHelp(L("Слово уже есть в словаре. Нажмите или используйте стрелку вниз, чтобы открыть похожие записи."))
         .accessibilityLabel(typographicText(
             isOpen
-                ? "Скрыть похожие записи словаря: ещё \(count)"
-                : "Открыть похожие записи словаря: ещё \(count)"
+                ? Lfmt("Скрыть похожие записи словаря: ещё %lld", Int64(count))
+                : Lfmt("Открыть похожие записи словаря: ещё %lld", Int64(count))
         ))
     }
 }
@@ -978,8 +981,8 @@ private struct TermQuickBindButton: View {
             }
             .shapeAwarePlainButton(shape)
             .onHover { hovered = $0 }
-            .screenHelp("Подставить «\(suggestion)» из словаря")
-            .accessibilityLabel(typographicText("Подставить из словаря: \(suggestion)"))
+            .screenHelp(Lfmt("Подставить «%@» из словаря", suggestion))
+            .accessibilityLabel(typographicText(Lfmt("Подставить из словаря: %@", suggestion)))
         }
         .layoutPriority(1)
     }

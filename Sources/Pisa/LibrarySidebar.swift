@@ -56,14 +56,14 @@ struct LibrarySidebar: View {
 #endif
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.none) {
             ScrollView { VStack(spacing: PisaDesign.Spacing.hairline) {
-                scope("Все записи", icon: "tray", selected: !state.showingTrash && state.folderFilter == nil && !state.unfiledOnly) { state.openFolder() }
+                scope(L("Все записи"), icon: "tray", selected: !state.showingTrash && state.folderFilter == nil && !state.unfiledOnly) { state.openFolder() }
                     .measuredForInterfaceTest(.sidebarAllRecordings)
-                scope("Без папки", icon: "doc", selected: state.unfiledOnly && !state.showingTrash, destination: .folder(nil)) {
+                scope(L("Без папки"), icon: "doc", selected: state.unfiledOnly && !state.showingTrash, destination: .folder(nil)) {
                     state.openFolder(unfiled: true)
                 }
                 .measuredForInterfaceTest(.sidebarUnfiled)
                 if !state.folders.isEmpty { folderRows }
-                scope("Новая папка…", icon: "folder.badge.plus", selected: false) { editingFolder = nil; folderName = ""; folderEditor = true }
+                scope(L("Новая папка…"), icon: "folder.badge.plus", selected: false) { editingFolder = nil; folderName = ""; folderEditor = true }
                     .disabled(state.demo)
             }.textStyle(PisaDesign.Typography.footnote).padding(.horizontal, PisaDesign.Spacing.content).frame(width: width, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { height in
@@ -81,13 +81,13 @@ struct LibrarySidebar: View {
             .measuredForInterfaceTest(.sidebarFolders)
             .padding(.top, PisaDesign.Spacing.inline)
 
-            SearchField(title: "Название, фраза, участник", text: $state.search, compact: true, isFocused: $librarySearchFocused)
+            SearchField(title: L("Название, фраза, участник"), text: $state.search, compact: true, isFocused: $librarySearchFocused)
                 .measuredForInterfaceTest(.librarySearch)
                 .padding(.horizontal, PisaDesign.Spacing.content)
                 .padding(.top, PisaDesign.Spacing.related)
 
             if !state.isScopedFolderSearch, state.showingTrash || !state.search.isEmpty {
-                sectionHeader(state.search.isEmpty ? "КОРЗИНА" : "НАЙДЕНО",
+                sectionHeader(state.search.isEmpty ? L("КОРЗИНА") : L("НАЙДЕНО"),
                               count: state.searchInProgress ? nil : state.filtered.count)
                     .measuredForInterfaceTest(.sidebarSectionHeading)
                     .padding(.horizontal, PisaDesign.Spacing.content)
@@ -100,7 +100,7 @@ struct LibrarySidebar: View {
                     ProgressView(value: Double(progress.completedMeetings), total: Double(max(progress.totalMeetings, 1)))
                         .tint(Color.moss)
                         .measuredForInterfaceTest(.sidebarTrashPurgeProgress)
-                    screenText("Очищаем корзину… \(progress.completedMeetings)\u{00a0}из\u{00a0}\(progress.totalMeetings)")
+                    screenText(Lfmt("Очищаем корзину… %lld\u{00a0}из\u{00a0}%lld", Int64(progress.completedMeetings), Int64(progress.totalMeetings)))
                         .textStyle(PisaDesign.Typography.footnote)
                         .foregroundStyle(Color.mutedInk)
                         .monospacedDigit()
@@ -116,7 +116,7 @@ struct LibrarySidebar: View {
 
             trashScopeButton
                 .textStyle(PisaDesign.Typography.footnote)
-                .popupContextMenu { [NativeActionMenuItem("Очистить корзину", enabled: state.canEmptyTrash) { confirmEmptyTrash = true }] }
+                .popupContextMenu { [NativeActionMenuItem(L("Очистить корзину"), enabled: state.canEmptyTrash) { confirmEmptyTrash = true }] }
                 .measuredForInterfaceTest(.sidebarTrash)
                 .padding(.horizontal, PisaDesign.Spacing.content)
                 .padding(.top, PisaDesign.Spacing.hairline)
@@ -138,9 +138,9 @@ struct LibrarySidebar: View {
         }
         .sheet(isPresented: $confirmEmptyTrash) {
             ConfirmationSheet(
-                title: "Очистить корзину?",
-                message: "Все записи и их аудио будут удалены навсегда",
-                actionTitle: "Очистить корзину",
+                title: L("Очистить корзину?"),
+                message: L("Все записи и их аудио будут удалены навсегда"),
+                actionTitle: L("Очистить корзину"),
                 role: .destructive
             ) { state.startEmptyTrash() }
         }
@@ -149,9 +149,9 @@ struct LibrarySidebar: View {
         }
         .sheet(item: $deletingFolder) { folder in
             ConfirmationSheet(
-                title: "Удалить папку?",
-                message: "Записи останутся в разделе «Без папки»",
-                actionTitle: "Удалить папку",
+                title: L("Удалить папку?"),
+                message: L("Записи останутся в разделе «Без папки»"),
+                actionTitle: L("Удалить папку"),
                 role: .destructive
             ) { state.removeFolder(folder) }
         }
@@ -221,7 +221,7 @@ struct LibrarySidebar: View {
                             }
                             if !state.otherFolderMatches.isEmpty {
                                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                                    let heading = sectionHeader("В ДРУГИХ ПАПКАХ", count: state.otherFolderMatches.count)
+                                    let heading = sectionHeader(L("В ДРУГИХ ПАПКАХ"), count: state.otherFolderMatches.count)
                                         .measuredForInterfaceTest(.sidebarOtherFoldersHeading)
                                     if state.filtered.isEmpty {
                                         heading.measuredForInterfaceTest(.sidebarSectionHeading)
@@ -271,7 +271,7 @@ struct LibrarySidebar: View {
                 if state.searchInProgress {
                     ProgressView().controlSize(.small)
                 } else if state.visibleMeetings.isEmpty && !(state.showingTrash && state.trashPurgeProgress != nil) {
-                    screenText(state.showingTrash ? "Корзина пуста" : "Записи не найдены")
+                    screenText(state.showingTrash ? L("Корзина пуста") : L("Записи не найдены"))
                         .textStyle(PisaDesign.Typography.footnote).foregroundStyle(Color.mutedInk)
                 }
             }
@@ -363,12 +363,30 @@ struct LibrarySidebar: View {
             }
             .accessibilityLabel(section.title)
             .accessibilityValue(typographicText(isCollapsed
-                ? "Свёрнуто, \(section.meetings.count) записей"
-                : "Развёрнуто"))
+                ? collapsedSectionAccessibilityValue(count: section.meetings.count)
+                : L("Развёрнуто")))
             .shapeAwarePlainButton()
             .measuredForInterfaceTest(.sidebarDateSectionToggle(section.id))
         } else {
             label
+        }
+    }
+
+    private func collapsedSectionAccessibilityValue(count: Int) -> String {
+        if PisaL10n.currentLanguage == .english {
+            return count == 1
+                ? Lfmt("Свёрнуто, %lld запись", Int64(count))
+                : Lfmt("Свёрнуто, %lld записей", Int64(count))
+        }
+        switch (abs(count) % 100, abs(count) % 10) {
+        case (11...14, _):
+            return Lfmt("Свёрнуто, %lld записей", Int64(count))
+        case (_, 1):
+            return Lfmt("Свёрнуто, %lld запись", Int64(count))
+        case (_, 2...4):
+            return Lfmt("Свёрнуто, %lld записи", Int64(count))
+        default:
+            return Lfmt("Свёрнуто, %lld записей", Int64(count))
         }
     }
 
@@ -464,11 +482,11 @@ struct LibrarySidebar: View {
     }
 
     private var scopedFolderHeading: String {
-        if state.unfiledOnly { return "БЕЗ ПАПКИ" }
+        if state.unfiledOnly { return L("БЕЗ ПАПКИ") }
         if let name = state.folders.first(where: { $0.id == state.folderFilter })?.name {
-            return "В «\(name.uppercased(with: Locale(identifier: "ru_RU")))»"
+            return Lfmt("В «%@»", name.uppercased(with: PisaL10n.currentLocale))
         }
-        return "В ПАПКЕ"
+        return L("В ПАПКЕ")
     }
 
     @ViewBuilder
@@ -603,30 +621,30 @@ struct LibrarySidebar: View {
 
     private func transcriptionLabel(for meeting: Meeting) -> String? {
         guard meeting.deletedAt == nil else { return nil }
-        if state.isQueued(meeting.id) { return "В очереди" }
+        if state.isQueued(meeting.id) { return L("В очереди") }
         if state.recordingMeetingID == meeting.id, state.livePaused {
-            return "Расшифровка на паузе"
+            return L("Расшифровка на паузе")
         }
         if meeting.status == .recorded, !meeting.audioFiles.isEmpty,
            state.recordingMeetingID != meeting.id, state.savingMeetingID != meeting.id {
-            return "Ещё не расшифрована"
+            return L("Ещё не расшифрована")
         }
         // Existing entries persist the interruption message, including stops before the first checkpoint.
         if meeting.status == .failed,
            meeting.error == TranscriptionStatus.stoppedMessage || meeting.error == TranscriptionStatus.interruptedMessage {
-            return "Остановлена"
+            return L("Остановлена")
         }
         guard meeting.status == .processing, state.processingID == meeting.id else { return nil }
         if state.recordingMeetingID == meeting.id {
-            return "Расшифровка"
+            return L("Расшифровка")
         }
         let usesSavedAudioProgress = !state.liveStatus.isEmpty
         let fraction = usesSavedAudioProgress
             ? state.liveAudioProgress(for: meeting)
             : state.phase.isEmpty ? nil : state.progress
-        guard let fraction, fraction.isFinite else { return "Расшифровка" }
+        guard let fraction, fraction.isFinite else { return L("Расшифровка") }
         let percent = (min(max(fraction, 0), 1) * 100).rounded(usesSavedAudioProgress ? .down : .toNearestOrEven)
-        return "Расшифровка · \(Int(percent))%"
+        return Lfmt("Расшифровка · %lld%%", Int64(percent))
     }
 
     private func recordingDate(_ date: Date, prefix: String = "", prefersCompact: Bool = false) -> some View {
@@ -645,9 +663,9 @@ struct LibrarySidebar: View {
     private func recordingStatus(_ started: Date, meetingID: UUID, showsLabel: Bool) -> some View {
         HStack(spacing: PisaDesign.Spacing.inline) {
             Circle().fill(Color.recordingRed).frame(width: 6, height: 6)
-                .accessibilityLabel(screenText("Идёт запись")).accessibilityHidden(showsLabel)
+                .accessibilityLabel(screenText(L("Идёт запись"))).accessibilityHidden(showsLabel)
             if showsLabel {
-                screenText("Идёт запись").foregroundStyle(Color.recordingRed)
+                screenText(L("Идёт запись")).foregroundStyle(Color.recordingRed)
             }
             RecordingElapsed(started: started, fixedWidth: false)
                 .measuredForInterfaceTest(.sidebarRecordingElapsed(meetingID))
@@ -687,8 +705,8 @@ struct LibrarySidebar: View {
                 }
                 .measuredForInterfaceTest(.sidebarFolder(folder.id))
                 .popupContextMenu {
-                    [NativeActionMenuItem("Изменить папку…") { editingFolder = folder; folderName = folder.name; folderEditor = true },
-                     NativeActionMenuItem("Удалить папку") { deletingFolder = folder }]
+                    [NativeActionMenuItem(L("Изменить папку…")) { editingFolder = folder; folderName = folder.name; folderEditor = true },
+                     NativeActionMenuItem(L("Удалить папку")) { deletingFolder = folder }]
                 }
                 .opacity(activeFolderDrag?.id == folder.id ? 0.45 : 1)
                 .onGeometryChange(for: CGRect.self) { geometry in
@@ -850,7 +868,7 @@ struct LibrarySidebar: View {
                         FolderIcon.image("trash", size: PisaDesign.Typography.footnote.size * textScale)
                             .frame(width: 20, height: PisaDesign.Metrics.navigationRowHeight)
                     }
-                    screenText(progress == nil ? "Корзина" : "Очищаем…")
+                    screenText(progress == nil ? L("Корзина") : L("Очищаем…"))
                         .lineLimit(1)
                         .measuredForInterfaceTest(.sidebarTrashLabel)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -992,35 +1010,49 @@ struct MeetingActionSet {
             items.forEach { $0.isEnabled = canModify }
             return items
         }
-        let move = NSMenuItem(title: "Переместить в папку", action: nil, keyEquivalent: "")
+        let move = NSMenuItem(title: L("Переместить в папку"), action: nil, keyEquivalent: "")
         move.submenu = nativeActionMenu(items: folderMenuItems)
         move.isEnabled = state.canMove(meeting)
-        let share = NSMenuItem(title: "Поделиться", action: nil, keyEquivalent: "")
+        let share = NSMenuItem(title: L("Поделиться"), action: nil, keyEquivalent: "")
         share.submenu = nativeActionMenu(items: shareMenuItems)
         share.isEnabled = canShare
-        let transcribeItem: NSMenuItem
+        let transcribeItems: [NSMenuItem]
         if state.processingID == meeting.id && state.recordingMeetingID != meeting.id {
-            transcribeItem = NativeActionMenuItem(
-                state.isStoppingProcessing ? "Останавливаю…" : "Остановить обработку",
+            transcribeItems = [NativeActionMenuItem(
+                state.isStoppingProcessing ? L("Останавливаю…") : L("Остановить обработку"),
                 enabled: !state.isStoppingProcessing
             ) {
                 state.cancelProcessing(for: meeting.id)
-            }
+            }]
         } else if state.isQueued(meeting.id) {
-            transcribeItem = NativeActionMenuItem("Убрать из очереди", enabled: true) {
+            transcribeItems = [NativeActionMenuItem(L("Убрать из очереди"), enabled: true) {
                 state.cancelQueued(meeting.id)
-            }
+            }]
         } else {
             let item = transcribe.nativeItem
             item.isEnabled = canModify && item.isEnabled
-            transcribeItem = item
+            let otherLanguage: MeetingLanguage = (meeting.language ?? state.preferences.meetingLanguage) == .russian ? .english : .russian
+            let alternateTitle = otherLanguage == .english ? L("Расшифровать на английском") : L("Расшифровать на русском")
+            let alternateItem = NativeActionMenuItem(
+                alternateTitle,
+                enabled: canModify && !state.modelSetup.busy && state.hasAudio(meeting)
+            ) {
+                if meeting.status == .ready {
+                    state.reprocessLanguageOverride = otherLanguage
+                    state.reprocessTarget = meeting
+                } else {
+                    state.setMeetingLanguage(otherLanguage, for: meeting.id)
+                    state.enqueue(meeting.id)
+                }
+            }
+            transcribeItems = [item, alternateItem]
         }
         return [
             rename.nativeItem, move,
             .separator(),
             share,
             .separator(),
-            transcribeItem,
+        ] + transcribeItems + [
             .separator(),
             trash.nativeItem
         ]
@@ -1032,19 +1064,19 @@ struct MeetingActionSet {
 
     func shareMenuItems(beforeExport: @escaping () -> Void) -> [NSMenuItem] {
         [
-            NativeActionMenuItem("Скопировать расшифровку", enabled: state.canExport(meeting)) {
+            NativeActionMenuItem(L("Скопировать расшифровку"), enabled: state.canExport(meeting)) {
                 beforeExport()
                 _ = state.copyTranscript(meeting)
             },
-            NativeActionMenuItem("Расшифровка в MD…", enabled: state.canExport(meeting)) {
+            NativeActionMenuItem(L("Расшифровка в MD…"), enabled: state.canExport(meeting)) {
                 beforeExport()
                 state.exportTranscript(meeting)
             },
-            NativeActionMenuItem("Расшифровка в PDF…", enabled: state.canExport(meeting)) {
+            NativeActionMenuItem(L("Расшифровка в PDF…"), enabled: state.canExport(meeting)) {
                 beforeExport()
                 state.exportTranscriptPDF(meeting)
             },
-            NativeActionMenuItem("Аудио…", enabled: state.canExportAudio(meeting)) {
+            NativeActionMenuItem(L("Аудио…"), enabled: state.canExportAudio(meeting)) {
                 beforeExport()
                 Task { await state.exportAudio(meeting) }
             }
@@ -1057,33 +1089,34 @@ struct MeetingActionSet {
         func folderItem(_ title: String, icon: String, selected: Bool, action: @escaping () -> Void) -> NSMenuItem {
             NativeActionMenuItem(title, icon: FolderIcon.menuImage(icon), selected: selected, perform: action)
         }
-        var items: [NSMenuItem] = [folderItem("Без папки", icon: "doc", selected: meeting.folderID == nil) { state.move(meeting, to: nil) }]
+        var items: [NSMenuItem] = [folderItem(L("Без папки"), icon: "doc", selected: meeting.folderID == nil) { state.move(meeting, to: nil) }]
         if !state.folders.isEmpty { items.append(.separator()) }
         items += state.folders.map { folder in
             folderItem(folder.name, icon: folder.iconName, selected: meeting.folderID == folder.id) { state.move(meeting, to: folder.id) }
         }
         if meeting.deletedAt == nil {
             items.append(.separator())
-            items.append(folderItem("Новая папка…", icon: "folder.badge.plus", selected: false) { beforeNewFolder(); state.newFolderMeeting = meeting })
+            items.append(folderItem(L("Новая папка…"), icon: "folder.badge.plus", selected: false) { beforeNewFolder(); state.newFolderMeeting = meeting })
         }
         return items
     }
 
-    var rename: Item { Item(title: "Переименовать…", enabled: state.canRename(meeting)) { state.renameTarget = meeting } }
+    var rename: Item { Item(title: L("Переименовать…"), enabled: state.canRename(meeting)) { state.renameTarget = meeting } }
     var transcribe: Item {
         let isFinalized = meeting.status == .ready
-        let title = isFinalized ? "Расшифровать заново" : meeting.status == .failed ? "Продолжить расшифровку" : "Расшифровать"
+        let title = isFinalized ? L("Расшифровать заново") : meeting.status == .failed ? L("Продолжить расшифровку") : L("Расшифровать")
         return Item(title: title, enabled: !state.modelSetup.busy && state.hasAudio(meeting)) {
             if isFinalized {
+                state.reprocessLanguageOverride = nil
                 state.reprocessTarget = meeting
             } else {
                 state.enqueue(meeting.id)
             }
         }
     }
-    var trash: Item { Item(title: "В корзину", role: .destructive, enabled: state.canTrash(meeting)) { state.trash(meeting) } }
-    var restore: Item { Item(title: "Восстановить") { state.trash(meeting, restore: true) } }
-    var deletePermanently: Item { Item(title: "Удалить", role: .destructive) { state.permanentDeleteTarget = meeting } }
+    var trash: Item { Item(title: L("В корзину"), role: .destructive, enabled: state.canTrash(meeting)) { state.trash(meeting) } }
+    var restore: Item { Item(title: L("Восстановить")) { state.trash(meeting, restore: true) } }
+    var deletePermanently: Item { Item(title: L("Удалить"), role: .destructive) { state.permanentDeleteTarget = meeting } }
 }
 
 struct NameEditor: View {
@@ -1097,10 +1130,10 @@ struct NameEditor: View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
             SectionHeading(title, style: .dialog)
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                FormTextField(title: "Название", text: $name, isFocused: $focused, onSubmit: submit)
+                FormTextField(title: L("Название"), text: $name, isFocused: $focused, onSubmit: submit)
                     .measuredForInterfaceTest(.renameField)
             }
-            HStack(spacing: PisaDesign.Spacing.related) { screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction); Spacer(); screenButton("Сохранить") { submit() }.actionButton(.primary).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction) }
+            HStack(spacing: PisaDesign.Spacing.related) { screenButton(L("Отмена")) { dismiss() }.actionButton().keyboardShortcut(.cancelAction); Spacer(); screenButton(L("Сохранить")) { submit() }.actionButton(.primary).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).keyboardShortcut(.defaultAction) }
         }.dialogContent().frame(width: 420).onAppear { name = initial; focused = true }
     }
     private func submit() { guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }; save(name); dismiss() }
@@ -1184,35 +1217,37 @@ struct FolderEditor: View {
     @State private var name = ""
     @State private var symbol = "folder"
     @State private var nameFocused = false
-    private let icons: [(String, String)] = [
-        ("folder", "Папка"), ("briefcase", "Проекты"), ("person", "Встречи один на один"), ("person.2", "Команда"),
-        ("person.3", "Общие собрания"), ("bubble.left.and.bubble.right", "Обсуждения"), ("phone", "Звонки"), ("video", "Видеовстречи"),
-        ("doc.text", "Документы"), ("graduationcap", "Обучение"), ("lightbulb", "Идеи"), ("calendar", "Планирование"),
-        ("checkmark.circle", "Задачи"), ("flag", "Цели"), ("star", "Избранное"), ("airplane", "Командировки"),
-        ("building.2", "Компания"), ("globe", "Международные проекты"), ("map", "География"), ("chart.bar", "Аналитика"),
-        ("chevron.left.forwardslash.chevron.right", "Разработка"), ("shippingbox", "Продукт"), ("megaphone", "Маркетинг"), ("creditcard", "Финансы"),
-        ("cart", "Продажи"), ("person.crop.rectangle", "Найм"), ("headphones", "Поддержка"), ("paintpalette", "Дизайн"),
-        ("exclamationmark.triangle", "Риски"), ("lock.shield", "Безопасность"), ("ladybug", "Тестирование"), ("arrow.triangle.branch", "Процессы"),
-        (FolderIcon.necktie, "Планёрки и встречи с руководством"), (FolderIcon.gavel, "Обратная связь"),
-        ("waveform.path.ecg", "MBR и обзоры результатов"), ("safari", "Стратегия"),
-        ("heart", "HR-встречи"), ("arrow.triangle.2.circlepath", "Регулярные синки"),
-        ("link", "Партнёрства"), ("mappin.and.ellipse", "Городские проекты и GR"),
-        ("sparkles", "AI и автоматизация"), ("flame", "Интенсивы и приоритеты"),
-        ("target", "Челенджи и роадмап"), ("building.columns", "РГ, советы и комитеты"),
-        ("square.stack.3d.up", "Платформа, данные и CDP"), ("chart.line.uptrend.xyaxis", "Рост и метрики"),
-        ("car", "Авто и транспорт"), ("banknote", "Бюджет и экономика")
-    ]
+    private var icons: [(String, String)] {
+        [
+            ("folder", L("Папка")), ("briefcase", L("Проекты")), ("person", L("Встречи один на один")), ("person.2", L("Команда")),
+            ("person.3", L("Общие собрания")), ("bubble.left.and.bubble.right", L("Обсуждения")), ("phone", L("Звонки")), ("video", L("Видеовстречи")),
+            ("doc.text", L("Документы")), ("graduationcap", L("Обучение")), ("lightbulb", L("Идеи")), ("calendar", L("Планирование")),
+            ("checkmark.circle", L("Задачи")), ("flag", L("Цели")), ("star", L("Избранное")), ("airplane", L("Командировки")),
+            ("building.2", L("Компания")), ("globe", L("Международные проекты")), ("map", L("География")), ("chart.bar", L("Аналитика")),
+            ("chevron.left.forwardslash.chevron.right", L("Разработка")), ("shippingbox", L("Продукт")), ("megaphone", L("Маркетинг")), ("creditcard", L("Финансы")),
+            ("cart", L("Продажи")), ("person.crop.rectangle", L("Найм")), ("headphones", L("Поддержка")), ("paintpalette", L("Дизайн")),
+            ("exclamationmark.triangle", L("Риски")), ("lock.shield", L("Безопасность")), ("ladybug", L("Тестирование")), ("arrow.triangle.branch", L("Процессы")),
+            (FolderIcon.necktie, L("Планёрки и встречи с руководством")), (FolderIcon.gavel, L("Обратная связь")),
+            ("waveform.path.ecg", L("MBR и обзоры результатов")), ("safari", L("Стратегия")),
+            ("heart", L("HR-встречи")), ("arrow.triangle.2.circlepath", L("Регулярные синки")),
+            ("link", L("Партнёрства")), ("mappin.and.ellipse", L("Городские проекты и GR")),
+            ("sparkles", L("AI и автоматизация")), ("flame", L("Интенсивы и приоритеты")),
+            ("target", L("Челенджи и роадмап")), ("building.columns", L("РГ, советы и комитеты")),
+            ("square.stack.3d.up", L("Платформа, данные и CDP")), ("chart.line.uptrend.xyaxis", L("Рост и метрики")),
+            ("car", L("Авто и транспорт")), ("banknote", L("Бюджет и экономика"))
+        ]
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
-            SectionHeading(folder == nil ? "Новая папка" : "Изменить папку", style: .dialog)
+            SectionHeading(folder == nil ? L("Новая папка") : L("Изменить папку"), style: .dialog)
             HStack(spacing: PisaDesign.Spacing.related) {
                 FolderIcon.image(symbol, size: 18)
                     .font(PisaDesign.Typography.Icon.medium).foregroundStyle(Color.ink).frame(width: 32, height: 32)
-                FormTextField(title: "Название папки", text: $name, isFocused: $nameFocused, onSubmit: submit)
+                FormTextField(title: L("Название папки"), text: $name, isFocused: $nameFocused, onSubmit: submit)
                     .measuredForInterfaceTest(.folderName)
             }
             VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-            screenText("Иконка папки").textStyle(PisaDesign.Typography.detailMedium).foregroundStyle(Color.mutedInk)
+            screenText(L("Иконка папки")).textStyle(PisaDesign.Typography.detailMedium).foregroundStyle(Color.mutedInk)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(32), spacing: PisaDesign.Spacing.inline), count: 8), spacing: PisaDesign.Spacing.inline) {
                 ForEach(icons, id: \.0) { item in
                     Button { symbol = item.0 } label: {
@@ -1229,10 +1264,10 @@ struct FolderEditor: View {
             }
             }
             HStack(spacing: PisaDesign.Spacing.related) {
-                screenButton("Отмена") { dismiss() }.actionButton().keyboardShortcut(.cancelAction)
+                screenButton(L("Отмена")) { dismiss() }.actionButton().keyboardShortcut(.cancelAction)
                     .measuredForInterfaceTest(.folderCancel)
                 Spacer()
-                screenButton(folder == nil ? "Создать папку" : "Сохранить") { submit() }
+                screenButton(folder == nil ? L("Создать папку") : L("Сохранить")) { submit() }
                     .actionButton(.primary).disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .keyboardShortcut(.defaultAction)
                     .measuredForInterfaceTest(.folderSave)

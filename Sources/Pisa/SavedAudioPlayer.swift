@@ -60,7 +60,7 @@ struct SavedAudioPlayer: View {
                     HStack(spacing: PisaDesign.Spacing.inline) {
                         HStack(spacing: PisaDesign.Spacing.related) {
                             HStack(spacing: PisaDesign.Spacing.inline) {
-                                let playLabel = isPlaying ? "Пауза" : "Воспроизвести"
+                                let playLabel = isPlaying ? L("Пауза") : L("Воспроизвести")
                                 Button(action: togglePlayback) {
                                     Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                                         .textStyle(PisaDesign.Typography.detailMedium)
@@ -69,8 +69,8 @@ struct SavedAudioPlayer: View {
                                 .actionButton(size: .small)
                                 .accessibilityLabel(playLabel)
                                 .screenHelp(playLabel)
-                                skipButton("Назад на 15 секунд", icon: "gobackward.15", seconds: -15)
-                                skipButton("Вперёд на 15 секунд", icon: "goforward.15", seconds: 15)
+                                skipButton(L("Назад на 15 секунд"), icon: "gobackward.15", seconds: -15)
+                                skipButton(L("Вперёд на 15 секунд"), icon: "goforward.15", seconds: 15)
                             }
                             speedSelector
                             if !transcript.isEmpty { followButton }
@@ -110,7 +110,7 @@ struct SavedAudioPlayer: View {
     }
 
     private var followButton: some View {
-        let label = followsTranscript ? "Приостановить слежение за расшифровкой" : "Следить за расшифровкой"
+        let label = followsTranscript ? L("Приостановить слежение за расшифровкой") : L("Следить за расшифровкой")
         return Button {
             if followsTranscript { followsTranscript = false }
             else { resumeFollowing() }
@@ -148,7 +148,7 @@ struct SavedAudioPlayer: View {
                                     in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                 }
                 .shapeAwarePlainButton()
-                .accessibilityLabel("Скорость воспроизведения \(speed.rawValue)")
+                .accessibilityLabel(Lfmt("Скорость воспроизведения %@", speed.rawValue))
                 .accessibilityAddTraits(playbackSpeed == speed ? .isSelected : [])
             }
         }
@@ -198,9 +198,9 @@ struct SavedAudioPlayer: View {
         .accessibilityRepresentation {
             if duration > 0 {
                 Slider(value: Binding(get: { shownPosition }, set: selectPosition), in: 0...duration) {
-                    screenText("Позиция воспроизведения")
+                    screenText(L("Позиция воспроизведения"))
                 }
-                .accessibilityValue("\(recordingTimecode(shownPosition)) из \(recordingTimecode(duration))")
+                .accessibilityValue(Lfmt("%@ из %@", recordingTimecode(shownPosition), recordingTimecode(duration)))
             }
         }
     }
@@ -279,7 +279,7 @@ struct SavedAudioPlayer: View {
         guard let request else { return }
         if playbackUnavailable {
             self.request = nil
-            if case .segment = request { state.message = "Аудио этой встречи недоступно" }
+            if case .segment = request { state.message = L("Аудио этой встречи недоступно") }
             return
         }
         guard let item, player.currentItem === item else { return }
@@ -290,7 +290,7 @@ struct SavedAudioPlayer: View {
             togglePlayback()
         case .segment(let id, let time):
             guard time.isFinite, time < duration else {
-                state.message = "Аудио этого фрагмента недоступно"
+                state.message = L("Аудио этого фрагмента недоступно")
                 return
             }
             if currentSegmentID == id, player.timeControlStatus != .paused {
@@ -482,7 +482,7 @@ struct WaveformHover: View {
                         .fixedSize(horizontal: true, vertical: false)
                     if let speaker, !speaker.isEmpty {
                         screenText("·")
-                        screenText(speaker).lineLimit(1)
+                        screenText(displaySpeakerName(speaker)).lineLimit(1)
                     }
                 }
                 .textStyle(PisaDesign.Typography.footnoteMedium)

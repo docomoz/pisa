@@ -112,7 +112,7 @@ final class MCPBackgroundService {
             return registerAndProbe(service: service, expectedBuildVersion: expectedBuildVersion)
 
         @unknown default:
-            return .error("Неизвестный статус фоновой службы MCP")
+            return .error(L("Неизвестный статус фоновой службы MCP"))
         }
     }
 
@@ -143,7 +143,7 @@ final class MCPBackgroundService {
             if reply.buildVersion == expectedBuildVersion {
                 return .enabled
             }
-            return .error("Версия фоновой службы MCP не совпадает (\(reply.buildVersion))")
+            return .error(Lfmt("Версия фоновой службы MCP не совпадает (%@)", reply.buildVersion))
         case .failure(let error):
             if service.status == .requiresApproval {
                 return .requiresApproval
@@ -155,15 +155,15 @@ final class MCPBackgroundService {
     nonisolated private static func describeXPCError(_ error: MCPXPCClientError) -> String {
         switch error {
         case .invalidRequestSize:
-            return "Превышен размер запроса XPC"
+            return L("Превышен размер запроса XPC")
         case .invalidResponseSize:
-            return "Превышен размер ответа XPC"
+            return L("Превышен размер ответа XPC")
         case .protocolVersionMismatch(let expected, let actual):
-            return "Несовместимая версия протокола MCP (\(actual), ожидается \(expected))"
+            return Lfmt("Несовместимая версия протокола MCP (%lld, ожидается %lld)", Int64(actual), Int64(expected))
         case .serviceUnavailable(let message):
             return message
         case .timeout:
-            return "Фоновая служба MCP не ответила вовремя"
+            return L("Фоновая служба MCP не ответила вовремя")
         case .remoteError(let message):
             return message
         }

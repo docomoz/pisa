@@ -70,7 +70,7 @@ struct ConfirmationSheet: View {
         VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
             SectionHeading(title, subtitle: message, style: .dialog)
             HStack(spacing: PisaDesign.Spacing.related) {
-                screenButton("Отмена", role: .cancel) { dismiss() }
+                screenButton(L("Отмена"), role: .cancel) { dismiss() }
                     .actionButton().focused($cancelFocused)
                     .keyboardShortcut(.cancelAction)
                     .onKeyPress(.return) { dismiss(); return .handled }
@@ -129,7 +129,7 @@ struct SearchField: View {
             )
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .shapeAwarePlainButton(Circle()).screenHelp("Очистить поиск")
+                    .shapeAwarePlainButton(Circle()).screenHelp(L("Очистить поиск"))
             }
         }.textStyle(resolvedStyle)
             .padding(.horizontal, PisaDesign.Spacing.related)
