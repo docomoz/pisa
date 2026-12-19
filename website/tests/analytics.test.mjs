@@ -18,13 +18,14 @@ test('measurement ID persists in configuration and can be explicitly overridden'
   assert.throws(() => measurementIdFromConfig(config, { PISYA_GA_MEASUREMENT_ID: 'G-<BAD>' }), /GA4 measurement ID/);
 });
 
-function page(id, { pathname = '/', search = '?secret=private', title = 'Pisa — главная' } = {}) {
+function page(id, { pathname = '/', search = '?secret=private', title = 'Pisa — главная', lang = 'ru' } = {}) {
   const scripts = [];
   const listeners = {};
   const timers = [];
   const navigations = [];
   const document = {
     title,
+    documentElement: { lang },
     querySelector: () => id ? { content: id } : null,
     createElement: () => ({}),
     head: { appendChild: script => scripts.push(script) },
@@ -71,6 +72,11 @@ test('analytics config requests one automatic page view with page title and UTM-
     'https://getpisa.app/cases/zoom/?utm_source=telegram&utm_medium=post&utm_campaign=launch&utm_content=btn&utm_term=mac',
   );
   assert.equal(utmConfig[2].page_title, 'Pisa');
+  assert.equal(utmConfig[2].site_locale, 'ru');
+
+  const enState = page('G-TEST123', { pathname: '/en/', search: '', title: 'Pisa EN', lang: 'en' });
+  const enConfig = enState.window.dataLayer.find(args => args[0] === 'config');
+  assert.equal(enConfig[2].site_locale, 'en');
 });
 
 test('analytics sends only allowed events and enumerated link values', () => {
@@ -109,6 +115,10 @@ test('analytics sends only allowed events and enumerated link values', () => {
   state.window.pisaTrack('install_guide_click', 'secret');
   state.window.pisaTrack('download_click', 'hero');
   state.window.pisaTrack('download_click', 'secret');
+  state.window.pisaTrack('language_switch', 'en');
+  state.window.pisaTrack('language_switch', 'ru');
+  state.window.pisaTrack('language_switch', 'de');
+  click('/en/#mcp', { 'data-analytics-location': 'header' });
   const events = state.window.dataLayer.filter(args => args[0] === 'event');
   assert.deepEqual(Array.from(events, args => args[1]), [
     'install_guide_click', 'install_guide_click', 'install_guide_click', 'install_guide_click',
@@ -123,7 +133,11 @@ test('analytics sends only allowed events and enumerated link values', () => {
     'demo_video_interaction', 'demo_video_interaction',
     'homebrew_spoiler_open',
     'download_click', 'download_click',
+    'language_switch', 'language_switch',
+    'mcp_guide_click',
   ]);
+  assert.deepEqual(Array.from(events.slice(30, 32), args => args[2].target_language), ['en', 'ru']);
+  assert.equal(events[32][2].cta_location, 'header');
   assert.deepEqual(Array.from(events.slice(0, 5), args => args[2].cta_location), ['header', 'hero', 'install', 'hero', 'hero']);
   assert.equal(events[5][2].cta_location, 'header');
   assert.deepEqual(Array.from(events.slice(6, 10), args => args[2].github_destination), ['source', 'install_guide', 'privacy', 'issues']);
@@ -175,6 +189,8 @@ test('all tracked page links and mobile copy CTAs have an allowed classification
   const pageFiles = [
     '../dist/index.html',
     '../dist/privacy/index.html',
+    '../dist/en/index.html',
+    '../dist/en/privacy/index.html',
     '../dist/cases/index.html',
     ...CASES.map(item => `../dist/cases/${item.slug}/index.html`),
   ];

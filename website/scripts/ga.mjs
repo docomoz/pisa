@@ -27,6 +27,7 @@ export const EVENTS = [
   'github_click',
   'install_guide_click',
   'contact_click',
+  'language_switch',
 ];
 
 const TRAFFIC = [
@@ -143,6 +144,8 @@ function normalizePath(rawPath) {
   const clean = String(rawPath || '/').split('?')[0].split('#')[0] || '/';
   if (clean === '/index.html') return '/';
   if (clean === '/privacy' || clean === '/privacy/index.html') return '/privacy/';
+  if (clean === '/en' || clean === '/en/index.html') return '/en/';
+  if (clean === '/en/privacy' || clean === '/en/privacy/index.html') return '/en/privacy/';
   if (clean === '/cases' || clean === '/cases/index.html') return '/cases/';
   const caseMatch = clean.match(/^\/cases\/([^/]+?)(?:\/index\.html)?\/?$/);
   if (caseMatch) return `/cases/${caseMatch[1]}/`;

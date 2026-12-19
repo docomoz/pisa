@@ -1079,8 +1079,10 @@ const axisLabel = {
 
 const PAGE_LABELS = {
   '/': 'Главная страница',
+  '/en/': 'Главная страница (EN)',
   '/cases/': 'Каталог сценариев',
   '/privacy/': 'Политика конфиденциальности',
+  '/en/privacy/': 'Конфиденциальность (EN)',
   '/cases/it-meetings/': 'IT-встречи и дейли',
   '/cases/product-management/': 'Продуктовые встречи',
   '/cases/managers-and-1on1/': 'Руководители и 1-on-1',
@@ -1129,6 +1131,7 @@ const EVENT_GROUPS = [
       { key: 'cases_filter_select', label: 'Фильтр сценариев' },
       { key: 'github_click', label: 'Переход на GitHub', pin: true },
       { key: 'contact_click', label: 'Контакт (Telegram / почта)' },
+      { key: 'language_switch', label: 'Переключение языка (RU ↔ EN)' },
     ],
   },
 ];
@@ -1540,10 +1543,15 @@ function eventsCard(row, bd) {
 
 function pagesCard(bd) {
   const pages = bd?.pages || [];
+  const totalViews = pages.reduce((sum, x) => sum + (x.views || 0), 0);
+  const enViews = pages.filter((x) => x.path === '/en/' || x.path.startsWith('/en/')).reduce((sum, x) => sum + (x.views || 0), 0);
+  const pagesSub = enViews > 0 && totalViews > 0
+    ? `просмотры · посетители · EN ${pct(enViews, totalViews)}`
+    : 'просмотры · посетители';
   return `<section class="card">
     <div class="card-head">
       <h2>Страницы и сценарии</h2>
-      <p class="card-sub">просмотры · посетители</p>
+      <p class="card-sub">${pagesSub}</p>
     </div>
     ${barList(pages, {
       value: (x) => x.views,

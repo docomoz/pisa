@@ -58,8 +58,14 @@ test('shape joins traffic, events, normalized pages, filtered campaigns, and hou
       { dateRange: 'today', pagePath: '/cases/zoom', screenPageViews: 5, activeUsers: 4 },
       { dateRange: 'today', pagePath: '/cases/zoom/?utm_source=tg', screenPageViews: 7, activeUsers: 6 },
       { dateRange: 'today', pagePath: '/index.html', screenPageViews: 30, activeUsers: 20 },
+      { dateRange: 'today', pagePath: '/en', screenPageViews: 4, activeUsers: 3 },
+      { dateRange: 'today', pagePath: '/en/index.html', screenPageViews: 6, activeUsers: 5 },
+      { dateRange: 'today', pagePath: '/en/privacy', screenPageViews: 2, activeUsers: 2 },
     ],
-    events: [{ dateRange: 'today', eventName: 'download_click', eventCount: 9, activeUsers: 6 }],
+    events: [
+      { dateRange: 'today', eventName: 'download_click', eventCount: 9, activeUsers: 6 },
+      { dateRange: 'today', eventName: 'language_switch', eventCount: 3, activeUsers: 3 },
+    ],
     macDownloads: [{ dateRange: 'today', activeUsers: 5, eventCount: 5 }],
     mobileCopies: [{ dateRange: 'today', activeUsers: 3, eventCount: 3 }],
     os: [{ dateRange: 'today', operatingSystem: 'Macintosh', activeUsers: 28, sessions: 34 }],
@@ -85,7 +91,11 @@ test('shape joins traffic, events, normalized pages, filtered campaigns, and hou
   assert.deepEqual(shaped.pages.today, [
     { path: '/', views: 30, activeUsers: 20 },
     { path: '/cases/zoom/', views: 12, activeUsers: 6 },
+    { path: '/en/', views: 10, activeUsers: 5 },
+    { path: '/en/privacy/', views: 2, activeUsers: 2 },
   ]);
+  assert.ok(EVENTS.includes('language_switch'));
+  assert.equal(shaped.events.today.find(e => e.name === 'language_switch')?.count, 3);
   assert.equal(shaped.realtime, 3);
 });
 

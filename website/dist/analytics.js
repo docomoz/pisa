@@ -23,10 +23,12 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
   let pageReferrer = '';
   try { if (document.referrer) pageReferrer = new URL(document.referrer).origin; } catch {}
   const pageTitle = document.title?.trim() || 'Pisa';
+  const siteLocale = document.documentElement?.lang?.toLowerCase().startsWith('en') ? 'en' : 'ru';
   gtag('config', measurementId, {
     page_location: pageLocation,
     page_referrer: pageReferrer,
     page_title: pageTitle,
+    site_locale: siteLocale,
     allow_google_signals: false,
     allow_ad_personalization_signals: false,
   });
@@ -35,6 +37,7 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
   const locations = new Set(['header', 'hero', 'install']);
   const destinations = new Set(['source', 'install_guide', 'privacy', 'issues']);
   const caseCategories = new Set(['all', 'it', 'management', 'ai', 'business', 'calls']);
+  const languages = new Set(['ru', 'en']);
   const tabIds = new Set([
     'demo', 'theme_light', 'theme_dark',
     'mcp_day', 'mcp_promises', 'mcp_spec',
@@ -57,6 +60,8 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
       gtag('event', name, { tab_id: value });
     } else if (name === 'demo_video_interaction' && videoActions.has(value)) {
       gtag('event', name, { video_action: value });
+    } else if (name === 'language_switch' && languages.has(value)) {
+      gtag('event', name, { target_language: value });
     } else if (simpleEvents.has(name)) {
       gtag('event', name);
     }
@@ -65,9 +70,24 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
     const link = event.target.closest?.('a');
     if (!link) return;
     const href = link.getAttribute('href');
-    if (href === '#install-guide' || href === '/#install-guide') {
+    const langTarget = link.getAttribute('data-analytics-lang');
+    if (langTarget && languages.has(langTarget)) {
+      if (!event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && (!link.target || link.target === '_self') && link.href) {
+        event.preventDefault();
+        let navigated = false;
+        const navigate = () => {
+          if (!navigated) { navigated = true; window.location.assign(link.href); }
+        };
+        gtag('event', 'language_switch', { target_language: langTarget, event_callback: navigate, event_timeout: 350 });
+        window.setTimeout(navigate, 350);
+      } else {
+        window.pisaTrack('language_switch', langTarget);
+      }
+      return;
+    }
+    if (href === '#install-guide' || href === '/#install-guide' || href === '/en/#install-guide') {
       window.pisaTrack('install_guide_click', link.getAttribute('data-analytics-location'));
-    } else if (href === '#mcp' || href === '/#mcp') {
+    } else if (href === '#mcp' || href === '/#mcp' || href === '/en/#mcp') {
       window.pisaTrack('mcp_guide_click', link.getAttribute('data-analytics-location'));
     } else if (href === '/download') {
       const location = link.getAttribute('data-analytics-location');
