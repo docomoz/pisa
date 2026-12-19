@@ -559,6 +559,7 @@
 "Показать плеер" = "Show player";
 "Поле имени пустое. Введите имя, чтобы сохранить изменение." = "The name field is empty. Enter a name to save your change.";
 "Получайте от ИИ‑ассистента итоги встреч и список задач" = "Let your AI assistant summarize meetings and extract action items";
+"Получать бета-версии" = "Receive beta updates";
 "Понятно" = "OK";
 "Порт 127.0.0.1:%lld уже занят другой программой" = "Port 127.0.0.1:%lld is already in use by another app";
 "После остановки обрабатывается оставшийся хвост. Пауза распознавания не останавливает запись." = "Any remaining audio is processed after stopping. Pausing recognition does not stop recording.";
@@ -617,6 +618,7 @@
 "Разрешите фоновую службу Pisa в настройках macOS: Основные → Объекты входа" = "Allow Pisa's background service in System Settings: General → Login Items";
 "Разрешить MCP читать библиотеку" = "Allow MCP to read library";
 "Разрешить доступ" = "Allow Access";
+"Ранний доступ к новым функциям, которые ещё тестируются" = "Early access to new features that are still in testing";
 "Распознавание не вернуло результат" = "Transcription returned no result";
 "Распознавание обновлено" = "Speech Recognition Updated";
 "Распознаю · %@" = "Transcribing · %@";

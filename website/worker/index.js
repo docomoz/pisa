@@ -1,10 +1,22 @@
 const APPCAST_URL = 'https://github.com/docomoz/pisa/releases/latest/download/pisa-updates.xml';
 const RELEASE_PAGE = 'https://github.com/docomoz/pisa/releases/latest';
 
+function stableAppcastItem(xml) {
+  // Skip Sparkle channel-tagged prereleases (e.g. <sparkle:channel>beta</sparkle:channel>)
+  // so the website always serves the latest stable release.
+  for (const match of xml.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item\s*>/gi)) {
+    const item = match[1];
+    if (!/<sparkle:channel\b[^>]*>[\s\S]*?<\/sparkle:channel\s*>/i.test(item)) {
+      return item;
+    }
+  }
+  return null;
+}
+
 export function downloadFromAppcast(xml) {
-  // The feed is created with each release. Use the first item only, and never
+  // The feed is created with each release. Use the first stable item only, and never
   // redirect to a different project, host, file type, or mismatched version.
-  const firstItem = xml.match(/<item\b[^>]*>([\s\S]*?)<\/item\s*>/i)?.[1];
+  const firstItem = stableAppcastItem(xml);
   const url = firstItem?.match(/<enclosure\b[^>]*\burl\s*=\s*["']([^"']+)["']/i)?.[1];
   const pattern = /^https:\/\/github\.com\/docomoz\/pisa\/releases\/download\/v(\d+\.\d+\.\d+)\/Pisa-\1-arm64\.dmg$/;
   return url && pattern.test(url) ? url : null;
@@ -19,7 +31,7 @@ const RELEASE_TIME_ZONE = 'Europe/Moscow';
 
 export function releaseDateFromAppcast(xml) {
   if (!versionFromAppcast(xml)) return null;
-  const firstItem = xml.match(/<item\b[^>]*>([\s\S]*?)<\/item\s*>/i)?.[1];
+  const firstItem = stableAppcastItem(xml);
   const date = new Date(firstItem?.match(/<pubDate>([^<]{1,64})<\/pubDate>/i)?.[1] ?? NaN);
   return Number.isNaN(date.getTime()) ? null : date;
 }

@@ -99,4 +99,11 @@ final class AppUpdateStatusTests: XCTestCase {
         XCTAssertEqual(installingNow.settingsButtonTitle, "Подготовка обновления…")
         XCTAssertEqual(installingNow.menuItemTitle, "Подготовка обновления…")
     }
+
+    func testBetaChannelAllowanceDefaultsOffAndEnablesBetaChannel() {
+        XCTAssertEqual(AppUpdateChannel.beta, "beta")
+        XCTAssertEqual(AppUpdateChannel.betaPreferenceKey, "betaUpdatesEnabled")
+        XCTAssertEqual(AppUpdateChannel.allowedChannels(receivesBetaUpdates: false), [])
+        XCTAssertEqual(AppUpdateChannel.allowedChannels(receivesBetaUpdates: true), ["beta"])
+    }
 }

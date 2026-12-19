@@ -83,6 +83,7 @@ enum TrackedSetting: String, CaseIterable {
     case quietProcessing = "quiet_processing"
     case launchAtLogin = "launch_at_login"
     case autoUpdates = "auto_updates"
+    case betaUpdates = "beta_updates"
 }
 
 struct UsageEvent: Codable, Equatable {

@@ -64,7 +64,16 @@ description: Use when the user asks to cut or publish a Pisa release (e.g., "д�
 2. Обнови `docomoz/homebrew-tap`: скопируй `build/release-v<VERSION>/pisa.rb` в `Casks/pisa.rb`, проверь формулу командой `brew audit --cask --strict --online docomoz/tap/pisa` и отправь изменения в tap.
 3. Если в релиз входят изменения сайта (`website/`), прогони `npm --prefix website test`, собери архив `node website/scripts/package-vps.mjs /tmp/pisa-site.tar.gz` и выкати его на VPS `getpisa.app` по инструкции `website/deploy/README.md`. С Linux-сервера BB деплой на `getpisa.app` (`root@152.228.96.148`, `HostKeyAlias=pisya.app`, ключ `~/.ssh/pisya-site`) можно выполнять напрямую через `bb terminal run --machine host_dbbj67z8z2`: передать архив со сверкой `sha256`, запустить `deploy/install.sh`, проверить `http://127.0.0.1:4174/` и `http://127.0.0.1:4174/download`, и при сбое откатить симлинк `current` на предыдущий релиз. После успешного локального прогона на VPS обязательно проверь `https://getpisa.app/` снаружи: HTTP/1.1 `HEAD` с `User-Agent: TelegramBot (like TwitterBot)` для `/` и `assets/og-image.png` (`200`, точный `Content-Length`, без `Transfer-Encoding: chunked`), а также TLS 1.2 RSA handshake (`ECDHE-RSA-AES128-GCM-SHA256`) и цепочку сертификата до `ISRG Root X1`.
 
-## 7. Границы
+## 7. Бета-релиз в канал `beta`
+
+1. Скачай действующий стабильный `pisa-updates.xml` из последнего стабильного релиза (`gh release download <LATEST_TAG> -p pisa-updates.xml -O /tmp/stable-pisa-updates.xml`).
+2. Собери и нотаризуй DMG на ветке `beta` (`./scripts/build.sh --notarize`) и сформируй объединённый подписанный appcast:
+   ```sh
+   ./scripts/prepare-release.sh --channel beta --base-feed /tmp/stable-pisa-updates.xml build/Pisa-<VERSION>-arm64.dmg <beta-notes.md>
+   ```
+3. Опубликуй GitHub **Pre-release** (`gh release create v<VERSION>-beta --prerelease ...` с `Pisa-<VERSION>-arm64.dmg` и `SHA256SUMS`), а затем обнови только `pisa-updates.xml` в текущем **Latest**-релизе (`gh release upload <LATEST_TAG> build/release-v<VERSION>-beta/pisa-updates.xml --clobber`). Homebrew tap и пометку **Latest** не меняй.
+
+## 8. Границы
 
 - Не пушь временные ветки `bb/thr_*` в публичный репозиторий; коммить и пушь в `origin/main` с последующей синхронизацией worktree.
 - Не публикуй GitHub Release, не обновляй Homebrew tap и не выкатывай сайт до завершения сборки, нотаризации и всех обязательных проверок.

@@ -5773,6 +5773,7 @@ private final class LayoutSuite {
                     }
                     _ = host.scrollToBottom()
                     checkCheckbox(.automaticUpdates, in: host)
+                    checkCheckbox(.betaUpdates, in: host)
                     checkCheckbox(.usageAnalytics, in: host)
                     check(host.frames[.updateFooterLink] == nil, "settings never show the install link")
                     try checkSettingsUpdateStates(state: state, scale: scale)
@@ -7098,6 +7099,11 @@ private final class LayoutSuite {
                     equal(langOptions[1].height, langOptions[2].height, "English interface language options share height")
                 }
                 try saveScreenshot("en-settings-general-\(percent)", in: host)
+                _ = host.scrollToBottom()
+                checkCheckbox(.automaticUpdates, in: host)
+                checkCheckbox(.betaUpdates, in: host)
+                checkCheckbox(.usageAnalytics, in: host)
+                try saveScreenshot("en-settings-general-updates-\(percent)", in: host)
             }
 
             // 2. Settings -> Recording (100% & 120%)
@@ -7396,7 +7402,10 @@ private final class LayoutSuite {
                 .settingsTextScaleOption(110),
                 .settingsTextScaleOption(120),
             ]
-            if updatesReady { detailControls.append(.settingsCheckbox(.automaticUpdates)) }
+            if updatesReady {
+                detailControls.append(.settingsCheckbox(.automaticUpdates))
+                detailControls.append(.settingsCheckbox(.betaUpdates))
+            }
             try host.assertTabSequence(detailControls)
             if canCheckUpdates { host.tab() }
             try host.assertTabSequence([.settingsCheckbox(.usageAnalytics), first])

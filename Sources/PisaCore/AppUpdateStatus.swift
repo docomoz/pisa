@@ -1,5 +1,14 @@
 import Foundation
 
+public enum AppUpdateChannel {
+    public static let beta = "beta"
+    public static let betaPreferenceKey = "betaUpdatesEnabled"
+
+    public static func allowedChannels(receivesBetaUpdates: Bool) -> Set<String> {
+        receivesBetaUpdates ? [beta] : []
+    }
+}
+
 public enum AppUpdatePhase: Equatable, Sendable {
     case idle
     case checking

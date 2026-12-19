@@ -3,6 +3,13 @@ import Combine
 import CryptoKit
 import Sparkle
 
+enum PisaL10n {
+    static func tr(_ key: String) -> String { key }
+    static func fmt(_ key: String, _ args: CVarArg...) -> String {
+        String(format: key, arguments: args)
+    }
+}
+
 @main
 enum AppUpdateChecksProbe {
     @MainActor
@@ -97,6 +104,27 @@ enum AppUpdateChecksProbe {
             require(!updates.isBusy, "A failed download should not stay busy")
             require(updates.settingsButtonTitle == "Проверить обновления…", "Settings button title did not reset after failed download")
             require(updates.menuItemTitle == "Проверить обновления…", "Menu item title did not reset after failed download")
+            return
+        case "beta-channel":
+            require(!updates.receivesBetaUpdates, "Beta updates must be disabled by default")
+            require(wait { updates.canCheck }, "The initial stable-only check did not finish")
+            require(!foundUpdate, "Stable-only channel must ignore beta-tagged updates")
+            require(updates.phase == .idle, "Ignoring a beta update should leave phase in idle")
+            updates.setReceivesBetaUpdates(true)
+            require(updates.receivesBetaUpdates, "Beta updates toggle should turn on")
+            require(UserDefaults.standard.bool(forKey: AppUpdateChannel.betaPreferenceKey),
+                    "Beta updates preference should persist in UserDefaults")
+            updates.checkAutomatically()
+            require(wait { foundUpdate && updates.canCheck }, "Enabling beta updates should discover the beta-tagged update")
+            require(!app.windows.contains(where: \.isVisible), "Beta channel background check should not open a visible window")
+            foundUpdate = false
+            updates.setReceivesBetaUpdates(false)
+            require(!updates.receivesBetaUpdates, "Beta updates toggle should turn off")
+            require(!UserDefaults.standard.bool(forKey: AppUpdateChannel.betaPreferenceKey),
+                    "Disabling beta updates should persist false in UserDefaults")
+            updates.checkAutomatically()
+            require(wait { updates.canCheck }, "Post-opt-out check did not finish")
+            require(!foundUpdate, "Disabling beta updates should ignore beta-tagged updates again")
             return
         default:
             break

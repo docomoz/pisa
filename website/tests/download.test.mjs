@@ -77,3 +77,30 @@ test('formats the release date in Moscow time and omits the current year', () =>
   assert.equal(releaseDateFromAppcast(`<rss><item><pubDate>soon</pubDate><enclosure url="${dmg}" /></item></rss>`), null);
   assert.equal(releaseDateFromAppcast('<rss><item><pubDate>Tue, 24 Nov 2026 20:38:04 +0300</pubDate></item></rss>'), null);
 });
+
+test('skips beta-channel Sparkle items and picks the latest stable release', () => {
+  const betaDmg = 'https://github.com/docomoz/pisa/releases/download/v1.3.0-beta/Pisa-1.3.0-arm64.dmg';
+  const combined = `<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
+    <item>
+      <sparkle:channel>beta</sparkle:channel>
+      <pubDate>Wed, 25 Nov 2026 12:00:00 +0300</pubDate>
+      <enclosure url="${betaDmg}" />
+    </item>
+    <item>
+      <pubDate>Tue, 24 Nov 2026 23:30:00 +0000</pubDate>
+      <enclosure url="${dmg}" />
+    </item>
+  </channel></rss>`;
+  assert.equal(downloadFromAppcast(combined), dmg);
+  assert.equal(versionFromAppcast(combined), '1.2.3');
+  assert.deepEqual(
+    formatReleaseDate(releaseDateFromAppcast(combined), new Date('2026-12-01T12:00:00Z')),
+    { label: '25 ноября', iso: '2026-11-25' }
+  );
+
+  const betaOnly = `<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel>
+    <item><sparkle:channel>beta</sparkle:channel><enclosure url="${dmg}" /></item>
+  </channel></rss>`;
+  assert.equal(downloadFromAppcast(betaOnly), null);
+  assert.equal(versionFromAppcast(betaOnly), null);
+});

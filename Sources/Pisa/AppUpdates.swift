@@ -12,6 +12,7 @@ final class AppUpdates: NSObject, ObservableObject {
     @Published private(set) var isReady = false
     @Published private(set) var canCheck = false
     @Published private(set) var installsAutomatically = false
+    @Published private(set) var receivesBetaUpdates = false
     @Published private(set) var phase: AppUpdatePhase = .idle
 
     var canInstallUpdate: Bool { false }
@@ -26,6 +27,7 @@ final class AppUpdates: NSObject, ObservableObject {
     func checkAutomatically() {}
     func check() {}
     func setAutomaticInstallation(_ enabled: Bool) {}
+    func setReceivesBetaUpdates(_ enabled: Bool) {}
 }
 #else
 @MainActor
@@ -35,13 +37,21 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
     @Published private(set) var isReady = false
     @Published private(set) var canCheck = false
     @Published private(set) var installsAutomatically = false
+    @Published private(set) var receivesBetaUpdates: Bool
     @Published private var hasDownloadedUpdate = false
     @Published private(set) var phase: AppUpdatePhase = .idle
+    private let defaults: UserDefaults
     private var sessionInProgress = false
     private var isShowingUpdatePrompt = false
     private var sessionTerminalStateReached = false
     private var controller: SPUStandardUpdaterController?
     private var observations: Set<AnyCancellable> = []
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.receivesBetaUpdates = defaults.bool(forKey: AppUpdateChannel.betaPreferenceKey)
+        super.init()
+    }
 
     var canInstallUpdate: Bool { hasDownloadedUpdate && canCheck }
 
@@ -123,6 +133,19 @@ final class AppUpdates: NSObject, ObservableObject, SPUUpdaterDelegate {
 #if !PISA_UPDATE_PROBE
         Analytics.setting(.autoUpdates, enabled: enabled)
 #endif
+    }
+
+    func setReceivesBetaUpdates(_ enabled: Bool) {
+        guard receivesBetaUpdates != enabled else { return }
+        receivesBetaUpdates = enabled
+        defaults.set(enabled, forKey: AppUpdateChannel.betaPreferenceKey)
+#if !PISA_UPDATE_PROBE
+        Analytics.setting(.betaUpdates, enabled: enabled)
+#endif
+    }
+
+    func allowedChannels(for updater: SPUUpdater) -> Set<String> {
+        AppUpdateChannel.allowedChannels(receivesBetaUpdates: receivesBetaUpdates)
     }
 
     private func syncPhaseWithUpdaterState(sessionStarted: Bool) {

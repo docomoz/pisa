@@ -65,6 +65,22 @@ DMG для Apple Silicon, подписанный список обновлен�
 3. Проверьте готовый релиз после загрузки DMG из GitHub: убедитесь, что Gatekeeper принимает образ и `Pisa.app` (`spctl --assess` и `xcrun stapler validate`), выполните первый запуск `Pisa.app` из «Программ» без снятия карантина через `xattr` и проверьте «Проверить обновления…» в предыдущей версии с поддержкой Sparkle.
 4. Скопируйте сгенерированный `pisa.rb` в `Casks/` репозитория tap, проверьте `brew audit --cask --strict --online docomoz/tap/pisa` и опубликуйте изменение. Строка `auto_updates true` сообщает Homebrew, что Pisa сама устанавливает новые версии. Для принудительного обновления через Homebrew используйте `brew upgrade --cask --greedy docomoz/tap/pisa`.
 
+## Бета-канал Sparkle (`beta`)
+
+В DMG-версии Pisa в разделе «Настройки → Основные → Обновления Pisa» есть выключенный по умолчанию чекбокс «Получать бета-версии» (`UserDefaults` ключ `betaUpdatesEnabled`). Когда он включён, делегат Sparkle возвращает `allowedChannels = ["beta"]` и видит в общем подписанном `pisa-updates.xml` как стабильные релизы, так и сборки с `<sparkle:channel>beta</sparkle:channel>`. Стабильные установки и сайт `getpisa.app/download` пропускают элементы с `<sparkle:channel>`.
+
+Чтобы опубликовать бета-сборку из ветки `beta`:
+
+1. Скачайте текущий стабильный `pisa-updates.xml` из последнего релиза (`gh release download <latest-tag> -p pisa-updates.xml -O /tmp/stable-pisa-updates.xml`).
+2. Соберите и нотаризуйте DMG (`./scripts/build.sh --notarize`), затем объедините бета-элемент со стабильным appcast:
+   ```sh
+   ./scripts/prepare-release.sh --channel beta \
+     --base-feed /tmp/stable-pisa-updates.xml \
+     build/Pisa-1.0.80-arm64.dmg /path/to/beta-notes.md
+   ```
+3. Создайте GitHub Pre-release с тегом `v1.0.80-beta` и файлами `Pisa-1.0.80-arm64.dmg` и `SHA256SUMS` (`gh release create v1.0.80-beta --prerelease ...`).
+4. Обновите подписанный `pisa-updates.xml` в текущем **Latest**-релизе (`gh release upload <latest-tag> build/release-v1.0.80-beta/pisa-updates.xml --clobber`), не меняя Homebrew Cask и не снимая пометку **Latest** со стабильного релиза.
+
 ## Канал Mac App Store и TestFlight
 
 Для Mac App Store на той же ветке `main` собирается отдельный таргет `PisaAppStore` (`com.docomoz.pisa.mas`, `PisaStore.app`, схема `pisa-store://`, флаг компиляции `PISA_APP_STORE`). В этой сборке исключены Sparkle, переключатель обновлений/бета-канала, TelemetryDeck, App Group, `LaunchAgent` и внешние MCP-хелперы; вместо stdio+XPC работает встроенный Streamable HTTP MCP на `127.0.0.1`.

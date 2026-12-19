@@ -43,9 +43,11 @@ def run(probe: Path, scenario: str, versions: tuple[int, ...]) -> None:
             if self.path != "/appcast.xml":
                 return self.send_error(404)
             version = versions[min(len(requests), len(versions)) - 1]
+            channel_tag = "<sparkle:channel>beta</sparkle:channel>" if scenario == "beta-channel" else ""
             signed = f'sparkle:edSignature="{signature}"' if signature else ""
             feed = f"""<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
             <channel><title>Pisa update test</title><item><title>Version {version}</title>
+            {channel_tag}
             <sparkle:version>{version}</sparkle:version>
             <sparkle:shortVersionString>{version}.0</sparkle:shortVersionString>
             <enclosure url="http://127.0.0.1:{self.server.server_port}/update.zip" length="{len(archive) or 1}"
@@ -57,7 +59,7 @@ def run(probe: Path, scenario: str, versions: tuple[int, ...]) -> None:
             self.wfile.write(feed)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Appcast) as server:
-        downloads = scenario in ("download", "failed-download")
+        downloads = scenario in ("download", "failed-download", "beta-channel")
         info = {
             "CFBundleIdentifier": "com.docomoz.pisa.updateprobe." + uuid.uuid4().hex,
             "CFBundleExecutable": probe.name,
@@ -90,9 +92,12 @@ def run(probe: Path, scenario: str, versions: tuple[int, ...]) -> None:
             subprocess.run([probe, scenario, workspace], check=True, timeout=40)
         finally:
             server.shutdown()
-        expected = ["/appcast.xml"] * len(versions)
-        if downloads:
-            expected.append("/update.zip")
+        if scenario == "beta-channel":
+            expected = ["/appcast.xml", "/appcast.xml", "/update.zip", "/appcast.xml"]
+        else:
+            expected = ["/appcast.xml"] * len(versions)
+            if downloads:
+                expected.append("/update.zip")
         if requests != expected:
             raise SystemExit(f"{scenario}: expected {expected}, got {requests}")
         print(f"PASS: {scenario}")
@@ -101,7 +106,9 @@ def run(probe: Path, scenario: str, versions: tuple[int, ...]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("framework_dir", type=Path, nargs="?", default=FRAMEWORK)
-    framework = parser.parse_args().framework_dir.resolve()
+    parser.add_argument("--scenario", action="append", dest="scenarios", help="Run only specific scenario(s)")
+    args = parser.parse_args()
+    framework = args.framework_dir.resolve()
     if not (framework / "Sparkle.framework").is_dir():
         parser.error(f"Resolve Xcode packages first or pass the directory containing Sparkle.framework: {framework}")
     app_info = plistlib.loads((ROOT / "Resources/Info.plist").read_bytes())
@@ -122,11 +129,18 @@ def main() -> None:
             ROOT / "Sources/Pisa/AppUpdates.swift",
             Path(__file__).with_name("AppUpdateChecksProbe.swift"), "-o", probe,
         ], check=True)
-        run(probe, "launch", (2,))
-        run(probe, "activity", (1, 2))
-        run(probe, "disabled", (2,))
-        run(probe, "failed-download", (2,))
-        run(probe, "download", (2,))
+        all_scenarios = [
+            ("launch", (2,)),
+            ("activity", (1, 2)),
+            ("disabled", (2,)),
+            ("failed-download", (2,)),
+            ("download", (2,)),
+            ("beta-channel", (2, 2, 2)),
+        ]
+        selected = set(args.scenarios) if args.scenarios else None
+        for name, versions in all_scenarios:
+            if selected is None or name in selected:
+                run(probe, name, versions)
 
 
 if __name__ == "__main__":

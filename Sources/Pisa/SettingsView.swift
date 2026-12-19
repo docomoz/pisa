@@ -3,7 +3,7 @@ import AppKit
 import AVFoundation
 
 enum SettingsCheckbox: Hashable {
-    case automaticRecording, backgroundTranscription, launchAtLogin, quietProcessing, autoExport, mcpAccess, automaticUpdates, usageAnalytics
+    case automaticRecording, backgroundTranscription, launchAtLogin, quietProcessing, autoExport, mcpAccess, automaticUpdates, betaUpdates, usageAnalytics
 }
 
 @MainActor
@@ -483,7 +483,7 @@ struct SettingsView: View {
             }
 
 #if !PISA_APP_STORE
-            // Sparkle updates and any DMG beta-channel controls are excluded from Mac App Store builds.
+            // Sparkle updates and DMG beta-channel controls are excluded from Mac App Store builds.
             FormSection(L("Обновления Pisa"), subtitle: L("Новые версии загружаются с GitHub"), headingStyle: .settingsSection) {
                 let updatePresentation = self.updatePresentation
                 settingsCheckboxGroup(.automaticUpdates) {
@@ -493,18 +493,26 @@ struct SettingsView: View {
                     )).disabled(!updatePresentation.isReady)
                 } details: {
                     SupportingText(L("Если выключить, Pisa сообщит о новой версии и предложит установить её вручную"), style: PisaDesign.Typography.caption)
-                    HStack(spacing: PisaDesign.Spacing.related) {
-                        screenButton(updatePresentation.settingsButtonTitle) { updates.check() }
-                            .actionButton(size: .small)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .disabled(!updatePresentation.canCheck)
-                            .measuredForInterfaceTest(.settingsUpdateCheckButton)
-                        if updatePresentation.isBusy {
-                            ProgressView()
-                                .controlSize(.small)
-                                .accessibilityHidden(true)
-                                .measuredForInterfaceTest(.settingsUpdateCheckProgress)
-                        }
+                }
+                settingsCheckboxGroup(.betaUpdates) {
+                    screenToggle(L("Получать бета-версии"), isOn: Binding(
+                        get: { updates.receivesBetaUpdates },
+                        set: { updates.setReceivesBetaUpdates($0) }
+                    )).disabled(!updatePresentation.isReady)
+                } details: {
+                    SupportingText(L("Ранний доступ к новым функциям, которые ещё тестируются"), style: PisaDesign.Typography.caption)
+                }
+                HStack(spacing: PisaDesign.Spacing.related) {
+                    screenButton(updatePresentation.settingsButtonTitle) { updates.check() }
+                        .actionButton(size: .small)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .disabled(!updatePresentation.canCheck)
+                        .measuredForInterfaceTest(.settingsUpdateCheckButton)
+                    if updatePresentation.isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityHidden(true)
+                            .measuredForInterfaceTest(.settingsUpdateCheckProgress)
                     }
                 }
             }

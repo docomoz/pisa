@@ -2,10 +2,13 @@
 set -euo pipefail
 
 allow_unnotarized=0
+channel=""
+base_feed=""
+release_tag=""
 positional=()
 
 usage() {
-    print -u2 "Использование: $0 [--allow-unnotarized] <Pisa-версия-arm64.dmg> <заметки-к-релизу.md>"
+    print -u2 "Использование: $0 [--allow-unnotarized] [--channel beta --base-feed <pisa-updates.xml>] [--tag <тег>] <Pisa-версия-arm64.dmg> <заметки-к-релизу.md>"
 }
 
 while (( $# > 0 )); do
@@ -14,8 +17,23 @@ while (( $# > 0 )); do
             allow_unnotarized=1
             shift
             ;;
+        --channel)
+            if (( $# < 2 )); then usage; exit 1; fi
+            channel="$2"
+            shift 2
+            ;;
+        --base-feed)
+            if (( $# < 2 )); then usage; exit 1; fi
+            base_feed="$2"
+            shift 2
+            ;;
+        --tag)
+            if (( $# < 2 )); then usage; exit 1; fi
+            release_tag="$2"
+            shift 2
+            ;;
         -h|--help)
-            print "Использование: $0 [--allow-unnotarized] <Pisa-версия-arm64.dmg> <заметки-к-релизу.md>"
+            print "Использование: $0 [--allow-unnotarized] [--channel beta --base-feed <pisa-updates.xml>] [--tag <тег>] <Pisa-версия-arm64.dmg> <заметки-к-релизу.md>"
             exit 0
             ;;
         --)
@@ -46,6 +64,21 @@ fi
 
 dmg="${positional[1]:A}"
 notes="${positional[2]:A}"
+if [[ -n "$channel" && "$channel" != "beta" ]]; then
+    print -u2 "Поддерживается только канал --channel beta"
+    exit 1
+fi
+if [[ "$channel" == "beta" && -z "$base_feed" ]]; then
+    print -u2 "Для --channel beta укажите текущий стабильный --base-feed <pisa-updates.xml>, чтобы сохранить стабильный релиз в ленте"
+    exit 1
+fi
+if [[ -n "$base_feed" ]]; then
+    if [[ ! -f "$base_feed" ]]; then
+        print -u2 "Файл базового appcast не найден: $base_feed"
+        exit 1
+    fi
+    base_feed="${base_feed:A}"
+fi
 cd "$(dirname "$0")/.."
 
 sparkle="$PWD/build/SourcePackages/artifacts/sparkle/Sparkle/bin"
@@ -133,17 +166,60 @@ fi
 hdiutil detach "$mount_path" -quiet
 mounted=0
 
-asset_url="https://github.com/docomoz/pisa/releases/download/v$version/"
+if [[ -z "$release_tag" ]]; then
+    release_tag="${channel:+v$version-$channel}"
+    release_tag="${release_tag:-v$version}"
+fi
+
+asset_url="https://github.com/docomoz/pisa/releases/download/$release_tag/"
+release_link="https://github.com/docomoz/pisa/releases/latest"
+appcast_args=(--account pisya --maximum-deltas 0 --embed-release-notes)
+if [[ -n "$channel" ]]; then
+    release_link="https://github.com/docomoz/pisa/releases/tag/$release_tag"
+    appcast_args+=(--channel "$channel")
+fi
+if [[ -n "$base_feed" ]]; then
+    cp "$base_feed" "$scratch/assets/pisa-updates.xml"
+fi
+
 cp "$notes" "${staged_dmg:r}.md"
-"$sparkle/generate_appcast" --account pisya --maximum-deltas 0 --embed-release-notes \
-    --link https://github.com/docomoz/pisa/releases/latest --download-url-prefix "$asset_url" "$scratch/assets"
+"$sparkle/generate_appcast" "${appcast_args[@]}" \
+    --link "$release_link" --download-url-prefix "$asset_url" "$scratch/assets"
 feed="$scratch/assets/pisa-updates.xml"
 "$sparkle/sign_update" --account pisya --verify "$feed"
 
-# Installed copies with the previous bundle ID need a manual migration.
-for legacy_name in appcast.xml pisa-appcast.xml; do
-legacy_feed="$scratch/$legacy_name"
-cat > "$legacy_feed" <<EOF
+if [[ "$channel" == "beta" ]]; then
+    python3 - "$feed" "$build_number" <<'VERIFY_PY'
+import sys, xml.etree.ElementTree as ET
+feed_path, expected_build = sys.argv[1], sys.argv[2]
+ns = {"sparkle": "http://www.andymatuschak.org/xml-namespaces/sparkle"}
+items = ET.parse(feed_path).getroot().findall("./channel/item")
+has_stable = any(not i.findtext("sparkle:channel", default="", namespaces=ns).strip() for i in items)
+has_beta = any(
+    i.findtext("sparkle:channel", default="", namespaces=ns).strip() == "beta"
+    and i.findtext("sparkle:version", default="", namespaces=ns).strip() == expected_build
+    for i in items
+)
+if not has_stable:
+    raise SystemExit("В объединённом pisa-updates.xml не осталось стабильного релиза без <sparkle:channel>")
+if not has_beta:
+    raise SystemExit(f"В объединённом pisa-updates.xml не найден beta-релиз для сборки {expected_build}")
+VERIFY_PY
+fi
+
+sha256=$(shasum -a 256 "$staged_dmg" | cut -d ' ' -f 1)
+out="$PWD/build/release-$release_tag"
+mkdir -p "$out"
+
+if [[ -n "$channel" ]]; then
+    cp "$staged_dmg" "$feed" "$out/"
+    printf '%s  %s\n' "$sha256" "${dmg:t}" > "$out/SHA256SUMS"
+    print "Готово ($channel): $out"
+else
+    # Installed copies with the previous bundle ID need a manual migration.
+    for legacy_name in appcast.xml pisa-appcast.xml; do
+    legacy_feed="$scratch/$legacy_name"
+    cat > "$legacy_feed" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
@@ -160,18 +236,15 @@ cat > "$legacy_feed" <<EOF
   </channel>
 </rss>
 EOF
-"$sparkle/sign_update" --account pisya "$legacy_feed"
-"$sparkle/sign_update" --account pisya --verify "$legacy_feed"
-done
+    "$sparkle/sign_update" --account pisya "$legacy_feed"
+    "$sparkle/sign_update" --account pisya --verify "$legacy_feed"
+    done
 
+    sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$sha256/g" \
+        packaging/homebrew/pisa.rb.in > "$scratch/pisa.rb"
+    ruby -c "$scratch/pisa.rb"
 
-sha256=$(shasum -a 256 "$staged_dmg" | cut -d ' ' -f 1)
-sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$sha256/g" \
-    packaging/homebrew/pisa.rb.in > "$scratch/pisa.rb"
-ruby -c "$scratch/pisa.rb"
-
-out="$PWD/build/release-v$version"
-mkdir -p "$out"
-cp "$staged_dmg" "$feed" "$scratch/appcast.xml" "$scratch/pisa-appcast.xml" "$scratch/pisa.rb" "$out/"
-printf '%s  %s\n' "$sha256" "${dmg:t}" > "$out/SHA256SUMS"
-print "Готово: $out"
+    cp "$staged_dmg" "$feed" "$scratch/appcast.xml" "$scratch/pisa-appcast.xml" "$scratch/pisa.rb" "$out/"
+    printf '%s  %s\n' "$sha256" "${dmg:t}" > "$out/SHA256SUMS"
+    print "Готово: $out"
+fi
