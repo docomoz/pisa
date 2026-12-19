@@ -184,12 +184,29 @@ export async function handleRequest(request, fetchFeed = fetch) {
     }
   }
   const assetMap = typeof ASSETS !== 'undefined' ? ASSETS : {};
+  const resolveLocalizedPair = path => {
+    if (path === '/' || path === '/index.html' || path === '/en' || path === '/en/' || path === '/en/index.html') {
+      return { ruPath: '/', enPath: '/en/' };
+    }
+    if (path === '/privacy' || path === '/privacy/' || path === '/privacy/index.html' || path === '/en/privacy' || path === '/en/privacy/' || path === '/en/privacy/index.html') {
+      return { ruPath: '/privacy/', enPath: '/en/privacy/' };
+    }
+    if (path === '/cases' || path === '/cases/' || path === '/cases/index.html' || path === '/en/cases' || path === '/en/cases/' || path === '/en/cases/index.html') {
+      return { ruPath: '/cases/', enPath: '/en/cases/' };
+    }
+    const slugMatch = path.match(/^\/(?:en\/)?cases\/([^/]+?)(?:\/index\.html)?\/?$/);
+    if (slugMatch) {
+      const slug = slugMatch[1];
+      if (Object.hasOwn(assetMap, `/cases/${slug}/index.html`) && Object.hasOwn(assetMap, `/en/cases/${slug}/index.html`)) {
+        return { ruPath: `/cases/${slug}/`, enPath: `/en/cases/${slug}/` };
+      }
+    }
+    return null;
+  };
+  const localizedPair = resolveLocalizedPair(pathname);
   const explicitLang = urlObj.searchParams.get('lang')?.toLowerCase();
-  if ((explicitLang === 'ru' || explicitLang === 'en') && (pathname === '/' || pathname === '/en/' || pathname === '/en' || pathname === '/privacy/' || pathname === '/privacy' || pathname === '/en/privacy/' || pathname === '/en/privacy')) {
-    const isPrivacy = pathname.includes('/privacy');
-    const targetPath = isPrivacy
-      ? (explicitLang === 'en' ? '/en/privacy/' : '/privacy/')
-      : (explicitLang === 'en' ? '/en/' : '/');
+  if ((explicitLang === 'ru' || explicitLang === 'en') && localizedPair) {
+    const targetPath = explicitLang === 'en' ? localizedPair.enPath : localizedPair.ruPath;
     urlObj.searchParams.delete('lang');
     const qs = urlObj.searchParams.toString();
     return new Response(null, {
@@ -211,7 +228,29 @@ export async function handleRequest(request, fetchFeed = fetch) {
   if (pathname === '/en/privacy' || pathname === '/en/privacy/index.html') {
     return new Response(null, { status: 301, headers: { Location: '/en/privacy/', 'Cache-Control': 'no-cache' } });
   }
-  if (pathname === '/' || pathname === '/privacy/') {
+  if (pathname === '/cases' || pathname === '/cases/index.html') {
+    return new Response(null, { status: 301, headers: { Location: '/cases/', 'Cache-Control': 'no-cache' } });
+  }
+  if (pathname === '/en/cases' || pathname === '/en/cases/index.html') {
+    return new Response(null, { status: 301, headers: { Location: '/en/cases/', 'Cache-Control': 'no-cache' } });
+  }
+  const caseRedirectMatch = pathname.match(/^\/cases\/([^/]+?)(?:\/index\.html)?$/);
+  if (caseRedirectMatch) {
+    const slug = caseRedirectMatch[1];
+    const targetAssetKey = `/cases/${slug}/index.html`;
+    if (Object.hasOwn(assetMap, targetAssetKey)) {
+      return new Response(null, { status: 301, headers: { Location: `/cases/${slug}/`, 'Cache-Control': 'no-cache' } });
+    }
+  }
+  const enCaseRedirectMatch = pathname.match(/^\/en\/cases\/([^/]+?)(?:\/index\.html)?$/);
+  if (enCaseRedirectMatch) {
+    const slug = enCaseRedirectMatch[1];
+    const targetAssetKey = `/en/cases/${slug}/index.html`;
+    if (Object.hasOwn(assetMap, targetAssetKey)) {
+      return new Response(null, { status: 301, headers: { Location: `/en/cases/${slug}/`, 'Cache-Control': 'no-cache' } });
+    }
+  }
+  if (localizedPair && pathname === localizedPair.ruPath) {
     const cookieLang = parseLangCookie(request.headers.get('cookie'));
     const ua = request.headers.get('user-agent') || '';
     const isBot = BOT_UA_PATTERN.test(ua);
@@ -220,27 +259,15 @@ export async function handleRequest(request, fetchFeed = fetch) {
       (!cookieLang && preferredLocaleFromAcceptLanguage(request.headers.get('accept-language')) === 'en')
     );
     if (shouldRedirectToEn) {
-      const targetPath = pathname === '/privacy/' ? '/en/privacy/' : '/en/';
       const qs = urlObj.searchParams.toString();
       return new Response(null, {
         status: 302,
         headers: {
-          Location: qs ? `${targetPath}?${qs}` : targetPath,
+          Location: qs ? `${localizedPair.enPath}?${qs}` : localizedPair.enPath,
           'Cache-Control': 'no-cache',
           Vary: 'Accept-Language, Cookie',
         },
       });
-    }
-  }
-  if (pathname === '/cases' || pathname === '/cases/index.html') {
-    return new Response(null, { status: 301, headers: { Location: '/cases/', 'Cache-Control': 'no-cache' } });
-  }
-  const caseRedirectMatch = pathname.match(/^\/cases\/([^/]+?)(?:\/index\.html)?$/);
-  if (caseRedirectMatch) {
-    const slug = caseRedirectMatch[1];
-    const targetAssetKey = `/cases/${slug}/index.html`;
-    if (Object.hasOwn(assetMap, targetAssetKey)) {
-      return new Response(null, { status: 301, headers: { Location: `/cases/${slug}/`, 'Cache-Control': 'no-cache' } });
     }
   }
   const assetKey = pathname === '/'
@@ -263,7 +290,7 @@ export async function handleRequest(request, fetchFeed = fetch) {
     : isEnHome
       ? await renderPage(assetKey, asset, fetchFeed, 'en')
       : Uint8Array.from(atob(asset.data), character => character.charCodeAt(0));
-  const extraHeaders = (pathname === '/' || pathname === '/privacy/') ? { Vary: 'Accept-Language, Cookie' } : {};
+  const extraHeaders = (localizedPair && pathname === localizedPair.ruPath) ? { Vary: 'Accept-Language, Cookie' } : {};
   return new Response(request.method === 'HEAD' ? null : bytes, {
     headers: {
       'Content-Type': asset.type,

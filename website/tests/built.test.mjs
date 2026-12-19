@@ -641,4 +641,32 @@ test('auto-redirects non-Russian browsers by Accept-Language with Cookie overrid
     'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
   }), {}, {});
   assert.equal(ruVisitsEn.status, 200);
+
+  // English browser auto-redirects /cases/ -> /en/cases/ and /cases/zoom/ -> /en/cases/zoom/
+  const enCasesHub = await worker.fetch(reqWith('/cases/', {
+    'accept-language': 'en-US,en;q=0.9',
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  }), {}, {});
+  assert.equal(enCasesHub.status, 302);
+  assert.equal(enCasesHub.headers.get('location'), '/en/cases/');
+  assert.match(enCasesHub.headers.get('vary') || '', /Accept-Language/);
+
+  const enCasesZoom = await worker.fetch(reqWith('/cases/zoom/?utm_source=hn', {
+    'accept-language': 'en-GB,en;q=0.9',
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  }), {}, {});
+  assert.equal(enCasesZoom.status, 302);
+  assert.equal(enCasesZoom.headers.get('location'), '/en/cases/zoom/?utm_source=hn');
+
+  // Explicit ?lang=ru on /cases/zoom/ sets cookie and keeps RU case
+  const switchCaseRu = await worker.fetch(reqWith('/cases/zoom/?lang=ru', {}), {}, {});
+  assert.equal(switchCaseRu.status, 302);
+  assert.equal(switchCaseRu.headers.get('location'), '/cases/zoom/');
+  assert.match(switchCaseRu.headers.get('set-cookie') || '', /pisa_lang=ru;/);
+
+  // Explicit ?lang=en on /en/cases/zoom/ sets cookie and redirects cleanly
+  const switchCaseEn = await worker.fetch(reqWith('/en/cases/zoom/?lang=en', {}), {}, {});
+  assert.equal(switchCaseEn.status, 302);
+  assert.equal(switchCaseEn.headers.get('location'), '/en/cases/zoom/');
+  assert.match(switchCaseEn.headers.get('set-cookie') || '', /pisa_lang=en;/);
 });

@@ -4,8 +4,14 @@ import path from 'node:path';
 
 const SITE_ORIGIN = 'https://getpisa.app';
 const DEFAULT_ROOT = fileURLToPath(new URL('../', import.meta.url));
-const DEFAULT_REQUIREMENTS = 'Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее';
-const DEFAULT_CHAT_FOOT = 'Ссылки <code>pisa://</code> открывают нужную реплику в&nbsp;Pisa сразу на&nbsp;той секунде аудио, чтобы переслушать точные слова';
+const DEFAULT_REQUIREMENTS = {
+  ru: 'Бесплатно · Без аккаунта и&nbsp;подписок · Apple&nbsp;Silicon от&nbsp;8&nbsp;ГБ&nbsp;RAM · macOS&nbsp;15 и&nbsp;новее',
+  en: 'Free · No account or&nbsp;subscriptions · Apple&nbsp;Silicon 8&nbsp;GB+&nbsp;RAM · macOS&nbsp;15+',
+};
+const DEFAULT_CHAT_FOOT = {
+  ru: 'Ссылки <code>pisa://</code> открывают нужную реплику в&nbsp;Pisa сразу на&nbsp;той секунде аудио, чтобы переслушать точные слова',
+  en: '<code>pisa://</code> links open the exact utterance in&nbsp;Pisa at&nbsp;that second of&nbsp;audio so you can replay the exact words',
+};
 const MCP_COMMAND = 'claude mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp';
 const CODEX_MCP_COMMAND = 'codex mcp add pisa -- /Applications/Pisa.app/Contents/Helpers/pisa-mcp';
 const CATEGORY_IDS = {
@@ -14,9 +20,154 @@ const CATEGORY_IDS = {
   'ИИ и база знаний': 'ai',
   'Исследования и бизнес': 'business',
   'Программы для звонков': 'calls',
+  'Engineering & IT': 'it',
+  'Management': 'management',
+  'AI & Knowledge Base': 'ai',
+  'Research & Business': 'business',
+  'Call Apps': 'calls',
 };
 const CATEGORY_FILTER_LABELS = {
   'Программы для звонков': 'Звонки',
+  'Call Apps': 'Calls',
+};
+
+const LOCALE_COPY = {
+  ru: {
+    lang: 'ru',
+    ogLocale: 'ru_RU',
+    ogLocaleAlt: 'en_US',
+    homePath: '/',
+    casesPath: '/cases/',
+    privacyPath: '/privacy/',
+    mcpHref: '/#mcp',
+    featuresHref: '/#features',
+    privacyAnchorHref: '/#privacy',
+    installHref: '/#install-guide',
+    siteCopyUrl: 'https://getpisa.app',
+    brandAria: 'Pisa, на главную страницу',
+    navAria: 'Основная навигация',
+    navMcp: 'Для <span class="nowrap">ИИ-агентов</span>',
+    navFeatures: 'Возможности',
+    navCases: 'Сценарии',
+    navPrivacy: 'Приватность',
+    langSwitchCode: 'EN',
+    langSwitchHreflang: 'en',
+    langSwitchAria: 'English version',
+    langSwitchFooter: 'English',
+    langSwitchQuery: 'en',
+    downloadShort: 'Скачать',
+    downloadMac: 'Скачать для Mac',
+    linkShort: 'Ссылка',
+    linkCopiedShort: 'Скопировано',
+    headerCopyAria: 'Скопировать ссылку на сайт Pisa',
+    copyForMac: 'Скопировать ссылку для Mac',
+    copiedForMac: 'Ссылка скопирована',
+    mobileInstallHint: 'Откройте ссылку на&nbsp;Mac, чтобы скачать приложение',
+    footerTagline: 'Запись и&nbsp;расшифровка встреч на&nbsp;Mac',
+    footerPrivacy: 'Конфиденциальность',
+    footerReleases: 'Версии',
+    footerContact: 'Написать автору',
+    lightboxAria: 'Снимок экрана Pisa',
+    lightboxHint: 'Нажмите на снимок, чтобы приблизить',
+    lightboxClose: 'Закрыть',
+    breadcrumbsAria: 'Хлебные крошки',
+    breadcrumbHome: 'Главная',
+    breadcrumbCases: 'Сценарии',
+    cardMore: 'Открыть сценарий',
+    hubTitle: 'Сценарии использования Pisa — расшифровка встреч на Mac',
+    hubDescription: '16 сценариев записи и расшифровки встреч локально на Mac: IT, менеджмент, Zoom, Контур.Толк, Телемост, Google Meet, Telegram, Obsidian и MCP для ИИ-агента.',
+    hubOgAlt: 'Сценарии использования Pisa на Mac',
+    hubH1: 'Сценарии использования Pisa',
+    hubLead: 'Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;Mac, узнаёт коллег по&nbsp;голосу и&nbsp;отдаёт тексты в&nbsp;оформленный PDF, Markdown для Obsidian или вашему <span class="nowrap">ИИ-агенту</span> по&nbsp;MCP. Выберите сценарий вашей команды.',
+    hubFiltersAria: 'Фильтр сценариев по категориям',
+    hubFilterAll: 'Все',
+    ctaHeading: 'Попробуйте Pisa на&nbsp;ближайшей встрече',
+    comparisonAria: 'Сравнение подходов',
+    shotZoomAria: 'Открыть снимок экрана в полном размере',
+    connectMcp: 'Подключить MCP',
+    chatAria: 'Примеры работы ИИ-агента с библиотекой встреч Pisa по MCP',
+    chatTabsAria: 'Сценарии запросов к ИИ-агенту',
+    chatTabFallback: index => `Сценарий ${index + 1}`,
+    chatMeta: 'ИИ&#8209;агент · MCP Pisa',
+    defaultPromptsTitle: 'Готовые промпты для ИИ&#8209;агента',
+    copyPromptAria: 'Скопировать промпт',
+    copyLabel: 'Копировать',
+    mcpConnectTitle: 'Подключается одной командой&nbsp;— сервер уже внутри приложения',
+    mcpDocLabel: 'Все инструменты MCP',
+    mcpCopyAria: 'Скопировать команду подключения MCP',
+    mcpFineHtml: `Для Codex выполните <code>${CODEX_MCP_COMMAND}</code>&#8288;. Примеры для&nbsp;других клиентов есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Сервер запускается локально по&nbsp;stdio только на&nbsp;чтение, не&nbsp;открывает портов и&nbsp;не&nbsp;передаёт аудио.`,
+    faqHeading: 'Частые вопросы',
+    relatedHeading: 'Другие сценарии',
+    relatedAll: total => `Все ${total}&nbsp;сценариев`,
+  },
+  en: {
+    lang: 'en',
+    ogLocale: 'en_US',
+    ogLocaleAlt: 'ru_RU',
+    homePath: '/en/',
+    casesPath: '/en/cases/',
+    privacyPath: '/en/privacy/',
+    mcpHref: '/en/#mcp',
+    featuresHref: '/en/#features',
+    privacyAnchorHref: '/en/#privacy',
+    installHref: '/en/#install-guide',
+    siteCopyUrl: 'https://getpisa.app/en/',
+    brandAria: 'Pisa, home page',
+    navAria: 'Main navigation',
+    navMcp: 'For <span class="nowrap">AI&nbsp;agents</span>',
+    navFeatures: 'Features',
+    navCases: 'Use Cases',
+    navPrivacy: 'Privacy',
+    langSwitchCode: 'RU',
+    langSwitchHreflang: 'ru',
+    langSwitchAria: 'Русская версия',
+    langSwitchFooter: 'Русский',
+    langSwitchQuery: 'ru',
+    downloadShort: 'Download',
+    downloadMac: 'Download for Mac',
+    linkShort: 'Link',
+    linkCopiedShort: 'Copied',
+    headerCopyAria: 'Copy link to Pisa website',
+    copyForMac: 'Copy link for Mac',
+    copiedForMac: 'Link copied',
+    mobileInstallHint: 'Open this link on your Mac to download the app',
+    footerTagline: 'Local meeting transcription on&nbsp;Mac',
+    footerPrivacy: 'Privacy',
+    footerReleases: 'Releases',
+    footerContact: 'Contact author',
+    lightboxAria: 'Pisa screenshot',
+    lightboxHint: 'Tap screenshot to zoom',
+    lightboxClose: 'Close',
+    breadcrumbsAria: 'Breadcrumbs',
+    breadcrumbHome: 'Home',
+    breadcrumbCases: 'Use Cases',
+    cardMore: 'Open use case',
+    hubTitle: 'Pisa Use Cases — Local Meeting Transcription on Mac',
+    hubDescription: '16 local Mac meeting recording and transcription workflows: engineering, management, Zoom, Google Meet, Telegram, Obsidian, and MCP for AI agents.',
+    hubOgAlt: 'Pisa use cases on Mac',
+    hubH1: 'Pisa Use Cases',
+    hubLead: 'Pisa records and transcribes meetings locally on&nbsp;your Mac, recognizes teammates by&nbsp;voice, and exports transcripts to&nbsp;formatted PDF, Markdown for Obsidian, or&nbsp;your <span class="nowrap">AI&nbsp;agent</span> via MCP. Pick the workflow that fits your team.',
+    hubFiltersAria: 'Filter use cases by category',
+    hubFilterAll: 'All',
+    ctaHeading: 'Try Pisa on your next meeting',
+    comparisonAria: 'Approach comparison',
+    shotZoomAria: 'Open screenshot at full size',
+    connectMcp: 'Connect MCP',
+    chatAria: 'Examples of an AI agent working with Pisa meeting transcripts via MCP',
+    chatTabsAria: 'AI agent query examples',
+    chatTabFallback: index => `Scenario ${index + 1}`,
+    chatMeta: 'AI agent · Pisa MCP',
+    defaultPromptsTitle: 'Ready-to-use prompts for your AI agent',
+    copyPromptAria: 'Copy prompt',
+    copyLabel: 'Copy',
+    mcpConnectTitle: 'Connects with a single command — the server is already inside the app',
+    mcpDocLabel: 'All MCP tools',
+    mcpCopyAria: 'Copy MCP setup command',
+    mcpFineHtml: `For Codex, run <code>${CODEX_MCP_COMMAND}</code>&#8288;. Examples for other clients are in <a class="inline-link" data-lightbox href="/assets/en/settings-mcp.png" aria-label="Pisa Settings, Export &amp; MCP tab. Markdown auto-export and local MCP access setup.">Settings → Export &amp;&nbsp;MCP</a>. The server runs locally over read-only stdio, opens no network ports, and never shares audio.`,
+    faqHeading: 'Frequently asked questions',
+    relatedHeading: 'More use cases',
+    relatedAll: total => `All ${total} use cases`,
+  },
 };
 
 function categoryIdFor(category, index) {
@@ -41,8 +192,17 @@ function wrapPisaScheme(html) {
   return String(html).replace(/<code>pisa:\/\/<\/code>|pisa:\/\//g, '<code>pisa://</code>');
 }
 
-function applyTypographyToText(text) {
-  return String(text)
+function applyTypographyToText(text, locale = 'ru') {
+  const input = String(text);
+  if (locale === 'en') {
+    return input
+      .replace(
+        /(?<=^|[\s(“"—/]|&nbsp;)(\d+(?:[.,]\d+)?)\s+(%|₽|\$|€|(?:[KMGT]?B\+?|[KMGT]?B|RAM|Mbps|Gbps|MHz|GHz|kHz|Hz|ms|dB)(?![\p{L}\p{N}]))/giu,
+        '$1&nbsp;$2',
+      )
+      .replace(/(?<=^|[\s(“"—]|&nbsp;)([KMGT]?B\+?)\s+(RAM)(?![\p{L}\p{N}])/giu, '$1&nbsp;$2');
+  }
+  return input
     .replace(
       /(?<=^|[\s(«„—]|&nbsp;)(в|во|на|с|со|к|ко|по|из|от|до|за|о|об|у|не|и|а|но|или|для|при)\s+/giu,
       '$1&nbsp;',
@@ -61,11 +221,11 @@ function wrapHyphenatedWords(text) {
   );
 }
 
-function typographicHtml(text) {
+function typographicHtml(text, locale = 'ru') {
   const html = wrapPisaScheme(escapeHtml(text));
   return html
     .split(/(<code\b[^>]*>[\s\S]*?<\/code>|<[^>]+>|https?:\/\/[^\s<]+)/gi)
-    .map((part, index) => (index % 2 === 1 ? part : wrapHyphenatedWords(applyTypographyToText(part))))
+    .map((part, index) => (index % 2 === 1 ? part : wrapHyphenatedWords(applyTypographyToText(part, locale))))
     .join('');
 }
 
@@ -130,55 +290,76 @@ function renderSvgSprite() {
   </svg>`;
 }
 
-function renderHeader({ isHub = false } = {}) {
+function renderHeader({ isHub = false, locale = 'ru', alternatePath = '/en/cases/' } = {}) {
+  const t = LOCALE_COPY[locale];
   const casesAttrs = isHub
     ? 'class="nav-primary nav-active" aria-current="page"'
     : 'class="nav-primary nav-active"';
+  const switchHref = `${alternatePath}?lang=${t.langSwitchQuery}`;
   return `  <header class="header">
     <div class="header-inner wrap">
-      <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
-      <nav aria-label="Основная навигация">
-        <a class="nav-secondary" href="/#mcp">Для <span class="nowrap">ИИ-агентов</span></a>
-        <a class="nav-secondary" href="/#features">Возможности</a>
-        <a ${casesAttrs} href="/cases/">Сценарии</a>
-        <a class="nav-secondary" href="/#privacy">Приватность</a>
+      <a class="brand" href="${t.homePath}" aria-label="${t.brandAria}"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+      <nav aria-label="${t.navAria}">
+        <a class="nav-secondary" href="${t.mcpHref}">${t.navMcp}</a>
+        <a class="nav-secondary" href="${t.featuresHref}">${t.navFeatures}</a>
+        <a ${casesAttrs} href="${t.casesPath}">${t.navCases}</a>
+        <a class="nav-secondary" href="${t.privacyAnchorHref}">${t.navPrivacy}</a>
         <a class="header-source" href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
-        <a class="button button-small desktop-only" href="/#install-guide" data-analytics-location="header">Скачать</a>
-        <button class="button button-small mobile-only header-copy-link" type="button" data-copy-link="https://getpisa.app" data-default-label="Ссылка" data-copied-label="Скопировано" data-analytics-location="header" aria-label="Скопировать ссылку на сайт Pisa"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Ссылка</span></button>
+        <a class="nav-lang" href="${escapeHtml(switchHref)}" hreflang="${t.langSwitchHreflang}" lang="${t.langSwitchHreflang}" data-analytics-lang="${t.langSwitchQuery}" aria-label="${t.langSwitchAria}">${t.langSwitchCode}</a>
+        <a class="button button-small desktop-only" href="${t.installHref}" data-analytics-location="header">${t.downloadShort}</a>
+        <button class="button button-small mobile-only header-copy-link" type="button" data-copy-link="${t.siteCopyUrl}" data-default-label="${t.linkShort}" data-copied-label="${t.linkCopiedShort}" data-analytics-location="header" aria-label="${t.headerCopyAria}"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>${t.linkShort}</span></button>
       </nav>
     </div>
   </header>`;
 }
 
-function renderFooter() {
+function renderFooter({ locale = 'ru', alternatePath = '/en/cases/' } = {}) {
+  const t = LOCALE_COPY[locale];
+  const switchHref = `${alternatePath}?lang=${t.langSwitchQuery}`;
   return `  <footer class="footer">
     <div class="footer-inner wrap">
       <div class="footer-brand">
-        <a class="brand" href="/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
-        <p>Запись и&nbsp;расшифровка встреч на&nbsp;Mac</p>
+        <a class="brand" href="${t.homePath}" aria-label="${t.brandAria}"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+        <p>${t.footerTagline}</p>
       </div>
       <div class="footer-links">
-        <a href="/cases/">Сценарии</a>
-        <a href="/privacy/">Конфиденциальность</a>
-        <a href="https://github.com/docomoz/pisa/releases/latest" data-analytics-destination="source">Версии</a>
+        <a href="${t.casesPath}">${t.navCases}</a>
+        <a href="${t.privacyPath}">${t.footerPrivacy}</a>
+        <a href="https://github.com/docomoz/pisa/releases/latest" data-analytics-destination="source">${t.footerReleases}</a>
         <a href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
-        <a href="https://t.me/docomoz">Написать автору</a>
+        <a href="https://t.me/docomoz">${t.footerContact}</a>
+        <a href="${escapeHtml(switchHref)}" hreflang="${t.langSwitchHreflang}" lang="${t.langSwitchHreflang}" data-analytics-lang="${t.langSwitchQuery}">${t.langSwitchFooter}</a>
       </div>
     </div>
   </footer>`;
 }
 
-function renderLightbox() {
-  return `  <dialog class="lightbox" aria-label="Снимок экрана Pisa">
+function renderLightbox(locale = 'ru') {
+  const t = LOCALE_COPY[locale];
+  return `  <dialog class="lightbox" aria-label="${t.lightboxAria}">
     <div class="lightbox-stage">
       <img alt="">
     </div>
-    <p class="lightbox-hint" aria-live="polite">Нажмите на снимок, чтобы приблизить</p>
-    <button class="lightbox-close" type="button" aria-label="Закрыть"><span aria-hidden="true">×</span></button>
+    <p class="lightbox-hint" aria-live="polite">${t.lightboxHint}</p>
+    <button class="lightbox-close" type="button" aria-label="${t.lightboxClose}"><span aria-hidden="true">×</span></button>
   </dialog>`;
 }
 
-function renderHead({ title, description, canonical, ogType, ogImage, ogImageAlt, jsonLd }) {
+function renderHead({
+  locale = 'ru',
+  title,
+  description,
+  canonical,
+  ruUrl,
+  enUrl,
+  ogType,
+  ogImage,
+  ogImageWidth = 1200,
+  ogImageHeight = 630,
+  ogImageAlt,
+  jsonLd,
+}) {
+  const t = LOCALE_COPY[locale];
   return `<head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -187,16 +368,20 @@ function renderHead({ title, description, canonical, ogType, ogImage, ogImageAlt
   <meta name="description" content="${escapeHtml(description)}">
   <title>${escapeHtml(title)}</title>
   <link rel="canonical" href="${escapeHtml(canonical)}">
+  <link rel="alternate" hreflang="ru" href="${escapeHtml(ruUrl)}">
+  <link rel="alternate" hreflang="en" href="${escapeHtml(enUrl)}">
+  <link rel="alternate" hreflang="x-default" href="${escapeHtml(enUrl)}">
   <meta property="og:type" content="${escapeHtml(ogType)}">
-  <meta property="og:locale" content="ru_RU">
+  <meta property="og:locale" content="${t.ogLocale}">
+  <meta property="og:locale:alternate" content="${t.ogLocaleAlt}">
   <meta property="og:site_name" content="Pisa">
   <meta property="og:title" content="${escapeHtml(title)}">
   <meta property="og:description" content="${escapeHtml(description)}">
   <meta property="og:url" content="${escapeHtml(canonical)}">
   <meta property="og:image" content="${escapeHtml(ogImage)}">
   <meta property="og:image:type" content="image/png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
+  <meta property="og:image:width" content="${Number(ogImageWidth)}">
+  <meta property="og:image:height" content="${Number(ogImageHeight)}">
   <meta property="og:image:alt" content="${escapeHtml(ogImageAlt)}">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${escapeHtml(title)}">
@@ -216,21 +401,28 @@ function renderCardSummary(item) {
   return wrapPisaScheme(escapeHtml(item.seoDescription));
 }
 
-function renderCaseCardLink(item) {
-  return `        <a class="case-card-link" href="/cases/${escapeHtml(item.slug)}/">
+function renderCaseCardLink(item, locale = 'ru') {
+  const t = LOCALE_COPY[locale];
+  return `        <a class="case-card-link" href="${t.casesPath}${escapeHtml(item.slug)}/">
           <span class="case-badge">${escapeHtml(item.badge)}</span>
           <h3>${escapeHtml(item.navTitle)}</h3>
           <p>${renderCardSummary(item)}</p>
-          <span class="case-card-more">Открыть сценарий <span aria-hidden="true">→</span></span>
+          <span class="case-card-more">${t.cardMore} <span aria-hidden="true">→</span></span>
         </a>`;
 }
 
-function renderHubPage(cases, categories) {
-  const title = 'Сценарии использования Pisa — расшифровка встреч на Mac';
-  const description = '16 сценариев записи и расшифровки встреч локально на Mac: IT, менеджмент, Zoom, Контур.Толк, Телемост, Google Meet, Telegram, Obsidian и MCP для ИИ-агента.';
-  const canonical = `${SITE_ORIGIN}/cases/`;
-  const ogImage = `${SITE_ORIGIN}/assets/og/cases.png`;
-  const ogImageAlt = 'Сценарии использования Pisa на Mac';
+function renderHubPage(cases, categories, locale = 'ru') {
+  const t = LOCALE_COPY[locale];
+  const title = t.hubTitle;
+  const description = t.hubDescription;
+  const ruUrl = `${SITE_ORIGIN}/cases/`;
+  const enUrl = `${SITE_ORIGIN}/en/cases/`;
+  const canonical = locale === 'en' ? enUrl : ruUrl;
+  const alternatePath = locale === 'en' ? '/cases/' : '/en/cases/';
+  const ogImage = locale === 'en' ? `${SITE_ORIGIN}/assets/en/meeting.png` : `${SITE_ORIGIN}/assets/og/cases.png`;
+  const ogImageWidth = locale === 'en' ? 2316 : 1200;
+  const ogImageHeight = locale === 'en' ? 1408 : 630;
+  const ogImageAlt = t.hubOgAlt;
 
   const jsonLd = {
     '@context': 'https://schema.org',
@@ -238,8 +430,8 @@ function renderHubPage(cases, categories) {
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
-          { '@type': 'ListItem', position: 1, name: 'Главная', item: `${SITE_ORIGIN}/` },
-          { '@type': 'ListItem', position: 2, name: 'Сценарии', item: canonical },
+          { '@type': 'ListItem', position: 1, name: t.breadcrumbHome, item: `${SITE_ORIGIN}${t.homePath}` },
+          { '@type': 'ListItem', position: 2, name: t.breadcrumbCases, item: canonical },
         ],
       },
       {
@@ -247,13 +439,13 @@ function renderHubPage(cases, categories) {
         name: title,
         description,
         url: canonical,
-        inLanguage: 'ru',
+        inLanguage: t.lang,
         mainEntity: {
           '@type': 'ItemList',
           itemListElement: cases.map((item, index) => ({
             '@type': 'ListItem',
             position: index + 1,
-            url: `${SITE_ORIGIN}/cases/${item.slug}/`,
+            url: `${SITE_ORIGIN}${t.casesPath}${item.slug}/`,
             name: String(item.navTitle ?? ''),
           })),
         },
@@ -279,32 +471,45 @@ function renderHubPage(cases, categories) {
       return `    <section class="section wrap hub-group" data-category="${escapeHtml(category)}" data-category-id="${escapeHtml(catId)}" aria-labelledby="${headingId}">
       <h2 id="${headingId}">${escapeHtml(category)}</h2>
       <div class="hub-cards">
-${groupCases.map(renderCaseCardLink).join('\n')}
+${groupCases.map(item => renderCaseCardLink(item, locale)).join('\n')}
       </div>
     </section>`;
     })
     .join('\n\n');
 
   return `<!doctype html>
-<html lang="ru">
-${renderHead({ title, description, canonical, ogType: 'website', ogImage, ogImageAlt, jsonLd })}
+<html lang="${t.lang}">
+${renderHead({
+  locale,
+  title,
+  description,
+  canonical,
+  ruUrl,
+  enUrl,
+  ogType: 'website',
+  ogImage,
+  ogImageWidth,
+  ogImageHeight,
+  ogImageAlt,
+  jsonLd,
+})}
 ${normalizeBodyHyphens(`<body>
 ${renderSvgSprite()}
 
-${renderHeader({ isHub: true })}
+${renderHeader({ isHub: true, locale, alternatePath })}
 
   <main id="top">
-    <nav class="breadcrumbs wrap" aria-label="Хлебные крошки">
-      <a href="/">Главная</a>
+    <nav class="breadcrumbs wrap" aria-label="${t.breadcrumbsAria}">
+      <a href="${t.homePath}">${t.breadcrumbHome}</a>
       <span class="breadcrumbs-sep" aria-hidden="true">/</span>
-      <span aria-current="page">Сценарии</span>
+      <span aria-current="page">${t.breadcrumbCases}</span>
     </nav>
 
     <section class="hub-hero wrap" aria-labelledby="hub-title">
-      <h1 id="hub-title">Сценарии использования Pisa</h1>
-      <p class="lead">Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;Mac, узнаёт коллег по&nbsp;голосу и&nbsp;отдаёт тексты в&nbsp;оформленный PDF, Markdown для Obsidian или вашему <span class="nowrap">ИИ-агенту</span> по&nbsp;MCP. Выберите сценарий вашей команды.</p>
-      <div class="hub-filters" role="group" aria-label="Фильтр сценариев по категориям">
-        <button class="hub-filter" type="button" data-filter="all" aria-pressed="true">Все <span class="hub-filter-count">${cases.length}</span></button>
+      <h1 id="hub-title">${t.hubH1}</h1>
+      <p class="lead">${t.hubLead}</p>
+      <div class="hub-filters" role="group" aria-label="${t.hubFiltersAria}">
+        <button class="hub-filter" type="button" data-filter="all" aria-pressed="true">${t.hubFilterAll} <span class="hub-filter-count">${cases.length}</span></button>
 ${filterButtonsHtml}
       </div>
       <p class="visually-hidden" data-hub-filter-status role="status" aria-live="polite"></p>
@@ -315,16 +520,16 @@ ${groupsHtml}
     <section class="section wrap" aria-labelledby="hub-cta-title">
       <div class="case-cta">
         <img src="/assets/mark.svg" alt="" width="48" height="48">
-        <h2 id="hub-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
-        <p class="requirements">${DEFAULT_REQUIREMENTS}</p>
-        <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
-        <button class="button button-large mobile-only" type="button" data-copy-link="https://getpisa.app" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
-        <p class="install-steps mobile-only">Откройте ссылку на&nbsp;Mac, чтобы скачать приложение</p>
+        <h2 id="hub-cta-title">${t.ctaHeading}</h2>
+        <p class="requirements">${DEFAULT_REQUIREMENTS[locale]}</p>
+        <a class="button button-large desktop-only" href="${t.installHref}" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>${t.downloadMac}</a>
+        <button class="button button-large mobile-only" type="button" data-copy-link="${t.siteCopyUrl}" data-default-label="${t.copyForMac}" data-copied-label="${t.copiedForMac}" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>${t.copyForMac}</span></button>
+        <p class="install-steps mobile-only">${t.mobileInstallHint}</p>
       </div>
     </section>
   </main>
 
-${renderFooter()}
+${renderFooter({ locale, alternatePath })}
 </body>`)}
 </html>
 `;
@@ -385,8 +590,9 @@ function stripHtml(value) {
     .replace(/&#39;/gi, "'");
 }
 
-function renderComparisonSection(comparison) {
+function renderComparisonSection(comparison, locale = 'ru') {
   if (!comparison || !Array.isArray(comparison.rows) || !comparison.rows.length) return '';
+  const t = LOCALE_COPY[locale];
   const columns = Array.isArray(comparison.columns) ? comparison.columns : [];
   const columnLabels = columns.slice(1).map(col => escapeHtml(stripHtml(col)));
   const rows = comparison.rows.map(normalizeComparisonRow);
@@ -411,7 +617,7 @@ function renderComparisonSection(comparison) {
   return `
     <section class="section wrap case-comparison" aria-labelledby="comparison-title">
       <h2 id="comparison-title">${comparison.title ?? ''}</h2>${leadHtml}
-      <div class="comparison-wrap" role="region" aria-label="Сравнение подходов" tabindex="0">
+      <div class="comparison-wrap" role="region" aria-label="${t.comparisonAria}" tabindex="0">
         <table class="comparison-table">
           ${headHtml}
           <tbody>
@@ -423,8 +629,9 @@ function renderComparisonSection(comparison) {
 `;
 }
 
-function renderCaseShot(shot, { priority = false } = {}) {
+function renderCaseShot(shot, { priority = false, locale = 'ru' } = {}) {
   if (!shot || !shot.src) return '';
+  const t = LOCALE_COPY[locale];
   const src = normalizeRootPath(shot.src);
   const isDark = Boolean(shot.dark) || shot.theme === 'dark' || src.endsWith('-dark.png');
   const width = Number(shot.width) || 2960;
@@ -435,7 +642,7 @@ function renderCaseShot(shot, { priority = false } = {}) {
     ? 'fetchpriority="high"'
     : 'loading="lazy" decoding="async"';
   return `      <figure class="case-shot${isDark ? ' case-shot-dark' : ''}">
-        <a data-lightbox data-caption="${escapeHtml(stripHtml(caption))}" href="${escapeHtml(src)}" aria-label="Открыть снимок экрана в полном размере">
+        <a data-lightbox data-caption="${escapeHtml(stripHtml(caption))}" href="${escapeHtml(src)}" aria-label="${t.shotZoomAria}">
           <img src="${escapeHtml(src)}" width="${width}" height="${height}" ${imgAttrs} alt="${escapeHtml(alt)}">
           <span class="zoom-hint" aria-hidden="true"><svg class="icon"><use href="#i-expand"/></svg></span>
         </a>
@@ -443,13 +650,19 @@ function renderCaseShot(shot, { priority = false } = {}) {
       </figure>`;
 }
 
-function renderCasePage(item, caseBySlug, totalCases) {
+function renderCasePage(item, caseBySlug, totalCases, locale = 'ru') {
+  const t = LOCALE_COPY[locale];
   const slug = String(item.slug);
-  const canonical = `${SITE_ORIGIN}/cases/${slug}/`;
+  const ruUrl = `${SITE_ORIGIN}/cases/${slug}/`;
+  const enUrl = `${SITE_ORIGIN}/en/cases/${slug}/`;
+  const canonical = locale === 'en' ? enUrl : ruUrl;
+  const alternatePath = locale === 'en' ? `/cases/${slug}/` : `/en/cases/${slug}/`;
   const screenshotSrc = normalizeRootPath(item.screenshot?.src);
-  const heroShotHtml = renderCaseShot(item.screenshot, { priority: true });
-  const secondaryShotHtml = renderCaseShot(item.secondaryScreenshot, { priority: false });
-  const ogImage = `${SITE_ORIGIN}/assets/og/${slug}.png`;
+  const heroShotHtml = renderCaseShot(item.screenshot, { priority: true, locale });
+  const secondaryShotHtml = renderCaseShot(item.secondaryScreenshot, { priority: false, locale });
+  const ogImage = locale === 'en' ? `${SITE_ORIGIN}${screenshotSrc}` : `${SITE_ORIGIN}/assets/og/${slug}.png`;
+  const ogImageWidth = locale === 'en' ? (Number(item.screenshot?.width) || 2316) : 1200;
+  const ogImageHeight = locale === 'en' ? (Number(item.screenshot?.height) || 1408) : 630;
   const ogImageAlt = String(item.seoTitle ?? `Pisa — ${item.navTitle ?? ''}`);
   const articleImage = `${SITE_ORIGIN}${screenshotSrc}`;
 
@@ -461,8 +674,8 @@ function renderCasePage(item, caseBySlug, totalCases) {
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
-          { '@type': 'ListItem', position: 1, name: 'Главная', item: `${SITE_ORIGIN}/` },
-          { '@type': 'ListItem', position: 2, name: 'Сценарии', item: `${SITE_ORIGIN}/cases/` },
+          { '@type': 'ListItem', position: 1, name: t.breadcrumbHome, item: `${SITE_ORIGIN}${t.homePath}` },
+          { '@type': 'ListItem', position: 2, name: t.breadcrumbCases, item: `${SITE_ORIGIN}${t.casesPath}` },
           { '@type': 'ListItem', position: 3, name: String(item.navTitle ?? ''), item: canonical },
         ],
       },
@@ -470,7 +683,7 @@ function renderCasePage(item, caseBySlug, totalCases) {
         '@type': 'TechArticle',
         headline: String(item.seoTitle ?? ''),
         description: String(item.seoDescription ?? ''),
-        inLanguage: 'ru',
+        inLanguage: t.lang,
         mainEntityOfPage: { '@type': 'WebPage', '@id': canonical },
         image: articleImage,
         about: {
@@ -478,12 +691,12 @@ function renderCasePage(item, caseBySlug, totalCases) {
           name: 'Pisa',
           applicationCategory: 'BusinessApplication',
           operatingSystem: 'macOS 15+',
-          url: `${SITE_ORIGIN}/`,
+          url: `${SITE_ORIGIN}${t.homePath}`,
         },
         publisher: {
           '@type': 'Organization',
           name: 'Pisa',
-          url: `${SITE_ORIGIN}/`,
+          url: `${SITE_ORIGIN}${t.homePath}`,
         },
       },
       {
@@ -504,7 +717,7 @@ function renderCasePage(item, caseBySlug, totalCases) {
   const steps = item.workflowSteps ?? item.workflow ?? item.steps ?? [];
   const ai = item.aiSection ?? {};
   const tabs = Array.isArray(ai.tabs) ? ai.tabs.slice(0, 2) : [];
-  const promptsTitle = ai.promptsTitle ?? item.promptsTitle ?? 'Готовые промпты для ИИ&#8209;агента';
+  const promptsTitle = ai.promptsTitle ?? item.promptsTitle ?? t.defaultPromptsTitle;
   const prompts = (ai.prompts ?? item.prompts ?? []).map(normalizePrompt);
   const relatedItems = (Array.isArray(item.related) ? item.related : [])
     .map(relSlug => caseBySlug.get(relSlug))
@@ -512,26 +725,31 @@ function renderCasePage(item, caseBySlug, totalCases) {
     .slice(0, 3);
 
   return `<!doctype html>
-<html lang="ru">
+<html lang="${t.lang}">
 ${renderHead({
+  locale,
   title: String(item.seoTitle ?? ''),
   description: String(item.seoDescription ?? ''),
   canonical,
+  ruUrl,
+  enUrl,
   ogType: 'article',
   ogImage,
+  ogImageWidth,
+  ogImageHeight,
   ogImageAlt,
   jsonLd,
 })}
 ${normalizeBodyHyphens(`<body>
 ${renderSvgSprite()}
 
-${renderHeader({ isHub: false })}
+${renderHeader({ isHub: false, locale, alternatePath })}
 
   <main id="top">
-    <nav class="breadcrumbs wrap" aria-label="Хлебные крошки">
-      <a href="/">Главная</a>
+    <nav class="breadcrumbs wrap" aria-label="${t.breadcrumbsAria}">
+      <a href="${t.homePath}">${t.breadcrumbHome}</a>
       <span class="breadcrumbs-sep" aria-hidden="true">/</span>
-      <a href="/cases/">Сценарии</a>
+      <a href="${t.casesPath}">${t.breadcrumbCases}</a>
       <span class="breadcrumbs-sep" aria-hidden="true">/</span>
       <span aria-current="page">${escapeHtml(item.navTitle)}</span>
     </nav>
@@ -541,11 +759,11 @@ ${renderHeader({ isHub: false })}
       <h1 id="case-hero-title">${item.h1 ?? escapeHtml(item.seoTitle)}</h1>
       <p class="lead case-hero-lead">${item.lead ?? escapeHtml(item.seoDescription)}</p>
       <div class="case-hero-actions">
-        <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
-        <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
-        <a class="button button-secondary button-large" href="/#mcp" data-analytics-location="hero">Подключить MCP</a>
+        <a class="button button-large desktop-only" href="${t.installHref}" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>${t.downloadMac}</a>
+        <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="${t.copyForMac}" data-copied-label="${t.copiedForMac}" data-analytics-location="hero"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>${t.copyForMac}</span></button>
+        <a class="button button-secondary button-large" href="${t.mcpHref}" data-analytics-location="hero">${t.connectMcp}</a>
       </div>
-      <p class="requirements">${item.requirements ?? DEFAULT_REQUIREMENTS}</p>
+      <p class="requirements">${item.requirements ?? DEFAULT_REQUIREMENTS[locale]}</p>
 ${heroShotHtml}
     </section>
 
@@ -558,7 +776,7 @@ ${problems.map(problem => `        <article class="case-card">
         </article>`).join('\n')}
       </div>
     </section>
-${renderComparisonSection(item.comparison)}
+${renderComparisonSection(item.comparison, locale)}
     <section class="section wrap" aria-labelledby="workflow-title">
       <h2 id="workflow-title">${item.workflowTitle ?? ''}</h2>
       <p class="lead">${item.workflowLead ?? ''}</p>
@@ -575,22 +793,22 @@ ${secondaryShotHtml ? `${secondaryShotHtml}\n` : ''}    </section>
       <h2 id="ai-title">${ai.title ?? ''}</h2>
       <p class="lead">${ai.lead ?? ''}</p>
 
-      <div class="chat" aria-label="Примеры работы ИИ-агента с библиотекой встреч Pisa по MCP">
+      <div class="chat" aria-label="${t.chatAria}">
         <div class="chat-bar">
-          <div class="chat-tabs" role="tablist" aria-label="Сценарии запросов к ИИ-агенту">
+          <div class="chat-tabs" role="tablist" aria-label="${t.chatTabsAria}">
 ${tabs.map((tab, index) => {
-  const label = tab.label ?? tab.title ?? tab.tab ?? `Сценарий ${index + 1}`;
+  const label = tab.label ?? tab.title ?? tab.tab ?? t.chatTabFallback(index);
   const selected = index === 0 ? 'true' : 'false';
   const tabindexAttr = index > 0 ? ' tabindex="-1"' : '';
   return `            <button class="chat-tab" type="button" role="tab" id="tab-${escapeHtml(slug)}-${index}" aria-selected="${selected}" aria-controls="panel-${escapeHtml(slug)}-${index}"${tabindexAttr} data-analytics-tab="case_mcp_${index + 1}">${label}</button>`;
 }).join('\n')}
           </div>
-          <span class="chat-meta" aria-hidden="true">ИИ&#8209;агент · MCP Pisa</span>
+          <span class="chat-meta" aria-hidden="true">${t.chatMeta}</span>
         </div>
 
 ${tabs.map((tab, index) => renderChatTabPanel(slug, tab, index)).join('\n\n')}
 
-        <div class="chat-foot">${ai.foot ?? DEFAULT_CHAT_FOOT}</div>
+        <div class="chat-foot">${ai.foot ?? DEFAULT_CHAT_FOOT[locale]}</div>
       </div>
 
       <div class="prompts-block">
@@ -599,7 +817,7 @@ ${tabs.map((tab, index) => renderChatTabPanel(slug, tab, index)).join('\n\n')}
 ${prompts.map(({ label, text }) => `          <div class="prompt-card">
             ${label ? `<p class="prompt-label">${escapeHtml(label)}</p>\n            ` : ''}<div class="code prompt-code">
               <code>${escapeHtml(text)}</code>
-              <button class="copy" type="button" aria-label="Скопировать промпт">Копировать</button>
+              <button class="copy" type="button" aria-label="${t.copyPromptAria}">${t.copyLabel}</button>
               <span class="copy-status" role="status" aria-live="polite"></span>
             </div>
           </div>`).join('\n')}
@@ -608,64 +826,64 @@ ${prompts.map(({ label, text }) => `          <div class="prompt-card">
 
       <div class="mcp-connect">
         <div class="mcp-connect-head">
-          <p class="mcp-connect-title">Подключается одной командой&nbsp;— сервер уже внутри приложения</p>
-          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source"><span class="mcp-doc-label">Все инструменты MCP</span> <span aria-hidden="true">→</span></a>
+          <p class="mcp-connect-title">${t.mcpConnectTitle}</p>
+          <a class="text-link mcp-doc-link" href="https://github.com/docomoz/pisa/blob/main/docs/mcp.md" data-analytics-destination="source"><span class="mcp-doc-label">${t.mcpDocLabel}</span> <span aria-hidden="true">→</span></a>
         </div>
         <div class="code code-surface">
           <code>${MCP_COMMAND}</code>
-          <button class="copy" type="button" aria-label="Скопировать команду подключения MCP">Копировать</button>
+          <button class="copy" type="button" aria-label="${t.mcpCopyAria}">${t.copyLabel}</button>
           <span class="copy-status" role="status" aria-live="polite"></span>
         </div>
-        <p class="fine mcp-fine">Для Codex выполните <code>${CODEX_MCP_COMMAND}</code>&#8288;. Примеры для&nbsp;других клиентов есть <a class="inline-link" data-lightbox href="/assets/settings-mcp.png" aria-label="Настройки Pisa, раздел «Экспорт и MCP». Автоэкспорт в Markdown и настройка доступа MCP.">в&nbsp;разделе «Экспорт и&nbsp;MCP»</a>. Сервер запускается локально по&nbsp;stdio только на&nbsp;чтение, не&nbsp;открывает портов и&nbsp;не&nbsp;передаёт аудио.</p>
+        <p class="fine mcp-fine">${t.mcpFineHtml}</p>
       </div>
     </section>
 
     <section class="section wrap" aria-labelledby="faq-title">
-      <h2 id="faq-title">Частые вопросы</h2>
+      <h2 id="faq-title">${t.faqHeading}</h2>
       <div class="faq-grid">
 ${faqs.map(({ q, a }, index) => `        <article class="faq-card faq-item${index === 0 ? ' is-open' : ''}">
           <h3>
             <button type="button" class="faq-toggle" aria-expanded="${index === 0 ? 'true' : 'false'}">
-              <span class="faq-question">${typographicHtml(q)}</span>
+              <span class="faq-question">${typographicHtml(q, locale)}</span>
               <svg class="faq-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
             </button>
           </h3>
-          <p>${typographicHtml(a)}</p>
+          <p>${typographicHtml(a, locale)}</p>
         </article>`).join('\n')}
       </div>
     </section>
 
     <section class="section wrap" aria-labelledby="related-title">
       <div class="section-head-row">
-        <h2 id="related-title">Другие сценарии</h2>
-        <a class="text-link" href="/cases/">Все ${totalCases}&nbsp;сценариев <span aria-hidden="true">→</span></a>
+        <h2 id="related-title">${t.relatedHeading}</h2>
+        <a class="text-link" href="${t.casesPath}">${t.relatedAll(totalCases)} <span aria-hidden="true">→</span></a>
       </div>
       <div class="related-grid">
-${relatedItems.map(renderCaseCardLink).join('\n')}
+${relatedItems.map(rel => renderCaseCardLink(rel, locale)).join('\n')}
       </div>
     </section>
 
     <section class="section wrap" aria-labelledby="case-cta-title">
       <div class="case-cta">
         <img src="/assets/mark.svg" alt="" width="48" height="48">
-        <h2 id="case-cta-title">Попробуйте Pisa на&nbsp;ближайшей встрече</h2>
-        <p class="requirements">${DEFAULT_REQUIREMENTS}</p>
-        <a class="button button-large desktop-only" href="/#install-guide" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>Скачать для Mac</a>
-        <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="Скопировать ссылку для Mac" data-copied-label="Ссылка скопирована" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Скопировать ссылку для Mac</span></button>
-        <p class="install-steps mobile-only">Откройте ссылку на&nbsp;Mac, чтобы скачать приложение</p>
+        <h2 id="case-cta-title">${t.ctaHeading}</h2>
+        <p class="requirements">${DEFAULT_REQUIREMENTS[locale]}</p>
+        <a class="button button-large desktop-only" href="${t.installHref}" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-apple"/></svg>${t.downloadMac}</a>
+        <button class="button button-large mobile-only" type="button" data-copy-link="${escapeHtml(canonical)}" data-default-label="${t.copyForMac}" data-copied-label="${t.copiedForMac}" data-analytics-location="install"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>${t.copyForMac}</span></button>
+        <p class="install-steps mobile-only">${t.mobileInstallHint}</p>
       </div>
     </section>
   </main>
 
-${renderFooter()}
+${renderFooter({ locale, alternatePath })}
 
-${renderLightbox()}
+${renderLightbox(locale)}
 </body>`)}
 </html>
 `;
 }
 
-function renderSitemap(cases) {
+function renderSitemap(cases, enCases) {
   const urls = [
     `${SITE_ORIGIN}/`,
     `${SITE_ORIGIN}/privacy/`,
@@ -673,6 +891,8 @@ function renderSitemap(cases) {
     `${SITE_ORIGIN}/en/privacy/`,
     `${SITE_ORIGIN}/cases/`,
     ...cases.map(item => `${SITE_ORIGIN}/cases/${item.slug}/`),
+    `${SITE_ORIGIN}/en/cases/`,
+    ...enCases.map(item => `${SITE_ORIGIN}/en/cases/${item.slug}/`),
   ];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -689,8 +909,11 @@ export async function renderCases({ root = DEFAULT_ROOT } = {}) {
   const resolvedRoot = path.resolve(root);
   const casesModuleUrl = pathToFileURL(path.join(resolvedRoot, 'content/cases/index.mjs')).href;
   const { CASES, CASE_CATEGORIES } = await import(casesModuleUrl);
+  const enCasesModuleUrl = pathToFileURL(path.join(resolvedRoot, 'content/cases/en/index.mjs')).href;
+  const { CASES_EN, CASE_CATEGORIES_EN } = await import(enCasesModuleUrl);
 
   const caseBySlug = new Map(CASES.map(item => [item.slug, item]));
+  const enCaseBySlug = new Map(CASES_EN.map(item => [item.slug, item]));
   const distDir = path.join(resolvedRoot, 'dist');
   const generatedFiles = {};
 
@@ -703,19 +926,33 @@ export async function renderCases({ root = DEFAULT_ROOT } = {}) {
 
   await writeGenerated(
     '/cases/index.html',
-    renderHubPage(CASES, CASE_CATEGORIES),
+    renderHubPage(CASES, CASE_CATEGORIES, 'ru'),
     'text/html; charset=utf-8',
   );
 
   for (const item of CASES) {
     await writeGenerated(
       `/cases/${item.slug}/index.html`,
-      renderCasePage(item, caseBySlug, CASES.length),
+      renderCasePage(item, caseBySlug, CASES.length, 'ru'),
       'text/html; charset=utf-8',
     );
   }
 
-  await writeGenerated('/sitemap.xml', renderSitemap(CASES), 'application/xml; charset=utf-8');
+  await writeGenerated(
+    '/en/cases/index.html',
+    renderHubPage(CASES_EN, CASE_CATEGORIES_EN, 'en'),
+    'text/html; charset=utf-8',
+  );
+
+  for (const item of CASES_EN) {
+    await writeGenerated(
+      `/en/cases/${item.slug}/index.html`,
+      renderCasePage(item, enCaseBySlug, CASES_EN.length, 'en'),
+      'text/html; charset=utf-8',
+    );
+  }
+
+  await writeGenerated('/sitemap.xml', renderSitemap(CASES, CASES_EN), 'application/xml; charset=utf-8');
   await writeGenerated('/robots.txt', renderRobots(), 'text/plain; charset=utf-8');
 
   return generatedFiles;

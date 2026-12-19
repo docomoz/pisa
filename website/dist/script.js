@@ -373,8 +373,8 @@ if (hubFilters) {
     });
     if (status) {
       status.textContent = next === 'all'
-        ? 'Показаны все сценарии'
-        : `Показана категория: ${activeLabel}`;
+        ? (isEnglishPage() ? 'Showing all use cases' : 'Показаны все сценарии')
+        : (isEnglishPage() ? `Showing category: ${activeLabel}` : `Показана категория: ${activeLabel}`);
     }
     if (updateHash && window.history?.replaceState) {
       const targetUrl = next === 'all'

@@ -193,6 +193,8 @@ test('all tracked page links and mobile copy CTAs have an allowed classification
     '../dist/en/privacy/index.html',
     '../dist/cases/index.html',
     ...CASES.map(item => `../dist/cases/${item.slug}/index.html`),
+    '../dist/en/cases/index.html',
+    ...CASES.map(item => `../dist/en/cases/${item.slug}/index.html`),
   ];
   for (const rel of pageFiles) {
     const pageHtml = await readFile(new URL(rel, import.meta.url), 'utf8');
@@ -211,6 +213,9 @@ test('all tracked page links and mobile copy CTAs have an allowed classification
     }
     if (rel.startsWith('../dist/cases/') && rel !== '../dist/cases/index.html') {
       assert.match(pageHtml, /<a\b[^>]*href="\/#mcp"[^>]*data-analytics-location="hero"[^>]*>Подключить MCP<\/a>/, `Expected tracked MCP CTA in ${rel}`);
+    }
+    if (rel.startsWith('../dist/en/cases/') && rel !== '../dist/en/cases/index.html') {
+      assert.match(pageHtml, /<a\b[^>]*href="\/en\/#mcp"[^>]*data-analytics-location="hero"[^>]*>Connect MCP<\/a>/, `Expected tracked EN MCP CTA in ${rel}`);
     }
   }
 });

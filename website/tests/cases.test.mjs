@@ -187,7 +187,7 @@ test('homepage keeps scenarios link quietly in footer only', async () => {
   assert.match(footerHtml, /href="\/cases\/"/);
 });
 
-test('sitemap.xml contains all 21 URLs and robots.txt references sitemap.xml', async () => {
+test('sitemap.xml contains all 38 URLs and robots.txt references sitemap.xml', async () => {
   const sitemap = await (await get('/sitemap.xml')).text();
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
   const expected = [
@@ -197,6 +197,8 @@ test('sitemap.xml contains all 21 URLs and robots.txt references sitemap.xml', a
     `${ORIGIN}/en/privacy/`,
     `${ORIGIN}/cases/`,
     ...SLUGS.map(slug => `${ORIGIN}/cases/${slug}/`),
+    `${ORIGIN}/en/cases/`,
+    ...SLUGS.map(slug => `${ORIGIN}/en/cases/${slug}/`),
   ];
   assert.deepEqual(locs, expected);
 
@@ -204,8 +206,12 @@ test('sitemap.xml contains all 21 URLs and robots.txt references sitemap.xml', a
   assert.match(robots, /^User-agent: \*\nAllow: \/\nSitemap: https:\/\/getpisa\.app\/sitemap\.xml\n$/);
 });
 
-test('all internal /cases/ and /assets/ links across HTML pages resolve in ASSETS', async () => {
-  const pageRoutes = ['/', '/privacy/', '/en/', '/en/privacy/', '/cases/', ...SLUGS.map(slug => `/cases/${slug}/`)];
+test('all internal /cases/, /en/cases/ and /assets/ links across HTML pages resolve in ASSETS', async () => {
+  const pageRoutes = [
+    '/', '/privacy/', '/en/', '/en/privacy/',
+    '/cases/', ...SLUGS.map(slug => `/cases/${slug}/`),
+    '/en/cases/', ...SLUGS.map(slug => `/en/cases/${slug}/`),
+  ];
   const checkedPaths = new Map();
 
   for (const route of pageRoutes) {
@@ -214,7 +220,7 @@ test('all internal /cases/ and /assets/ links across HTML pages resolve in ASSET
     for (const ref of refs) {
       if (ref.startsWith('http://') || ref.startsWith('https://') || ref.startsWith('#')) continue;
       const resolved = new URL(ref, `${ORIGIN}${route}`).pathname;
-      if (!resolved.startsWith('/cases/') && !resolved.startsWith('/assets/')) continue;
+      if (!resolved.startsWith('/cases/') && !resolved.startsWith('/en/cases/') && !resolved.startsWith('/assets/')) continue;
       // Large video assets are streamed from disk by scripts/serve.mjs instead of being base64-inlined into ASSETS.
       if (resolved === '/assets/demo.mp4') continue;
       if (!checkedPaths.has(resolved)) {
@@ -542,4 +548,95 @@ test('case pages render .faq-toggle accordion markup (1st open) and .mcp-doc-lab
     });
     assert.match(html, /<a class="text-link mcp-doc-link"[^>]*><span class="mcp-doc-label">Все инструменты MCP<\/span>/, `Expected .mcp-doc-label on ${route}`);
   }
+});
+
+test('serves English /en/cases/ hub and all 16 EN case pages with redirects, metadata, hreflang, and EN assets', async () => {
+  // 301 canonical redirects for EN cases
+  const redirects = [
+    ['/en/cases', '/en/cases/'],
+    ['/en/cases/index.html', '/en/cases/'],
+    ['/en/cases/it-meetings', '/en/cases/it-meetings/'],
+    ['/en/cases/it-meetings/index.html', '/en/cases/it-meetings/'],
+    ['/en/cases/zoom', '/en/cases/zoom/'],
+    ['/en/cases/zoom/index.html', '/en/cases/zoom/'],
+  ];
+  for (const [from, to] of redirects) {
+    const res = await get(from);
+    assert.equal(res.status, 301, `${from} should return 301`);
+    assert.equal(res.headers.get('location'), to);
+  }
+  for (const route of ['/en/cases/unknown-slug/', '/en/cases/unknown-slug']) {
+    const res = await get(route);
+    assert.equal(res.status, 404, `${route} should return 404`);
+  }
+
+  // /en/ keeps /en/cases/ quietly in footer only
+  const enHomeHtml = await (await get('/en/')).text();
+  const enHeaderHtml = enHomeHtml.match(/<header[\s\S]*?<\/header>/)?.[0] ?? '';
+  assert.doesNotMatch(enHeaderHtml, /\/en\/cases\//);
+  const enFooterHtml = enHomeHtml.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? '';
+  assert.match(enFooterHtml, /href="\/en\/cases\/"/);
+
+  const enRoutes = ['/en/', '/en/cases/', ...SLUGS.map(slug => `/en/cases/${slug}/`)];
+  const titles = new Set();
+  const descriptions = new Set();
+  for (const route of enRoutes) {
+    const res = await get(route);
+    assert.equal(res.status, 200, `GET ${route} should return 200`);
+    assert.equal(res.headers.get('content-type'), 'text/html; charset=utf-8');
+    const html = await res.text();
+    assert.match(html, /<html lang="en">/, `Expected lang="en" on ${route}`);
+    const title = extractTagAttr(html, /<title>([^<]+)<\/title>/);
+    const description = extractTagAttr(html, /<meta name="description" content="([^"]+)">/);
+    assert.ok(title && title.length <= 68, `EN title too long (${title?.length}) on ${route}: ${title}`);
+    assert.ok(description && description.length <= 170, `EN description too long (${description?.length}) on ${route}`);
+    assert.ok(!titles.has(title), `Duplicate EN title on ${route}: ${title}`);
+    assert.ok(!descriptions.has(description), `Duplicate EN description on ${route}`);
+    titles.add(title);
+    descriptions.add(description);
+  }
+  assert.equal(titles.size, 18);
+  assert.equal(descriptions.size, 18);
+
+  const enHubHtml = await (await get('/en/cases/')).text();
+  assert.equal(extractTagAttr(enHubHtml, /<link rel="canonical" href="([^"]+)">/), `${ORIGIN}/en/cases/`);
+  assert.match(enHubHtml, /hreflang="ru" href="https:\/\/getpisa\.app\/cases\/"/);
+  assert.match(enHubHtml, /hreflang="en" href="https:\/\/getpisa\.app\/en\/cases\/"/);
+  assert.match(enHubHtml, /data-analytics-lang="ru"/);
+  assert.doesNotMatch(enHubHtml, /&#8209;|\u2011/);
+  const hubLd = parseJsonLd(enHubHtml);
+  const hubColl = (hubLd['@graph'] ?? []).find(node => node['@type'] === 'CollectionPage');
+  assert.equal(hubColl?.inLanguage, 'en');
+  assert.equal(hubColl?.mainEntity?.itemListElement?.length, 16);
+
+  const expectedIds = ['all', 'it', 'management', 'ai', 'business', 'calls'];
+  const buttonFilters = [...enHubHtml.matchAll(/class="hub-filter"[^>]*data-filter="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(buttonFilters, expectedIds);
+
+  for (const slug of SLUGS) {
+    const route = `/en/cases/${slug}/`;
+    const html = await (await get(route)).text();
+    assert.equal(extractTagAttr(html, /<link rel="canonical" href="([^"]+)">/), `${ORIGIN}${route}`);
+    assert.match(html, new RegExp(`hreflang="ru" href="${ORIGIN}/cases/${slug}/"`));
+    assert.match(html, new RegExp(`hreflang="en" href="${ORIGIN}/en/cases/${slug}/"`));
+    assert.doesNotMatch(html, /&#8209;|\u2011/, `Unexpected &#8209; or U+2011 in ${route}`);
+    const stripped = html.replace(/Русская версия|Русский/g, '');
+    assert.doesNotMatch(stripped, /[А-Яа-яЁё]/, `Unexpected Cyrillic text in ${route}`);
+    const shots = html.match(/<figure class="case-shot(?:\s+case-shot-dark)?">/g) ?? [];
+    assert.equal(shots.length, 2, `Expected 2 screenshots on ${route}`);
+    assert.match(html, /href="\/assets\/en\/[^"]+\.png"/, `Expected /assets/en/ screenshots on ${route}`);
+    assert.match(html, /<a class="text-link mcp-doc-link"[^>]*><span class="mcp-doc-label">All MCP tools<\/span>/);
+    const ld = parseJsonLd(html);
+    const byType = new Map((ld['@graph'] ?? []).map(node => [node['@type'], node]));
+    assert.equal(byType.get('TechArticle')?.inLanguage, 'en');
+    assert.equal(byType.get('FAQPage')?.mainEntity?.length, 4);
+  }
+
+  // EN it-meetings uses dark EN screenshot
+  const enItHtml = await (await get('/en/cases/it-meetings/')).text();
+  assert.match(enItHtml, /<figure class="case-shot case-shot-dark">[\s\S]*?\/assets\/en\/meeting-dark\.png/);
+
+  // EN local-vs-cloud-transcription renders 3-column comparison table
+  const enCompHtml = await (await get('/en/cases/local-vs-cloud-transcription/')).text();
+  assert.match(enCompHtml, /<table class="comparison-table">[\s\S]*?<th>Criterion<\/th>/);
 });

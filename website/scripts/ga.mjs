@@ -146,6 +146,9 @@ function normalizePath(rawPath) {
   if (clean === '/privacy' || clean === '/privacy/index.html') return '/privacy/';
   if (clean === '/en' || clean === '/en/index.html') return '/en/';
   if (clean === '/en/privacy' || clean === '/en/privacy/index.html') return '/en/privacy/';
+  if (clean === '/en/cases' || clean === '/en/cases/index.html') return '/en/cases/';
+  const enCaseMatch = clean.match(/^\/en\/cases\/([^/]+?)(?:\/index\.html)?\/?$/);
+  if (enCaseMatch) return `/en/cases/${enCaseMatch[1]}/`;
   if (clean === '/cases' || clean === '/cases/index.html') return '/cases/';
   const caseMatch = clean.match(/^\/cases\/([^/]+?)(?:\/index\.html)?\/?$/);
   if (caseMatch) return `/cases/${caseMatch[1]}/`;

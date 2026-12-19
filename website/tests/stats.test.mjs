@@ -61,6 +61,8 @@ test('shape joins traffic, events, normalized pages, filtered campaigns, and hou
       { dateRange: 'today', pagePath: '/en', screenPageViews: 4, activeUsers: 3 },
       { dateRange: 'today', pagePath: '/en/index.html', screenPageViews: 6, activeUsers: 5 },
       { dateRange: 'today', pagePath: '/en/privacy', screenPageViews: 2, activeUsers: 2 },
+      { dateRange: 'today', pagePath: '/en/cases', screenPageViews: 3, activeUsers: 2 },
+      { dateRange: 'today', pagePath: '/en/cases/zoom/index.html', screenPageViews: 4, activeUsers: 3 },
     ],
     events: [
       { dateRange: 'today', eventName: 'download_click', eventCount: 9, activeUsers: 6 },
@@ -92,6 +94,8 @@ test('shape joins traffic, events, normalized pages, filtered campaigns, and hou
     { path: '/', views: 30, activeUsers: 20 },
     { path: '/cases/zoom/', views: 12, activeUsers: 6 },
     { path: '/en/', views: 10, activeUsers: 5 },
+    { path: '/en/cases/zoom/', views: 4, activeUsers: 3 },
+    { path: '/en/cases/', views: 3, activeUsers: 2 },
     { path: '/en/privacy/', views: 2, activeUsers: 2 },
   ]);
   assert.ok(EVENTS.includes('language_switch'));
