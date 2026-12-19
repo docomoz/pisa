@@ -836,33 +836,31 @@ struct MeetingView: View {
 
     private var recordingLanguagePicker: some View {
         let selectedLanguage = meeting.language ?? state.preferences.meetingLanguage
-        return HStack(spacing: PisaDesign.Spacing.none) {
-            ForEach(MeetingLanguage.allCases, id: \.self) { lang in
-                let isSelected = selectedLanguage == lang
-                Button {
+        return NativeActionMenu(items: {
+            MeetingLanguage.allCases.map { lang in
+                let item = NativeActionMenuItem(lang.displayName, enabled: true) {
                     state.setMeetingLanguage(lang, for: meeting.id)
-                } label: {
-                    screenText(lang.rawValue.uppercased())
-                        .textStyle(isSelected ? PisaDesign.Typography.captionStrong : PisaDesign.Typography.caption)
-                        .foregroundStyle(isSelected ? Color.ink : Color.mutedInk)
-                        .padding(.horizontal, PisaDesign.Spacing.inline)
-                        .padding(.vertical, PisaDesign.Spacing.compact)
-                        .background(
-                            isSelected ? PisaDesign.Colors.segmentedSelection : .clear,
-                            in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                 }
-                .shapeAwarePlainButton()
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .accessibilityLabel(Lfmt("Язык записи: %@", lang.displayName))
-                .measuredForInterfaceTest(.recordingLanguageOption(lang))
+                item.state = lang == selectedLanguage ? .on : .off
+                return item
             }
+        }) {
+            HStack(spacing: PisaDesign.Spacing.compact) {
+                screenLabel(Lfmt("Язык встречи: %@", selectedLanguage.displayName), systemImage: "globe")
+                Image(systemName: "chevron.down")
+                    .textStyle(PisaDesign.Typography.footnoteMedium)
+                    .offset(y: 1.5 * textScale)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, PisaDesign.Spacing.compact)
+            .contentShape(Rectangle())
         }
-        .padding(PisaDesign.Spacing.compact)
-        .background(PisaDesign.Colors.secondary, in: RoundedRectangle(cornerRadius: PisaDesign.Metrics.surfaceRadius))
-        .fixedSize(horizontal: true, vertical: false)
-        .screenHelp(L("Язык распознавания для этой записи"))
+        .buttonStyle(AccentIconStyle())
+        .controlKeyboardFocus()
+        .fixedSize()
+        .accessibilityLabel(Lfmt("Язык встречи: %@", selectedLanguage.displayName))
+        .measuredForInterfaceTest(.recordingLanguageMenu)
+        .screenHelp(L("Изменить язык распознавания для этой встречи"))
     }
 
     @ViewBuilder

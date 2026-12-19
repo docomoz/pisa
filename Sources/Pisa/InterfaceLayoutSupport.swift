@@ -40,7 +40,7 @@ enum InterfaceLayoutElement: Hashable {
     case settingsAppearanceOption(AppAppearance)
     case settingsInterfaceLanguageOption(AppInterfaceLanguage)
     case settingsMeetingLanguageOption(MeetingLanguage)
-    case recordingLanguageOption(MeetingLanguage)
+    case recordingLanguageMenu
     case settingsPanelHeading, settingsTextScalePicker, settingsTextScaleOption(Int), settingsMicrophonePermission, settingsSystemAudioPermission
     case settingsModelHeading, settingsModelAction, settingsModelDownloadSize
     case settingsModelFolder, settingsModelPath, settingsModelChooseFolder

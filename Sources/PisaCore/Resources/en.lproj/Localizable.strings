@@ -786,9 +786,9 @@
 "Это текущий голос — выберите или введите другое имя" = "This is the current voice — choose or enter a different name";
 "Этот образец исключён из автоматического узнавания" = "This sample is excluded from automatic recognition";
 "Язык встреч" = "Meeting Language";
-"Язык записи: %@" = "Recording language: %@";
+"Изменить язык распознавания для этой встречи" = "Change recognition language for this meeting";
+"Язык встречи: %@" = "Meeting language: %@";
 "Язык интерфейса" = "Interface Language";
-"Язык распознавания для этой записи" = "Recognition language for this recording";
 "Язык расшифровки: %@" = "Transcription language: %@";
 "без образцов голоса" = "no voice samples";
 "добавлено: %lld" = "added: %lld";

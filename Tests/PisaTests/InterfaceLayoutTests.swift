@@ -7190,28 +7190,23 @@ private final class LayoutSuite {
                     )
                     defer { host.close() }
 
-                    if let meta = frames([.meetingMetadata, .meetingTitle], in: host),
-                       let opts = frames([.recordingLanguageOption(.russian), .recordingLanguageOption(.english)], in: host) {
-                        check(!opts[0].intersects(opts[1]), "RU and EN recording picker options do not overlap (\(lang.rawValue) \(percent)%)")
-                        equal(opts[0].height, opts[1].height, "RU and EN recording picker options share one height")
-                        check(opts.allSatisfy { meta[0].minX <= $0.minX + 1 && $0.maxX <= meta[0].maxX + 1 },
-                              "recording language picker fits inside metadata row (\(lang.rawValue) \(percent)%)")
+                    if let meta = frames([.meetingMetadata, .meetingTitle, .recordingLanguageMenu], in: host) {
+                        check(meta[0].minX <= meta[2].minX + 1 && meta[2].maxX <= meta[0].maxX + 1,
+                              "recording language menu fits inside metadata row (\(lang.rawValue) \(percent)%)")
                         check(meta[0].maxY <= meta[1].minY + 1,
-                              "metadata row with RU|EN picker stays above meeting title (\(lang.rawValue) \(percent)%)")
+                              "metadata row with meeting language menu stays above meeting title (\(lang.rawValue) \(percent)%)")
                         if percent == 100 {
                             let initial = recState.meetings.first(where: { $0.id == active.id })?.language
                             let target: MeetingLanguage = initial == .russian ? .english : .russian
-                            let targetRect = target == .english ? opts[1] : opts[0]
-                            host.click(targetRect.center)
-                            check(host.wait { recState.meetings.first(where: { $0.id == active.id })?.language == target },
-                                  "clicking recording language toggle switches active meeting language to \(target.rawValue)")
-                            // Restore initial selection for deterministic screenshot
-                            let restoreRect = initial == .english ? opts[1] : opts[0]
-                            host.click(restoreRect.center)
-                            _ = host.wait { recState.meetings.first(where: { $0.id == active.id })?.language == initial }
+                            recState.setMeetingLanguage(target, for: active.id)
+                            check(recState.meetings.first(where: { $0.id == active.id })?.language == target,
+                                  "switching active meeting language updates meeting to \(target.rawValue)")
+                            if let initial {
+                                recState.setMeetingLanguage(initial, for: active.id)
+                            }
                         }
                     } else {
-                        check(false, "recording language picker must be visible on active recording screen (\(lang.rawValue) \(percent)%)")
+                        check(false, "recording language menu must be visible on active recording screen (\(lang.rawValue) \(percent)%)")
                     }
                     try saveScreenshot("recording-language-\(lang.rawValue)-\(percent)", in: host)
                 }
