@@ -4,12 +4,22 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CASE_OG_CARDS } from '../content/cases/og.mjs';
+import { CASE_OG_CARDS_EN, EN_HOME_OG_CARD } from '../content/cases/en/og.mjs';
 
 const websiteRoot = fileURLToPath(new URL('../', import.meta.url));
 const distDir = path.join(websiteRoot, 'dist');
 const rendererScript = path.join(websiteRoot, 'scripts/render-og-image.swift');
 
-const manifest = CASE_OG_CARDS.map(card => ({
+const localeArgIndex = process.argv.indexOf('--locale');
+const locale = localeArgIndex >= 0 ? process.argv[localeArgIndex + 1] : 'all';
+
+const selectedCards = locale === 'ru'
+  ? CASE_OG_CARDS
+  : locale === 'en'
+    ? [EN_HOME_OG_CARD, ...CASE_OG_CARDS_EN]
+    : [...CASE_OG_CARDS, EN_HOME_OG_CARD, ...CASE_OG_CARDS_EN];
+
+const manifest = selectedCards.map(card => ({
   screenshot: path.join(distDir, card.screenshot),
   output: path.join(distDir, card.output),
   kicker: card.kicker,

@@ -419,9 +419,9 @@ function renderHubPage(cases, categories, locale = 'ru') {
   const enUrl = `${SITE_ORIGIN}/en/cases/`;
   const canonical = locale === 'en' ? enUrl : ruUrl;
   const alternatePath = locale === 'en' ? '/cases/' : '/en/cases/';
-  const ogImage = locale === 'en' ? `${SITE_ORIGIN}/assets/en/meeting.png` : `${SITE_ORIGIN}/assets/og/cases.png`;
-  const ogImageWidth = locale === 'en' ? 2316 : 1200;
-  const ogImageHeight = locale === 'en' ? 1408 : 630;
+  const ogImage = locale === 'en' ? `${SITE_ORIGIN}/assets/og/en/cases.png` : `${SITE_ORIGIN}/assets/og/cases.png`;
+  const ogImageWidth = 1200;
+  const ogImageHeight = 630;
   const ogImageAlt = t.hubOgAlt;
 
   const jsonLd = {
@@ -660,9 +660,9 @@ function renderCasePage(item, caseBySlug, totalCases, locale = 'ru') {
   const screenshotSrc = normalizeRootPath(item.screenshot?.src);
   const heroShotHtml = renderCaseShot(item.screenshot, { priority: true, locale });
   const secondaryShotHtml = renderCaseShot(item.secondaryScreenshot, { priority: false, locale });
-  const ogImage = locale === 'en' ? `${SITE_ORIGIN}${screenshotSrc}` : `${SITE_ORIGIN}/assets/og/${slug}.png`;
-  const ogImageWidth = locale === 'en' ? (Number(item.screenshot?.width) || 2316) : 1200;
-  const ogImageHeight = locale === 'en' ? (Number(item.screenshot?.height) || 1408) : 630;
+  const ogImage = locale === 'en' ? `${SITE_ORIGIN}/assets/og/en/${slug}.png` : `${SITE_ORIGIN}/assets/og/${slug}.png`;
+  const ogImageWidth = 1200;
+  const ogImageHeight = 630;
   const ogImageAlt = String(item.seoTitle ?? `Pisa — ${item.navTitle ?? ''}`);
   const articleImage = `${SITE_ORIGIN}${screenshotSrc}`;
 

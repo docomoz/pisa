@@ -563,12 +563,18 @@ test('serves English /en/ landing page, /en/privacy/, 301 redirects, localized r
   assert.match(privHtml, /maxim@docomoz\.com/);
   assert.match(privHtml, /hreflang="ru" href="https:\/\/getpisa\.app\/privacy\/"/);
 
-  // All 7 EN PNG assets are valid PNGs
-  for (const name of ['meeting.png', 'meeting-dark.png', 'search.png', 'speaker-labeling.png', 'term-labeling.png', 'settings-mcp.png', 'settings-recording.png']) {
+  // All 7 EN PNG assets + EN 1200x630 OG card are valid PNGs
+  for (const name of ['meeting.png', 'meeting-dark.png', 'search.png', 'speaker-labeling.png', 'term-labeling.png', 'settings-mcp.png', 'settings-recording.png', 'og-image.png']) {
     const imgRes = await worker.fetch(request(`/assets/en/${name}`), {}, {});
     assert.equal(imgRes.status, 200, `Missing /assets/en/${name}`);
     assert.equal(imgRes.headers.get('content-type'), 'image/png');
-    assert.deepEqual([...new Uint8Array(await imgRes.arrayBuffer()).slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    const bytes = new Uint8Array(await imgRes.arrayBuffer());
+    assert.deepEqual([...bytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    if (name === 'og-image.png') {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      assert.equal(view.getUint32(16), 1200);
+      assert.equal(view.getUint32(20), 630);
+    }
   }
 });
 

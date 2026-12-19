@@ -4,6 +4,7 @@ import path from 'node:path';
 import { measurementIdFromConfig } from './analytics-config.mjs';
 import { renderCases } from './render-cases.mjs';
 import { CASE_OG_CARDS } from '../content/cases/og.mjs';
+import { CASE_OG_CARDS_EN, EN_HOME_OG_CARD } from '../content/cases/en/og.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const publicFiles = {
@@ -37,7 +38,9 @@ const publicFiles = {
   '/assets/en/term-labeling.png': 'image/png',
   '/assets/en/settings-mcp.png': 'image/png',
   '/assets/en/settings-recording.png': 'image/png',
+  [`/${EN_HOME_OG_CARD.output}`]: 'image/png',
   ...Object.fromEntries(CASE_OG_CARDS.map(card => [`/${card.output}`, 'image/png'])),
+  ...Object.fromEntries(CASE_OG_CARDS_EN.map(card => [`/${card.output}`, 'image/png'])),
 };
 const generatedFiles = await renderCases({ root });
 const allPublicFiles = { ...publicFiles, ...generatedFiles };

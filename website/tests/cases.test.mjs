@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import worker from '../dist/server/index.js';
 import { measurementIdFromConfig } from '../scripts/analytics-config.mjs';
 import { CASE_OG_CARDS } from '../content/cases/og.mjs';
+import { CASE_OG_CARDS_EN } from '../content/cases/en/og.mjs';
 
 const SLUGS = [
   'it-meetings',
@@ -639,4 +640,34 @@ test('serves English /en/cases/ hub and all 16 EN case pages with redirects, met
   // EN local-vs-cloud-transcription renders 3-column comparison table
   const enCompHtml = await (await get('/en/cases/local-vs-cloud-transcription/')).text();
   assert.match(enCompHtml, /<table class="comparison-table">[\s\S]*?<th>Criterion<\/th>/);
+
+  // Every EN case + hub has a unique 1200x630 PNG OG card served with exact Content-Length
+  assert.deepEqual(CASE_OG_CARDS_EN.map(card => card.slug), ['cases', ...SLUGS]);
+  const enOgUrls = new Set();
+  for (const [route, expectedOg] of [
+    ['/en/cases/', `${ORIGIN}/assets/og/en/cases.png`],
+    ...SLUGS.map(slug => [`/en/cases/${slug}/`, `${ORIGIN}/assets/og/en/${slug}.png`]),
+  ]) {
+    const html = await (await get(route)).text();
+    assert.equal(extractTagAttr(html, /<meta property="og:image" content="([^"]+)">/), expectedOg, `Unexpected EN og:image on ${route}`);
+    assert.equal(extractTagAttr(html, /<meta name="twitter:image" content="([^"]+)">/), expectedOg, `Unexpected EN twitter:image on ${route}`);
+    assert.equal(extractTagAttr(html, /<meta property="og:image:width" content="([^"]+)">/), '1200');
+    assert.equal(extractTagAttr(html, /<meta property="og:image:height" content="([^"]+)">/), '630');
+    enOgUrls.add(expectedOg);
+    const assetPath = new URL(expectedOg).pathname;
+    const imgGet = await get(assetPath, 'GET');
+    assert.equal(imgGet.status, 200, `GET ${assetPath} should return 200`);
+    assert.equal(imgGet.headers.get('content-type'), 'image/png');
+    const bytes = new Uint8Array(await imgGet.arrayBuffer());
+    assert.equal(imgGet.headers.get('content-length'), String(bytes.byteLength));
+    assert.deepEqual([...bytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    assert.equal(view.getUint32(16), 1200, `Expected 1200w for ${assetPath}`);
+    assert.equal(view.getUint32(20), 630, `Expected 630h for ${assetPath}`);
+    const imgHead = await get(assetPath, 'HEAD');
+    assert.equal(imgHead.status, 200);
+    assert.equal(imgHead.headers.get('content-length'), String(bytes.byteLength));
+    assert.equal((await imgHead.arrayBuffer()).byteLength, 0);
+  }
+  assert.equal(enOgUrls.size, 17);
 });
