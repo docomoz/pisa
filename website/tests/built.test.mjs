@@ -18,9 +18,12 @@ test('the release badge shows the latest version and keeps it between page loads
   };
   try {
     resetReleaseCache();
-    const page = await (await worker.fetch(request('/'))).text();
-    assert.equal(badge(page), 'v9.8.7');
-    assert.deepEqual(releaseDate(page), ['2020-03-03', '3 марта 2020']);
+    const enPage = await (await worker.fetch(request('/'))).text();
+    assert.equal(badge(enPage), 'v9.8.7');
+    assert.deepEqual(releaseDate(enPage), ['2020-03-03', 'Mar 3, 2020']);
+    const ruPage = await (await worker.fetch(request('/ru/'))).text();
+    assert.equal(badge(ruPage), 'v9.8.7');
+    assert.deepEqual(releaseDate(ruPage), ['2020-03-03', '3 марта 2020']);
     assert.equal(badge(await (await worker.fetch(request('/index.html'))).text()), 'v9.8.7');
     assert.equal(calls, 1);
   } finally { globalThis.fetch = original; }
@@ -33,8 +36,10 @@ test('the release badge falls back to a static label when the feed is unavailabl
     const response = await worker.fetch(request('/'));
     assert.equal(response.status, 200);
     const page = await response.text();
-    assert.equal(badge(page), 'Релиз');
+    assert.equal(badge(page), 'Release');
     assert.match(page, /<span class="pill-date" data-release-date hidden><\/span>/);
+    const ruPage = await (await worker.fetch(request('/ru/'))).text();
+    assert.equal(badge(ruPage), 'Релиз');
   } finally { globalThis.fetch = original; }
 });
 test('the built Worker serves the page and its assets', async () => {
@@ -46,14 +51,17 @@ test('the built Worker serves the page and its assets', async () => {
   const css = await worker.fetch(request('/style.css'), {}, {});
   assert.match(css.headers.get('content-type'), /text\/css/);
   assert.match(await css.text(), /\.hero-product/);
-  for (const asset of ['/assets/meeting.png', '/assets/meeting-dark.png', '/assets/welcome.png']) {
+  for (const asset of ['/assets/meeting.png', '/assets/meeting-dark.png', '/assets/welcome.png', '/assets/en/meeting.png', '/assets/en/meeting-dark.png']) {
     const image = await worker.fetch(request(asset), {}, {});
     assert.equal(image.status, 200);
     assert.equal(image.headers.get('content-type'), 'image/png');
     assert.deepEqual([...new Uint8Array(await image.arrayBuffer()).slice(0, 8)], [137,80,78,71,13,10,26,10]);
   }
-  assert.ok(html.includes('href="assets/meeting-dark.png"'));
-  assert.ok(html.includes('src="assets/meeting-dark.png"'));
+  assert.ok(html.includes('href="/assets/en/meeting-dark.png"'));
+  assert.ok(html.includes('src="/assets/en/meeting-dark.png"'));
+  const ruHtml = await (await worker.fetch(request('/ru/'), {}, {})).text();
+  assert.ok(ruHtml.includes('href="/assets/meeting-dark.png"'));
+  assert.ok(ruHtml.includes('src="/assets/meeting-dark.png"'));
   const favicon = await worker.fetch(request('/assets/favicon.svg'), {}, {});
   assert.equal(favicon.status, 200);
   assert.match(favicon.headers.get('content-type'), /image\/svg\+xml/);
@@ -80,18 +88,18 @@ test('worker responses include exact Content-Length for GET and HEAD on / and /a
 });
 
 test('feature and settings screenshots load from the same assets as their full-size links', async () => {
-  const page = await (await worker.fetch(request('/'))).text();
+  const page = await (await worker.fetch(request('/ru/'))).text();
   for (const filename of ['speaker-labeling.png', 'term-labeling.png', 'settings-voices.png', 'settings-dictionary.png']) {
-    const path = `assets/${filename}`;
+    const path = `/assets/${filename}`;
     assert.ok(page.includes(`href="${path}"`));
     assert.ok(page.includes(`src="${path}"`));
 
-    const image = await worker.fetch(request(`/${path}`));
+    const image = await worker.fetch(request(path));
     assert.equal(image.status, 200);
     assert.equal(image.headers.get('content-type'), 'image/png');
     assert.deepEqual([...new Uint8Array(await image.arrayBuffer()).slice(0, 8)], [137,80,78,71,13,10,26,10]);
   }
-  assert.ok(page.includes('href="assets/settings-mcp.png"'));
+  assert.ok(page.includes('href="/assets/settings-mcp.png"'));
   const mcpImage = await worker.fetch(request('/assets/settings-mcp.png'));
   assert.equal(mcpImage.status, 200);
   assert.equal(mcpImage.headers.get('content-type'), 'image/png');
@@ -108,7 +116,7 @@ test('the built Worker redirects to the latest feed DMG', async () => {
   } finally { globalThis.fetch = original; }
 });
 test('header and hero download buttons lead directly to /download while #install-guide remains intact', async () => {
-  const page = await (await worker.fetch(request('/'), {}, {})).text();
+  const page = await (await worker.fetch(request('/ru/'), {}, {})).text();
   assert.match(page, /<a\b[^>]*href="\/download"[^>]*data-analytics-location="header"[^>]*>Скачать<\/a>/u);
   assert.match(page, /<a\b[^>]*href="\/download"[^>]*data-analytics-location="hero"[^>]*>[\s\S]*?Скачать для Mac<\/a>/u);
   assert.equal((page.match(/href="#install-guide"/g) || []).length, 0);
@@ -252,22 +260,24 @@ test('the built page includes Open Graph, Twitter, and canonical metadata and se
   assert.match(page, /<meta property="og:title" content="[^"]+">/);
   assert.match(page, /<meta property="og:description" content="[^"]+">/);
   assert.match(page, /<meta property="og:url" content="https:\/\/getpisa\.app\/">/);
-  assert.match(page, /<meta property="og:image" content="https:\/\/getpisa\.app\/assets\/og-image\.png">/);
+  assert.match(page, /<meta property="og:image" content="https:\/\/getpisa\.app\/assets\/en\/og-image\.png">/);
   assert.match(page, /<meta name="twitter:card" content="summary_large_image">/);
 
-  const image = await worker.fetch(request('/assets/og-image.png'), {}, {});
-  assert.equal(image.status, 200);
-  assert.equal(image.headers.get('content-type'), 'image/png');
-  const bytes = new Uint8Array(await image.arrayBuffer());
-  assert.deepEqual([...bytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-  assert.equal(String.fromCharCode(...bytes.slice(12, 16)), 'IHDR');
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  assert.equal(view.getUint32(16), 1200);
-  assert.equal(view.getUint32(20), 630);
+  for (const imgPath of ['/assets/en/og-image.png', '/assets/og-image.png']) {
+    const image = await worker.fetch(request(imgPath), {}, {});
+    assert.equal(image.status, 200);
+    assert.equal(image.headers.get('content-type'), 'image/png');
+    const bytes = new Uint8Array(await image.arrayBuffer());
+    assert.deepEqual([...bytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.equal(String.fromCharCode(...bytes.slice(12, 16)), 'IHDR');
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    assert.equal(view.getUint32(16), 1200);
+    assert.equal(view.getUint32(20), 630);
+  }
 });
 
 test('privacy and MCP sections explain local processing and read-only stdio MCP accurately', async () => {
-  const page = await (await worker.fetch(request('/'), {}, {})).text();
+  const page = await (await worker.fetch(request('/ru/'), {}, {})).text();
   assert.doesNotMatch(page, /интернет нужен только для загрузки моделей и(?:\s|&nbsp;)обновлений/);
   assert.doesNotMatch(page, /с(?:\s|&nbsp;)локальной или корпоративной моделью тексты не(?:\s|&nbsp;)выходят за(?:\s|&nbsp;)пределы вашего контура/);
   assert.doesNotMatch(page, /остаётся внутри рабочего периметра/);
@@ -282,7 +292,7 @@ test('privacy and MCP sections explain local processing and read-only stdio MCP 
 });
 
 test('the built homepage describes PDF export and omits DMG, Gatekeeper, Developer ID, and notarization wording', async () => {
-  const page = await (await worker.fetch(request('/'), {}, {})).text();
+  const page = await (await worker.fetch(request('/ru/'), {}, {})).text();
   assert.match(page, /Markdown,\s*PDF\s+и(?:\s|&nbsp;)Obsidian/);
   assert.match(page, /оформленный PDF/);
   assert.doesNotMatch(page, /DMG|Gatekeeper|Developer(?:\s|&nbsp;)ID|нотаризац/iu);
@@ -301,14 +311,19 @@ test('style.css centers single-line .code-block copy button vertically', async (
 });
 
 test('homepage separates desktop download CTAs from mobile copy-link CTAs and avoids U+2011 entities in body', async () => {
-  const page = await (await worker.fetch(request('/'), {}, {})).text();
-  assert.match(page, /documentElement\.classList\.add\('is-mobile'\)/);
-  assert.doesNotMatch(page, /class="mobile-handoff"/);
-  assert.doesNotMatch(page, /&#8209;/);
-  const copyButtons = page.match(/data-copy-link="https:\/\/getpisa\.app"/g) ?? [];
-  assert.equal(copyButtons.length, 3);
-  assert.match(page, /class="[^"]*\bmobile-only\b[^"]*"[^>]*data-copy-link="https:\/\/getpisa\.app"[^>]*data-copied-label="Скопировано"/);
-  assert.match(page, /Откройте ссылку на&nbsp;Mac, чтобы скачать приложение(?!\.)/);
+  const enPage = await (await worker.fetch(request('/'), {}, {})).text();
+  assert.match(enPage, /documentElement\.classList\.add\('is-mobile'\)/);
+  assert.doesNotMatch(enPage, /&#8209;/);
+  assert.equal((enPage.match(/data-copy-link="https:\/\/getpisa\.app"/g) ?? []).length, 3);
+  assert.match(enPage, /class="[^"]*\bmobile-only\b[^"]*"[^>]*data-copy-link="https:\/\/getpisa\.app"[^>]*data-copied-label="Copied"/);
+
+  const ruPage = await (await worker.fetch(request('/ru/'), {}, {})).text();
+  assert.match(ruPage, /documentElement\.classList\.add\('is-mobile'\)/);
+  assert.doesNotMatch(ruPage, /class="mobile-handoff"/);
+  assert.doesNotMatch(ruPage, /&#8209;/);
+  assert.equal((ruPage.match(/data-copy-link="https:\/\/getpisa\.app\/ru\/"/g) ?? []).length, 3);
+  assert.match(ruPage, /class="[^"]*\bmobile-only\b[^"]*"[^>]*data-copy-link="https:\/\/getpisa\.app\/ru\/"[^>]*data-copied-label="Скопировано"/);
+  assert.match(ruPage, /Откройте ссылку на&nbsp;Mac, чтобы скачать приложение(?!\.)/);
 });
 
 test('script.js copies [data-copy-link] and .code blocks and tracks analytics events', async () => {
@@ -491,7 +506,7 @@ test('script.js toggles .feature-toggle and .faq-toggle accordion items only on 
   }
 });
 
-test('serves /privacy/ page with 301 redirect from /privacy and Mac App Store privacy details', async () => {
+test('serves /privacy/ (EN) and /ru/privacy/ (RU) pages with 301 redirects and Mac App Store privacy details', async () => {
   const redirect = await worker.fetch(request('/privacy'), {}, {});
   assert.equal(redirect.status, 301);
   assert.equal(redirect.headers.get('location'), '/privacy/');
@@ -502,21 +517,49 @@ test('serves /privacy/ page with 301 redirect from /privacy and Mac App Store pr
   const bodyBytes = new Uint8Array(await getRes.arrayBuffer());
   assert.equal(getRes.headers.get('content-length'), String(bodyBytes.byteLength));
   const html = new TextDecoder().decode(bodyBytes);
-  assert.match(html, /Политика конфиденциальности Pisa/);
-  assert.match(html, /Mac App Store/);
+  assert.match(html, /<html lang="en">/);
+  assert.match(html, /Pisa Privacy Policy/);
+  assert.match(html, /Data Not Collected/);
   assert.match(html, /127\.0\.0\.1/);
   assert.match(html, /maxim@docomoz\.com/);
+  assert.match(html, /hreflang="ru" href="https:\/\/getpisa\.app\/ru\/privacy\/"/);
 
   const headRes = await worker.fetch(request('/privacy/', 'HEAD'), {}, {});
   assert.equal(headRes.status, 200);
   assert.equal(headRes.headers.get('content-length'), String(bodyBytes.byteLength));
   assert.equal((await headRes.arrayBuffer()).byteLength, 0);
+
+  const ruRedirect = await worker.fetch(request('/ru/privacy'), {}, {});
+  assert.equal(ruRedirect.status, 301);
+  assert.equal(ruRedirect.headers.get('location'), '/ru/privacy/');
+
+  const ruRes = await worker.fetch(request('/ru/privacy/'), {}, {});
+  assert.equal(ruRes.status, 200);
+  const ruHtml = await ruRes.text();
+  assert.match(ruHtml, /<html lang="ru">/);
+  assert.match(ruHtml, /Политика конфиденциальности Pisa/);
+  assert.match(ruHtml, /Mac App Store/);
+  assert.match(ruHtml, /hreflang="en" href="https:\/\/getpisa\.app\/privacy\/"/);
 });
 
-test('serves English /en/ landing page, /en/privacy/, 301 redirects, localized release badge, and EN assets', async () => {
-  for (const [from, to] of [['/en', '/en/'], ['/en/index.html', '/en/'], ['/en/privacy', '/en/privacy/'], ['/en/privacy/index.html', '/en/privacy/']]) {
+test('serves English root /, Russian /ru/, legacy /en/* 301 redirects, localized release badge, and EN assets', async () => {
+  for (const [from, to] of [
+    ['/ru', '/ru/'],
+    ['/ru/index.html', '/ru/'],
+    ['/ru/privacy', '/ru/privacy/'],
+    ['/ru/privacy/index.html', '/ru/privacy/'],
+    ['/en', '/'],
+    ['/en/', '/'],
+    ['/en/index.html', '/'],
+    ['/en/privacy', '/privacy/'],
+    ['/en/privacy/', '/privacy/'],
+    ['/en/cases', '/cases/'],
+    ['/en/cases/', '/cases/'],
+    ['/en/cases/zoom', '/cases/zoom/'],
+    ['/en/cases/zoom/', '/cases/zoom/'],
+  ]) {
     const redir = await worker.fetch(request(from), {}, {});
-    assert.equal(redir.status, 301);
+    assert.equal(redir.status, 301, `${from} should redirect 301 -> ${to}`);
     assert.equal(redir.headers.get('location'), to);
   }
 
@@ -524,7 +567,7 @@ test('serves English /en/ landing page, /en/privacy/, 301 redirects, localized r
   globalThis.fetch = async () => new Response('<rss><item><pubDate>Tue, 03 Mar 2020 23:30:00 +0300</pubDate><enclosure url="https://github.com/docomoz/pisa/releases/download/v9.8.7/Pisa-9.8.7-arm64.dmg" /></item></rss>');
   try {
     resetReleaseCache();
-    const enRes = await worker.fetch(request('/en/'), {}, {});
+    const enRes = await worker.fetch(request('/'), {}, {});
     assert.equal(enRes.status, 200);
     const enBytes = new Uint8Array(await enRes.arrayBuffer());
     assert.equal(enRes.headers.get('content-length'), String(enBytes.byteLength));
@@ -532,36 +575,24 @@ test('serves English /en/ landing page, /en/privacy/, 301 redirects, localized r
     assert.match(enHtml, /<html lang="en">/);
     assert.equal(badge(enHtml), 'v9.8.7');
     assert.deepEqual(releaseDate(enHtml), ['2020-03-03', 'Mar 3, 2020']);
-    assert.match(enHtml, /hreflang="ru" href="https:\/\/getpisa\.app\/"/);
-    assert.match(enHtml, /hreflang="en" href="https:\/\/getpisa\.app\/en\/"/);
-    assert.match(enHtml, /href="\/en\/privacy\/"/);
+    assert.match(enHtml, /hreflang="ru" href="https:\/\/getpisa\.app\/ru\/"/);
+    assert.match(enHtml, /hreflang="en" href="https:\/\/getpisa\.app\/"/);
+    assert.match(enHtml, /href="\/privacy\/"/);
 
-    const enHead = await worker.fetch(request('/en/', 'HEAD'), {}, {});
+    const enHead = await worker.fetch(request('/', 'HEAD'), {}, {});
     assert.equal(enHead.status, 200);
     assert.equal(enHead.headers.get('content-length'), String(enBytes.byteLength));
     assert.equal((await enHead.arrayBuffer()).byteLength, 0);
-  } finally { globalThis.fetch = original; }
 
-  // Fallback release label on /en/ when feed is unavailable
-  globalThis.fetch = async () => new Response('', { status: 503 });
-  try {
-    resetReleaseCache();
-    const enFallback = await (await worker.fetch(request('/en/'), {}, {})).text();
-    assert.equal(badge(enFallback), 'Release');
+    const ruRes = await worker.fetch(request('/ru/'), {}, {});
+    assert.equal(ruRes.status, 200);
+    const ruHtml = await ruRes.text();
+    assert.match(ruHtml, /<html lang="ru">/);
+    assert.equal(badge(ruHtml), 'v9.8.7');
+    assert.deepEqual(releaseDate(ruHtml), ['2020-03-03', '3 марта 2020']);
+    assert.match(ruHtml, /hreflang="en" href="https:\/\/getpisa\.app\/"/);
+    assert.match(ruHtml, /hreflang="ru" href="https:\/\/getpisa\.app\/ru\/"/);
   } finally { globalThis.fetch = original; }
-
-  // EN privacy page
-  const privRes = await worker.fetch(request('/en/privacy/'), {}, {});
-  assert.equal(privRes.status, 200);
-  const privBytes = new Uint8Array(await privRes.arrayBuffer());
-  assert.equal(privRes.headers.get('content-length'), String(privBytes.byteLength));
-  const privHtml = new TextDecoder().decode(privBytes);
-  assert.match(privHtml, /<html lang="en">/);
-  assert.match(privHtml, /Pisa Privacy Policy/);
-  assert.match(privHtml, /Data Not Collected/);
-  assert.match(privHtml, /127\.0\.0\.1/);
-  assert.match(privHtml, /maxim@docomoz\.com/);
-  assert.match(privHtml, /hreflang="ru" href="https:\/\/getpisa\.app\/privacy\/"/);
 
   // All 7 EN PNG assets + EN 1200x630 OG card are valid PNGs
   for (const name of ['meeting.png', 'meeting-dark.png', 'search.png', 'speaker-labeling.png', 'term-labeling.png', 'settings-mcp.png', 'settings-recording.png', 'og-image.png']) {
@@ -578,40 +609,34 @@ test('serves English /en/ landing page, /en/privacy/, 301 redirects, localized r
   }
 });
 
-test('auto-redirects non-Russian browsers by Accept-Language with Cookie override and bot guard', async () => {
+test('auto-redirects Russian browsers from English root to /ru/ with Cookie override and bot guard', async () => {
   const reqWith = (path, headers) => new Request(`https://pisa.example${path}`, { headers });
 
-  // English browser -> 302 to /en/ (preserving UTM) and /en/privacy/
-  const enHome = await worker.fetch(reqWith('/?utm_source=ph', {
-    'accept-language': 'en-US,en;q=0.9',
-    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
-  }), {}, {});
-  assert.equal(enHome.status, 302);
-  assert.equal(enHome.headers.get('location'), '/en/?utm_source=ph');
-  assert.match(enHome.headers.get('vary') || '', /Accept-Language/);
-
-  const enPrivacy = await worker.fetch(reqWith('/privacy/', {
-    'accept-language': 'de-DE,de;q=0.9,en;q=0.8',
-    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
-  }), {}, {});
-  assert.equal(enPrivacy.status, 302);
-  assert.equal(enPrivacy.headers.get('location'), '/en/privacy/');
-
-  // Russian browser stays on /
-  const ruHome = await worker.fetch(reqWith('/', {
+  // Russian browser -> 302 to /ru/ (preserving UTM) and /ru/privacy/
+  const ruHome = await worker.fetch(reqWith('/?utm_source=tg', {
     'accept-language': 'ru-RU,ru;q=0.9,en-US;q=0.8',
     'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
   }), {}, {});
-  assert.equal(ruHome.status, 200);
+  assert.equal(ruHome.status, 302);
+  assert.equal(ruHome.headers.get('location'), '/ru/?utm_source=tg');
   assert.match(ruHome.headers.get('vary') || '', /Accept-Language/);
 
-  // Manual RU cookie overrides English Accept-Language
-  const manualRu = await worker.fetch(reqWith('/', {
-    'accept-language': 'en-US,en;q=0.9',
-    cookie: 'pisa_lang=ru',
+  const ruPrivacy = await worker.fetch(reqWith('/privacy/', {
+    'accept-language': 'ru,en;q=0.8',
     'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
   }), {}, {});
-  assert.equal(manualRu.status, 200);
+  assert.equal(ruPrivacy.status, 302);
+  assert.equal(ruPrivacy.headers.get('location'), '/ru/privacy/');
+
+  // English, non-Russian, and empty Accept-Language stay on English root /
+  for (const acceptLanguage of ['en-US,en;q=0.9', 'de-DE,de;q=0.9', '']) {
+    const enHome = await worker.fetch(reqWith('/', {
+      ...(acceptLanguage ? { 'accept-language': acceptLanguage } : {}),
+      'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    }), {}, {});
+    assert.equal(enHome.status, 200);
+    assert.match(enHome.headers.get('vary') || '', /Accept-Language/);
+  }
 
   // Manual EN cookie overrides Russian Accept-Language
   const manualEn = await worker.fetch(reqWith('/', {
@@ -619,60 +644,68 @@ test('auto-redirects non-Russian browsers by Accept-Language with Cookie overrid
     cookie: 'pisa_lang=en',
     'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
   }), {}, {});
-  assert.equal(manualEn.status, 302);
-  assert.equal(manualEn.headers.get('location'), '/en/');
+  assert.equal(manualEn.status, 200);
 
-  // Explicit ?lang=ru sets pisa_lang=ru cookie and redirects cleanly
-  const switchRu = await worker.fetch(reqWith('/?lang=ru&utm_medium=nav', {}), {}, {});
-  assert.equal(switchRu.status, 302);
-  assert.equal(switchRu.headers.get('location'), '/?utm_medium=nav');
-  assert.match(switchRu.headers.get('set-cookie') || '', /pisa_lang=ru;/);
-
-  // Explicit ?lang=en on privacy sets pisa_lang=en cookie
-  const switchEnPriv = await worker.fetch(reqWith('/en/privacy/?lang=en', {}), {}, {});
-  assert.equal(switchEnPriv.status, 302);
-  assert.equal(switchEnPriv.headers.get('location'), '/en/privacy/');
-  assert.match(switchEnPriv.headers.get('set-cookie') || '', /pisa_lang=en;/);
-
-  // Bots never get redirected
-  const botRes = await worker.fetch(reqWith('/', {
+  // Manual RU cookie overrides English Accept-Language
+  const manualRu = await worker.fetch(reqWith('/', {
     'accept-language': 'en-US,en;q=0.9',
+    cookie: 'pisa_lang=ru',
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  }), {}, {});
+  assert.equal(manualRu.status, 302);
+  assert.equal(manualRu.headers.get('location'), '/ru/');
+
+  // Explicit ?lang=en sets pisa_lang=en cookie and redirects cleanly
+  const switchEn = await worker.fetch(reqWith('/?lang=en&utm_medium=nav', {}), {}, {});
+  assert.equal(switchEn.status, 302);
+  assert.equal(switchEn.headers.get('location'), '/?utm_medium=nav');
+  assert.match(switchEn.headers.get('set-cookie') || '', /pisa_lang=en;/);
+
+  // Explicit ?lang=ru on privacy sets pisa_lang=ru cookie
+  const switchRuPriv = await worker.fetch(reqWith('/ru/privacy/?lang=ru', {}), {}, {});
+  assert.equal(switchRuPriv.status, 302);
+  assert.equal(switchRuPriv.headers.get('location'), '/ru/privacy/');
+  assert.match(switchRuPriv.headers.get('set-cookie') || '', /pisa_lang=ru;/);
+
+  // Bots never get redirected (always see English default root)
+  const botRes = await worker.fetch(reqWith('/', {
+    'accept-language': 'ru-RU,ru;q=0.9',
     'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
   }), {}, {});
   assert.equal(botRes.status, 200);
 
-  // Direct visit to /en/ by Russian browser never redirects back to /
-  const ruVisitsEn = await worker.fetch(reqWith('/en/', {
-    'accept-language': 'ru-RU,ru;q=0.9',
-    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
-  }), {}, {});
-  assert.equal(ruVisitsEn.status, 200);
-
-  // English browser auto-redirects /cases/ -> /en/cases/ and /cases/zoom/ -> /en/cases/zoom/
-  const enCasesHub = await worker.fetch(reqWith('/cases/', {
+  // Direct visit to /ru/ by English browser never redirects back to /
+  const enVisitsRu = await worker.fetch(reqWith('/ru/', {
     'accept-language': 'en-US,en;q=0.9',
     'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
   }), {}, {});
-  assert.equal(enCasesHub.status, 302);
-  assert.equal(enCasesHub.headers.get('location'), '/en/cases/');
-  assert.match(enCasesHub.headers.get('vary') || '', /Accept-Language/);
+  assert.equal(enVisitsRu.status, 200);
 
-  const enCasesZoom = await worker.fetch(reqWith('/cases/zoom/?utm_source=hn', {
-    'accept-language': 'en-GB,en;q=0.9',
+  // Russian browser auto-redirects /cases/ -> /ru/cases/ and /cases/zoom/ -> /ru/cases/zoom/
+  const ruCasesHub = await worker.fetch(reqWith('/cases/', {
+    'accept-language': 'ru-RU,ru;q=0.9',
     'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
   }), {}, {});
-  assert.equal(enCasesZoom.status, 302);
-  assert.equal(enCasesZoom.headers.get('location'), '/en/cases/zoom/?utm_source=hn');
+  assert.equal(ruCasesHub.status, 302);
+  assert.equal(ruCasesHub.headers.get('location'), '/ru/cases/');
+  assert.match(ruCasesHub.headers.get('vary') || '', /Accept-Language/);
 
-  // Explicit ?lang=ru on /cases/zoom/ sets cookie and keeps RU case
-  const switchCaseRu = await worker.fetch(reqWith('/cases/zoom/?lang=ru', {}), {}, {});
+  const ruCasesZoom = await worker.fetch(reqWith('/cases/zoom/?utm_source=tg', {
+    'accept-language': 'ru-RU,ru;q=0.9',
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  }), {}, {});
+  assert.equal(ruCasesZoom.status, 302);
+  assert.equal(ruCasesZoom.headers.get('location'), '/ru/cases/zoom/?utm_source=tg');
+
+  // Explicit ?lang=ru on /ru/cases/zoom/ sets cookie and keeps RU case
+  const switchCaseRu = await worker.fetch(reqWith('/ru/cases/zoom/?lang=ru', {}), {}, {});
   assert.equal(switchCaseRu.status, 302);
-  assert.equal(switchCaseRu.headers.get('location'), '/cases/zoom/');
+  assert.equal(switchCaseRu.headers.get('location'), '/ru/cases/zoom/');
   assert.match(switchCaseRu.headers.get('set-cookie') || '', /pisa_lang=ru;/);
 
-  // Explicit ?lang=en on /en/cases/zoom/ sets cookie and redirects cleanly
-  const switchCaseEn = await worker.fetch(reqWith('/en/cases/zoom/?lang=en', {}), {}, {});
+  // Explicit ?lang=en on /cases/zoom/ sets cookie and redirects cleanly
+  const switchCaseEn = await worker.fetch(reqWith('/cases/zoom/?lang=en', {}), {}, {});
   assert.equal(switchCaseEn.status, 302);
-  assert.equal(switchCaseEn.headers.get('location'), '/en/cases/zoom/');
+  assert.equal(switchCaseEn.headers.get('location'), '/cases/zoom/');
   assert.match(switchCaseEn.headers.get('set-cookie') || '', /pisa_lang=en;/);
 });

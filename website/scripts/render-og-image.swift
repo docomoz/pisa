@@ -243,7 +243,7 @@ func renderHomeCard(meetingPath: String, outputPath: String) {
 
         let footerY: CGFloat = 490
         NSAttributedString(
-            string: "getpisa.app",
+            string: "getpisa.app/ru",
             attributes: [.font: NSFont.systemFont(ofSize: 18, weight: .semibold), .foregroundColor: inkPrimary]
         ).draw(at: CGPoint(x: leftX, y: footerY))
 

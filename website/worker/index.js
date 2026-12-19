@@ -185,20 +185,20 @@ export async function handleRequest(request, fetchFeed = fetch) {
   }
   const assetMap = typeof ASSETS !== 'undefined' ? ASSETS : {};
   const resolveLocalizedPair = path => {
-    if (path === '/' || path === '/index.html' || path === '/en' || path === '/en/' || path === '/en/index.html') {
-      return { ruPath: '/', enPath: '/en/' };
+    if (path === '/' || path === '/index.html' || path === '/ru' || path === '/ru/' || path === '/ru/index.html' || path === '/en' || path === '/en/' || path === '/en/index.html') {
+      return { enPath: '/', ruPath: '/ru/' };
     }
-    if (path === '/privacy' || path === '/privacy/' || path === '/privacy/index.html' || path === '/en/privacy' || path === '/en/privacy/' || path === '/en/privacy/index.html') {
-      return { ruPath: '/privacy/', enPath: '/en/privacy/' };
+    if (path === '/privacy' || path === '/privacy/' || path === '/privacy/index.html' || path === '/ru/privacy' || path === '/ru/privacy/' || path === '/ru/privacy/index.html' || path === '/en/privacy' || path === '/en/privacy/' || path === '/en/privacy/index.html') {
+      return { enPath: '/privacy/', ruPath: '/ru/privacy/' };
     }
-    if (path === '/cases' || path === '/cases/' || path === '/cases/index.html' || path === '/en/cases' || path === '/en/cases/' || path === '/en/cases/index.html') {
-      return { ruPath: '/cases/', enPath: '/en/cases/' };
+    if (path === '/cases' || path === '/cases/' || path === '/cases/index.html' || path === '/ru/cases' || path === '/ru/cases/' || path === '/ru/cases/index.html' || path === '/en/cases' || path === '/en/cases/' || path === '/en/cases/index.html') {
+      return { enPath: '/cases/', ruPath: '/ru/cases/' };
     }
-    const slugMatch = path.match(/^\/(?:en\/)?cases\/([^/]+?)(?:\/index\.html)?\/?$/);
+    const slugMatch = path.match(/^\/(?:(?:ru|en)\/)?cases\/([^/]+?)(?:\/index\.html)?\/?$/);
     if (slugMatch) {
       const slug = slugMatch[1];
-      if (Object.hasOwn(assetMap, `/cases/${slug}/index.html`) && Object.hasOwn(assetMap, `/en/cases/${slug}/index.html`)) {
-        return { ruPath: `/cases/${slug}/`, enPath: `/en/cases/${slug}/` };
+      if (Object.hasOwn(assetMap, `/cases/${slug}/index.html`) && Object.hasOwn(assetMap, `/ru/cases/${slug}/index.html`)) {
+        return { enPath: `/cases/${slug}/`, ruPath: `/ru/cases/${slug}/` };
       }
     }
     return null;
@@ -206,7 +206,7 @@ export async function handleRequest(request, fetchFeed = fetch) {
   const localizedPair = resolveLocalizedPair(pathname);
   const explicitLang = urlObj.searchParams.get('lang')?.toLowerCase();
   if ((explicitLang === 'ru' || explicitLang === 'en') && localizedPair) {
-    const targetPath = explicitLang === 'en' ? localizedPair.enPath : localizedPair.ruPath;
+    const targetPath = explicitLang === 'ru' ? localizedPair.ruPath : localizedPair.enPath;
     urlObj.searchParams.delete('lang');
     const qs = urlObj.searchParams.toString();
     return new Response(null, {
@@ -219,20 +219,28 @@ export async function handleRequest(request, fetchFeed = fetch) {
       },
     });
   }
+  // Legacy /en/... URLs redirect permanently to the English root paths.
+  if ((pathname === '/en' || pathname === '/en/' || pathname.startsWith('/en/')) && localizedPair) {
+    const qs = urlObj.searchParams.toString();
+    return new Response(null, {
+      status: 301,
+      headers: { Location: qs ? `${localizedPair.enPath}?${qs}` : localizedPair.enPath, 'Cache-Control': 'no-cache' },
+    });
+  }
   if (pathname === '/privacy' || pathname === '/privacy/index.html') {
     return new Response(null, { status: 301, headers: { Location: '/privacy/', 'Cache-Control': 'no-cache' } });
   }
-  if (pathname === '/en' || pathname === '/en/index.html') {
-    return new Response(null, { status: 301, headers: { Location: '/en/', 'Cache-Control': 'no-cache' } });
+  if (pathname === '/ru' || pathname === '/ru/index.html') {
+    return new Response(null, { status: 301, headers: { Location: '/ru/', 'Cache-Control': 'no-cache' } });
   }
-  if (pathname === '/en/privacy' || pathname === '/en/privacy/index.html') {
-    return new Response(null, { status: 301, headers: { Location: '/en/privacy/', 'Cache-Control': 'no-cache' } });
+  if (pathname === '/ru/privacy' || pathname === '/ru/privacy/index.html') {
+    return new Response(null, { status: 301, headers: { Location: '/ru/privacy/', 'Cache-Control': 'no-cache' } });
   }
   if (pathname === '/cases' || pathname === '/cases/index.html') {
     return new Response(null, { status: 301, headers: { Location: '/cases/', 'Cache-Control': 'no-cache' } });
   }
-  if (pathname === '/en/cases' || pathname === '/en/cases/index.html') {
-    return new Response(null, { status: 301, headers: { Location: '/en/cases/', 'Cache-Control': 'no-cache' } });
+  if (pathname === '/ru/cases' || pathname === '/ru/cases/index.html') {
+    return new Response(null, { status: 301, headers: { Location: '/ru/cases/', 'Cache-Control': 'no-cache' } });
   }
   const caseRedirectMatch = pathname.match(/^\/cases\/([^/]+?)(?:\/index\.html)?$/);
   if (caseRedirectMatch) {
@@ -242,28 +250,28 @@ export async function handleRequest(request, fetchFeed = fetch) {
       return new Response(null, { status: 301, headers: { Location: `/cases/${slug}/`, 'Cache-Control': 'no-cache' } });
     }
   }
-  const enCaseRedirectMatch = pathname.match(/^\/en\/cases\/([^/]+?)(?:\/index\.html)?$/);
-  if (enCaseRedirectMatch) {
-    const slug = enCaseRedirectMatch[1];
-    const targetAssetKey = `/en/cases/${slug}/index.html`;
+  const ruCaseRedirectMatch = pathname.match(/^\/ru\/cases\/([^/]+?)(?:\/index\.html)?$/);
+  if (ruCaseRedirectMatch) {
+    const slug = ruCaseRedirectMatch[1];
+    const targetAssetKey = `/ru/cases/${slug}/index.html`;
     if (Object.hasOwn(assetMap, targetAssetKey)) {
-      return new Response(null, { status: 301, headers: { Location: `/en/cases/${slug}/`, 'Cache-Control': 'no-cache' } });
+      return new Response(null, { status: 301, headers: { Location: `/ru/cases/${slug}/`, 'Cache-Control': 'no-cache' } });
     }
   }
-  if (localizedPair && pathname === localizedPair.ruPath) {
+  if (localizedPair && pathname === localizedPair.enPath) {
     const cookieLang = parseLangCookie(request.headers.get('cookie'));
     const ua = request.headers.get('user-agent') || '';
     const isBot = BOT_UA_PATTERN.test(ua);
-    const shouldRedirectToEn = !isBot && (
-      cookieLang === 'en' ||
-      (!cookieLang && preferredLocaleFromAcceptLanguage(request.headers.get('accept-language')) === 'en')
+    const shouldRedirectToRu = !isBot && (
+      cookieLang === 'ru' ||
+      (!cookieLang && preferredLocaleFromAcceptLanguage(request.headers.get('accept-language')) === 'ru')
     );
-    if (shouldRedirectToEn) {
+    if (shouldRedirectToRu) {
       const qs = urlObj.searchParams.toString();
       return new Response(null, {
         status: 302,
         headers: {
-          Location: qs ? `${localizedPair.enPath}?${qs}` : localizedPair.enPath,
+          Location: qs ? `${localizedPair.ruPath}?${qs}` : localizedPair.ruPath,
           'Cache-Control': 'no-cache',
           Vary: 'Accept-Language, Cookie',
         },
@@ -283,14 +291,14 @@ export async function handleRequest(request, fetchFeed = fetch) {
       headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': String(body.byteLength) },
     });
   }
-  const isRuHome = pathname === '/' || pathname === '/index.html';
-  const isEnHome = pathname === '/en/';
-  const bytes = isRuHome
-    ? await renderPage(assetKey, asset, fetchFeed, 'ru')
-    : isEnHome
-      ? await renderPage(assetKey, asset, fetchFeed, 'en')
+  const isEnHome = pathname === '/' || pathname === '/index.html';
+  const isRuHome = pathname === '/ru/';
+  const bytes = isEnHome
+    ? await renderPage(assetKey, asset, fetchFeed, 'en')
+    : isRuHome
+      ? await renderPage(assetKey, asset, fetchFeed, 'ru')
       : Uint8Array.from(atob(asset.data), character => character.charCodeAt(0));
-  const extraHeaders = (localizedPair && pathname === localizedPair.ruPath) ? { Vary: 'Accept-Language, Cookie' } : {};
+  const extraHeaders = (localizedPair && pathname === localizedPair.enPath) ? { Vary: 'Accept-Language, Cookie' } : {};
   return new Response(request.method === 'HEAD' ? null : bytes, {
     headers: {
       'Content-Type': asset.type,

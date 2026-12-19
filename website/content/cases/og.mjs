@@ -6,7 +6,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Сценарии использования',
     title: '16 сценариев\nработы с\u00A0Pisa\nна\u00A0Mac',
     subtitle: 'ИТ, менеджмент, исследования, звонки в\u00A0Zoom и\u00A0Толке, экспорт в\u00A0Obsidian и\u00A0MCP',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -16,7 +16,7 @@ export const CASE_OG_CARDS = [
     kicker: 'IT и разработка',
     title: 'Дейли, код\u2011ревью\nи\u00A0архитектурные\nсинки',
     subtitle: 'Точные ИТ\u2011термины на\u00A0русском и\u00A0английском, словарь команды и\u00A0MCP',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -26,7 +26,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Менеджмент',
     title: 'Продуктовые\nсинки, груминги\nи\u00A0сверка с\u00A0PRD',
     subtitle: 'Фиксация скоупа, ограничений и\u00A0решений с\u00A0передачей контекста ИИ\u2011агенту',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -36,7 +36,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Менеджмент',
     title: 'Планёрки и\u00A01\u2011on\u20111\nбез\u00A0бота\nв\u00A0звонке',
     subtitle: 'Приватная запись на\u00A0Mac, баланс речи, голоса команды и\u00A0учёт договорённостей',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -46,7 +46,7 @@ export const CASE_OG_CARDS = [
     kicker: 'ИИ и база знаний',
     title: 'Встречи\nв\u00A0вашем\nИИ\u2011агенте по\u00A0MCP',
     subtitle: 'Локальный MCP по\u00A0stdio для\u00A0Claude\u00A0Code, Cursor и\u00A0Codex со\u00A0ссылками pisa://',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -56,7 +56,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Безопасность и NDA',
     title: 'Расшифровка\nпод\u00A0NDA, которую\nодобрит ИБ',
     subtitle: 'Аудио и\u00A0модели локально на\u00A0Mac, открытый код на\u00A0GitHub и\u00A0App\u00A0Sandbox',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -66,7 +66,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Сравнение подходов',
     title: 'Локальная\nи\u00A0облачная\nтранскрибация',
     subtitle: 'Честный разбор плюсов, ограничений и\u00A0отличий локальной записи на\u00A0Mac',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -76,7 +76,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Исследования и бизнес',
     title: 'Кастдевы\nи\u00A0UX\u2011интервью\nс\u00A0цитатами',
     subtitle: 'Фильтр по\u00A0респонденту, сквозной поиск, плеер с\u00A0волной и\u00A0синтез через\u00A0MCP',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -86,7 +86,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Исследования и бизнес',
     title: 'Собеседования\nбез\u00A0бота\nи\u00A0быстрый фидбек',
     subtitle: 'Спокойная беседа, фильтр по\u00A0кандидату, точные ИТ\u2011термины и\u00A0поиск по\u00A0интервью',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -96,7 +96,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Исследования и бизнес',
     title: 'Звонки с\u00A0клиентами\nи\u00A0точные\nfollow\u2011up',
     subtitle: 'Баланс речи, фильтр по\u00A0ЛПР, словарь продуктов и\u00A0поиск по\u00A0истории сделок',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -106,7 +106,7 @@ export const CASE_OG_CARDS = [
     kicker: 'ИИ и база знаний',
     title: 'Автоэкспорт\nвстреч прямо\nв\u00A0Obsidian',
     subtitle: 'Markdown с\u00A0именами и\u00A0таймкодами, живое обновление файлов и\u00A0связка с\u00A0ИИ',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -116,7 +116,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Менеджмент',
     title: 'Требования,\nстатусы\nи\u00A0протоколы',
     subtitle: 'Словарь систем, фиксация договорённостей и\u00A0сверка задач по\u00A0ссылкам pisa://',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -126,7 +126,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Программы для звонков',
     title: 'Запись звонков\nZoom на\u00A0Mac\nбез\u00A0бота',
     subtitle: 'Работает без\u00A0прав организатора, раздельные дорожки с\u00A0подавлением эха и\u00A0Markdown',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -136,7 +136,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Программы для звонков',
     title: 'Локальная\nрасшифровка\nКонтур.Толка',
     subtitle: 'Запись в\u00A0приложении и\u00A0браузере на\u00A0Mac, фильтр по\u00A0участникам и\u00A0MCP',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -146,7 +146,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Программы для звонков',
     title: 'Расшифровка\nЯндекс\u00A0Телемоста\nна\u00A0Mac',
     subtitle: 'Без\u00A0плагинов браузера и\u00A0ботов, точный русский с\u00A0ИТ\u2011терминами и\u00A0Obsidian',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -156,7 +156,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Программы для звонков',
     title: 'Google\u00A0Meet\nна\u00A0Mac\nбез\u00A0расширений',
     subtitle: 'Chrome, Safari и\u00A0Arc без\u00A0ботов, узнавание коллег по\u00A0голосу и\u00A0MCP',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
   {
@@ -166,7 +166,7 @@ export const CASE_OG_CARDS = [
     kicker: 'Программы для звонков',
     title: 'Звонки в\u00A0Telegram\nс\u00A0расшифровкой\nна\u00A0Mac',
     subtitle: 'Личные и\u00A0групповые созвоны без\u00A0лимитов, словарь, Obsidian и\u00A0поиск через\u00A0MCP',
-    footerUrl: 'getpisa.app/cases',
+    footerUrl: 'getpisa.app/ru/cases',
     footerNote: 'Локальная расшифровка встреч на Mac',
   },
 ];

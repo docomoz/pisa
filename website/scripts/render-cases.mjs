@@ -36,14 +36,14 @@ const LOCALE_COPY = {
     lang: 'ru',
     ogLocale: 'ru_RU',
     ogLocaleAlt: 'en_US',
-    homePath: '/',
-    casesPath: '/cases/',
-    privacyPath: '/privacy/',
-    mcpHref: '/#mcp',
-    featuresHref: '/#features',
-    privacyAnchorHref: '/#privacy',
-    installHref: '/#install-guide',
-    siteCopyUrl: 'https://getpisa.app',
+    homePath: '/ru/',
+    casesPath: '/ru/cases/',
+    privacyPath: '/ru/privacy/',
+    mcpHref: '/ru/#mcp',
+    featuresHref: '/ru/#features',
+    privacyAnchorHref: '/ru/#privacy',
+    installHref: '/ru/#install-guide',
+    siteCopyUrl: 'https://getpisa.app/ru/',
     brandAria: 'Pisa, на главную страницу',
     navAria: 'Основная навигация',
     navMcp: 'Для <span class="nowrap">ИИ-агентов</span>',
@@ -104,14 +104,14 @@ const LOCALE_COPY = {
     lang: 'en',
     ogLocale: 'en_US',
     ogLocaleAlt: 'ru_RU',
-    homePath: '/en/',
-    casesPath: '/en/cases/',
-    privacyPath: '/en/privacy/',
-    mcpHref: '/en/#mcp',
-    featuresHref: '/en/#features',
-    privacyAnchorHref: '/en/#privacy',
-    installHref: '/en/#install-guide',
-    siteCopyUrl: 'https://getpisa.app/en/',
+    homePath: '/',
+    casesPath: '/cases/',
+    privacyPath: '/privacy/',
+    mcpHref: '/#mcp',
+    featuresHref: '/#features',
+    privacyAnchorHref: '/#privacy',
+    installHref: '/#install-guide',
+    siteCopyUrl: 'https://getpisa.app',
     brandAria: 'Pisa, home page',
     navAria: 'Main navigation',
     navMcp: 'For <span class="nowrap">AI&nbsp;agents</span>',
@@ -415,10 +415,10 @@ function renderHubPage(cases, categories, locale = 'ru') {
   const t = LOCALE_COPY[locale];
   const title = t.hubTitle;
   const description = t.hubDescription;
-  const ruUrl = `${SITE_ORIGIN}/cases/`;
-  const enUrl = `${SITE_ORIGIN}/en/cases/`;
+  const ruUrl = `${SITE_ORIGIN}/ru/cases/`;
+  const enUrl = `${SITE_ORIGIN}/cases/`;
   const canonical = locale === 'en' ? enUrl : ruUrl;
-  const alternatePath = locale === 'en' ? '/cases/' : '/en/cases/';
+  const alternatePath = locale === 'en' ? '/ru/cases/' : '/cases/';
   const ogImage = locale === 'en' ? `${SITE_ORIGIN}/assets/og/en/cases.png` : `${SITE_ORIGIN}/assets/og/cases.png`;
   const ogImageWidth = 1200;
   const ogImageHeight = 630;
@@ -653,10 +653,10 @@ function renderCaseShot(shot, { priority = false, locale = 'ru' } = {}) {
 function renderCasePage(item, caseBySlug, totalCases, locale = 'ru') {
   const t = LOCALE_COPY[locale];
   const slug = String(item.slug);
-  const ruUrl = `${SITE_ORIGIN}/cases/${slug}/`;
-  const enUrl = `${SITE_ORIGIN}/en/cases/${slug}/`;
+  const ruUrl = `${SITE_ORIGIN}/ru/cases/${slug}/`;
+  const enUrl = `${SITE_ORIGIN}/cases/${slug}/`;
   const canonical = locale === 'en' ? enUrl : ruUrl;
-  const alternatePath = locale === 'en' ? `/cases/${slug}/` : `/en/cases/${slug}/`;
+  const alternatePath = locale === 'en' ? `/ru/cases/${slug}/` : `/cases/${slug}/`;
   const screenshotSrc = normalizeRootPath(item.screenshot?.src);
   const heroShotHtml = renderCaseShot(item.screenshot, { priority: true, locale });
   const secondaryShotHtml = renderCaseShot(item.secondaryScreenshot, { priority: false, locale });
@@ -887,12 +887,12 @@ function renderSitemap(cases, enCases) {
   const urls = [
     `${SITE_ORIGIN}/`,
     `${SITE_ORIGIN}/privacy/`,
-    `${SITE_ORIGIN}/en/`,
-    `${SITE_ORIGIN}/en/privacy/`,
     `${SITE_ORIGIN}/cases/`,
-    ...cases.map(item => `${SITE_ORIGIN}/cases/${item.slug}/`),
-    `${SITE_ORIGIN}/en/cases/`,
-    ...enCases.map(item => `${SITE_ORIGIN}/en/cases/${item.slug}/`),
+    ...enCases.map(item => `${SITE_ORIGIN}/cases/${item.slug}/`),
+    `${SITE_ORIGIN}/ru/`,
+    `${SITE_ORIGIN}/ru/privacy/`,
+    `${SITE_ORIGIN}/ru/cases/`,
+    ...cases.map(item => `${SITE_ORIGIN}/ru/cases/${item.slug}/`),
   ];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -926,28 +926,28 @@ export async function renderCases({ root = DEFAULT_ROOT } = {}) {
 
   await writeGenerated(
     '/cases/index.html',
-    renderHubPage(CASES, CASE_CATEGORIES, 'ru'),
-    'text/html; charset=utf-8',
-  );
-
-  for (const item of CASES) {
-    await writeGenerated(
-      `/cases/${item.slug}/index.html`,
-      renderCasePage(item, caseBySlug, CASES.length, 'ru'),
-      'text/html; charset=utf-8',
-    );
-  }
-
-  await writeGenerated(
-    '/en/cases/index.html',
     renderHubPage(CASES_EN, CASE_CATEGORIES_EN, 'en'),
     'text/html; charset=utf-8',
   );
 
   for (const item of CASES_EN) {
     await writeGenerated(
-      `/en/cases/${item.slug}/index.html`,
+      `/cases/${item.slug}/index.html`,
       renderCasePage(item, enCaseBySlug, CASES_EN.length, 'en'),
+      'text/html; charset=utf-8',
+    );
+  }
+
+  await writeGenerated(
+    '/ru/cases/index.html',
+    renderHubPage(CASES, CASE_CATEGORIES, 'ru'),
+    'text/html; charset=utf-8',
+  );
+
+  for (const item of CASES) {
+    await writeGenerated(
+      `/ru/cases/${item.slug}/index.html`,
+      renderCasePage(item, caseBySlug, CASES.length, 'ru'),
       'text/html; charset=utf-8',
     );
   }

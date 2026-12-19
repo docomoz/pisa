@@ -7,12 +7,6 @@
     <loc>https://getpisa.app/privacy/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/</loc>
-  </url>
-  <url>
-    <loc>https://getpisa.app/en/privacy/</loc>
-  </url>
-  <url>
     <loc>https://getpisa.app/cases/</loc>
   </url>
   <url>
@@ -64,54 +58,60 @@
     <loc>https://getpisa.app/cases/telegram-calls/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/</loc>
+    <loc>https://getpisa.app/ru/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/it-meetings/</loc>
+    <loc>https://getpisa.app/ru/privacy/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/product-management/</loc>
+    <loc>https://getpisa.app/ru/cases/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/managers-and-1on1/</loc>
+    <loc>https://getpisa.app/ru/cases/it-meetings/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/ai-assistant-mcp/</loc>
+    <loc>https://getpisa.app/ru/cases/product-management/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/corporate-security-local-ai/</loc>
+    <loc>https://getpisa.app/ru/cases/managers-and-1on1/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/local-vs-cloud-transcription/</loc>
+    <loc>https://getpisa.app/ru/cases/ai-assistant-mcp/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/custdev-and-interviews/</loc>
+    <loc>https://getpisa.app/ru/cases/corporate-security-local-ai/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/hr-and-recruiting/</loc>
+    <loc>https://getpisa.app/ru/cases/local-vs-cloud-transcription/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/sales-and-account-management/</loc>
+    <loc>https://getpisa.app/ru/cases/custdev-and-interviews/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/obsidian-knowledge-base/</loc>
+    <loc>https://getpisa.app/ru/cases/hr-and-recruiting/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/project-management-and-analytics/</loc>
+    <loc>https://getpisa.app/ru/cases/sales-and-account-management/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/zoom/</loc>
+    <loc>https://getpisa.app/ru/cases/obsidian-knowledge-base/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/kontur-tolk/</loc>
+    <loc>https://getpisa.app/ru/cases/project-management-and-analytics/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/yandex-telemost/</loc>
+    <loc>https://getpisa.app/ru/cases/zoom/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/google-meet/</loc>
+    <loc>https://getpisa.app/ru/cases/kontur-tolk/</loc>
   </url>
   <url>
-    <loc>https://getpisa.app/en/cases/telegram-calls/</loc>
+    <loc>https://getpisa.app/ru/cases/yandex-telemost/</loc>
+  </url>
+  <url>
+    <loc>https://getpisa.app/ru/cases/google-meet/</loc>
+  </url>
+  <url>
+    <loc>https://getpisa.app/ru/cases/telegram-calls/</loc>
   </url>
 </urlset>

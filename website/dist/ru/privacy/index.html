@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>try{if(/Android|webOS|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)||(navigator.maxTouchPoints>0&&window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches))document.documentElement.classList.add('is-mobile')}catch{}</script>
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Политика конфиденциальности Pisa: локальная запись и расшифровка встреч на Mac без облачной обработки и без сбора данных в версии для Mac App Store.">
+  <title>Политика конфиденциальности Pisa</title>
+  <link rel="canonical" href="https://getpisa.app/ru/privacy/">
+  <link rel="alternate" hreflang="ru" href="https://getpisa.app/ru/privacy/">
+  <link rel="alternate" hreflang="en" href="https://getpisa.app/privacy/">
+  <link rel="alternate" hreflang="x-default" href="https://getpisa.app/privacy/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="ru_RU">
+  <meta property="og:site_name" content="Pisa">
+  <meta property="og:title" content="Политика конфиденциальности Pisa">
+  <meta property="og:description" content="Политика конфиденциальности Pisa: локальная запись и расшифровка встреч на Mac без облачной обработки и без сбора данных в версии для Mac App Store.">
+  <meta property="og:url" content="https://getpisa.app/ru/privacy/">
+  <meta property="og:image" content="https://getpisa.app/assets/og-image.png">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js" defer></script>
+  <script src="/script.js" defer></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+    </defs>
+  </svg>
+
+  <header class="header">
+    <div class="header-inner wrap">
+      <a class="brand" href="/ru/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+      <nav aria-label="Основная навигация">
+        <a class="nav-secondary" href="/ru/#mcp">Для <span class="nowrap">ИИ-агентов</span></a>
+        <a class="nav-secondary" href="/ru/#features">Возможности</a>
+        <a class="nav-primary" href="/ru/cases/">Сценарии</a>
+        <a class="nav-secondary nav-active" aria-current="page" href="/ru/privacy/">Приватность</a>
+        <a class="header-source" href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
+        <a class="nav-lang" href="/privacy/?lang=en" hreflang="en" lang="en" data-analytics-lang="en" aria-label="English version">EN</a>
+        <a class="button button-small desktop-only" href="/download" data-analytics-location="header">Скачать</a>
+        <button class="button button-small mobile-only header-copy-link" type="button" data-copy-link="https://getpisa.app/ru/privacy/" data-default-label="Ссылка" data-copied-label="Скопировано" data-analytics-location="header" aria-label="Скопировать ссылку на политику конфиденциальности Pisa"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span data-copy-label>Ссылка</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <nav class="breadcrumbs wrap" aria-label="Хлебные крошки">
+      <a href="/ru/">Главная</a>
+      <span class="breadcrumbs-sep" aria-hidden="true">/</span>
+      <span aria-current="page">Политика конфиденциальности</span>
+    </nav>
+
+    <section class="hub-hero wrap" aria-labelledby="privacy-title">
+      <h1 id="privacy-title">Политика конфиденциальности Pisa</h1>
+      <p class="lead">Pisa записывает и&nbsp;расшифровывает встречи локально на&nbsp;вашем Mac. Аудиозаписи, тексты расшифровок, заметки, словарь и&nbsp;профили голосов остаются на&nbsp;устройстве и&nbsp;не&nbsp;отправляются разработчику.</p>
+      <p class="privacy-updated">Обновлено 17&nbsp;декабря 2026&nbsp;года</p>
+    </section>
+
+    <article class="privacy-doc wrap">
+      <section class="privacy-section" aria-labelledby="p-local">
+        <h2 id="p-local">1. Запись и&nbsp;расшифровка на&nbsp;устройстве</h2>
+        <p>Pisa работает без аккаунта, облачных серверов и&nbsp;подписок. Захват микрофона, системного звука macOS, разделение говорящих, распознавание речи и&nbsp;генерация заголовков выполняются локально на&nbsp;чипе Apple&nbsp;Silicon.</p>
+        <p>Все данные библиотеки — аудиодорожки, расшифровки, пользовательские заметки, словарь терминов и&nbsp;образцы голосов — хранятся исключительно в&nbsp;локальном хранилище приложения на&nbsp;вашем Mac. При удалении встречи или&nbsp;аудиофайлов данные удаляются локально.</p>
+      </section>
+
+      <section class="privacy-section" aria-labelledby="p-models">
+        <h2 id="p-models">2. Загрузка моделей распознавания</h2>
+        <p>При первой настройке приложение загружает с&nbsp;Hugging&nbsp;Face статические файлы моделей распознавания речи, диаризации и&nbsp;заголовков. Целостность каждого файла проверяется по&nbsp;контрольной сумме SHA-256. Каталог моделей исключён из&nbsp;резервного копирования Time&nbsp;Machine и&nbsp;iCloud.</p>
+        <p>Во время загрузки передаётся только стандартный HTTP-запрос за&nbsp;файлами моделей; пользовательские данные в&nbsp;него не&nbsp;включаются.</p>
+      </section>
+
+      <section class="privacy-section" aria-labelledby="p-telemetry">
+        <h2 id="p-telemetry">3. Статистика использования</h2>
+        <ul>
+          <li><strong>Версия из&nbsp;Mac App Store:</strong> сбор статистики и&nbsp;телеметрия полностью отключены. Приложение не&nbsp;собирает, не&nbsp;хранит и&nbsp;не&nbsp;передаёт никакие данные об&nbsp;использовании или&nbsp;устройстве (соответствует категории Apple App Privacy «Данные не&nbsp;собираются»).</li>
+          <li><strong>Версия DMG с&nbsp;сайта и&nbsp;из&nbsp;Homebrew:</strong> по&nbsp;умолчанию отправляет обезличенную агрегированную статистику использования в&nbsp;TelemetryDeck — только фиксированные имена событий (запуск, факт записи, округлённая длительность, смена настроек), хеш случайного идентификатора установки, версию Pisa и&nbsp;macOS. Аудио, тексты расшифровок, заголовки, имена, пути к&nbsp;файлам, поисковые запросы и&nbsp;словарь никогда не&nbsp;передаются. Отправку можно отключить в&nbsp;любой момент в&nbsp;«Настройки → Основные».</li>
+        </ul>
+      </section>
+
+      <section class="privacy-section" aria-labelledby="p-mcp">
+        <h2 id="p-mcp">4. Подключение внешних клиентов через MCP и&nbsp;автоэкспорт</h2>
+        <p>Доступ к&nbsp;библиотеке через MCP по&nbsp;умолчанию выключен и&nbsp;активируется только вручную в&nbsp;«Настройки → Экспорт и&nbsp;MCP»:</p>
+        <ul>
+          <li>В&nbsp;версии из&nbsp;Mac App Store встроен локальный Streamable HTTP сервер, который слушает только адрес <code>127.0.0.1</code>, защищён 256-битным Bearer-токеном в&nbsp;связке ключей macOS и&nbsp;работает только пока открыто приложение.</li>
+          <li>В&nbsp;DMG-версии используется локальный stdio/XPC-транспорт без сетевого порта.</li>
+          <li>Через MCP доступны только чтение очищенных текстов и&nbsp;метаданных активных встреч (встречи в&nbsp;корзине, аудиофайлы, пути на&nbsp;диске, словарь и&nbsp;настройки недоступны). Если вы подключаете облачного ИИ-клиента, прочитанный им текст обрабатывается по&nbsp;правилам этого клиента.</li>
+          <li>Автоэкспорт в&nbsp;Markdown сохраняет файлы только в&nbsp;папку, явно выбранную вами. Если эта папка синхронизируется с&nbsp;облачным хранилищем, синхронизацией управляет выбранный вами сервис.</li>
+        </ul>
+      </section>
+
+      <section class="privacy-section" aria-labelledby="p-site">
+        <h2 id="p-site">5. Сайт getpisa.app и&nbsp;обновления</h2>
+        <p>На сайте getpisa.app может использоваться базовая веб-аналитика посещаемости (Google&nbsp;Analytics) без привязки к&nbsp;установленному приложению. DMG-версия Pisa периодически проверяет наличие обновлений через GitHub Releases (Sparkle); версия из&nbsp;Mac App Store обновляется средствами Apple и&nbsp;не&nbsp;обращается к&nbsp;GitHub за&nbsp;обновлениями.</p>
+      </section>
+
+      <section class="privacy-section" aria-labelledby="p-contact">
+        <h2 id="p-contact">6. Контакты и&nbsp;поддержка</h2>
+        <p>По вопросам конфиденциальности, работы приложения и&nbsp;поддержки напишите на&nbsp;<a href="mailto:maxim@docomoz.com">maxim@docomoz.com</a> или откройте обращение в&nbsp;репозитории <a href="https://github.com/docomoz/pisa/issues" data-analytics-destination="issues">github.com/docomoz/pisa</a>.</p>
+      </section>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner wrap">
+      <div class="footer-brand">
+        <a class="brand" href="/ru/" aria-label="Pisa, на главную страницу"><img src="/assets/mark-header.svg" alt="" width="24" height="24">Pisa</a>
+        <p>Запись и&nbsp;расшифровка встреч на&nbsp;Mac</p>
+      </div>
+      <div class="footer-links">
+        <a href="/ru/cases/">Сценарии</a>
+        <a href="/ru/privacy/">Конфиденциальность</a>
+        <a href="https://github.com/docomoz/pisa/releases/latest" data-analytics-destination="source">Версии</a>
+        <a href="https://github.com/docomoz/pisa" data-analytics-destination="source">GitHub</a>
+        <a href="https://t.me/docomoz">Написать автору</a>
+        <a href="/privacy/?lang=en" hreflang="en" lang="en" data-analytics-lang="en">English</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

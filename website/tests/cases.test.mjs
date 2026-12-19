@@ -109,7 +109,7 @@ test('ensures unique titles and descriptions across home, hub, and all 16 case p
   assert.equal(descriptions.size, 18);
 });
 
-test('includes canonical, OpenGraph tags, and valid JSON-LD on hub and every case page', async () => {
+test('includes canonical, OpenGraph tags, and valid JSON-LD on RU hub and every RU case page', async () => {
   const homeOgImage = `${ORIGIN}/assets/og-image.png`;
   const expectedCaseOgSlugs = ['cases', ...SLUGS];
   assert.deepEqual(CASE_OG_CARDS.map(card => card.slug), expectedCaseOgSlugs);
@@ -152,16 +152,16 @@ test('includes canonical, OpenGraph tags, and valid JSON-LD on hub and every cas
     assert.equal((await imgHead.arrayBuffer()).byteLength, 0);
   };
 
-  const hubHtml = await (await get('/cases/')).text();
-  assert.equal(extractTagAttr(hubHtml, /<link rel="canonical" href="([^"]+)">/), `${ORIGIN}/cases/`);
-  await assertOgAndMetaLengths(hubHtml, '/cases/', `${ORIGIN}/assets/og/cases.png`);
+  const hubHtml = await (await get('/ru/cases/')).text();
+  assert.equal(extractTagAttr(hubHtml, /<link rel="canonical" href="([^"]+)">/), `${ORIGIN}/ru/cases/`);
+  await assertOgAndMetaLengths(hubHtml, '/ru/cases/', `${ORIGIN}/assets/og/cases.png`);
   const hubLd = parseJsonLd(hubHtml);
   const hubTypes = new Set((hubLd['@graph'] ?? []).map(node => node['@type']));
   assert.ok(hubTypes.has('CollectionPage'));
   assert.ok(hubTypes.has('BreadcrumbList'));
 
   for (const slug of SLUGS) {
-    const route = `/cases/${slug}/`;
+    const route = `/ru/cases/${slug}/`;
     const html = await (await get(route)).text();
     assert.equal(extractTagAttr(html, /<link rel="canonical" href="([^"]+)">/), `${ORIGIN}${route}`);
     await assertOgAndMetaLengths(html, route, `${ORIGIN}/assets/og/${slug}.png`);
@@ -186,6 +186,12 @@ test('homepage keeps scenarios link quietly in footer only', async () => {
   const footerHtml = homeHtml.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? '';
   assert.ok(footerHtml.length > 0);
   assert.match(footerHtml, /href="\/cases\/"/);
+
+  const ruHomeHtml = await (await get('/ru/')).text();
+  const ruHeaderHtml = ruHomeHtml.match(/<header[\s\S]*?<\/header>/)?.[0] ?? '';
+  assert.doesNotMatch(ruHeaderHtml, /\/cases\//);
+  const ruFooterHtml = ruHomeHtml.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? '';
+  assert.match(ruFooterHtml, /href="\/ru\/cases\/"/);
 });
 
 test('sitemap.xml contains all 38 URLs and robots.txt references sitemap.xml', async () => {
@@ -194,12 +200,12 @@ test('sitemap.xml contains all 38 URLs and robots.txt references sitemap.xml', a
   const expected = [
     `${ORIGIN}/`,
     `${ORIGIN}/privacy/`,
-    `${ORIGIN}/en/`,
-    `${ORIGIN}/en/privacy/`,
     `${ORIGIN}/cases/`,
     ...SLUGS.map(slug => `${ORIGIN}/cases/${slug}/`),
-    `${ORIGIN}/en/cases/`,
-    ...SLUGS.map(slug => `${ORIGIN}/en/cases/${slug}/`),
+    `${ORIGIN}/ru/`,
+    `${ORIGIN}/ru/privacy/`,
+    `${ORIGIN}/ru/cases/`,
+    ...SLUGS.map(slug => `${ORIGIN}/ru/cases/${slug}/`),
   ];
   assert.deepEqual(locs, expected);
 
@@ -207,11 +213,11 @@ test('sitemap.xml contains all 38 URLs and robots.txt references sitemap.xml', a
   assert.match(robots, /^User-agent: \*\nAllow: \/\nSitemap: https:\/\/getpisa\.app\/sitemap\.xml\n$/);
 });
 
-test('all internal /cases/, /en/cases/ and /assets/ links across HTML pages resolve in ASSETS', async () => {
+test('all internal /cases/, /ru/cases/ and /assets/ links across HTML pages resolve in ASSETS', async () => {
   const pageRoutes = [
-    '/', '/privacy/', '/en/', '/en/privacy/',
+    '/', '/privacy/', '/ru/', '/ru/privacy/',
     '/cases/', ...SLUGS.map(slug => `/cases/${slug}/`),
-    '/en/cases/', ...SLUGS.map(slug => `/en/cases/${slug}/`),
+    '/ru/cases/', ...SLUGS.map(slug => `/ru/cases/${slug}/`),
   ];
   const checkedPaths = new Map();
 
@@ -221,7 +227,7 @@ test('all internal /cases/, /en/cases/ and /assets/ links across HTML pages reso
     for (const ref of refs) {
       if (ref.startsWith('http://') || ref.startsWith('https://') || ref.startsWith('#')) continue;
       const resolved = new URL(ref, `${ORIGIN}${route}`).pathname;
-      if (!resolved.startsWith('/cases/') && !resolved.startsWith('/en/cases/') && !resolved.startsWith('/assets/')) continue;
+      if (!resolved.startsWith('/cases/') && !resolved.startsWith('/ru/cases/') && !resolved.startsWith('/assets/')) continue;
       // Large video assets are streamed from disk by scripts/serve.mjs instead of being base64-inlined into ASSETS.
       if (resolved === '/assets/demo.mp4') continue;
       if (!checkedPaths.has(resolved)) {
@@ -369,11 +375,14 @@ test('script.js hub filter updates aria-pressed, hidden sections, status, and UR
 });
 
 test('it-meetings uses dark screenshot inside .case-shot-dark', async () => {
-  const html = await (await get('/cases/it-meetings/')).text();
+  const html = await (await get('/ru/cases/it-meetings/')).text();
   const shotMatch = html.match(/<figure class="case-shot case-shot-dark">([\s\S]*?)<\/figure>/);
-  assert.ok(shotMatch, 'Expected <figure class="case-shot case-shot-dark"> on /cases/it-meetings/');
+  assert.ok(shotMatch, 'Expected <figure class="case-shot case-shot-dark"> on /ru/cases/it-meetings/');
   assert.match(shotMatch[1], /href="\/assets\/meeting-dark\.png"/);
   assert.match(shotMatch[1], /src="\/assets\/meeting-dark\.png"/);
+
+  const enHtml = await (await get('/cases/it-meetings/')).text();
+  assert.match(enHtml, /<figure class="case-shot case-shot-dark">[\s\S]*?\/assets\/en\/meeting-dark\.png/);
 });
 
 test('every case page renders both hero and workflow screenshots and worker serves all 12 assets', async () => {
@@ -413,8 +422,8 @@ test('every case page renders both hero and workflow screenshots and worker serv
   }
 });
 
-test('cases hub and pages reflect updated RAM requirements, MCP guidance, and remove stale wording', async () => {
-  const routes = ['/cases/', ...SLUGS.map(slug => `/cases/${slug}/`)];
+test('RU cases hub and pages reflect updated RAM requirements, MCP guidance, and remove stale wording', async () => {
+  const routes = ['/ru/cases/', ...SLUGS.map(slug => `/ru/cases/${slug}/`)];
   for (const route of routes) {
     const html = await (await get(route)).text();
     assert.match(
@@ -425,7 +434,7 @@ test('cases hub and pages reflect updated RAM requirements, MCP guidance, and re
   }
 
   for (const slug of SLUGS) {
-    const route = `/cases/${slug}/`;
+    const route = `/ru/cases/${slug}/`;
     const html = await (await get(route)).text();
     assert.doesNotMatch(
       html,
@@ -485,26 +494,26 @@ test('cases hub and pages reflect updated RAM requirements, MCP guidance, and re
   }
 
   for (const slug of ['corporate-security-local-ai', 'local-vs-cloud-transcription']) {
-    const html = await (await get(`/cases/${slug}/`)).text();
+    const html = await (await get(`/ru/cases/${slug}/`)).text();
     assert.match(
       html,
       /меньше(?:\s|&nbsp;)+12(?:\s|&nbsp;)+ГБ[\s\S]*?живая(?:\s|&nbsp;)+расшифровка[\s\S]*?турборежим/,
-      `Expected explicit < 12 GB mode explanation on /cases/${slug}/`,
+      `Expected explicit < 12 GB mode explanation on /ru/cases/${slug}/`,
     );
   }
 
   for (const slug of ['yandex-telemost', 'zoom', 'google-meet', 'kontur-tolk', 'telegram-calls', 'hr-and-recruiting']) {
-    const html = await (await get(`/cases/${slug}/`)).text();
+    const html = await (await get(`/ru/cases/${slug}/`)).text();
     assert.match(
       html,
       /при(?:\s|&nbsp;)+переключении(?:\s|&nbsp;)+на(?:\s|&nbsp;)+AirPods[\s\S]*?переподключа/i,
-      `Expected AirPods reconnection wording on /cases/${slug}/`,
+      `Expected AirPods reconnection wording on /ru/cases/${slug}/`,
     );
   }
 
-  const hubHtml = await (await get('/cases/')).text();
+  const hubHtml = await (await get('/ru/cases/')).text();
   assert.match(hubHtml, /оформленный PDF/);
-  const comparisonHtml = await (await get('/cases/local-vs-cloud-transcription/')).text();
+  const comparisonHtml = await (await get('/ru/cases/local-vs-cloud-transcription/')).text();
   assert.match(comparisonHtml, /Оформленный PDF/);
 });
 
@@ -527,7 +536,7 @@ test('cases hub and pages wire mobile is-mobile detection, copy-link buttons, an
 
 test('case pages render .faq-toggle accordion markup (1st open) and .mcp-doc-label', async () => {
   for (const slug of SLUGS) {
-    const route = `/cases/${slug}/`;
+    const route = `/ru/cases/${slug}/`;
     const html = await (await get(route)).text();
     const faqSection = html.match(/<div class="faq-grid">([\s\S]*?)<\/div>\s*<\/section>/)?.[1] ?? '';
     assert.ok(faqSection, `Expected .faq-grid on ${route}`);
@@ -551,34 +560,31 @@ test('case pages render .faq-toggle accordion markup (1st open) and .mcp-doc-lab
   }
 });
 
-test('serves English /en/cases/ hub and all 16 EN case pages with redirects, metadata, hreflang, and EN assets', async () => {
-  // 301 canonical redirects for EN cases
+test('serves English root /cases/ hub and all 16 EN case pages with RU /ru/cases/ redirects, metadata, hreflang, and EN OG cards', async () => {
+  // 301 canonical redirects for /ru/cases and legacy /en/cases
   const redirects = [
-    ['/en/cases', '/en/cases/'],
-    ['/en/cases/index.html', '/en/cases/'],
-    ['/en/cases/it-meetings', '/en/cases/it-meetings/'],
-    ['/en/cases/it-meetings/index.html', '/en/cases/it-meetings/'],
-    ['/en/cases/zoom', '/en/cases/zoom/'],
-    ['/en/cases/zoom/index.html', '/en/cases/zoom/'],
+    ['/ru/cases', '/ru/cases/'],
+    ['/ru/cases/index.html', '/ru/cases/'],
+    ['/ru/cases/it-meetings', '/ru/cases/it-meetings/'],
+    ['/ru/cases/it-meetings/index.html', '/ru/cases/it-meetings/'],
+    ['/ru/cases/zoom', '/ru/cases/zoom/'],
+    ['/ru/cases/zoom/index.html', '/ru/cases/zoom/'],
+    ['/en/cases', '/cases/'],
+    ['/en/cases/', '/cases/'],
+    ['/en/cases/zoom', '/cases/zoom/'],
+    ['/en/cases/zoom/', '/cases/zoom/'],
   ];
   for (const [from, to] of redirects) {
     const res = await get(from);
     assert.equal(res.status, 301, `${from} should return 301`);
     assert.equal(res.headers.get('location'), to);
   }
-  for (const route of ['/en/cases/unknown-slug/', '/en/cases/unknown-slug']) {
+  for (const route of ['/ru/cases/unknown-slug/', '/ru/cases/unknown-slug']) {
     const res = await get(route);
     assert.equal(res.status, 404, `${route} should return 404`);
   }
 
-  // /en/ keeps /en/cases/ quietly in footer only
-  const enHomeHtml = await (await get('/en/')).text();
-  const enHeaderHtml = enHomeHtml.match(/<header[\s\S]*?<\/header>/)?.[0] ?? '';
-  assert.doesNotMatch(enHeaderHtml, /\/en\/cases\//);
-  const enFooterHtml = enHomeHtml.match(/<footer[\s\S]*?<\/footer>/)?.[0] ?? '';
-  assert.match(enFooterHtml, /href="\/en\/cases\/"/);
-
-  const enRoutes = ['/en/', '/en/cases/', ...SLUGS.map(slug => `/en/cases/${slug}/`)];
+  const enRoutes = ['/', '/cases/', ...SLUGS.map(slug => `/cases/${slug}/`)];
   const titles = new Set();
   const descriptions = new Set();
   for (const route of enRoutes) {
@@ -599,10 +605,10 @@ test('serves English /en/cases/ hub and all 16 EN case pages with redirects, met
   assert.equal(titles.size, 18);
   assert.equal(descriptions.size, 18);
 
-  const enHubHtml = await (await get('/en/cases/')).text();
-  assert.equal(extractTagAttr(enHubHtml, /<link rel="canonical" href="([^"]+)">/), `${ORIGIN}/en/cases/`);
-  assert.match(enHubHtml, /hreflang="ru" href="https:\/\/getpisa\.app\/cases\/"/);
-  assert.match(enHubHtml, /hreflang="en" href="https:\/\/getpisa\.app\/en\/cases\/"/);
+  const enHubHtml = await (await get('/cases/')).text();
+  assert.equal(extractTagAttr(enHubHtml, /<link rel="canonical" href="([^"]+)">/), `${ORIGIN}/cases/`);
+  assert.match(enHubHtml, /hreflang="ru" href="https:\/\/getpisa\.app\/ru\/cases\/"/);
+  assert.match(enHubHtml, /hreflang="en" href="https:\/\/getpisa\.app\/cases\/"/);
   assert.match(enHubHtml, /data-analytics-lang="ru"/);
   assert.doesNotMatch(enHubHtml, /&#8209;|\u2011/);
   const hubLd = parseJsonLd(enHubHtml);
@@ -615,11 +621,11 @@ test('serves English /en/cases/ hub and all 16 EN case pages with redirects, met
   assert.deepEqual(buttonFilters, expectedIds);
 
   for (const slug of SLUGS) {
-    const route = `/en/cases/${slug}/`;
+    const route = `/cases/${slug}/`;
     const html = await (await get(route)).text();
     assert.equal(extractTagAttr(html, /<link rel="canonical" href="([^"]+)">/), `${ORIGIN}${route}`);
-    assert.match(html, new RegExp(`hreflang="ru" href="${ORIGIN}/cases/${slug}/"`));
-    assert.match(html, new RegExp(`hreflang="en" href="${ORIGIN}/en/cases/${slug}/"`));
+    assert.match(html, new RegExp(`hreflang="ru" href="${ORIGIN}/ru/cases/${slug}/"`));
+    assert.match(html, new RegExp(`hreflang="en" href="${ORIGIN}/cases/${slug}/"`));
     assert.doesNotMatch(html, /&#8209;|\u2011/, `Unexpected &#8209; or U+2011 in ${route}`);
     const stripped = html.replace(/Русская версия|Русский/g, '');
     assert.doesNotMatch(stripped, /[А-Яа-яЁё]/, `Unexpected Cyrillic text in ${route}`);
@@ -633,20 +639,16 @@ test('serves English /en/cases/ hub and all 16 EN case pages with redirects, met
     assert.equal(byType.get('FAQPage')?.mainEntity?.length, 4);
   }
 
-  // EN it-meetings uses dark EN screenshot
-  const enItHtml = await (await get('/en/cases/it-meetings/')).text();
-  assert.match(enItHtml, /<figure class="case-shot case-shot-dark">[\s\S]*?\/assets\/en\/meeting-dark\.png/);
-
   // EN local-vs-cloud-transcription renders 3-column comparison table
-  const enCompHtml = await (await get('/en/cases/local-vs-cloud-transcription/')).text();
+  const enCompHtml = await (await get('/cases/local-vs-cloud-transcription/')).text();
   assert.match(enCompHtml, /<table class="comparison-table">[\s\S]*?<th>Criterion<\/th>/);
 
   // Every EN case + hub has a unique 1200x630 PNG OG card served with exact Content-Length
   assert.deepEqual(CASE_OG_CARDS_EN.map(card => card.slug), ['cases', ...SLUGS]);
   const enOgUrls = new Set();
   for (const [route, expectedOg] of [
-    ['/en/cases/', `${ORIGIN}/assets/og/en/cases.png`],
-    ...SLUGS.map(slug => [`/en/cases/${slug}/`, `${ORIGIN}/assets/og/en/${slug}.png`]),
+    ['/cases/', `${ORIGIN}/assets/og/en/cases.png`],
+    ...SLUGS.map(slug => [`/cases/${slug}/`, `${ORIGIN}/assets/og/en/${slug}.png`]),
   ]) {
     const html = await (await get(route)).text();
     assert.equal(extractTagAttr(html, /<meta property="og:image" content="([^"]+)">/), expectedOg, `Unexpected EN og:image on ${route}`);

@@ -5,7 +5,7 @@ export const EN_HOME_OG_CARD = {
   kicker: 'Local AI on Apple Silicon',
   title: 'Meeting notes\non\u00A0Mac for you\nand your\u00A0AI',
   subtitle: 'Bot-free recording, on-device English & Russian transcription, voice recognition, and local MCP',
-  footerUrl: 'getpisa.app/en',
+  footerUrl: 'getpisa.app',
   footerNote: 'Free · No account · Audio stays on your Mac',
 };
 
@@ -17,7 +17,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Use Cases',
     title: '16 workflows\nwith Pisa\non\u00A0Mac',
     subtitle: 'Engineering, management, research, Zoom, Google Meet, Obsidian export, and local MCP',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -27,7 +27,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Engineering & IT',
     title: 'Standups, code\nreviews, and\narchitecture syncs',
     subtitle: 'Accurate technical terms, a custom team dictionary, and MCP checks against your repo',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -37,7 +37,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Management',
     title: 'Product syncs,\ngrooming, and\nPRD verification',
     subtitle: 'Capture scope, edge cases, and decisions with instant context for your AI agent',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -47,7 +47,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Management',
     title: 'Team syncs &\n1-on-1s without\na call bot',
     subtitle: 'Private Mac recording, speaking balance, teammate voices, and tracked commitments',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -57,7 +57,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'AI & Knowledge Base',
     title: 'Your meetings\ninside your AI\nagent via MCP',
     subtitle: 'Read-only local MCP for Claude Code, Cursor, and Codex with pisa:// audio links',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -67,7 +67,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Security & NDA',
     title: 'NDA transcription\nbuilt for\nsecurity review',
     subtitle: 'On-device audio and models on Mac, open source on GitHub, and macOS App Sandbox',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -77,7 +77,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Comparison',
     title: 'Local vs. cloud\nmeeting\ntranscription',
     subtitle: 'An honest breakdown of privacy, bots, limits, hardware needs, and MCP workflows',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -87,7 +87,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Research & Business',
     title: 'User interviews\nwith exact\naudio quotes',
     subtitle: 'Filter by respondent, search across sessions, replay the waveform, and synthesize via MCP',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -97,7 +97,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Research & Business',
     title: 'Bot-free\ninterviews &\nfaster feedback',
     subtitle: 'Natural candidate conversations, speaker filtering, accurate tech terms, and search',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -107,7 +107,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Research & Business',
     title: 'Client calls\nand accurate\nfollow-ups',
     subtitle: 'Speaking balance, decision-maker filter, product dictionary, and deal history search',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -117,7 +117,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'AI & Knowledge Base',
     title: 'Auto-export\nmeetings straight\nto Obsidian',
     subtitle: 'Clean Markdown with speakers and timestamps, live file updates, and local MCP access',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -127,7 +127,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Management',
     title: 'Requirements,\nstatus syncs &\nmeeting minutes',
     subtitle: 'Custom system dictionary, logged decisions, and verifiable tasks via pisa:// links',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -137,7 +137,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Call Apps',
     title: 'Record Zoom\ncalls on Mac\nwithout a bot',
     subtitle: 'Works without host permissions, dual-track echo cancellation, PDF, and Markdown export',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -147,7 +147,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Call Apps',
     title: 'Local Kontur.Talk\ntranscription\non\u00A0Mac',
     subtitle: 'Desktop app and browser calls on Mac, speaker filtering, custom terms, and local MCP',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -157,7 +157,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Call Apps',
     title: 'Yandex Telemost\ntranscription\non\u00A0Mac',
     subtitle: 'No browser plugins or bots, accurate English and Russian with tech terms, and Obsidian',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -167,7 +167,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Call Apps',
     title: 'Google Meet\non\u00A0Mac without\nextensions',
     subtitle: 'Chrome, Safari, and Arc with zero bots, voice recognition, and local MCP integration',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
   {
@@ -177,7 +177,7 @@ export const CASE_OG_CARDS_EN = [
     kicker: 'Call Apps',
     title: 'Telegram calls\ntranscribed\nlocally on\u00A0Mac',
     subtitle: '1-on-1 and group calls with no minute limits, custom dictionary, Obsidian, and MCP',
-    footerUrl: 'getpisa.app/en/cases',
+    footerUrl: 'getpisa.app/cases',
     footerNote: 'Local meeting transcription on Mac',
   },
 ];

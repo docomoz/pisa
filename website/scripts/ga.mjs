@@ -144,6 +144,11 @@ function normalizePath(rawPath) {
   const clean = String(rawPath || '/').split('?')[0].split('#')[0] || '/';
   if (clean === '/index.html') return '/';
   if (clean === '/privacy' || clean === '/privacy/index.html') return '/privacy/';
+  if (clean === '/ru' || clean === '/ru/index.html') return '/ru/';
+  if (clean === '/ru/privacy' || clean === '/ru/privacy/index.html') return '/ru/privacy/';
+  if (clean === '/ru/cases' || clean === '/ru/cases/index.html') return '/ru/cases/';
+  const ruCaseMatch = clean.match(/^\/ru\/cases\/([^/]+?)(?:\/index\.html)?\/?$/);
+  if (ruCaseMatch) return `/ru/cases/${ruCaseMatch[1]}/`;
   if (clean === '/en' || clean === '/en/index.html') return '/en/';
   if (clean === '/en/privacy' || clean === '/en/privacy/index.html') return '/en/privacy/';
   if (clean === '/en/cases' || clean === '/en/cases/index.html') return '/en/cases/';

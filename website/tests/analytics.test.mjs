@@ -152,7 +152,7 @@ test('analytics sends only allowed events and enumerated link values', () => {
 });
 
 test('all tracked page links and mobile copy CTAs have an allowed classification', async () => {
-  const html = await readFile(new URL('../dist/index.html', import.meta.url), 'utf8');
+  const html = await readFile(new URL('../dist/ru/index.html', import.meta.url), 'utf8');
   const links = [...html.matchAll(/<a\b([^>]*)>/g)].map(match => match[1]);
   const downloads = links.filter(link => link.includes('href="/download"'));
   assert.equal(downloads.length, 3);
@@ -189,12 +189,12 @@ test('all tracked page links and mobile copy CTAs have an allowed classification
   const pageFiles = [
     '../dist/index.html',
     '../dist/privacy/index.html',
-    '../dist/en/index.html',
-    '../dist/en/privacy/index.html',
+    '../dist/ru/index.html',
+    '../dist/ru/privacy/index.html',
     '../dist/cases/index.html',
     ...CASES.map(item => `../dist/cases/${item.slug}/index.html`),
-    '../dist/en/cases/index.html',
-    ...CASES.map(item => `../dist/en/cases/${item.slug}/index.html`),
+    '../dist/ru/cases/index.html',
+    ...CASES.map(item => `../dist/ru/cases/${item.slug}/index.html`),
   ];
   for (const rel of pageFiles) {
     const pageHtml = await readFile(new URL(rel, import.meta.url), 'utf8');
@@ -212,10 +212,10 @@ test('all tracked page links and mobile copy CTAs have an allowed classification
       assert.ok(allowedLocations.has(location), `Unexpected mobile copy-link location in ${rel}: ${location}`);
     }
     if (rel.startsWith('../dist/cases/') && rel !== '../dist/cases/index.html') {
-      assert.match(pageHtml, /<a\b[^>]*href="\/#mcp"[^>]*data-analytics-location="hero"[^>]*>Подключить MCP<\/a>/, `Expected tracked MCP CTA in ${rel}`);
+      assert.match(pageHtml, /<a\b[^>]*href="\/#mcp"[^>]*data-analytics-location="hero"[^>]*>Connect MCP<\/a>/, `Expected tracked EN MCP CTA in ${rel}`);
     }
-    if (rel.startsWith('../dist/en/cases/') && rel !== '../dist/en/cases/index.html') {
-      assert.match(pageHtml, /<a\b[^>]*href="\/en\/#mcp"[^>]*data-analytics-location="hero"[^>]*>Connect MCP<\/a>/, `Expected tracked EN MCP CTA in ${rel}`);
+    if (rel.startsWith('../dist/ru/cases/') && rel !== '../dist/ru/cases/index.html') {
+      assert.match(pageHtml, /<a\b[^>]*href="\/ru\/#mcp"[^>]*data-analytics-location="hero"[^>]*>Подключить MCP<\/a>/, `Expected tracked RU MCP CTA in ${rel}`);
     }
   }
 });

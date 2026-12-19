@@ -85,9 +85,9 @@ if (measurementId && /^G-[A-Z0-9]+$/.test(measurementId)) {
       }
       return;
     }
-    if (href === '#install-guide' || href === '/#install-guide' || href === '/en/#install-guide') {
+    if (href === '#install-guide' || href === '/#install-guide' || href === '/ru/#install-guide' || href === '/en/#install-guide') {
       window.pisaTrack('install_guide_click', link.getAttribute('data-analytics-location'));
-    } else if (href === '#mcp' || href === '/#mcp' || href === '/en/#mcp') {
+    } else if (href === '#mcp' || href === '/#mcp' || href === '/ru/#mcp' || href === '/en/#mcp') {
       window.pisaTrack('mcp_guide_click', link.getAttribute('data-analytics-location'));
     } else if (href === '/download') {
       const location = link.getAttribute('data-analytics-location');

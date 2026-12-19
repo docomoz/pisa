@@ -12,15 +12,15 @@ import { createRequestHandler, parseByteRange } from '../scripts/serve.mjs';
 const ORIGIN = 'https://getpisa.app';
 
 test('homepage embeds hero demo video with 3 switcher tabs and 4 chapter controls', async () => {
-  const res = await worker.fetch(new Request(`${ORIGIN}/`), {}, {});
+  const res = await worker.fetch(new Request(`${ORIGIN}/ru/`), {}, {});
   assert.equal(res.status, 200);
   const html = await res.text();
 
   assert.match(html, /id="tab-demo"[^>]*aria-selected="true"/);
   assert.match(html, /id="tab-theme-light"[^>]*aria-selected="false"/);
   assert.match(html, /id="tab-theme-dark"[^>]*aria-selected="false"/);
-  assert.match(html, /<video\b[^>]*id="hero-demo-video"[^>]*poster="assets\/meeting\.png"/);
-  assert.match(html, /<source\b[^>]*src="assets\/demo\.mp4"[^>]*type="video\/mp4"/);
+  assert.match(html, /<video\b[^>]*id="hero-demo-video"[^>]*poster="\/assets\/meeting\.png"/);
+  assert.match(html, /<source\b[^>]*src="\/assets\/demo\.mp4"[^>]*type="video\/mp4"/);
   assert.doesNotMatch(html, /Новая стратегия на старых слайдах/);
   assert.match(html, /Итоги квартала: позитивная упаковка/);
 
