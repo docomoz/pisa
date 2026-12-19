@@ -512,3 +512,62 @@ test('serves /privacy/ page with 301 redirect from /privacy and Mac App Store pr
   assert.equal(headRes.headers.get('content-length'), String(bodyBytes.byteLength));
   assert.equal((await headRes.arrayBuffer()).byteLength, 0);
 });
+
+test('serves English /en/ landing page, /en/privacy/, 301 redirects, localized release badge, and EN assets', async () => {
+  for (const [from, to] of [['/en', '/en/'], ['/en/index.html', '/en/'], ['/en/privacy', '/en/privacy/'], ['/en/privacy/index.html', '/en/privacy/']]) {
+    const redir = await worker.fetch(request(from), {}, {});
+    assert.equal(redir.status, 301);
+    assert.equal(redir.headers.get('location'), to);
+  }
+
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response('<rss><item><pubDate>Tue, 03 Mar 2020 23:30:00 +0300</pubDate><enclosure url="https://github.com/docomoz/pisa/releases/download/v9.8.7/Pisa-9.8.7-arm64.dmg" /></item></rss>');
+  try {
+    resetReleaseCache();
+    const enRes = await worker.fetch(request('/en/'), {}, {});
+    assert.equal(enRes.status, 200);
+    const enBytes = new Uint8Array(await enRes.arrayBuffer());
+    assert.equal(enRes.headers.get('content-length'), String(enBytes.byteLength));
+    const enHtml = new TextDecoder().decode(enBytes);
+    assert.match(enHtml, /<html lang="en">/);
+    assert.equal(badge(enHtml), 'v9.8.7');
+    assert.deepEqual(releaseDate(enHtml), ['2020-03-03', 'Mar 3, 2020']);
+    assert.match(enHtml, /hreflang="ru" href="https:\/\/getpisa\.app\/"/);
+    assert.match(enHtml, /hreflang="en" href="https:\/\/getpisa\.app\/en\/"/);
+    assert.match(enHtml, /href="\/en\/privacy\/"/);
+
+    const enHead = await worker.fetch(request('/en/', 'HEAD'), {}, {});
+    assert.equal(enHead.status, 200);
+    assert.equal(enHead.headers.get('content-length'), String(enBytes.byteLength));
+    assert.equal((await enHead.arrayBuffer()).byteLength, 0);
+  } finally { globalThis.fetch = original; }
+
+  // Fallback release label on /en/ when feed is unavailable
+  globalThis.fetch = async () => new Response('', { status: 503 });
+  try {
+    resetReleaseCache();
+    const enFallback = await (await worker.fetch(request('/en/'), {}, {})).text();
+    assert.equal(badge(enFallback), 'Release');
+  } finally { globalThis.fetch = original; }
+
+  // EN privacy page
+  const privRes = await worker.fetch(request('/en/privacy/'), {}, {});
+  assert.equal(privRes.status, 200);
+  const privBytes = new Uint8Array(await privRes.arrayBuffer());
+  assert.equal(privRes.headers.get('content-length'), String(privBytes.byteLength));
+  const privHtml = new TextDecoder().decode(privBytes);
+  assert.match(privHtml, /<html lang="en">/);
+  assert.match(privHtml, /Pisa Privacy Policy/);
+  assert.match(privHtml, /Data Not Collected/);
+  assert.match(privHtml, /127\.0\.0\.1/);
+  assert.match(privHtml, /maxim@docomoz\.com/);
+  assert.match(privHtml, /hreflang="ru" href="https:\/\/getpisa\.app\/privacy\/"/);
+
+  // All 7 EN PNG assets are valid PNGs
+  for (const name of ['meeting.png', 'meeting-dark.png', 'search.png', 'speaker-labeling.png', 'term-labeling.png', 'settings-mcp.png', 'settings-recording.png']) {
+    const imgRes = await worker.fetch(request(`/assets/en/${name}`), {}, {});
+    assert.equal(imgRes.status, 200, `Missing /assets/en/${name}`);
+    assert.equal(imgRes.headers.get('content-type'), 'image/png');
+    assert.deepEqual([...new Uint8Array(await imgRes.arrayBuffer()).slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  }
+});

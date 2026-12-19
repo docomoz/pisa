@@ -95,6 +95,21 @@ a:focus-visible, button:focus-visible { outline: 2px solid var(--ink); outline-o
 .header nav a { white-space: nowrap; }
 .header nav a:not(.button):hover, .header nav a.nav-active, .footer-links a:hover { color: var(--ink); }
 .header nav a.nav-active { font-weight: 600; }
+.header nav a.nav-lang {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--muted);
+  transition: color .15s ease, border-color .15s ease, background .15s ease;
+}
+.header nav a.nav-lang:hover { color: var(--ink); border-color: #cfcfcf; background: var(--soft); }
 
 /* Buttons */
 

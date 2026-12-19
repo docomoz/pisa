@@ -669,6 +669,8 @@ function renderSitemap(cases) {
   const urls = [
     `${SITE_ORIGIN}/`,
     `${SITE_ORIGIN}/privacy/`,
+    `${SITE_ORIGIN}/en/`,
+    `${SITE_ORIGIN}/en/privacy/`,
     `${SITE_ORIGIN}/cases/`,
     ...cases.map(item => `${SITE_ORIGIN}/cases/${item.slug}/`),
   ];

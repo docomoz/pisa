@@ -29,27 +29,37 @@ async function copyText(text) {
   return ok;
 }
 
+const isEnglishPage = () => Boolean(document.documentElement?.lang?.toLowerCase().startsWith('en'));
+
 document.querySelectorAll('.code').forEach(block => {
   const copy = block.querySelector('.copy');
   const command = block.querySelector('code');
   const status = block.querySelector('.copy-status');
   if (!copy || !command) return;
   const isPrompt = block.classList.contains('prompt-code');
+  const defaultCopyLabel = copy.textContent?.trim() || (isEnglishPage() ? 'Copy' : 'Копировать');
   let resetTimer = 0;
   copy.addEventListener('click', async () => {
+    const en = isEnglishPage();
     const copied = await copyText(command.textContent);
     if (copied) {
       if (/^brew /.test(command.textContent)) window.pisaTrack?.('copy_install_command');
       else if (isPrompt) window.pisaTrack?.('copy_prompt');
       else if (/\bmcp\s+add\b/.test(command.textContent)) window.pisaTrack?.('copy_mcp_command');
-      copy.textContent = 'Скопировано';
-      if (status) status.textContent = isPrompt ? 'Промпт скопирован' : 'Команда скопирована';
+      copy.textContent = en ? 'Copied' : 'Скопировано';
+      if (status) status.textContent = en
+        ? (isPrompt ? 'Prompt copied' : 'Command copied')
+        : (isPrompt ? 'Промпт скопирован' : 'Команда скопирована');
       window.clearTimeout?.(resetTimer);
-      resetTimer = window.setTimeout(() => { copy.textContent = 'Копировать'; }, 2200);
+      resetTimer = window.setTimeout(() => { copy.textContent = defaultCopyLabel; }, 2200);
     } else {
       window.clearTimeout?.(resetTimer);
-      copy.textContent = isPrompt ? 'Выделите текст' : 'Выделите команду';
-      if (status) status.textContent = isPrompt ? 'Не удалось скопировать. Выделите текст вручную.' : 'Не удалось скопировать. Выделите команду вручную.';
+      copy.textContent = en
+        ? (isPrompt ? 'Select text' : 'Select command')
+        : (isPrompt ? 'Выделите текст' : 'Выделите команду');
+      if (status) status.textContent = en
+        ? (isPrompt ? 'Could not copy. Select the text manually.' : 'Could not copy. Select the command manually.')
+        : (isPrompt ? 'Не удалось скопировать. Выделите текст вручную.' : 'Не удалось скопировать. Выделите команду вручную.');
     }
   });
 });
@@ -125,8 +135,9 @@ document.querySelectorAll('[data-copy-link]').forEach(button => {
       announceCopyStatus(copiedLabel);
       resetTimer = window.setTimeout(() => { labelNode.textContent = defaultLabel; }, 2200);
     } else {
-      labelNode.textContent = 'Скопируйте адрес в браузере';
-      announceCopyStatus('Не удалось скопировать. Скопируйте адрес из строки браузера.');
+      const en = isEnglishPage();
+      labelNode.textContent = en ? 'Copy address from browser' : 'Скопируйте адрес в браузере';
+      announceCopyStatus(en ? 'Could not copy. Copy the address from your browser bar.' : 'Не удалось скопировать. Скопируйте адрес из строки браузера.');
       resetTimer = window.setTimeout(() => { labelNode.textContent = defaultLabel; }, 2200);
     }
   });
@@ -149,7 +160,10 @@ if (lightbox && typeof lightbox.showModal === 'function') {
   const syncZoomState = zoomed => {
     lightbox.classList.toggle('is-zoomed', zoomed);
     if (hint) {
-      hint.textContent = zoomed ? 'Нажмите, чтобы уменьшить' : 'Нажмите на снимок, чтобы приблизить';
+      const en = isEnglishPage();
+      hint.textContent = en
+        ? (zoomed ? 'Tap to zoom out' : 'Tap screenshot to zoom')
+        : (zoomed ? 'Нажмите, чтобы уменьшить' : 'Нажмите на снимок, чтобы приблизить');
     }
     if (stage) {
       if (zoomed) {

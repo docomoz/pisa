@@ -9,6 +9,8 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const publicFiles = {
   '/index.html': 'text/html; charset=utf-8',
   '/privacy/index.html': 'text/html; charset=utf-8',
+  '/en/index.html': 'text/html; charset=utf-8',
+  '/en/privacy/index.html': 'text/html; charset=utf-8',
   '/style.css': 'text/css; charset=utf-8',
   '/script.js': 'application/javascript; charset=utf-8',
   '/analytics.js': 'application/javascript; charset=utf-8',
@@ -28,6 +30,13 @@ const publicFiles = {
   '/assets/settings-storage.png': 'image/png',
   '/assets/welcome.png': 'image/png',
   '/assets/og-image.png': 'image/png',
+  '/assets/en/meeting.png': 'image/png',
+  '/assets/en/meeting-dark.png': 'image/png',
+  '/assets/en/search.png': 'image/png',
+  '/assets/en/speaker-labeling.png': 'image/png',
+  '/assets/en/term-labeling.png': 'image/png',
+  '/assets/en/settings-mcp.png': 'image/png',
+  '/assets/en/settings-recording.png': 'image/png',
   ...Object.fromEntries(CASE_OG_CARDS.map(card => [`/${card.output}`, 'image/png'])),
 };
 const generatedFiles = await renderCases({ root });

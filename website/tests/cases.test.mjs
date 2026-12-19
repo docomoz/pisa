@@ -187,12 +187,14 @@ test('homepage keeps scenarios link quietly in footer only', async () => {
   assert.match(footerHtml, /href="\/cases\/"/);
 });
 
-test('sitemap.xml contains all 19 URLs and robots.txt references sitemap.xml', async () => {
+test('sitemap.xml contains all 21 URLs and robots.txt references sitemap.xml', async () => {
   const sitemap = await (await get('/sitemap.xml')).text();
   const locs = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(m => m[1]);
   const expected = [
     `${ORIGIN}/`,
     `${ORIGIN}/privacy/`,
+    `${ORIGIN}/en/`,
+    `${ORIGIN}/en/privacy/`,
     `${ORIGIN}/cases/`,
     ...SLUGS.map(slug => `${ORIGIN}/cases/${slug}/`),
   ];
@@ -203,7 +205,7 @@ test('sitemap.xml contains all 19 URLs and robots.txt references sitemap.xml', a
 });
 
 test('all internal /cases/ and /assets/ links across HTML pages resolve in ASSETS', async () => {
-  const pageRoutes = ['/', '/cases/', ...SLUGS.map(slug => `/cases/${slug}/`)];
+  const pageRoutes = ['/', '/privacy/', '/en/', '/en/privacy/', '/cases/', ...SLUGS.map(slug => `/cases/${slug}/`)];
   const checkedPaths = new Map();
 
   for (const route of pageRoutes) {

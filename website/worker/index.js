@@ -24,12 +24,18 @@ export function releaseDateFromAppcast(xml) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function formatReleaseDate(date, now = new Date()) {
+export function formatReleaseDate(date, now = new Date(), locale = 'ru') {
   const year = value => new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: RELEASE_TIME_ZONE }).format(value);
-  const label = new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric', month: 'long', timeZone: RELEASE_TIME_ZONE,
-    ...(year(date) === year(now) ? {} : { year: 'numeric' }),
-  }).format(date).replace(/\s*г\.$/, '');
+  const sameYear = year(date) === year(now);
+  const label = locale === 'en'
+    ? new Intl.DateTimeFormat('en-US', {
+        month: 'short', day: 'numeric', timeZone: RELEASE_TIME_ZONE,
+        ...(sameYear ? {} : { year: 'numeric' }),
+      }).format(date)
+    : new Intl.DateTimeFormat('ru-RU', {
+        day: 'numeric', month: 'long', timeZone: RELEASE_TIME_ZONE,
+        ...(sameYear ? {} : { year: 'numeric' }),
+      }).format(date).replace(/\s*г\.$/, '');
   const iso = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: RELEASE_TIME_ZONE }).format(date);
   return { label, iso };
 }
@@ -86,17 +92,23 @@ async function latestRelease(fetchFeed) {
   return release;
 }
 
-const BADGE = '<span class="pill-badge" data-release-version>Релиз</span>';
+const BADGE_RU = '<span class="pill-badge" data-release-version>Релиз</span>';
+const BADGE_EN = '<span class="pill-badge" data-release-version>Release</span>';
 const DATE_BADGE = '<span class="pill-date" data-release-date hidden></span>';
-let pageTemplate = null;
+const pageTemplates = new Map();
 
-async function renderPage(asset, fetchFeed) {
-  pageTemplate ??= new TextDecoder().decode(Uint8Array.from(atob(asset.data), character => character.charCodeAt(0)));
+async function renderPage(assetKey, asset, fetchFeed, locale = 'ru') {
+  let template = pageTemplates.get(assetKey);
+  if (!template) {
+    template = new TextDecoder().decode(Uint8Array.from(atob(asset.data), character => character.charCodeAt(0)));
+    pageTemplates.set(assetKey, template);
+  }
   const { version, date } = await latestRelease(fetchFeed);
-  let page = pageTemplate;
-  if (version) page = page.replace(BADGE, `<span class="pill-badge" data-release-version>v${version}</span>`);
+  let page = template;
+  const badge = locale === 'en' ? BADGE_EN : BADGE_RU;
+  if (version) page = page.replace(badge, `<span class="pill-badge" data-release-version>v${version}</span>`);
   if (version && date) {
-    const { label, iso } = formatReleaseDate(date);
+    const { label, iso } = formatReleaseDate(date, new Date(), locale);
     page = page.replace(DATE_BADGE, `<span class="pill-date" data-release-date><time datetime="${iso}">${label}</time></span>`);
   }
   return new TextEncoder().encode(page);
@@ -138,6 +150,12 @@ export async function handleRequest(request, fetchFeed = fetch) {
   if (pathname === '/privacy' || pathname === '/privacy/index.html') {
     return new Response(null, { status: 301, headers: { Location: '/privacy/', 'Cache-Control': 'no-cache' } });
   }
+  if (pathname === '/en' || pathname === '/en/index.html') {
+    return new Response(null, { status: 301, headers: { Location: '/en/', 'Cache-Control': 'no-cache' } });
+  }
+  if (pathname === '/en/privacy' || pathname === '/en/privacy/index.html') {
+    return new Response(null, { status: 301, headers: { Location: '/en/privacy/', 'Cache-Control': 'no-cache' } });
+  }
   if (pathname === '/cases' || pathname === '/cases/index.html') {
     return new Response(null, { status: 301, headers: { Location: '/cases/', 'Cache-Control': 'no-cache' } });
   }
@@ -162,8 +180,13 @@ export async function handleRequest(request, fetchFeed = fetch) {
       headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': String(body.byteLength) },
     });
   }
-  const isPage = pathname === '/' || pathname === '/index.html';
-  const bytes = isPage ? await renderPage(asset, fetchFeed) : Uint8Array.from(atob(asset.data), character => character.charCodeAt(0));
+  const isRuHome = pathname === '/' || pathname === '/index.html';
+  const isEnHome = pathname === '/en/';
+  const bytes = isRuHome
+    ? await renderPage(assetKey, asset, fetchFeed, 'ru')
+    : isEnHome
+      ? await renderPage(assetKey, asset, fetchFeed, 'en')
+      : Uint8Array.from(atob(asset.data), character => character.charCodeAt(0));
   return new Response(request.method === 'HEAD' ? null : bytes, {
     headers: {
       'Content-Type': asset.type,
