@@ -7157,6 +7157,66 @@ private final class LayoutSuite {
                 try saveScreenshot("en-about-100", in: host)
             }
         }
+
+        // 6. Active recording screen with RU | EN language picker (RU & EN, 100% & 120%)
+        for lang: ResolvedInterfaceLanguage in [.russian, .english] {
+            try PisaL10n.withLanguage(lang) {
+                let recState = AppState(
+                    rootURL: root.appendingPathComponent("recording-\(lang.rawValue)"),
+                    launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
+                    memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+                )
+                recState.modelSetup.phase = .ready
+                var active = Meeting(
+                    title: lang == .english ? "Product Sync" : "Созвон с командой",
+                    source: "Системный звук"
+                )
+                active.status = .processing
+                active.language = lang == .english ? .english : .russian
+                recState.update(active)
+                recState.beginRecordingSession(active, automatic: false)
+                recState.processingID = active.id
+                recState.liveStatus = L("Готовлю черновик")
+                defer { recState.recording = false }
+
+                for scale: CGFloat in [1.0, 1.2] {
+                    let percent = Int((scale * 100).rounded())
+                    scenario = "active recording language picker (\(lang.rawValue)), \(percent)%"
+                    let host = LayoutHost(
+                        MainView(installUpdate: {}, canInstallUpdate: false).environmentObject(recState),
+                        size: CGSize(width: 1200, height: 800),
+                        scale: scale,
+                        acceptsInactiveClicks: true
+                    )
+                    defer { host.close() }
+
+                    if let meta = frames([.meetingMetadata, .meetingTitle], in: host),
+                       let opts = frames([.recordingLanguageOption(.russian), .recordingLanguageOption(.english)], in: host) {
+                        check(!opts[0].intersects(opts[1]), "RU and EN recording picker options do not overlap (\(lang.rawValue) \(percent)%)")
+                        equal(opts[0].height, opts[1].height, "RU and EN recording picker options share one height")
+                        check(opts.allSatisfy { meta[0].minX <= $0.minX + 1 && $0.maxX <= meta[0].maxX + 1 },
+                              "recording language picker fits inside metadata row (\(lang.rawValue) \(percent)%)")
+                        check(meta[0].maxY <= meta[1].minY + 1,
+                              "metadata row with RU|EN picker stays above meeting title (\(lang.rawValue) \(percent)%)")
+                        if percent == 100 {
+                            let initial = recState.meetings.first(where: { $0.id == active.id })?.language
+                            let target: MeetingLanguage = initial == .russian ? .english : .russian
+                            let targetRect = target == .english ? opts[1] : opts[0]
+                            host.click(targetRect.center)
+                            check(host.wait { recState.meetings.first(where: { $0.id == active.id })?.language == target },
+                                  "clicking recording language toggle switches active meeting language to \(target.rawValue)")
+                            // Restore initial selection for deterministic screenshot
+                            let restoreRect = initial == .english ? opts[1] : opts[0]
+                            host.click(restoreRect.center)
+                            _ = host.wait { recState.meetings.first(where: { $0.id == active.id })?.language == initial }
+                        }
+                    } else {
+                        check(false, "recording language picker must be visible on active recording screen (\(lang.rawValue) \(percent)%)")
+                    }
+                    try saveScreenshot("recording-language-\(lang.rawValue)-\(percent)", in: host)
+                }
+            }
+        }
     }
 
     func checkSettingsGeneralTabOrder(state: AppState) throws {
