@@ -23,6 +23,7 @@
 "TelemetryDeck получает события запуска, записи, расшифровки и использования функций, длительность аудио, случайный идентификатор установки и версии Pisa и macOS. Аудио, расшифровки, названия, имена и пути не передаются." = "TelemetryDeck receives launch, recording, transcription, and feature-usage events, audio duration, a random installation ID, and your Pisa and macOS versions. Audio, transcripts, titles, names, and file paths are never sent.";
 "«%@» добавлен в словарь" = "Added “%@” to the dictionary";
 "«%@» нет в словаре" = "“%@” is not in the dictionary";
+"«%@» → «%@»" = "“%@” → “%@”";
 "Авто и транспорт" = "Auto and transport";
 "Автозапись" = "Auto-Recording";
 "Автоматическая запись" = "Automatic Recording";

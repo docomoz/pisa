@@ -728,7 +728,7 @@ struct TermReview: View {
                 if showsReplacement, !term.isEmpty {
                     if let preview = TranscriptTerms.replacement(for: occurrence, with: term, in: samples) {
                         if occurrence.text != preview {
-                            screenText("«\(occurrence.text)» → «\(preview)»")
+                            screenText(Lfmt("«%@» → «%@»", occurrence.text, preview))
                                 .textStyle(PisaDesign.Typography.footnoteMedium)
                                 .foregroundStyle(Color.moss)
                                 .fixedSize(horizontal: false, vertical: true)
