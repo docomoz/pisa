@@ -1186,6 +1186,7 @@ enum InterfaceLayoutTests {
         "voice-sample",
         "term-review",
         "english-layout",
+        "reprocess-sheet",
     ]
 
     static func run() -> Int32 {
@@ -1287,6 +1288,9 @@ enum InterfaceLayoutTests {
 
             if runAll || tokens.contains("english-layout") {
                 try suite.checkEnglishLayout(root: root.appendingPathComponent("english-layout"))
+            }
+            if runAll || tokens.contains("reprocess-sheet") || tokens.contains("english-layout") {
+                try suite.checkReprocessSheet(root: root.appendingPathComponent("reprocess-sheet"))
             }
             if runAll || tokens.contains("appearance") {
                 try suite.checkAppearance(state: AppState(rootURL: root.appendingPathComponent("appearance"),
@@ -7209,6 +7213,143 @@ private final class LayoutSuite {
                         check(false, "recording language menu must be visible on active recording screen (\(lang.rawValue) \(percent)%)")
                     }
                     try saveScreenshot("recording-language-\(lang.rawValue)-\(percent)", in: host)
+                }
+            }
+        }
+    }
+
+    func checkReprocessSheet(root: URL) throws {
+        for lang: ResolvedInterfaceLanguage in [.russian, .english] {
+            try PisaL10n.withLanguage(lang) {
+                let state = AppState(
+                    rootURL: root.appendingPathComponent("menu-\(lang.rawValue)"),
+                    launchAtLogin: LaunchAtLogin(service: LayoutLoginItem()),
+                    memoryPolicy: SystemMemoryPolicy(physicalMemoryBytes: 16 * 1024 * 1024 * 1024)
+                )
+                state.modelSetup.phase = .ready
+                var meeting = Meeting(
+                    title: lang == .english ? "Roadmap Review" : "Обсуждение роадмапа",
+                    source: "Системный звук"
+                )
+                meeting.status = .ready
+                meeting.language = .russian
+                meeting.duration = 60
+                meeting.segments = [.init(start: 0, end: 5, speaker: "Анна", text: "Проверили план на квартал.")]
+                let audioFile = "\(meeting.id.uuidString).m4a"
+                let audioURL = try state.library.audioURL(audioFile)
+                try FileManager.default.createDirectory(at: audioURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data([0]).write(to: audioURL)
+                meeting.audioFiles = [audioFile]
+                state.update(meeting)
+
+                scenario = "reprocess context menu deduplication (\(lang.rawValue))"
+                let actions = MeetingActionSet(state: state, meeting: meeting)
+                let menuTitles = actions.contextMenuItems.filter { !$0.isSeparatorItem }.map(\.title)
+                let expectedTranscribe = L("Расшифровать заново")
+                check(menuTitles.filter { $0 == expectedTranscribe }.count == 1,
+                      "context menu has a single re-transcribe entry (\(lang.rawValue)): \(menuTitles)")
+                let forbidden = [
+                    "Расшифровать на английском", "Расшифровать на русском",
+                    "Transcribe in English", "Transcribe in Russian",
+                ]
+                check(forbidden.allSatisfy { !menuTitles.contains($0) },
+                      "context menu omits duplicate alternate-language re-transcribe items (\(lang.rawValue)): \(menuTitles)")
+                actions.transcribe.perform()
+                check(state.reprocessTarget?.id == meeting.id,
+                      "re-transcribe action opens reprocess confirmation sheet (\(lang.rawValue))")
+                state.reprocessTarget = nil
+
+                let cases: [(CGFloat, AppAppearance, String)] = lang == .russian
+                    ? [(1.0, .light, "ru-100"), (1.2, .light, "ru-120"), (1.0, .dark, "ru-dark-100")]
+                    : [(1.0, .light, "en-100"), (1.2, .light, "en-120")]
+
+                for (scale, appearance, label) in cases {
+                    scenario = "reprocess confirmation sheet (\(label))"
+                    var confirmedLanguage: MeetingLanguage?
+                    let host = LayoutHost(
+                        ReprocessMeetingSheet(initialLanguage: .russian) { confirmedLanguage = $0 },
+                        size: CGSize(width: 480, height: 320),
+                        scale: scale,
+                        appearance: appearance,
+                        acceptsInactiveClicks: true
+                    )
+                    defer { host.close() }
+
+                    guard let items = frames(
+                        [.reprocessLanguageOption(.russian), .reprocessLanguageOption(.english),
+                         .reprocessCancel, .reprocessConfirm],
+                        in: host
+                    ) else {
+                        check(false, "reprocess sheet must render language options and action buttons (\(label))")
+                        continue
+                    }
+                    let ruOption = items[0], enOption = items[1], cancelBtn = items[2], confirmBtn = items[3]
+                    check(!ruOption.intersects(enOption), "language options do not overlap (\(label))")
+                    check(abs(ruOption.height - enOption.height) <= 1, "language options have equal height (\(label))")
+                    check(max(ruOption.maxY, enOption.maxY) + 12 <= min(cancelBtn.minY, confirmBtn.minY),
+                          "language picker stays above action buttons (\(label))")
+                    check(!cancelBtn.intersects(confirmBtn), "cancel and confirm buttons do not overlap (\(label))")
+                    check(abs(cancelBtn.height - confirmBtn.height) <= 1,
+                          "cancel and confirm buttons have matching height (\(label))")
+                    if scale == 1.0 {
+                        check(cancelBtn.height >= PisaDesign.Metrics.regularHeight - 0.5 &&
+                              confirmBtn.height >= PisaDesign.Metrics.regularHeight - 0.5,
+                              "action buttons keep regular height (\(label))")
+                    }
+                    check(items.allSatisfy { host.bounds.insetBy(dx: -0.5, dy: -0.5).contains($0) },
+                          "all reprocess sheet controls fit inside sheet bounds (\(label))")
+
+                    host.blur()
+                    let neutral = host.snapshotBitmap()
+                    try saveScreenshot("reprocess-sheet-\(label)", in: host)
+
+                    if !WindowTabOrder.disabledForTesting {
+                        try host.assertTabSequence([
+                            .reprocessLanguageOption(.russian),
+                            .reprocessLanguageOption(.english),
+                            .reprocessCancel,
+                            .reprocessConfirm,
+                            .reprocessLanguageOption(.russian),
+                        ])
+                        try host.assertTabSequence([.reprocessLanguageOption(.english), .reprocessCancel])
+                        try host.requireFocusFill(.reprocessCancel, from: neutral)
+                        try host.assertTabSequence([.reprocessConfirm])
+                        try host.requireFocusFill(.reprocessConfirm, from: neutral)
+                        if label == "ru-100" {
+                            try saveScreenshot("reprocess-sheet-focus-ru-100", in: host)
+                        }
+                        try host.assertTabSequence(
+                            [.reprocessCancel, .reprocessLanguageOption(.english), .reprocessLanguageOption(.russian)],
+                            backwards: true
+                        )
+                    }
+
+                    // Clicking English option and confirming passes .english to callback.
+                    host.click(enOption.center)
+                    host.settle()
+                    host.click(confirmBtn.center)
+                    host.settle()
+                    check(confirmedLanguage == .english,
+                          "selecting English in reprocess sheet confirms .english (\(label)), got \(String(describing: confirmedLanguage))")
+                }
+
+                // Negative/default check: opening with .english preserves .english without extra clicks.
+                do {
+                    scenario = "reprocess sheet initial language preservation (\(lang.rawValue))"
+                    var confirmedLanguage: MeetingLanguage?
+                    let host = LayoutHost(
+                        ReprocessMeetingSheet(initialLanguage: .english) { confirmedLanguage = $0 },
+                        size: CGSize(width: 480, height: 320),
+                        scale: 1.0,
+                        acceptsInactiveClicks: true
+                    )
+                    defer { host.close() }
+                    if let confirmBtn = frames([.reprocessConfirm], in: host)?.first {
+                        host.click(confirmBtn.center)
+                        host.settle()
+                    }
+                    check(confirmedLanguage == .english,
+                          "confirming without changing picker preserves initial English language (\(lang.rawValue))")
                 }
             }
         }

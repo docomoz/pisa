@@ -463,7 +463,7 @@ struct SettingsView: View {
                 subtitle: L("Системный следует языку macOS"),
                 headingStyle: .settingsSection
             ) {
-                SettingsSegmentedPicker(
+                SegmentedOptionPicker(
                     title: L("Язык интерфейса"),
                     options: AppInterfaceLanguage.allCases,
                     selected: state.interfaceLanguage,
@@ -582,7 +582,7 @@ struct SettingsView: View {
                 subtitle: L("Основной язык новых записей и повторной расшифровки. Для английского используется отдельный профиль без русских правил орфографии."),
                 headingStyle: .settingsSection
             ) {
-                SettingsSegmentedPicker(
+                SegmentedOptionPicker(
                     title: L("Язык встреч"),
                     options: MeetingLanguage.allCases,
                     selected: state.preferences.meetingLanguage,
@@ -938,7 +938,7 @@ struct SettingsView: View {
                 case .running(let port):
                     let preview = MCPClientConfiguration.httpConfigurationPreview(for: mcpHTTPClientFormat, port: port)
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                        SettingsSegmentedPicker(
+                        SegmentedOptionPicker(
                             title: L("Клиент MCP"),
                             options: MCPHTTPClientFormat.allCases,
                             selected: mcpHTTPClientFormat,
@@ -1235,7 +1235,7 @@ private struct AppearancePicker: View {
     @AppStorage(AppAppearance.preferenceKey) private var appearance = AppAppearance.system
 
     var body: some View {
-        SettingsSegmentedPicker(
+        SegmentedOptionPicker(
             title: L("Оформление"),
             options: AppAppearance.allCases,
             selected: appearance,
@@ -1268,7 +1268,7 @@ private struct TextScalePicker: View {
     }
 
     var body: some View {
-        SettingsSegmentedPicker(
+        SegmentedOptionPicker(
             title: L("Размер текста"),
             options: options,
             selected: selected,
@@ -1283,7 +1283,7 @@ private struct TextScalePicker: View {
     }
 }
 
-private struct SettingsSegmentedPicker<Option: Hashable>: View {
+struct SegmentedOptionPicker<Option: Hashable>: View {
     let title: String
     let options: [Option]
     let selected: Option

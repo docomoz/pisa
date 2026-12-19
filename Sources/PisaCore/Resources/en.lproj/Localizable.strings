@@ -622,11 +622,7 @@
 "Распознаю · %@" = "Transcribing · %@";
 "Расшифровать" = "Transcribe";
 "Расшифровать встречу заново?" = "Transcribe meeting again?";
-"Расшифровать встречу на английском?" = "Transcribe meeting in English?";
-"Расшифровать встречу на русском?" = "Transcribe meeting in Russian?";
 "Расшифровать заново" = "Transcribe Again";
-"Расшифровать на английском" = "Transcribe in English";
-"Расшифровать на русском" = "Transcribe in Russian";
 "Расшифровка" = "Transcription";
 "Расшифровка · %lld%%" = "Transcribing · %lld%%";
 "Расшифровка в MD…" = "Transcript as MD…";
@@ -790,6 +786,7 @@
 "Изменить язык распознавания для этой встречи" = "Change recognition language for this meeting";
 "Язык встречи: %@" = "Meeting language: %@";
 "Язык интерфейса" = "Interface Language";
+"Язык расшифровки" = "Transcription language";
 "Язык расшифровки: %@" = "Transcription language: %@";
 "без образцов голоса" = "no voice samples";
 "добавлено: %lld" = "added: %lld";

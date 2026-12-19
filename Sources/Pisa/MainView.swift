@@ -169,31 +169,14 @@ struct MainView: View {
             try? await Task.sleep(for: .seconds(2.8))
             if !Task.isCancelled { copyFeedbackVisible = false }
         }
-        .sheet(item: $state.reprocessTarget, onDismiss: { state.reprocessLanguageOverride = nil }) { meeting in
-            let overrideLanguage = state.reprocessLanguageOverride
-            let title: String = {
-                switch overrideLanguage {
-                case .english: return L("Расшифровать встречу на английском?")
-                case .russian: return L("Расшифровать встречу на русском?")
-                case nil: return L("Расшифровать встречу заново?")
-                }
-            }()
-            let actionTitle: String = {
-                switch overrideLanguage {
-                case .english: return L("Расшифровать на английском")
-                case .russian: return L("Расшифровать на русском")
-                case nil: return L("Расшифровать заново")
-                }
-            }()
-            ConfirmationSheet(
-                title: title,
-                message: L("Текущий текст, исправления и разметка участников будут заменены. Аудио сохранится."),
-                actionTitle: actionTitle
-            ) {
-                let targetLanguage = state.reprocessLanguageOverride
-                state.reprocessLanguageOverride = nil
-                state.reprocessMeeting(meeting.id, language: targetLanguage)
+        .sheet(item: $state.reprocessTarget) { meeting in
+            ReprocessMeetingSheet(
+                initialLanguage: meeting.language ?? state.preferences.meetingLanguage
+            ) { selectedLanguage in
+                state.reprocessMeeting(meeting.id, language: selectedLanguage)
             }
+            .id(meeting.id)
+            .reportInterfaceSheetFrames()
         }
         .sheet(item: $state.renameTarget) { meeting in NameEditor(title: L("Переименовать запись"), initial: meeting.headingTitle) { state.rename(meeting, to: $0) } }
         .sheet(item: $state.permanentDeleteTarget) { meeting in
@@ -2234,5 +2217,64 @@ struct RecordingWaveformView: View {
         }.accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityParts.joined(separator: ". "))
             .screenHelp(L("Уровень звука после записи в аудиофайл. Нет новых данных — проверьте источник; системный звук может отсутствовать, когда приложения молчат."))
+    }
+}
+
+struct ReprocessMeetingSheet: View {
+    let initialLanguage: MeetingLanguage
+    let confirm: (MeetingLanguage) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedLanguage: MeetingLanguage
+    @State private var tabOrder = WindowTabOrder()
+    @FocusState private var cancelFocused: Bool
+
+    init(initialLanguage: MeetingLanguage, confirm: @escaping (MeetingLanguage) -> Void) {
+        self.initialLanguage = initialLanguage
+        self.confirm = confirm
+        _selectedLanguage = State(initialValue: initialLanguage)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PisaDesign.Spacing.section) {
+            SectionHeading(
+                L("Расшифровать встречу заново?"),
+                subtitle: L("Текущий текст, исправления и разметка участников будут заменены. Аудио сохранится."),
+                style: .dialog
+            )
+            VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
+                screenText(L("Язык расшифровки"))
+                    .textStyle(PisaDesign.Typography.detailMedium)
+                    .foregroundStyle(Color.mutedInk)
+                SegmentedOptionPicker(
+                    title: L("Язык расшифровки"),
+                    options: MeetingLanguage.allCases,
+                    selected: selectedLanguage,
+                    select: { selectedLanguage = $0 },
+                    label: { $0.displayName },
+                    measurement: InterfaceLayoutElement.reprocessLanguageOption
+                )
+            }
+            .background(TabOrderRegion(order: tabOrder, role: .region(0)))
+            HStack(spacing: PisaDesign.Spacing.related) {
+                screenButton(L("Отмена"), role: .cancel) { dismiss() }
+                    .actionButton().focused($cancelFocused)
+                    .keyboardShortcut(.cancelAction)
+                    .onKeyPress(.return) { dismiss(); return .handled }
+                    .measuredForInterfaceTest(.reprocessCancel)
+                Spacer(minLength: PisaDesign.Spacing.none)
+                screenButton(L("Расшифровать заново")) {
+                    dismiss()
+                    confirm(selectedLanguage)
+                }
+                .actionButton(.primary)
+                .measuredForInterfaceTest(.reprocessConfirm)
+            }
+            .background(TabOrderRegion(order: tabOrder, role: .region(1)))
+        }
+        .dialogContent()
+        .frame(width: 480)
+        .focusEffectDisabled()
+        .defaultFocus($cancelFocused, true)
+        .background(TabOrderRegion(order: tabOrder, role: .installer))
     }
 }

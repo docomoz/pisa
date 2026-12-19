@@ -1031,21 +1031,7 @@ struct MeetingActionSet {
         } else {
             let item = transcribe.nativeItem
             item.isEnabled = canModify && item.isEnabled
-            let otherLanguage: MeetingLanguage = (meeting.language ?? state.preferences.meetingLanguage) == .russian ? .english : .russian
-            let alternateTitle = otherLanguage == .english ? L("Расшифровать на английском") : L("Расшифровать на русском")
-            let alternateItem = NativeActionMenuItem(
-                alternateTitle,
-                enabled: canModify && !state.modelSetup.busy && state.hasAudio(meeting)
-            ) {
-                if meeting.status == .ready {
-                    state.reprocessLanguageOverride = otherLanguage
-                    state.reprocessTarget = meeting
-                } else {
-                    state.setMeetingLanguage(otherLanguage, for: meeting.id)
-                    state.enqueue(meeting.id)
-                }
-            }
-            transcribeItems = [item, alternateItem]
+            transcribeItems = [item]
         }
         return [
             rename.nativeItem, move,
@@ -1107,7 +1093,6 @@ struct MeetingActionSet {
         let title = isFinalized ? L("Расшифровать заново") : meeting.status == .failed ? L("Продолжить расшифровку") : L("Расшифровать")
         return Item(title: title, enabled: !state.modelSetup.busy && state.hasAudio(meeting)) {
             if isFinalized {
-                state.reprocessLanguageOverride = nil
                 state.reprocessTarget = meeting
             } else {
                 state.enqueue(meeting.id)

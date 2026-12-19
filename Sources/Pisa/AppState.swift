@@ -20,7 +20,6 @@ final class AppState: ObservableObject {
     @Published var voiceMeeting: VoiceMeetingRequest?
     let voiceMeetingEvents = PassthroughSubject<VoiceMeetingEvent, Never>()
     @Published var reprocessTarget: Meeting?
-    @Published var reprocessLanguageOverride: MeetingLanguage?
     @Published var interfaceLanguage: AppInterfaceLanguage =
         AppInterfaceLanguage(rawValue: UserDefaults.standard.string(forKey: AppInterfaceLanguage.preferenceKey) ?? "") ?? .system
     @Published var permanentDeleteTarget: Meeting?
@@ -1039,7 +1038,8 @@ final class AppState: ObservableObject {
         }
     }
     func reprocessMeeting(_ id: UUID, language: MeetingLanguage? = nil) {
-        let targetLanguage = language ?? preferences.meetingLanguage
+        let existingLanguage = meetings.first(where: { $0.id == id })?.language
+        let targetLanguage = language ?? existingLanguage ?? preferences.meetingLanguage
         setMeetingLanguage(targetLanguage, for: id)
         enqueue(id, reprocess: true)
     }
