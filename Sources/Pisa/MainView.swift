@@ -2224,14 +2224,29 @@ struct ReprocessMeetingSheet: View {
     let initialLanguage: MeetingLanguage
     let confirm: (MeetingLanguage) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.appTextScale) private var textScale
     @State private var selectedLanguage: MeetingLanguage
     @State private var tabOrder = WindowTabOrder()
     @FocusState private var cancelFocused: Bool
+
+    static func dialogWidth(for textScale: CGFloat) -> CGFloat {
+        520 * max(1, textScale)
+    }
 
     init(initialLanguage: MeetingLanguage, confirm: @escaping (MeetingLanguage) -> Void) {
         self.initialLanguage = initialLanguage
         self.confirm = confirm
         _selectedLanguage = State(initialValue: initialLanguage)
+    }
+
+    static func languageMenuItems(selected: MeetingLanguage, select: @escaping (MeetingLanguage) -> Void) -> [NSMenuItem] {
+        MeetingLanguage.allCases.map { lang in
+            let item = NativeActionMenuItem(lang.displayName, enabled: true) {
+                select(lang)
+            }
+            item.state = lang == selected ? .on : .off
+            return item
+        }
     }
 
     var body: some View {
@@ -2241,38 +2256,51 @@ struct ReprocessMeetingSheet: View {
                 subtitle: L("Текущий текст, исправления и разметка участников будут заменены. Аудио сохранится."),
                 style: .dialog
             )
-            VStack(alignment: .leading, spacing: PisaDesign.Spacing.inline) {
-                screenText(L("Язык расшифровки"))
-                    .textStyle(PisaDesign.Typography.detailMedium)
-                    .foregroundStyle(Color.mutedInk)
-                SegmentedOptionPicker(
-                    title: L("Язык расшифровки"),
-                    options: MeetingLanguage.allCases,
-                    selected: selectedLanguage,
-                    select: { selectedLanguage = $0 },
-                    label: { $0.displayName },
-                    measurement: InterfaceLayoutElement.reprocessLanguageOption
-                )
-            }
-            .background(TabOrderRegion(order: tabOrder, role: .region(0)))
-            HStack(spacing: PisaDesign.Spacing.related) {
-                screenButton(L("Отмена"), role: .cancel) { dismiss() }
-                    .actionButton().focused($cancelFocused)
-                    .keyboardShortcut(.cancelAction)
-                    .onKeyPress(.return) { dismiss(); return .handled }
-                    .measuredForInterfaceTest(.reprocessCancel)
-                Spacer(minLength: PisaDesign.Spacing.none)
-                screenButton(L("Расшифровать заново")) {
-                    dismiss()
-                    confirm(selectedLanguage)
+            HStack(alignment: .center, spacing: PisaDesign.Spacing.related) {
+                NativeActionMenu(items: {
+                    Self.languageMenuItems(selected: selectedLanguage) { selectedLanguage = $0 }
+                }) {
+                    HStack(spacing: PisaDesign.Spacing.compact) {
+                        screenLabel(selectedLanguage.displayName, systemImage: "globe")
+                        Image(systemName: "chevron.down")
+                            .textStyle(PisaDesign.Typography.footnoteMedium)
+                            .offset(y: 1.5 * textScale)
+                            .accessibilityHidden(true)
+                    }
+                    .textStyle(PisaDesign.Typography.button)
+                    .padding(.horizontal, PisaDesign.Spacing.inline)
+                    .frame(minHeight: PisaDesign.Metrics.regularHeight)
+                    .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                 }
-                .actionButton(.primary)
-                .measuredForInterfaceTest(.reprocessConfirm)
+                .buttonStyle(AccentIconStyle())
+                .controlKeyboardFocus()
+                .fixedSize()
+                .accessibilityLabel(Lfmt("Язык расшифровки: %@", selectedLanguage.displayName))
+                .screenHelp(L("Изменить язык распознавания для этой встречи"))
+                .measuredForInterfaceTest(.reprocessLanguageMenu)
+                .padding(.leading, -PisaDesign.Spacing.inline)
+                .background(TabOrderRegion(order: tabOrder, role: .region(0)))
+
+                Spacer(minLength: PisaDesign.Spacing.inline)
+
+                HStack(spacing: PisaDesign.Spacing.related) {
+                    screenButton(L("Отмена"), role: .cancel) { dismiss() }
+                        .actionButton().focused($cancelFocused)
+                        .keyboardShortcut(.cancelAction)
+                        .onKeyPress(.return) { dismiss(); return .handled }
+                        .measuredForInterfaceTest(.reprocessCancel)
+                    screenButton(L("Расшифровать заново")) {
+                        dismiss()
+                        confirm(selectedLanguage)
+                    }
+                    .actionButton(.primary)
+                    .measuredForInterfaceTest(.reprocessConfirm)
+                }
+                .background(TabOrderRegion(order: tabOrder, role: .region(1)))
             }
-            .background(TabOrderRegion(order: tabOrder, role: .region(1)))
         }
         .dialogContent()
-        .frame(width: 480)
+        .frame(width: Self.dialogWidth(for: textScale))
         .focusEffectDisabled()
         .defaultFocus($cancelFocused, true)
         .background(TabOrderRegion(order: tabOrder, role: .installer))

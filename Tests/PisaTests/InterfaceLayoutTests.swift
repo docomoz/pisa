@@ -7259,16 +7259,38 @@ private final class LayoutSuite {
                       "re-transcribe action opens reprocess confirmation sheet (\(lang.rawValue))")
                 state.reprocessTarget = nil
 
-                let cases: [(CGFloat, AppAppearance, String)] = lang == .russian
-                    ? [(1.0, .light, "ru-100"), (1.2, .light, "ru-120"), (1.0, .dark, "ru-dark-100")]
-                    : [(1.0, .light, "en-100"), (1.2, .light, "en-120")]
+                scenario = "reprocess language menu items (\(lang.rawValue))"
+                var selectedFromMenu: MeetingLanguage?
+                let ruItems = ReprocessMeetingSheet.languageMenuItems(selected: .russian) { selectedFromMenu = $0 }
+                check(ruItems.count == 2 && ruItems[0].state == .on && ruItems[1].state == .off,
+                      "language dropdown marks Russian as selected initially (\(lang.rawValue))")
+                if let action = ruItems[1].action {
+                    NSApp.sendAction(action, to: ruItems[1].target, from: ruItems[1])
+                }
+                check(selectedFromMenu == .english,
+                      "selecting English item in language dropdown updates language to .english (\(lang.rawValue))")
+                let enItems = ReprocessMeetingSheet.languageMenuItems(selected: .english) { selectedFromMenu = $0 }
+                check(enItems.count == 2 && enItems[0].state == .off && enItems[1].state == .on,
+                      "language dropdown marks English as selected when meeting is English (\(lang.rawValue))")
 
-                for (scale, appearance, label) in cases {
+                let cases: [(CGFloat, AppAppearance, MeetingLanguage, String)] = lang == .russian
+                    ? [
+                        (1.0, .light, .russian, "ru-100"),
+                        (1.2, .light, .english, "ru-120"),
+                        (1.0, .dark, .russian, "ru-dark-100"),
+                    ]
+                    : [
+                        (1.0, .light, .russian, "en-100"),
+                        (1.2, .light, .english, "en-120"),
+                    ]
+
+                for (scale, appearance, initialLanguage, label) in cases {
                     scenario = "reprocess confirmation sheet (\(label))"
                     var confirmedLanguage: MeetingLanguage?
+                    let width = ReprocessMeetingSheet.dialogWidth(for: scale)
                     let host = LayoutHost(
-                        ReprocessMeetingSheet(initialLanguage: .russian) { confirmedLanguage = $0 },
-                        size: CGSize(width: 480, height: 320),
+                        ReprocessMeetingSheet(initialLanguage: initialLanguage) { confirmedLanguage = $0 },
+                        size: CGSize(width: width, height: (210 * scale).rounded()),
                         scale: scale,
                         appearance: appearance,
                         acceptsInactiveClicks: true
@@ -7276,25 +7298,26 @@ private final class LayoutSuite {
                     defer { host.close() }
 
                     guard let items = frames(
-                        [.reprocessLanguageOption(.russian), .reprocessLanguageOption(.english),
-                         .reprocessCancel, .reprocessConfirm],
+                        [.reprocessLanguageMenu, .reprocessCancel, .reprocessConfirm],
                         in: host
                     ) else {
-                        check(false, "reprocess sheet must render language options and action buttons (\(label))")
+                        check(false, "reprocess sheet must render language menu and action buttons (\(label))")
                         continue
                     }
-                    let ruOption = items[0], enOption = items[1], cancelBtn = items[2], confirmBtn = items[3]
-                    check(!ruOption.intersects(enOption), "language options do not overlap (\(label))")
-                    check(abs(ruOption.height - enOption.height) <= 1, "language options have equal height (\(label))")
-                    check(max(ruOption.maxY, enOption.maxY) + 12 <= min(cancelBtn.minY, confirmBtn.minY),
-                          "language picker stays above action buttons (\(label))")
-                    check(!cancelBtn.intersects(confirmBtn), "cancel and confirm buttons do not overlap (\(label))")
-                    check(abs(cancelBtn.height - confirmBtn.height) <= 1,
-                          "cancel and confirm buttons have matching height (\(label))")
+                    let langMenu = items[0], cancelBtn = items[1], confirmBtn = items[2]
+                    check(!langMenu.intersects(cancelBtn) && langMenu.maxX + PisaDesign.Spacing.inline - 0.5 <= cancelBtn.minX,
+                          "language menu stays cleanly left of Cancel button (\(label)): menu=\(langMenu), cancel=\(cancelBtn)")
+                    check(!cancelBtn.intersects(confirmBtn) && cancelBtn.maxX + PisaDesign.Spacing.related - 0.5 <= confirmBtn.minX,
+                          "Cancel button stays cleanly left of Confirm button (\(label)): cancel=\(cancelBtn), confirm=\(confirmBtn)")
+                    check(abs(langMenu.midY - cancelBtn.midY) <= 1.5 && abs(cancelBtn.midY - confirmBtn.midY) <= 1.0,
+                          "language menu and action buttons sit on a single aligned row (\(label))")
+                    check(abs(cancelBtn.height - confirmBtn.height) <= 1 && abs(langMenu.height - cancelBtn.height) <= 1.5,
+                          "language menu and action buttons share matching regular height (\(label))")
                     if scale == 1.0 {
                         check(cancelBtn.height >= PisaDesign.Metrics.regularHeight - 0.5 &&
-                              confirmBtn.height >= PisaDesign.Metrics.regularHeight - 0.5,
-                              "action buttons keep regular height (\(label))")
+                              confirmBtn.height >= PisaDesign.Metrics.regularHeight - 0.5 &&
+                              langMenu.height >= PisaDesign.Metrics.regularHeight - 0.5,
+                              "footer controls keep regular 36pt minimum height (\(label))")
                     }
                     check(items.allSatisfy { host.bounds.insetBy(dx: -0.5, dy: -0.5).contains($0) },
                           "all reprocess sheet controls fit inside sheet bounds (\(label))")
@@ -7305,51 +7328,32 @@ private final class LayoutSuite {
 
                     if !WindowTabOrder.disabledForTesting {
                         try host.assertTabSequence([
-                            .reprocessLanguageOption(.russian),
-                            .reprocessLanguageOption(.english),
+                            .reprocessLanguageMenu,
                             .reprocessCancel,
                             .reprocessConfirm,
-                            .reprocessLanguageOption(.russian),
+                            .reprocessLanguageMenu,
                         ])
-                        try host.assertTabSequence([.reprocessLanguageOption(.english), .reprocessCancel])
+                        try host.requireFocusFill(.reprocessLanguageMenu, from: neutral)
+                        if label == "ru-100" {
+                            try saveScreenshot("reprocess-sheet-focus-lang-ru-100", in: host)
+                        }
+                        try host.assertTabSequence([.reprocessCancel])
                         try host.requireFocusFill(.reprocessCancel, from: neutral)
                         try host.assertTabSequence([.reprocessConfirm])
                         try host.requireFocusFill(.reprocessConfirm, from: neutral)
                         if label == "ru-100" {
-                            try saveScreenshot("reprocess-sheet-focus-ru-100", in: host)
+                            try saveScreenshot("reprocess-sheet-focus-confirm-ru-100", in: host)
                         }
                         try host.assertTabSequence(
-                            [.reprocessCancel, .reprocessLanguageOption(.english), .reprocessLanguageOption(.russian)],
+                            [.reprocessCancel, .reprocessLanguageMenu],
                             backwards: true
                         )
                     }
 
-                    // Clicking English option and confirming passes .english to callback.
-                    host.click(enOption.center)
-                    host.settle()
                     host.click(confirmBtn.center)
                     host.settle()
-                    check(confirmedLanguage == .english,
-                          "selecting English in reprocess sheet confirms .english (\(label)), got \(String(describing: confirmedLanguage))")
-                }
-
-                // Negative/default check: opening with .english preserves .english without extra clicks.
-                do {
-                    scenario = "reprocess sheet initial language preservation (\(lang.rawValue))"
-                    var confirmedLanguage: MeetingLanguage?
-                    let host = LayoutHost(
-                        ReprocessMeetingSheet(initialLanguage: .english) { confirmedLanguage = $0 },
-                        size: CGSize(width: 480, height: 320),
-                        scale: 1.0,
-                        acceptsInactiveClicks: true
-                    )
-                    defer { host.close() }
-                    if let confirmBtn = frames([.reprocessConfirm], in: host)?.first {
-                        host.click(confirmBtn.center)
-                        host.settle()
-                    }
-                    check(confirmedLanguage == .english,
-                          "confirming without changing picker preserves initial English language (\(lang.rawValue))")
+                    check(confirmedLanguage == initialLanguage,
+                          "confirming passes selected language \(initialLanguage.rawValue) (\(label)), got \(String(describing: confirmedLanguage))")
                 }
             }
         }

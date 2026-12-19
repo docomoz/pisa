@@ -786,7 +786,6 @@
 "Изменить язык распознавания для этой встречи" = "Change recognition language for this meeting";
 "Язык встречи: %@" = "Meeting language: %@";
 "Язык интерфейса" = "Interface Language";
-"Язык расшифровки" = "Transcription language";
 "Язык расшифровки: %@" = "Transcription language: %@";
 "без образцов голоса" = "no voice samples";
 "добавлено: %lld" = "added: %lld";
