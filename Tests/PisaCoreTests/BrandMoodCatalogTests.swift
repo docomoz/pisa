@@ -21,4 +21,22 @@ final class BrandMoodCatalogTests: XCTestCase {
         XCTAssertGreaterThan(BrandMoodCatalog.phrases(for: .transcribing).count, 2)
         XCTAssertGreaterThan(BrandMoodCatalog.phrases(for: .ordinary).count, 2)
     }
+
+    func testAppStoreMoodsUseNeutralCatalogWhileDMGKeepsPlayfulPhrases() {
+        let dmgRU = BrandMoodCatalog.phrases(for: .ordinary, language: .russian, appStore: false)
+        XCTAssertTrue(dmgRU.contains("приподнятая"))
+        XCTAssertTrue(dmgRU.contains("в полный рост"))
+
+        let masRU = BrandMoodCatalog.phrases(for: .ordinary, language: .russian, appStore: true)
+        let masEN = BrandMoodCatalog.phrases(for: .ordinary, language: .english, appStore: true)
+        XCTAssertGreaterThan(masRU.count, 2)
+        XCTAssertGreaterThan(masEN.count, 2)
+        XCTAssertTrue(masRU.contains("готова к встрече"))
+        XCTAssertTrue(masEN.contains("ready for your call"))
+
+        let excludedInMAS = ["приподнятая", "в полный рост", "дышит полной грудью", "во всей красе", "радует глаз", "в прекрасной форме", "просто прелесть"]
+        for phrase in excludedInMAS {
+            XCTAssertFalse(masRU.contains(phrase), "App Store RU moods must not include '\(phrase)'")
+        }
+    }
 }

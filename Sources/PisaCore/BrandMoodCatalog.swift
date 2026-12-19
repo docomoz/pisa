@@ -17,6 +17,7 @@ struct BrandMood: Equatable {
 }
 
 enum BrandMoodCatalog {
+    #if !PISA_APP_STORE
     private static let ordinaryPhrasesRU = [
         "приподнятая", "в хорошем настроении", "в полный рост", "радует глаз",
         "держится бодро", "на высоте", "в своей стихии", "в прекрасной форме",
@@ -37,7 +38,17 @@ enum BrandMoodCatalog {
         "glad to see you", "locked in", "breathing easy", "pure delight",
         "going strong", "always tuned in", "radiating optimism", "ready for big things"
     ]
+    #endif
+    private static let appStoreOrdinaryPhrasesRU = [
+        "готова к встрече", "готова к записи", "работает локально",
+        "в рабочем режиме", "готова к разговору", "всегда на связи"
+    ]
+    private static let appStoreOrdinaryPhrasesEN = [
+        "ready for your call", "ready to record", "running locally",
+        "in focus mode", "ready to listen", "always ready"
+    ]
     private static let ordinaryEmojis = ["🙂", "😊", "😄", "😁", "😎", "🥳", "🤩", "😌", "😉", "🙃", "✨", "🌟", "☀️", "💚", "💛", "🎉", "🚀"]
+    private static let appStoreOrdinaryEmojis = ["✨", "☀️", "💚", "💛", "🎙️", "📝"]
     private static let workPhrasesRU = ["слушает внимательно", "разбирает слова", "раскладывает по полкам", "в рабочем потоке"]
     private static let workPhrasesEN = ["listening closely", "sorting every word", "putting things in order", "in the flow"]
     private static let workEmojis = ["🎧", "✍️", "✨", "⚡️"]
@@ -45,9 +56,22 @@ enum BrandMoodCatalog {
     private static let nightPhrasesEN = ["still awake", "running on coffee", "catching midnight thoughts"]
     private static let nightEmojis = ["🌙", "☕️", "✨"]
 
-    static func phrases(for context: BrandMoodContext, language: ResolvedInterfaceLanguage? = nil) -> [String] {
+    static func phrases(
+        for context: BrandMoodContext,
+        language: ResolvedInterfaceLanguage? = nil,
+        appStore: Bool = AppDistribution.isAppStore
+    ) -> [String] {
         let target = language ?? PisaL10n.currentLanguage
-        let ordinary = target == .english ? ordinaryPhrasesEN : ordinaryPhrasesRU
+        let ordinary: [String]
+        #if PISA_APP_STORE
+        ordinary = target == .english ? appStoreOrdinaryPhrasesEN : appStoreOrdinaryPhrasesRU
+        #else
+        if appStore {
+            ordinary = target == .english ? appStoreOrdinaryPhrasesEN : appStoreOrdinaryPhrasesRU
+        } else {
+            ordinary = target == .english ? ordinaryPhrasesEN : ordinaryPhrasesRU
+        }
+        #endif
         let work = target == .english ? workPhrasesEN : workPhrasesRU
         let night = target == .english ? nightPhrasesEN : nightPhrasesRU
         switch context {
@@ -57,11 +81,15 @@ enum BrandMoodCatalog {
         }
     }
 
-    static func emojis(for context: BrandMoodContext) -> [String] {
+    static func emojis(
+        for context: BrandMoodContext,
+        appStore: Bool = AppDistribution.isAppStore
+    ) -> [String] {
+        let base = appStore ? appStoreOrdinaryEmojis : ordinaryEmojis
         switch context {
-        case .ordinary: ordinaryEmojis
-        case .night: nightEmojis + ordinaryEmojis
-        case .transcribing: workEmojis + ordinaryEmojis
+        case .ordinary: return base
+        case .night: return nightEmojis + base
+        case .transcribing: return workEmojis + base
         }
     }
 

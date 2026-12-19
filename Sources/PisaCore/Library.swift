@@ -706,10 +706,12 @@ public enum MarkdownExporter {
         for meeting: Meeting, in folder: URL, options: NSFileCoordinator.WritingOptions, change: (URL) throws -> Void
     ) throws -> URL? {
         let files = FileManager.default
+        #if !PISA_APP_STORE
         let legacy = folder.appendingPathComponent("pisya-\(meeting.id.uuidString.lowercased()).md")
         if files.fileExists(atPath: legacy.path), try changeOwnedExport(legacy, id: meeting.id, options: options, change: change) {
             return legacy
         }
+        #endif
 
         // Every possible local date falls within a day of the UTC date.
         let formatter = DateFormatter()
