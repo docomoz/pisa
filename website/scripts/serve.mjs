@@ -138,7 +138,13 @@ export function createRequestHandler({
         await serveVideoFile(req, res, demoPath);
         return;
       }
-      const request = new Request(`http://${host}:${port}${req.url}`, { method: req.method });
+      const forwardedHeaders = new Headers();
+      for (const name of ['accept-language', 'cookie', 'user-agent']) {
+        const value = req.headers?.[name];
+        if (typeof value === 'string' && value) forwardedHeaders.set(name, value);
+        else if (Array.isArray(value) && value.length) forwardedHeaders.set(name, value.join('; '));
+      }
+      const request = new Request(`http://${host}:${port}${req.url}`, { method: req.method, headers: forwardedHeaders });
       const response = await workerFetch(request);
       const body = Buffer.from(await response.arrayBuffer());
       const headers = Object.fromEntries(response.headers);

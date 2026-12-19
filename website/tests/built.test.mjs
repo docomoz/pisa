@@ -571,3 +571,74 @@ test('serves English /en/ landing page, /en/privacy/, 301 redirects, localized r
     assert.deepEqual([...new Uint8Array(await imgRes.arrayBuffer()).slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   }
 });
+
+test('auto-redirects non-Russian browsers by Accept-Language with Cookie override and bot guard', async () => {
+  const reqWith = (path, headers) => new Request(`https://pisa.example${path}`, { headers });
+
+  // English browser -> 302 to /en/ (preserving UTM) and /en/privacy/
+  const enHome = await worker.fetch(reqWith('/?utm_source=ph', {
+    'accept-language': 'en-US,en;q=0.9',
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  }), {}, {});
+  assert.equal(enHome.status, 302);
+  assert.equal(enHome.headers.get('location'), '/en/?utm_source=ph');
+  assert.match(enHome.headers.get('vary') || '', /Accept-Language/);
+
+  const enPrivacy = await worker.fetch(reqWith('/privacy/', {
+    'accept-language': 'de-DE,de;q=0.9,en;q=0.8',
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  }), {}, {});
+  assert.equal(enPrivacy.status, 302);
+  assert.equal(enPrivacy.headers.get('location'), '/en/privacy/');
+
+  // Russian browser stays on /
+  const ruHome = await worker.fetch(reqWith('/', {
+    'accept-language': 'ru-RU,ru;q=0.9,en-US;q=0.8',
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  }), {}, {});
+  assert.equal(ruHome.status, 200);
+  assert.match(ruHome.headers.get('vary') || '', /Accept-Language/);
+
+  // Manual RU cookie overrides English Accept-Language
+  const manualRu = await worker.fetch(reqWith('/', {
+    'accept-language': 'en-US,en;q=0.9',
+    cookie: 'pisa_lang=ru',
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  }), {}, {});
+  assert.equal(manualRu.status, 200);
+
+  // Manual EN cookie overrides Russian Accept-Language
+  const manualEn = await worker.fetch(reqWith('/', {
+    'accept-language': 'ru-RU,ru;q=0.9',
+    cookie: 'pisa_lang=en',
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  }), {}, {});
+  assert.equal(manualEn.status, 302);
+  assert.equal(manualEn.headers.get('location'), '/en/');
+
+  // Explicit ?lang=ru sets pisa_lang=ru cookie and redirects cleanly
+  const switchRu = await worker.fetch(reqWith('/?lang=ru&utm_medium=nav', {}), {}, {});
+  assert.equal(switchRu.status, 302);
+  assert.equal(switchRu.headers.get('location'), '/?utm_medium=nav');
+  assert.match(switchRu.headers.get('set-cookie') || '', /pisa_lang=ru;/);
+
+  // Explicit ?lang=en on privacy sets pisa_lang=en cookie
+  const switchEnPriv = await worker.fetch(reqWith('/en/privacy/?lang=en', {}), {}, {});
+  assert.equal(switchEnPriv.status, 302);
+  assert.equal(switchEnPriv.headers.get('location'), '/en/privacy/');
+  assert.match(switchEnPriv.headers.get('set-cookie') || '', /pisa_lang=en;/);
+
+  // Bots never get redirected
+  const botRes = await worker.fetch(reqWith('/', {
+    'accept-language': 'en-US,en;q=0.9',
+    'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+  }), {}, {});
+  assert.equal(botRes.status, 200);
+
+  // Direct visit to /en/ by Russian browser never redirects back to /
+  const ruVisitsEn = await worker.fetch(reqWith('/en/', {
+    'accept-language': 'ru-RU,ru;q=0.9',
+    'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  }), {}, {});
+  assert.equal(ruVisitsEn.status, 200);
+});

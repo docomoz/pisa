@@ -114,8 +114,45 @@ async function renderPage(assetKey, asset, fetchFeed, locale = 'ru') {
   return new TextEncoder().encode(page);
 }
 
+const BOT_UA_PATTERN = /bot|crawl|spider|slurp|telegram|twitter|facebook|vkshare|whatsapp|curl|wget|lighthouse|headless|preview/i;
+
+export function parseLangCookie(cookieHeader) {
+  if (typeof cookieHeader !== 'string' || !cookieHeader) return null;
+  const match = cookieHeader.match(/(?:^|;\s*)pisa_lang=(ru|en)(?:;|$)/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+export function preferredLocaleFromAcceptLanguage(header) {
+  if (typeof header !== 'string' || !header.trim()) return null;
+  let ruQ = 0;
+  let enQ = 0;
+  let hasSpecificTag = false;
+  for (const part of header.split(',')) {
+    const [rawTag, ...params] = part.trim().split(';');
+    const tag = rawTag.trim().toLowerCase();
+    if (!tag || tag === '*') continue;
+    let q = 1;
+    for (const param of params) {
+      const m = param.trim().match(/^q\s*=\s*([0-9.]+)$/i);
+      if (m) {
+        const parsed = Number(m[1]);
+        if (Number.isFinite(parsed)) q = Math.max(0, Math.min(1, parsed));
+      }
+    }
+    if (q <= 0) continue;
+    hasSpecificTag = true;
+    const primary = tag.split('-')[0];
+    if (primary === 'ru') ruQ = Math.max(ruQ, q);
+    else if (primary === 'en') enQ = Math.max(enQ, q);
+  }
+  if (!hasSpecificTag) return null;
+  if (ruQ > 0 && ruQ >= enQ) return 'ru';
+  return 'en';
+}
+
 export async function handleRequest(request, fetchFeed = fetch) {
-  const { pathname } = new URL(request.url);
+  const urlObj = new URL(request.url);
+  const { pathname } = urlObj;
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     const body = new TextEncoder().encode('Method not allowed');
     return new Response(body, {
@@ -147,6 +184,24 @@ export async function handleRequest(request, fetchFeed = fetch) {
     }
   }
   const assetMap = typeof ASSETS !== 'undefined' ? ASSETS : {};
+  const explicitLang = urlObj.searchParams.get('lang')?.toLowerCase();
+  if ((explicitLang === 'ru' || explicitLang === 'en') && (pathname === '/' || pathname === '/en/' || pathname === '/en' || pathname === '/privacy/' || pathname === '/privacy' || pathname === '/en/privacy/' || pathname === '/en/privacy')) {
+    const isPrivacy = pathname.includes('/privacy');
+    const targetPath = isPrivacy
+      ? (explicitLang === 'en' ? '/en/privacy/' : '/privacy/')
+      : (explicitLang === 'en' ? '/en/' : '/');
+    urlObj.searchParams.delete('lang');
+    const qs = urlObj.searchParams.toString();
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: qs ? `${targetPath}?${qs}` : targetPath,
+        'Set-Cookie': `pisa_lang=${explicitLang}; Path=/; Max-Age=31536000; SameSite=Lax`,
+        'Cache-Control': 'no-cache',
+        Vary: 'Accept-Language, Cookie',
+      },
+    });
+  }
   if (pathname === '/privacy' || pathname === '/privacy/index.html') {
     return new Response(null, { status: 301, headers: { Location: '/privacy/', 'Cache-Control': 'no-cache' } });
   }
@@ -155,6 +210,27 @@ export async function handleRequest(request, fetchFeed = fetch) {
   }
   if (pathname === '/en/privacy' || pathname === '/en/privacy/index.html') {
     return new Response(null, { status: 301, headers: { Location: '/en/privacy/', 'Cache-Control': 'no-cache' } });
+  }
+  if (pathname === '/' || pathname === '/privacy/') {
+    const cookieLang = parseLangCookie(request.headers.get('cookie'));
+    const ua = request.headers.get('user-agent') || '';
+    const isBot = BOT_UA_PATTERN.test(ua);
+    const shouldRedirectToEn = !isBot && (
+      cookieLang === 'en' ||
+      (!cookieLang && preferredLocaleFromAcceptLanguage(request.headers.get('accept-language')) === 'en')
+    );
+    if (shouldRedirectToEn) {
+      const targetPath = pathname === '/privacy/' ? '/en/privacy/' : '/en/';
+      const qs = urlObj.searchParams.toString();
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: qs ? `${targetPath}?${qs}` : targetPath,
+          'Cache-Control': 'no-cache',
+          Vary: 'Accept-Language, Cookie',
+        },
+      });
+    }
   }
   if (pathname === '/cases' || pathname === '/cases/index.html') {
     return new Response(null, { status: 301, headers: { Location: '/cases/', 'Cache-Control': 'no-cache' } });
@@ -187,12 +263,14 @@ export async function handleRequest(request, fetchFeed = fetch) {
     : isEnHome
       ? await renderPage(assetKey, asset, fetchFeed, 'en')
       : Uint8Array.from(atob(asset.data), character => character.charCodeAt(0));
+  const extraHeaders = (pathname === '/' || pathname === '/privacy/') ? { Vary: 'Accept-Language, Cookie' } : {};
   return new Response(request.method === 'HEAD' ? null : bytes, {
     headers: {
       'Content-Type': asset.type,
       'Content-Length': String(bytes.byteLength),
       'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
+      ...extraHeaders,
     },
   });
 }
