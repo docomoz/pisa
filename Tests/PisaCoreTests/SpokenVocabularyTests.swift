@@ -1261,4 +1261,18 @@ final class SpokenVocabularyTests: XCTestCase {
             "Вышли в стор и со сторами нет проблем. Стор работает."
         )
     }
+
+    func testPhoneticVariantsUseRussianDigitsForCyrillicAndEnglishDigitsForLatin() {
+        XCTAssertEqual(SpokenVocabulary.phoneticVariants(for: "ДЗО 1"), ["дзоодин"])
+        XCTAssertEqual(SpokenVocabulary.phoneticVariants(for: "Т1"), ["тодин"])
+        XCTAssertEqual(SpokenVocabulary.phoneticVariants(for: "1С"), ["одинс"])
+        XCTAssertEqual(SpokenVocabulary.phoneticVariants(for: "2ГИС"), ["двагис"])
+        XCTAssertEqual(SpokenVocabulary.phoneticVariants(for: "Самокат 2"), ["самокатдва"])
+
+        XCTAssertEqual(SpokenVocabulary.phoneticVariants(for: "B2B"), ["битуби"])
+        XCTAssertEqual(SpokenVocabulary.phoneticVariants(for: "C2C"), ["ситуси"])
+        XCTAssertEqual(SpokenVocabulary.phoneticVariants(for: "2GIS"), ["туджиайэс"])
+        XCTAssertEqual(SpokenVocabulary.phoneticVariants(for: "3D"), ["триди"])
+        XCTAssertEqual(SpokenVocabulary.phoneticVariants(for: "K8s"), ["кейэйтэс"])
+    }
 }

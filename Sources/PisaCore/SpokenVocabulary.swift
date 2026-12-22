@@ -2735,6 +2735,10 @@ struct SpokenVocabulary {
         "s":"эс", "t":"ти", "u":"ю", "v":"ви", "w":"даблъю", "x":"экс", "y":"вай", "z":"зед",
         "0":"зироу", "1":"уан", "2":"ту", "3":"три", "4":"фор", "5":"файв", "6":"сикс", "7":"севен", "8":"эйт", "9":"найн"
     ]
+    private static let russianDigitNames: [Character: String] = [
+        "0":"ноль", "1":"один", "2":"два", "3":"три", "4":"четыре",
+        "5":"пять", "6":"шесть", "7":"семь", "8":"восемь", "9":"девять"
+    ]
     private static let arpabet = [
         "AA":"а", "AE":"э", "AH":"а", "AO":"о", "AW":"ау", "AY":"ай", "EH":"э", "ER":"ер", "EY":"эй",
         "IH":"и", "IY":"и", "OW":"оу", "OY":"ой", "UH":"у", "UW":"у", "B":"б", "CH":"ч", "D":"д",
@@ -2964,12 +2968,26 @@ struct SpokenVocabulary {
     private static func soundVariants(_ text: String, pronunciations: (String) -> [String]?) -> [String] {
         let tokenParts = parts(text)
         guard !tokenParts.isEmpty else { return [] }
+        var hasCyrillic = false
+        var hasLatin = false
+        for scalar in text.unicodeScalars {
+            let v = scalar.value
+            if (0x410...0x44F).contains(v) || v == 0x401 || v == 0x451 {
+                hasCyrillic = true
+            } else if (65...90).contains(v) || (97...122).contains(v) {
+                hasLatin = true
+            }
+            if hasCyrillic && hasLatin { break }
+        }
+        let preferRussianDigits = hasCyrillic && !hasLatin
         let latinVowels = Set("AEIOUY")
         var combos = [""]
         for (partIndex, part) in tokenParts.enumerated() {
             let lower = part.lowercased()
             var options: [String] = []
-            if part.count == 1, let letter = letterNames[lower.first!] {
+            if part.count == 1, preferRussianDigits, let russianDigit = russianDigitNames[lower.first!] {
+                options = [russianDigit]
+            } else if part.count == 1, let letter = letterNames[lower.first!] {
                 options = [letter]
                 // Leading single-letter `E` in compounds (e.g. `E-COM`, `E-mail`)
                 // is routinely pronounced both /i:/ («иком») and /je/ («еком»).

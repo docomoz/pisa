@@ -757,6 +757,80 @@ final class TranscriptTermsTests: XCTestCase {
         XCTAssertEqual(cyrillicOnly.bestMatch(for: "2DIS"), "2ГИС")
     }
 
+    func testDictionarySuggestionIndexPreventsDigitPhoneticCollisionsWhileKeepingNumericTerms() {
+        let vocab = [
+            "ЦИАН", "Дзен", "CTO", "CEO-1", "CEO-2", "Q1", "Q2", "Qwen",
+            "Самокат", "Swift", "VPN", "CDN", "OpenAI", "Ozon", "Asana",
+            "n8n", "Т1", "T2", "1С", "2ГИС", "B2B", "B2E", "C2C", "P2P",
+            "3D", "2FA", "K8s", "GPT-4", "152-ФЗ", "ДЗО 1"
+        ].joined(separator: "\n")
+        let index = TranscriptTerms.DictionarySuggestionIndex(vocabulary: vocab)
+
+        // Exact reported regression & Cyrillic + digit false collisions.
+        let withoutDzo1 = TranscriptTerms.DictionarySuggestionIndex(vocabulary: "ЦИАН\nДзен")
+        XCTAssertTrue(withoutDzo1.suggestions(for: "ДЗО 1").isEmpty)
+        XCTAssertNil(withoutDzo1.bestMatch(for: "ДЗО 1"))
+        XCTAssertNil(withoutDzo1.bestMatch(for: "ЦА 1"))
+        XCTAssertNil(withoutDzo1.bestMatch(for: "ТЗ 1"))
+        XCTAssertFalse(index.suggestions(for: "ДЗО 1").contains("ЦИАН"))
+        XCTAssertFalse(index.suggestions(for: "ДЗО 1").contains("Дзен"))
+        XCTAssertFalse(index.suggestions(for: "ЦА 1").contains("ЦИАН"))
+        XCTAssertFalse(index.suggestions(for: "ТЗ 1").contains("ЦИАН"))
+
+        // Catalog pairwise & suffix-digit false collisions.
+        XCTAssertFalse(index.suggestions(for: "CEO-2").contains("CTO"))
+        XCTAssertFalse(index.suggestions(for: "CTO").contains("CEO-2"))
+        XCTAssertFalse(index.suggestions(for: "Q1").contains("Qwen"))
+        XCTAssertFalse(index.suggestions(for: "Qwen").contains("Q1"))
+        XCTAssertNil(index.bestMatch(for: "Самокат 2"))
+        XCTAssertNil(index.bestMatch(for: "Swift 2"))
+        XCTAssertNil(index.bestMatch(for: "VP 1"))
+        XCTAssertNil(index.bestMatch(for: "IP 1"))
+        XCTAssertNil(index.bestMatch(for: "iOS 1"))
+        XCTAssertNil(index.bestMatch(for: ".NET 1"))
+        XCTAssertNil(index.bestMatch(for: "2ГИС-1"))
+        XCTAssertNil(index.bestMatch(for: "B2B 1"))
+
+        // Reverse direction: digit-bearing dictionary entries must not catch unrelated non-digit words.
+        XCTAssertNil(index.bestMatch(for: "Тон"))
+        XCTAssertNil(index.bestMatch(for: "Тан"))
+        XCTAssertFalse(index.suggestions(for: "Сити").contains("CEO-2"))
+        XCTAssertNil(index.bestMatch(for: "Тофу"))
+        XCTAssertNil(index.bestMatch(for: "Бит"))
+        XCTAssertNil(index.bestMatch(for: "Бета"))
+
+        // Real numeric dictionary terms keep matching across Tier 2, Tier 3, curated aliases, and Tier 4.
+        for query in ["двагис", "двагисом", "тугис", "тугисом", "твагис", "твагисом", "2 гис", "2 гиз", "2ДИС", "2DIS", "2ГИС'ом"] {
+            XCTAssertEqual(index.bestMatch(for: query), "2ГИС", query)
+        }
+        for query in ["битуби", "бетуби", "би 2 би", "би два би"] {
+            XCTAssertEqual(index.bestMatch(for: query), "B2B", query)
+        }
+        XCTAssertEqual(index.bestMatch(for: "ситуси"), "C2C")
+        XCTAssertEqual(index.bestMatch(for: "си 2 си"), "C2C")
+        XCTAssertEqual(index.bestMatch(for: "питупи"), "P2P")
+        XCTAssertEqual(index.bestMatch(for: "пи 2 пи"), "P2P")
+        for query in ["один эс", "одинэс"] {
+            XCTAssertEqual(index.bestMatch(for: query), "1С", query)
+        }
+        XCTAssertEqual(index.bestMatch(for: "тэ один"), "Т1")
+        XCTAssertEqual(index.bestMatch(for: "тэ 1"), "Т1")
+        XCTAssertEqual(index.bestMatch(for: "тэ два"), "T2")
+        XCTAssertEqual(index.bestMatch(for: "цео минус два"), "CEO-2")
+        XCTAssertEqual(index.bestMatch(for: "кью один"), "Q1")
+        XCTAssertEqual(index.bestMatch(for: "кью 1"), "Q1")
+        XCTAssertEqual(index.bestMatch(for: "кьюту"), "Q2")
+        XCTAssertEqual(index.bestMatch(for: "джипити четыре"), "GPT-4")
+        XCTAssertEqual(index.bestMatch(for: "джипити фор"), "GPT-4")
+        XCTAssertEqual(index.bestMatch(for: "триди"), "3D")
+        XCTAssertEqual(index.bestMatch(for: "3 дэ"), "3D")
+        XCTAssertEqual(index.bestMatch(for: "туэфэй"), "2FA")
+        XCTAssertEqual(index.bestMatch(for: "кейэйтэс"), "K8s")
+        XCTAssertEqual(index.bestMatch(for: "эн восемь эн"), "n8n")
+        XCTAssertEqual(index.bestMatch(for: "сто пятьдесят два эф зэ"), "152-ФЗ")
+        XCTAssertEqual(index.bestMatch(for: "дзо один"), "ДЗО 1")
+    }
+
     private func segment(_ text: String) -> TranscriptSegment {
         var segment = TranscriptSegment(start: 2, end: 4, speaker: "Участник", text: text)
         segment.audioFile = "recording.wav"

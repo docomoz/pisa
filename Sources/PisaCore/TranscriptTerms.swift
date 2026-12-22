@@ -1100,6 +1100,8 @@ public enum TranscriptTerms {
             let text: String
             let folded: String
             let foldedChars: [Character]
+            let digits: String
+            let compactCuratedAliases: Set<String>
             let isSingleWord: Bool
             let isCyrillicSingleWord: Bool
             let isLatinSingleWord: Bool
@@ -1108,6 +1110,18 @@ public enum TranscriptTerms {
         }
 
         private static let sortedDerivedEndings = AbbreviationFamilies.derivedEndings.sorted { $0.count > $1.count }
+        private static let spokenDigitSubstrings: [Character: [String]] = [
+            "0": ["ноль", "нуль", "зеро", "зиро", "zero"],
+            "1": ["один", "одна", "одно", "ван", "уан", "one"],
+            "2": ["два", "две", "двух", "дву", "ту", "two"],
+            "3": ["три", "трех", "фри", "three"],
+            "4": ["четыре", "фор", "four"],
+            "5": ["пять", "файв", "five"],
+            "6": ["шесть", "сикс", "six"],
+            "7": ["семь", "севен", "сэвен", "seven"],
+            "8": ["восемь", "эйт", "eight"],
+            "9": ["девять", "найн", "nine"]
+        ]
 
         private let entries: [Entry]
         private let exactTexts: Set<String>
@@ -1166,10 +1180,17 @@ public enum TranscriptTerms {
                     && !AbbreviationFamilies.isRussianFunctionWord(text)
                     && !TranscriptTerms.isCommonRussianWord(folded)
                 let isNumericAcr = text.first?.isNumber == true && AbbreviationFamilies.isBase(text)
+                let digits = Self.digitsOnly(folded)
+                let curatedAliases = TechnologyVocabulary.curatedSpokenAliases(for: text)
+                let compactAliases: Set<String> = digits.isEmpty
+                    ? []
+                    : Set(curatedAliases.map(Self.compactKey).filter { !$0.isEmpty })
                 builtEntries.append(Entry(
                     text: text,
                     folded: folded,
                     foldedChars: foldedChars,
+                    digits: digits,
+                    compactCuratedAliases: compactAliases,
                     isSingleWord: isSingleWord,
                     isCyrillicSingleWord: isCyrillicSingle,
                     isLatinSingleWord: isLatinSingle,
@@ -1208,7 +1229,7 @@ public enum TranscriptTerms {
                 if !isCyrillicSingle || isCyrillicAcr {
                     rawSounds.append(contentsOf: SpokenVocabulary.phoneticVariants(for: text))
                 }
-                rawSounds.append(contentsOf: TechnologyVocabulary.curatedSpokenAliases(for: text))
+                rawSounds.append(contentsOf: curatedAliases)
                 for sound in rawSounds {
                     let pk = SpokenVocabulary.phoneticKey(sound)
                     guard pk.count >= 3 else { continue }
@@ -1337,16 +1358,36 @@ public enum TranscriptTerms {
 
             // Tier 3: Phonetic match (exact phonetic key first, then vowel-neutralized).
             let stems = Self.phoneticQueryStems(for: queryBase, folded: queryBaseFolded)
+            let queryDigits = Self.digitsOnly(queryBaseFolded)
+            let queryCompactStems: Set<String> = queryDigits.isEmpty
+                ? Set(stems.map(Self.compactKey).filter { !$0.isEmpty })
+                : []
+            func recordPhonetic(_ indices: [Int]?) -> Bool {
+                guard let indices else { return false }
+                for idx in indices {
+                    guard Self.isPhoneticDigitCompatible(
+                        entries[idx],
+                        queryDigits: queryDigits,
+                        queryFolded: queryBaseFolded,
+                        queryCompactStems: queryCompactStems
+                    ) else { continue }
+                    if record(idx) { return true }
+                }
+                return false
+            }
             var neutralKeys: [String] = []
             var seenNeutral: Set<String> = []
             for stem in stems {
-                let sounds: [String] = Self.isPureCyrillic(stem) ? [stem] : SpokenVocabulary.phoneticVariants(for: stem)
+                var sounds: [String] = Self.isPureCyrillic(stem) ? [stem] : SpokenVocabulary.phoneticVariants(for: stem)
+                if !queryDigits.isEmpty {
+                    sounds.append(stem)
+                }
                 for sound in sounds {
                     let pk = SpokenVocabulary.phoneticKey(sound)
                     guard pk.count >= 3 else { continue }
-                    if recordAll(entriesByPhoneticKey[pk]) { return matched }
+                    if recordPhonetic(entriesByPhoneticKey[pk]) { return matched }
                     if pk.count >= 4, pk.last == "A" || pk.last == "E",
-                       recordAll(entriesByPhoneticKey[String(pk.dropLast())]) { return matched }
+                       recordPhonetic(entriesByPhoneticKey[String(pk.dropLast())]) { return matched }
                     let nk = pk.replacingOccurrences(of: "E", with: "A")
                     if nk.count >= 4 && Self.phoneticConsonantCount(nk) >= 2 && seenNeutral.insert(nk).inserted {
                         neutralKeys.append(nk)
@@ -1354,11 +1395,11 @@ public enum TranscriptTerms {
                 }
             }
             for nk in neutralKeys {
-                if recordAll(entriesByNeutralPhoneticKey[nk]) { return matched }
+                if recordPhonetic(entriesByNeutralPhoneticKey[nk]) { return matched }
                 if nk.count >= 5 && nk.last == "A" {
                     let stripped = String(nk.dropLast())
                     if Self.phoneticConsonantCount(stripped) >= 2,
-                       recordAll(entriesByNeutralPhoneticKey[stripped]) { return matched }
+                       recordPhonetic(entriesByNeutralPhoneticKey[stripped]) { return matched }
                 }
             }
 
@@ -1485,6 +1526,48 @@ public enum TranscriptTerms {
 
         private static func phoneticConsonantCount(_ key: String) -> Int {
             key.reduce(0) { count, ch in count + ((ch == "A" || ch == "E") ? 0 : 1) }
+        }
+
+        private static func digitsOnly(_ text: String) -> String {
+            var result = ""
+            for ch in text where ch.isASCII && ch.isNumber {
+                result.append(ch)
+            }
+            return result
+        }
+
+        private static func compactKey(_ text: String) -> String {
+            var result = ""
+            for ch in TranscriptTerms.entityKey(text) where ch.isLetter || ch.isNumber {
+                result.append(ch)
+            }
+            return result
+        }
+
+        private static func isPhoneticDigitCompatible(
+            _ entry: Entry,
+            queryDigits: String,
+            queryFolded: String,
+            queryCompactStems: Set<String>
+        ) -> Bool {
+            if !queryDigits.isEmpty {
+                return entry.digits == queryDigits
+            }
+            guard !entry.digits.isEmpty else { return true }
+            if !entry.compactCuratedAliases.isDisjoint(with: queryCompactStems) {
+                return true
+            }
+            return containsSpokenDigits(in: queryFolded, digits: entry.digits)
+        }
+
+        private static func containsSpokenDigits(in queryFolded: String, digits: String) -> Bool {
+            for ch in digits {
+                guard let words = spokenDigitSubstrings[ch],
+                      words.contains(where: { queryFolded.contains($0) }) else {
+                    return false
+                }
+            }
+            return true
         }
 
         private static func isPureCyrillic(_ text: String) -> Bool {
