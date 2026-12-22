@@ -449,11 +449,33 @@ struct TermReview: View {
             if let source {
                 VStack(alignment: .leading, spacing: PisaDesign.Spacing.content) {
                     VStack(alignment: .leading, spacing: PisaDesign.Spacing.related) {
-                        SectionHeading(
-                            L("Правильное написание"),
-                            subtitle: Lfmt("В тексте: «%@»", sourceLabel ?? source),
-                            style: .settingsSection
-                        )
+                        VStack(alignment: .leading, spacing: PisaDesign.Spacing.compact) {
+                            SectionHeading(L("Правильное написание"), style: .settingsSection)
+                            ZStack(alignment: .leading) {
+                                screenText("→")
+                                    .textStyle(PisaDesign.Typography.caption)
+                                    .padding(.vertical, PisaDesign.Spacing.hairline)
+                                    .hidden()
+                                    .accessibilityHidden(true)
+                                HStack(alignment: .center, spacing: PisaDesign.Spacing.inline) {
+                                    SupportingText(
+                                        Lfmt("В тексте: «%@»", sourceLabel ?? source),
+                                        style: PisaDesign.Typography.caption
+                                    )
+                                    .lineLimit(showsQuickBind ? 1 : nil)
+                                    .truncationMode(.tail)
+                                    if showsQuickBind, let quickMatch = bestDictionaryMatch {
+                                        TermQuickBindButton(suggestion: quickMatch) {
+                                            chooseSuggestion(quickMatch)
+                                        }
+                                        .anchorPreference(key: FormSuggestionOverlayBounds.self, value: .bounds) {
+                                            FormSuggestionOverlayBounds.Value(dismissalExcluded: $0)
+                                        }
+                                        .measuredForInterfaceTest(.termQuickBind)
+                                    }
+                                }
+                            }
+                        }
                         replacementEditor
                         HStack(spacing: PisaDesign.Spacing.inline) {
                             screenButton(applyTitle, action: replace)
@@ -625,14 +647,6 @@ struct TermReview: View {
                     FormSuggestionOverlayBounds.Value(dismissalExcluded: $0)
                 }
                 .measuredForInterfaceTest(.termSuggestionToggle)
-            } else if showsQuickBind, let quickMatch = bestDictionaryMatch {
-                TermQuickBindButton(suggestion: quickMatch) {
-                    chooseSuggestion(quickMatch)
-                }
-                .anchorPreference(key: FormSuggestionOverlayBounds.self, value: .bounds) {
-                    FormSuggestionOverlayBounds.Value(dismissalExcluded: $0)
-                }
-                .measuredForInterfaceTest(.termQuickBind)
             }
         }
         .padding(.horizontal, PisaDesign.Spacing.related)
@@ -975,7 +989,7 @@ private struct TermQuickBindButton: View {
                     .truncationMode(.tail)
                     .foregroundStyle(hovered ? Color.ink : Color.moss)
                     .padding(.horizontal, PisaDesign.Spacing.inline)
-                    .padding(.vertical, PisaDesign.Spacing.compact)
+                    .padding(.vertical, PisaDesign.Spacing.hairline)
                     .background(hovered ? Color.moss.opacity(0.16) : Color.moss.opacity(0.1), in: shape)
                     .contentShape(shape)
             }

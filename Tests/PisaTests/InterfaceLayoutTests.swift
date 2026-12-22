@@ -1731,17 +1731,19 @@ enum InterfaceLayoutTests {
                   let applyFrame = host.frames[.termApply] else {
                 throw PisaError.message("Quick-bind frames missing for Якомовское at \(percent)%")
             }
-            guard fieldFrame.contains(pillFrame) else {
-                throw PisaError.message("Quick-bind pill escapes replacement field at \(percent)%: field=\(fieldFrame) pill=\(pillFrame)")
+            guard pillFrame.maxY <= fieldFrame.minY && !pillFrame.intersects(fieldFrame) else {
+                throw PisaError.message("Quick-bind pill must sit above replacement field at \(percent)%: field=\(fieldFrame) pill=\(pillFrame)")
+            }
+            guard pillFrame.minX >= fieldFrame.minX &&
+                    pillFrame.minX < fieldFrame.midX &&
+                    pillFrame.maxX < fieldFrame.maxX - 100 else {
+                throw PisaError.message("Quick-bind pill must sit on the leading side next to source label at \(percent)%: field=\(fieldFrame) pill=\(pillFrame)")
             }
             guard pillFrame.width < 130 else {
                 throw PisaError.message("Quick-bind pill for E-COM expanded unnecessarily at \(percent)%: width=\(pillFrame.width)")
             }
             guard applyFrame.minY >= fieldFrame.maxY && !pillFrame.intersects(applyFrame) else {
                 throw PisaError.message("Quick-bind pill overlaps Apply button at \(percent)%")
-            }
-            if let textBounds = host.glyphRegion(for: field), pillFrame.intersects(textBounds) {
-                throw PisaError.message("Quick-bind pill overlaps replacement text at \(percent)%: text=\(textBounds) pill=\(pillFrame)")
             }
             try captureLayout("term-quick-bind-\(percent)", in: host)
 
@@ -1758,23 +1760,23 @@ enum InterfaceLayoutTests {
                 }
             }
 
-            // Verify keyboard Tab reaches quick-bind with fill (no ring) and Shift+Tab returns.
+            // Verify keyboard Shift+Tab reaches quick-bind above the field with fill (no ring) and Tab returns.
             if !WindowTabOrder.disabledForTesting {
                 host.blur()
                 let beforeFocus = host.snapshotBitmap()
                 guard host.focus(field) else {
                     throw PisaError.message("Could not focus replacement field before quick-bind Tab at \(percent)%")
                 }
-                host.tab()
+                host.tab(backwards: true)
                 try await wait { host.focusedElement == .termQuickBind }
                 try host.requireFocus(.termQuickBind, line: #line)
                 try host.requireFocusFill(.termQuickBind, from: beforeFocus)
-                host.tab(backwards: true)
+                host.tab()
                 try await wait { host.focusedElement == .termReplacement }
                 try host.requireFocus(.termReplacement, line: #line)
             }
 
-            // Clicking quick-bind fills "E-COM", hides quick-bind, keeps focus in field, and shows live green preview.
+            // Clicking quick-bind fills "E-COM", hides quick-bind without shifting the field, keeps focus in field, and shows live green preview.
             let pillCenter = host.frames[.termQuickBind]!.center
             host.click(pillCenter, throughApplication: true, queueReleaseForTracking: false)
             try await wait {
@@ -1782,9 +1784,14 @@ enum InterfaceLayoutTests {
                     host.frames[.termQuickBind] == nil &&
                     host.isEditing(field)
             }
+            if let fieldFrameAfter = host.frames[.termReplacement] {
+                guard abs(fieldFrameAfter.minY - fieldFrame.minY) <= 0.5 else {
+                    throw PisaError.message("Replacement field shifted vertically after quick-bind disappeared at \(percent)%: before=\(fieldFrame.minY) after=\(fieldFrameAfter.minY)")
+                }
+            }
             try captureLayout("term-quick-bind-filled-\(percent)", in: host)
 
-            // 2) Long dictionary name stays clamped inside replacement field without colliding with text.
+            // 2) Long dictionary name stays clamped above replacement field inside the review column.
             host.click(host.frames[.termCandidate("Мегадлинное")]!.center)
             try await wait {
                 (field.currentEditor()?.string ?? field.stringValue) == "Мегадлинное" &&
@@ -1792,11 +1799,12 @@ enum InterfaceLayoutTests {
             }
             if let longFieldFrame = host.frames[.termReplacement],
                let longPillFrame = host.frames[.termQuickBind] {
-                guard longFieldFrame.contains(longPillFrame), longPillFrame.width <= 201 else {
-                    throw PisaError.message("Long quick-bind pill escapes or exceeds max width at \(percent)%: field=\(longFieldFrame) pill=\(longPillFrame)")
-                }
-                if let textBounds = host.glyphRegion(for: field), longPillFrame.intersects(textBounds) {
-                    throw PisaError.message("Long quick-bind pill overlaps text at \(percent)%: text=\(textBounds) pill=\(longPillFrame)")
+                guard longPillFrame.maxY <= longFieldFrame.minY &&
+                        !longPillFrame.intersects(longFieldFrame) &&
+                        longPillFrame.minX >= longFieldFrame.minX &&
+                        longPillFrame.maxX <= longFieldFrame.maxX &&
+                        longPillFrame.width <= 201 else {
+                    throw PisaError.message("Long quick-bind pill escapes column or exceeds max width at \(percent)%: field=\(longFieldFrame) pill=\(longPillFrame)")
                 }
             }
             try captureLayout("term-quick-bind-long-\(percent)", in: host)
