@@ -7290,6 +7290,7 @@ private final class LayoutSuite {
                 let cases: [(CGFloat, AppAppearance, MeetingLanguage, String)] = lang == .russian
                     ? [
                         (1.0, .light, .russian, "ru-100"),
+                        (1.0, .light, .english, "ru-en-100"),
                         (1.2, .light, .english, "ru-120"),
                         (1.0, .dark, .russian, "ru-dark-100"),
                     ]
@@ -7312,13 +7313,23 @@ private final class LayoutSuite {
                     defer { host.close() }
 
                     guard let items = frames(
-                        [.reprocessLanguageMenu, .reprocessCancel, .reprocessConfirm],
+                        [.reprocessHeading, .reprocessLanguageMenu, .reprocessCancel, .reprocessConfirm],
                         in: host
                     ) else {
-                        check(false, "reprocess sheet must render language menu and action buttons (\(label))")
+                        check(false, "reprocess sheet must render heading, language menu and action buttons (\(label))")
                         continue
                     }
-                    let langMenu = items[0], cancelBtn = items[1], confirmBtn = items[2]
+                    let heading = items[0], langMenu = items[1], cancelBtn = items[2], confirmBtn = items[3]
+                    let rightMargin = host.bounds.width - confirmBtn.maxX
+                    check(abs(heading.minX - PisaDesign.Spacing.sheetInset) <= 1.0,
+                          "reprocess heading aligns to sheetInset left margin (\(label)): heading=\(heading)")
+                    check(abs(langMenu.minX - heading.minX) <= 0.5,
+                          "language menu left edge aligns flush with dialog heading (\(label)): langMenu=\(langMenu), heading=\(heading)")
+                    check(abs(langMenu.minX - PisaDesign.Spacing.sheetInset) <= 1.0,
+                          "language menu respects sheetInset left margin without negative overhang (\(label)): langMenu=\(langMenu)")
+                    check(abs(rightMargin - PisaDesign.Spacing.sheetInset) <= 1.0 &&
+                          abs(langMenu.minX - rightMargin) <= 1.0,
+                          "reprocess sheet footer keeps symmetric sheetInset margins (\(label)): left=\(langMenu.minX), right=\(rightMargin)")
                     check(!langMenu.intersects(cancelBtn) && langMenu.maxX + PisaDesign.Spacing.inline - 0.5 <= cancelBtn.minX,
                           "language menu stays cleanly left of Cancel button (\(label)): menu=\(langMenu), cancel=\(cancelBtn)")
                     check(!cancelBtn.intersects(confirmBtn) && cancelBtn.maxX + PisaDesign.Spacing.related - 0.5 <= confirmBtn.minX,

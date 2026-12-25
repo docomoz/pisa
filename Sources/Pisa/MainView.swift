@@ -2230,7 +2230,7 @@ struct ReprocessMeetingSheet: View {
     @FocusState private var cancelFocused: Bool
 
     static func dialogWidth(for textScale: CGFloat) -> CGFloat {
-        520 * max(1, textScale)
+        (580 * max(1, textScale)).rounded()
     }
 
     init(initialLanguage: MeetingLanguage, confirm: @escaping (MeetingLanguage) -> Void) {
@@ -2256,36 +2256,31 @@ struct ReprocessMeetingSheet: View {
                 subtitle: L("Текущий текст, исправления и разметка участников будут заменены. Аудио сохранится."),
                 style: .dialog
             )
+            .measuredForInterfaceTest(.reprocessHeading)
             HStack(alignment: .center, spacing: PisaDesign.Spacing.related) {
                 NativeActionMenu(items: {
                     Self.languageMenuItems(selected: selectedLanguage) { selectedLanguage = $0 }
                 }) {
-                    HStack(spacing: PisaDesign.Spacing.compact) {
+                    HStack(spacing: PisaDesign.Spacing.inline) {
                         screenLabel(selectedLanguage.displayName, systemImage: "globe")
                         Image(systemName: "chevron.down")
-                            .textStyle(PisaDesign.Typography.footnoteMedium)
-                            .offset(y: 1.5 * textScale)
+                            .font(PisaDesign.Typography.Icon.disclosure)
                             .accessibilityHidden(true)
                     }
-                    .textStyle(PisaDesign.Typography.button)
-                    .padding(.horizontal, PisaDesign.Spacing.inline)
-                    .frame(minHeight: PisaDesign.Metrics.regularHeight)
-                    .contentShape(RoundedRectangle(cornerRadius: PisaDesign.Metrics.cornerRadius))
                 }
-                .buttonStyle(AccentIconStyle())
-                .controlKeyboardFocus()
+                .actionButton()
                 .fixedSize()
                 .accessibilityLabel(Lfmt("Язык расшифровки: %@", selectedLanguage.displayName))
                 .screenHelp(L("Изменить язык распознавания для этой встречи"))
                 .measuredForInterfaceTest(.reprocessLanguageMenu)
-                .padding(.leading, -PisaDesign.Spacing.inline)
                 .background(TabOrderRegion(order: tabOrder, role: .region(0)))
 
-                Spacer(minLength: PisaDesign.Spacing.inline)
+                Spacer(minLength: PisaDesign.Spacing.none)
 
                 HStack(spacing: PisaDesign.Spacing.related) {
                     screenButton(L("Отмена"), role: .cancel) { dismiss() }
                         .actionButton().focused($cancelFocused)
+                        .fixedSize(horizontal: true, vertical: false)
                         .keyboardShortcut(.cancelAction)
                         .onKeyPress(.return) { dismiss(); return .handled }
                         .measuredForInterfaceTest(.reprocessCancel)
@@ -2294,6 +2289,7 @@ struct ReprocessMeetingSheet: View {
                         confirm(selectedLanguage)
                     }
                     .actionButton(.primary)
+                    .fixedSize(horizontal: true, vertical: false)
                     .measuredForInterfaceTest(.reprocessConfirm)
                 }
                 .background(TabOrderRegion(order: tabOrder, role: .region(1)))
